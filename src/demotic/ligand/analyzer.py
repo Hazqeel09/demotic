@@ -8,6 +8,7 @@ import numpy as np
 
 from demotic.analysis.surface import compute_sasa, compute_shape_complementarity
 from demotic.core.pose import Pose
+from demotic.core.provenance import ProvenanceStamp, capture_provenance
 from demotic.ligand.interactions import LigandInteractionProfile, profile_ligand_interactions
 from demotic.ligand.properties import LigandProperties, compute_ligand_properties
 from demotic.movers.relax import CartesianMinMover
@@ -38,6 +39,7 @@ class LigandInterfaceReport:
     properties: LigandProperties | None
     dG_terms: dict[str, float] = field(default_factory=dict)
     per_residue_dG: dict[str, float] = field(default_factory=dict)
+    provenance: ProvenanceStamp | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -57,6 +59,7 @@ class LigandInterfaceReport:
             "per_residue_dG": self.per_residue_dG,
             "interactions": self.interactions.to_dict(),
             "properties": self.properties.to_dict() if self.properties else None,
+            "provenance": self.provenance.to_dict() if self.provenance else None,
         }
 
 
@@ -188,4 +191,12 @@ class LigandInterfaceAnalyzer:
             properties=props,
             dG_terms=dG_terms,
             per_residue_dG=per_res_dg,
+            provenance=capture_provenance(
+                pose=pose,
+                parameters={
+                    "ligand_resname": lig_res.res_name,
+                    "compute_strain": self.compute_strain,
+                    "compute_sc": self.compute_sc,
+                },
+            ),
         )

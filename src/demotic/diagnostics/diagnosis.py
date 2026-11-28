@@ -30,6 +30,7 @@ from demotic.analysis.metrics import (
 )
 from demotic.analysis.surface import PackStatResult, compute_packstat
 from demotic.core.pose import Pose
+from demotic.core.provenance import ProvenanceStamp, capture_provenance
 from demotic.design.developability import DevelopabilityReport, compute_developability
 from demotic.ligand.analyzer import LigandInterfaceAnalyzer, LigandInterfaceReport
 from demotic.scoring.score_function import ScoreBreakdown, ScoreFunction
@@ -166,6 +167,7 @@ class DiagnosticReport:
     protected_anchors: list[str]
     recommendations: list[RecommendedAction]
     residue_energy_attribution: dict[str, dict[str, float]]
+    provenance: ProvenanceStamp | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -182,6 +184,7 @@ class DiagnosticReport:
             "ligand": self.ligand_report.to_dict() if self.ligand_report else None,
             "confidence": self.confidence_report.to_dict() if self.confidence_report else None,
             "developability": self.developability_report.to_dict(),
+            "provenance": self.provenance.to_dict() if self.provenance else None,
         }
 
     def to_markdown(self) -> str:
@@ -233,6 +236,8 @@ class DiagnosticReport:
                     f"{rec.priority}. **[{rec.action_type}]** `{', '.join(rec.target_residues)}`{aas} — "
                     f"{rec.reason} *(expected: {rec.expected_benefit})*"
                 )
+        if self.provenance is not None:
+            lines.extend(["", f"*Provenance: `{self.provenance.short_line()}`*"])
         return "\n".join(lines)
 
 
@@ -916,4 +921,12 @@ class DesignDoctor:
             protected_anchors=protected_anchors,
             recommendations=recommendations,
             residue_energy_attribution=res_attr,
+            provenance=capture_provenance(
+                pose=pose,
+                parameters={
+                    "interface": str(self.interface) if self.interface else None,
+                    "pack_separated": self.pack_separated,
+                    "seed": self.seed,
+                },
+            ),
         )
