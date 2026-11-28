@@ -52,6 +52,9 @@ cu12 = [
     "openmm[cuda12]>=8.6.0",
     "tmol[cu12]>=1.0.0",
 ]
+ligand = [
+    "tmol[ligand]>=1.0.0",
+]
 
 [dependency-groups]
 dev = [

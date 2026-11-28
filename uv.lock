@@ -3,10 +3,10 @@ revision = 3
 requires-python = ">=3.12, <3.14"
 resolution-markers = [
     "python_full_version >= '3.13' and sys_platform == 'win32'",
-    "python_full_version < '3.13' and sys_platform == 'win32'",
     "python_full_version >= '3.13' and sys_platform == 'emscripten'",
-    "python_full_version < '3.13' and sys_platform == 'emscripten'",
     "python_full_version >= '3.13' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version < '3.13' and sys_platform == 'win32'",
+    "python_full_version < '3.13' and sys_platform == 'emscripten'",
     "python_full_version < '3.13' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 
@@ -322,6 +322,76 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/4e/a2/dc08c667e7e51cb035ffab38ae98d7d0f249092591130db4f67dc26b0021/decorator-5.3.2.tar.gz", hash = "sha256:d9883f1b8259e3bfc42565d0bc6fdc760012008552aa449f75efd2d48319b82b", size = 62733, upload-time = "2026-11-21T05:12:51.05Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/c0/bb/03ad4489fe19a410fe0065bbfb5424d28455eac9115e9cee7a56b6b1ec37/decorator-5.3.2-py3-none-any.whl", hash = "sha256:d3fb2a434ac31e231d14175ecbda823d83f26b7e45270cd7cd4d0350264b79e2", size = 11830, upload-time = "2026-11-21T05:12:50.003Z" },
+]
+
+[[package]]
+name = "demotic"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "biotite" },
+    { name = "freesasa" },
+    { name = "gemmi" },
+    { name = "numpy" },
+    { name = "openmm" },
+    { name = "pandas" },
+    { name = "pdbfixer" },
+    { name = "pydantic" },
+    { name = "rich" },
+    { name = "scipy" },
+    { name = "tmol" },
+    { name = "torch" },
+    { name = "typer" },
+]
+
+[package.optional-dependencies]
+cu12 = [
+    { name = "openmm", extra = ["cuda12"] },
+    { name = "tmol", extra = ["cu12"] },
+]
+cu13 = [
+    { name = "openmm", extra = ["cuda13"] },
+    { name = "tmol", extra = ["cu13"] },
+]
+ligand = [
+    { name = "tmol", extra = ["ligand"] },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "biotite", specifier = "==2.0.0" },
+    { name = "freesasa", specifier = ">=2.2.1" },
+    { name = "gemmi", specifier = ">=0.7.5" },
+    { name = "numpy", specifier = ">=2.1.0" },
+    { name = "openmm", specifier = ">=8.6.0" },
+    { name = "openmm", extras = ["cuda12"], marker = "extra == 'cu12'", specifier = ">=8.6.0" },
+    { name = "openmm", extras = ["cuda13"], marker = "extra == 'cu13'", specifier = ">=8.6.0" },
+    { name = "pandas", specifier = ">=2.2.0" },
+    { name = "pdbfixer", specifier = ">=1.12.0" },
+    { name = "pydantic", specifier = ">=2.9.0" },
+    { name = "rich", specifier = ">=13.9.0" },
+    { name = "scipy", specifier = ">=1.14.0" },
+    { name = "tmol", specifier = ">=1.0.0" },
+    { name = "tmol", extras = ["cu12"], marker = "extra == 'cu12'", specifier = ">=1.0.0" },
+    { name = "tmol", extras = ["cu13"], marker = "extra == 'cu13'", specifier = ">=1.0.0" },
+    { name = "tmol", extras = ["ligand"], marker = "extra == 'ligand'", specifier = ">=1.0.0" },
+    { name = "torch", specifier = ">=2.11.0" },
+    { name = "typer", specifier = ">=0.15.0" },
+]
+provides-extras = ["cu13", "cu12", "ligand"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pytest", specifier = ">=8.3.0" },
+    { name = "pytest-cov", specifier = ">=6.0.0" },
+    { name = "ruff", specifier = ">=0.9.0" },
 ]
 
 [[package]]
@@ -697,8 +767,8 @@ version = "13.5.25"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.13' and sys_platform == 'win32'",
-    "python_full_version < '3.13' and sys_platform == 'win32'",
     "python_full_version >= '3.13' and sys_platform == 'emscripten'",
+    "python_full_version < '3.13' and sys_platform == 'win32'",
     "python_full_version < '3.13' and sys_platform == 'emscripten'",
 ]
 wheels = [
@@ -762,8 +832,8 @@ version = "13.5.37"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.13' and sys_platform == 'win32'",
-    "python_full_version < '3.13' and sys_platform == 'win32'",
     "python_full_version >= '3.13' and sys_platform == 'emscripten'",
+    "python_full_version < '3.13' and sys_platform == 'win32'",
     "python_full_version < '3.13' and sys_platform == 'emscripten'",
 ]
 wheels = [
@@ -800,8 +870,8 @@ version = "13.5.37"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.13' and sys_platform == 'win32'",
-    "python_full_version < '3.13' and sys_platform == 'win32'",
     "python_full_version >= '3.13' and sys_platform == 'emscripten'",
+    "python_full_version < '3.13' and sys_platform == 'win32'",
     "python_full_version < '3.13' and sys_platform == 'emscripten'",
 ]
 wheels = [
@@ -853,8 +923,8 @@ version = "12.5.0.14"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.13' and sys_platform == 'win32'",
-    "python_full_version < '3.13' and sys_platform == 'win32'",
     "python_full_version >= '3.13' and sys_platform == 'emscripten'",
+    "python_full_version < '3.13' and sys_platform == 'win32'",
     "python_full_version < '3.13' and sys_platform == 'emscripten'",
 ]
 dependencies = [
@@ -985,6 +1055,29 @@ wheels = [
 ]
 
 [[package]]
+name = "openbabel-wheel"
+version = "3.1.1.23"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/63/2d/720579ccff6247aa8fd2d397a7bd592dae72ef0f0133fe6cce2323ea13a2/openbabel_wheel-3.1.1.23.tar.gz", hash = "sha256:68fd86540ff0895d36b26f25721187399fb6073f874f6ae474a574e6acf8759d", size = 13256, upload-time = "2026-03-06T01:31:11.497Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/29/89/c332ce2ae368d887fc8e3f3f991c948f6ec31c8194a6d04ca3a9c80b4929/openbabel_wheel-3.1.1.23-cp312-cp312-macosx_14_0_arm64.whl", hash = "sha256:39a648f936aa733984381863793b13945cf51452c0d56ceeaf7a46d9534a8527", size = 11608377, upload-time = "2026-02-17T13:17:56.142Z" },
+    { url = "https://files.pythonhosted.org/packages/54/72/8f6306674248cf1305e5610c0f5fb79b37b986ecba713a8429924da11a85/openbabel_wheel-3.1.1.23-cp312-cp312-macosx_14_0_x86_64.whl", hash = "sha256:9ad8e30bafbadd8325ad7c74cf2145c683ab766608e82262f1b0d8c6bb42a80b", size = 12218579, upload-time = "2026-02-17T13:17:59.068Z" },
+    { url = "https://files.pythonhosted.org/packages/8b/d4/88625e94fa159c870c3ad7fb0a9a0c77be7b9ead68b2730c4b781243fe0e/openbabel_wheel-3.1.1.23-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:7fa4edf22b616e6c71065bdb01f028ec6fb4821b7f788cef97edc33a916203cf", size = 15639446, upload-time = "2026-02-17T13:18:01.125Z" },
+    { url = "https://files.pythonhosted.org/packages/9a/a9/3e60dc173672ae40172a1f0c49fc42906d7587503f1f3acce4bd5b0cac7d/openbabel_wheel-3.1.1.23-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:39340af4da11cafabb95542fd110e7ff120e3af085e4e48aa2b8e69cc49b807b", size = 16087232, upload-time = "2026-02-17T13:18:04.563Z" },
+    { url = "https://files.pythonhosted.org/packages/ca/ef/fe52b70c0e45348263ad52b3b11897cc16fd7a825d0013e1abb95dab4951/openbabel_wheel-3.1.1.23-cp312-cp312-win_amd64.whl", hash = "sha256:a7404eb43fcdd538120c127c59f5e61db2e93f11dc1230a71523a1c542bc445b", size = 5070029, upload-time = "2026-02-17T13:18:06.689Z" },
+    { url = "https://files.pythonhosted.org/packages/c3/97/a2fa3962b36d26fb2ac1969671c287bb521124c4d0d9d73e250640902722/openbabel_wheel-3.1.1.23-cp313-cp313-macosx_14_0_arm64.whl", hash = "sha256:26652b12f5eefdcf2399b9305b4fc4d588af0af64ef089237074d81f59a5a73b", size = 11607808, upload-time = "2026-02-17T13:18:08.501Z" },
+    { url = "https://files.pythonhosted.org/packages/c9/a2/3f50177535df26da55cc713470c45d4e0bb2707b29de6bdeaed84b2e33fb/openbabel_wheel-3.1.1.23-cp313-cp313-macosx_14_0_x86_64.whl", hash = "sha256:14f7d321d50661cd89a495f4f5601df7f4faeda944ed702459339bf1fdb0edbf", size = 12218456, upload-time = "2026-02-17T13:18:10.624Z" },
+    { url = "https://files.pythonhosted.org/packages/2a/c8/2ee60db27b572d20f2c9a4239df35f5230b1687d738b52c4b0671561f6b8/openbabel_wheel-3.1.1.23-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:5395eb3fd4ce660a45c3693c65dd8155027a593c9f1fd192dccf69ed01c5295c", size = 15636511, upload-time = "2026-02-17T13:18:12.74Z" },
+    { url = "https://files.pythonhosted.org/packages/22/40/a885b253b15f95460d272a11be9aa039badbdc507dcd7f73256dca8cc339/openbabel_wheel-3.1.1.23-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:b20aae66b907da10489bdee3912571d50b85986cfce8845d4f53f9c855bc2494", size = 16084796, upload-time = "2026-02-17T13:18:14.847Z" },
+    { url = "https://files.pythonhosted.org/packages/98/41/d3c3c237fc2dbb161ae9fa9ee3f69a7fd700a9890c1d0e26652c9c6ec605/openbabel_wheel-3.1.1.23-cp313-cp313-win_amd64.whl", hash = "sha256:5d19a91d741b6a724735aa8d07dea80b4255f87bf75ed89ecb28ad57e4716f74", size = 5069328, upload-time = "2026-02-17T13:18:17.087Z" },
+    { url = "https://files.pythonhosted.org/packages/ce/18/52b95fe0ff9b97c0e0f51a6dd2949270d427dd3db51e350d37776d68d8be/openbabel_wheel-3.1.1.23-cp313-cp313t-macosx_14_0_arm64.whl", hash = "sha256:578e4b033690ec27431f7239b80721b6cfb2f592d9270d764b6166ff5ef08232", size = 11623468, upload-time = "2026-02-17T13:18:18.896Z" },
+    { url = "https://files.pythonhosted.org/packages/e3/e0/f7d1154f1b3a1e550927e8f3dc73f604991f26a96d9e7ce77ac7a39f2fdb/openbabel_wheel-3.1.1.23-cp313-cp313t-macosx_14_0_x86_64.whl", hash = "sha256:9af2d09ad3c7e105c0e2de1c74b97a6c265c0c8e990a929edad032d5f1e10b8e", size = 12239256, upload-time = "2026-02-17T13:18:20.847Z" },
+    { url = "https://files.pythonhosted.org/packages/26/d8/2cef68780788bc420b0a6c8b0f3d8bfb41cd14900cca43873c744f3d886e/openbabel_wheel-3.1.1.23-cp313-cp313t-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:3a9912e5b32ff3139e653db746a43ea4b7da0ce1b5b68b6e63f10f028c5d8a2d", size = 15641869, upload-time = "2026-02-17T13:18:22.976Z" },
+    { url = "https://files.pythonhosted.org/packages/c7/5c/875704cbbc314dd0c6ff0a2d689308a3d626cd64c7c6b48cf299874f484f/openbabel_wheel-3.1.1.23-cp313-cp313t-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:0f56d0ae28e6bbbaaca483abe35dd21d4d2c7f3b1b6f602593f419b2b5f067ac", size = 16067368, upload-time = "2026-02-17T13:18:25.182Z" },
+    { url = "https://files.pythonhosted.org/packages/96/01/e6d4c2be84ceb8d05e73ee18840cda353e3d862f0961745345ff51a890c1/openbabel_wheel-3.1.1.23-cp313-cp313t-win_amd64.whl", hash = "sha256:a65c577f3f78f535accc504e09733bc42d4eb2f36c9d711e4dd783e05c610af9", size = 5148217, upload-time = "2026-02-17T13:18:27.694Z" },
+]
+
+[[package]]
 name = "openmm"
 version = "8.6.1"
 source = { registry = "https://pypi.org/simple" }
@@ -1046,72 +1139,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/31/5c/b525f79b04b95d5b61dc25f746b72f41a5ad03ac34527473838f1610b668/openmm_cuda_13-8.6.1-py3-none-manylinux_2_34_aarch64.whl", hash = "sha256:91105f83eb65711432e8dea55476f199ee8a59c0654d2ee9afad3c3461b38eef", size = 2164772, upload-time = "2026-09-11T21:13:51.722Z" },
     { url = "https://files.pythonhosted.org/packages/4e/1f/855b3fd7dbf5f9142189d537cb35abffac0123581a20ecc62303df5e7d88/openmm_cuda_13-8.6.1-py3-none-manylinux_2_34_x86_64.whl", hash = "sha256:097007eb4b6846ebbd10bec9866edd3a6a708f0593660cc1c6260c1a514cec7c", size = 2289482, upload-time = "2026-09-11T21:13:54.079Z" },
     { url = "https://files.pythonhosted.org/packages/c2/31/39d886e9e3487f5eaad13d050f468318cf653ed737dad4bb350ee9c515ab/openmm_cuda_13-8.6.1-py3-none-win_amd64.whl", hash = "sha256:c3453eae5b7a0461e30dab45eaefc60abe13493f543b423c3017cd3fe2c2f8b4", size = 2017172, upload-time = "2026-09-11T21:13:55.744Z" },
-]
-
-[[package]]
-name = "openrose"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "biotite" },
-    { name = "freesasa" },
-    { name = "gemmi" },
-    { name = "numpy" },
-    { name = "openmm" },
-    { name = "pandas" },
-    { name = "pdbfixer" },
-    { name = "pydantic" },
-    { name = "rich" },
-    { name = "scipy" },
-    { name = "tmol" },
-    { name = "torch" },
-    { name = "typer" },
-]
-
-[package.optional-dependencies]
-cu12 = [
-    { name = "openmm", extra = ["cuda12"] },
-    { name = "tmol", extra = ["cu12"] },
-]
-cu13 = [
-    { name = "openmm", extra = ["cuda13"] },
-    { name = "tmol", extra = ["cu13"] },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-    { name = "ruff" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "biotite", specifier = "==2.0.0" },
-    { name = "freesasa", specifier = ">=2.2.1" },
-    { name = "gemmi", specifier = ">=0.7.5" },
-    { name = "numpy", specifier = ">=2.1.0" },
-    { name = "openmm", specifier = ">=8.6.0" },
-    { name = "openmm", extras = ["cuda12"], marker = "extra == 'cu12'", specifier = ">=8.6.0" },
-    { name = "openmm", extras = ["cuda13"], marker = "extra == 'cu13'", specifier = ">=8.6.0" },
-    { name = "pandas", specifier = ">=2.2.0" },
-    { name = "pdbfixer", specifier = ">=1.12.0" },
-    { name = "pydantic", specifier = ">=2.9.0" },
-    { name = "rich", specifier = ">=13.9.0" },
-    { name = "scipy", specifier = ">=1.14.0" },
-    { name = "tmol", specifier = ">=1.0.0" },
-    { name = "tmol", extras = ["cu12"], marker = "extra == 'cu12'", specifier = ">=1.0.0" },
-    { name = "tmol", extras = ["cu13"], marker = "extra == 'cu13'", specifier = ">=1.0.0" },
-    { name = "torch", specifier = ">=2.11.0" },
-    { name = "typer", specifier = ">=0.15.0" },
-]
-provides-extras = ["cu13", "cu12"]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "pytest", specifier = ">=8.3.0" },
-    { name = "pytest-cov", specifier = ">=6.0.0" },
-    { name = "ruff", specifier = ">=0.9.0" },
 ]
 
 [[package]]
@@ -1547,6 +1574,9 @@ cu12 = [
 ]
 cu13 = [
     { name = "tmol-ops-cu13" },
+]
+ligand = [
+    { name = "openbabel-wheel" },
 ]
 
 [[package]]

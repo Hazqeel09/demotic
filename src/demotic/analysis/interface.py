@@ -237,9 +237,19 @@ class InterfaceAnalyzer:
             scored_pose = work_pose
             complex_score = sfxn.score(scored_pose)
 
-        pair_mat = sfxn.residue_pair_energies(scored_pose)
+        # Single fused GPU/CPU pass for ALL active score terms' symmetric pair matrices
+        term_mats = sfxn.residue_pair_energies_by_term(scored_pose)
         idx_a = np.flatnonzero(mask_a)
         idx_b = np.flatnonzero(mask_b)
+        n_res = scored_pose.n_residues
+        pair_mat = np.zeros((n_res, n_res), dtype=np.float64)
+        dG_terms: dict[str, float] = {}
+        for term_name, t_mat in term_mats.items():
+            pair_mat += t_mat
+            t_val = float(t_mat[np.ix_(idx_a, idx_b)].sum())
+            if abs(t_val) > 1e-6:
+                dG_terms[term_name] = t_val
+
         cross_sub = pair_mat[np.ix_(idx_a, idx_b)]
         dG_cross = float(cross_sub.sum())
 
@@ -251,16 +261,6 @@ class InterfaceAnalyzer:
         for pos_b, r_b in enumerate(idx_b):
             if iface_b_mask[r_b]:
                 per_res_dg[residues[r_b].pdb_label] = float(cross_sub[:, pos_b].sum())
-
-        # Per-term cross-interface energy breakdown
-        dG_terms: dict[str, float] = {}
-        for st in sfxn.tmol_sfxn.all_score_types():
-            if sfxn.get_weight(st) == 0.0:
-                continue
-            t_mat = sfxn.residue_pair_energies(scored_pose, term=st)
-            t_val = float(t_mat[np.ix_(idx_a, idx_b)].sum())
-            if abs(t_val) > 1e-6:
-                dG_terms[st.name] = t_val
 
         # 3. Separated unbound monomers + optional interface repacking
         pose_a = scored_pose.extract_chains(pa, no_opt_h=True)

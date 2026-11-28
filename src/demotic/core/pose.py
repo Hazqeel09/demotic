@@ -121,15 +121,28 @@ class Pose:
         places tensors on the target device (CUDA if available when ``device='auto'``).
         """
         file_path = Path(path)
-        arr = load_atom_array(
-            file_path,
-            format=format,
-            model=model,
-            altloc=altloc,
-            chains=chains,
-            remove_waters=remove_waters,
-            remove_heterogens=remove_heterogens and (not prepare_ligands),
-        )
+        if prepare_ligands:
+            # tmol.atom_array_from_file preserves mmCIF/SDF/MOL2 covalent bond tables
+            # required by RosettaGenFF ligand parameterization.
+            with _quiet_atomworks():
+                raw_arr = tmol.atom_array_from_file(str(file_path), model=model)
+            arr = clean_atom_array(
+                raw_arr,
+                chains=chains,
+                remove_waters=remove_waters,
+                remove_heterogens=False,
+                convert_mse_to_met=True,
+            )
+        else:
+            arr = load_atom_array(
+                file_path,
+                format=format,
+                model=model,
+                altloc=altloc,
+                chains=chains,
+                remove_waters=remove_waters,
+                remove_heterogens=remove_heterogens,
+            )
         return cls.from_atom_array(
             arr,
             device=device,
@@ -334,6 +347,70 @@ class Pose:
                 )
             self._cached_residues = out
         return list(self._cached_residues)
+
+    @property
+    def ligand_mask(self) -> np.ndarray:
+        """Boolean mask of shape ``(n_residues,)`` identifying small-molecule ligand blocks."""
+        mask_t = tmol.get_ligand_mask(self._pose_stack)[0, : self.n_residues]
+        return mask_t.detach().cpu().numpy().astype(bool)
+
+    @property
+    def ligand_residues(self) -> list[ResidueInfo]:
+        """List of small-molecule ligand ``ResidueInfo`` entries in this Pose."""
+        lmask = self.ligand_mask
+        return [r for r in self.residues if lmask[r.index]]
+
+    def ligand_smiles(self, block_index: int | None = None) -> dict[str, str]:
+        """Return canonical SMILES for ligand block(s) in this Pose via tmol/RDKit."""
+        import tmol.ligand as tl
+
+        out: dict[str, str] = {}
+        lmask = self.ligand_mask
+        indices = (
+            [block_index]
+            if block_index is not None
+            else [int(i) for i in np.flatnonzero(lmask)]
+        )
+        for idx in indices:
+            res = self.residues[idx]
+            smi = tl.smiles_from_pose_stack(self._pose_stack, 0, idx)
+            out[f"{res.pdb_label}:{res.res_name}"] = str(smi)
+        return out
+
+    def extract_residues(
+        self,
+        indices: Sequence[int] | np.ndarray,
+        *,
+        no_opt_h: bool = True,
+        prepare_ligands: bool = False,
+        name: str | None = None,
+    ) -> Pose:
+        """Extract an arbitrary subset of 0-based residue indices into a standalone ``Pose``."""
+        idx_set = {int(i) for i in indices}
+        if not idx_set:
+            raise ValueError("extract_residues requires at least one residue index.")
+        residues = self.residues
+        keep_keys = {
+            (residues[i].chain_id, residues[i].res_id, residues[i].ins_code) for i in idx_set
+        }
+        arr = self.to_atom_array()
+        mask = np.array(
+            [
+                (str(ch).strip() or "A", int(rnum), str(ic).strip()) in keep_keys
+                for ch, rnum, ic in zip(arr.chain_id, arr.res_id, arr.ins_code, strict=True)
+            ],
+            dtype=bool,
+        )
+        if not np.any(mask):
+            raise ValueError("No atoms matched the requested residue indices.")
+        return Pose.from_atom_array(
+            arr[mask].copy(),
+            device=self.device,
+            no_opt_h=no_opt_h,
+            prepare_ligands=prepare_ligands,
+            param_db=self._param_db,
+            name=name or f"{self.name}_subset",
+        )
 
     @property
     def chains(self) -> list[str]:
