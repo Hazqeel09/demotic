@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 import torch
 
-from openrose.core import Pose, PoseBatch
-from openrose.scoring import (
+from demotic.core import Pose, PoseBatch
+from demotic.scoring import (
     DihedralRestraint,
     FlatBottomDistanceRestraint,
     HarmonicCoordinateRestraint,

@@ -1,12 +1,12 @@
 [project]
-name = "openrose"
+name = "demotic"
 version = "0.1.0"
 description = "Open-source, GPU-native, differentiable macromolecular modeling, design, relaxation, and interface analysis platform — beyond PyRosetta"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.12,<3.14"
 authors = [
-    { name = "OpenRose Contributors" },
+    { name = "Demotic Contributors" },
 ]
 keywords = [
     "protein-design",
@@ -61,14 +61,14 @@ dev = [
 ]
 
 [project.scripts]
-openrose = "openrose.cli:app"
+demotic = "demotic.cli:app"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/openrose"]
+packages = ["src/demotic"]
 
 [tool.ruff]
 line-length = 100

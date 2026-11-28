@@ -1,4 +1,4 @@
-// OpenRose Native C++17 + OpenMP Structural Geometry Engine
+// Demotic Native C++17 + OpenMP Structural Geometry Engine
 //
 // Implements three exact, publication-grade algorithms accelerated with 3D
 // spatial hash grids and OpenMP multi-threading:
@@ -334,7 +334,7 @@ struct ScResultC {
     int64_t n_trimmed_b;
 };
 
-ScResultC openrose_compute_sc(
+ScResultC demotic_compute_sc(
     int n_atoms,
     const double* coords,   // [n_atoms * 3]
     const double* radii,    // [n_atoms]
@@ -917,7 +917,7 @@ ScResultC openrose_compute_sc(
 // spherical quadrature accelerated with a 3D spatial hash grid and OpenMP.
 // Output matrix `out_sasa_frac` has shape [n_atoms * n_probes] storing the
 // accessible surface fraction in [0, 1] for atom i at probe radius p.
-void openrose_multiprobe_sasa_fraction(
+void demotic_multiprobe_sasa_fraction(
     int n_atoms,
     const double* coords,
     const double* radii,
@@ -1032,7 +1032,7 @@ struct ClashResultC {
     double max_overlap;
 };
 
-ClashResultC openrose_compute_clashscore(
+ClashResultC demotic_compute_clashscore(
     int n_atoms,
     const double* coords,
     const double* vdw_radii,

@@ -24,7 +24,7 @@ import tmol
 import torch
 from tmol import ParameterDatabase, PoseStack
 
-from openrose.core.io import (
+from demotic.core.io import (
     StructureFormat,
     atom_array_to_pdb_string,
     clean_atom_array,
@@ -32,7 +32,7 @@ from openrose.core.io import (
     load_atom_array_from_string,
     write_atom_array,
 )
-from openrose.types import AA3_TO_AA1, CANONICAL_AA3, DeviceLike, ResidueInfo, resolve_device
+from demotic.types import AA3_TO_AA1, CANONICAL_AA3, DeviceLike, ResidueInfo, resolve_device
 
 
 @contextlib.contextmanager
@@ -63,7 +63,7 @@ def _strip_terminal_variants(block_name: str) -> str:
 
 
 class Pose:
-    """Primary macromolecular structure container in OpenRose.
+    """Primary macromolecular structure container in Demotic.
 
     Wraps a single-entry ``tmol.PoseStack`` alongside its ``ParameterDatabase``
     and synchronized ``biotite.structure.AtomArray``.
@@ -114,7 +114,7 @@ class Pose:
         seed: int | None = 42,
         name: str | None = None,
     ) -> Pose:
-        """Load a PDB or mmCIF file into an OpenRose ``Pose``.
+        """Load a PDB or mmCIF file into an Demotic ``Pose``.
 
         Automatically cleans waters/altlocs/heterogens as requested, adds/optimizes
         explicit hydrogens via ``tmol`` (deterministically seeded by default), and

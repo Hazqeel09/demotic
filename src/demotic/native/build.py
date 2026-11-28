@@ -1,4 +1,4 @@
-"""Deterministic compiler and ctypes bindings for OpenRose's C++17+OpenMP geometry engine."""
+"""Deterministic compiler and ctypes bindings for Demotic's C++17+OpenMP geometry engine."""
 
 from __future__ import annotations
 
@@ -69,12 +69,12 @@ _LIB_CACHE: ctypes.CDLL | None = None
 
 
 def _source_path() -> Path:
-    return Path(__file__).with_name("_openrose_geom.cpp")
+    return Path(__file__).with_name("_demotic_geom.cpp")
 
 
 def _cache_dir() -> Path:
-    env_dir = os.environ.get("OPENROSE_CACHE_DIR")
-    base = Path(env_dir) if env_dir else Path.home() / ".cache" / "openrose"
+    env_dir = os.environ.get("DEMOTIC_CACHE_DIR")
+    base = Path(env_dir) if env_dir else Path.home() / ".cache" / "demotic"
     base.mkdir(parents=True, exist_ok=True)
     return base
 
@@ -83,14 +83,14 @@ def _compile_library() -> Path:
     src = _source_path()
     digest = hashlib.sha256(src.read_bytes()).hexdigest()[:16]
     ext = ".dylib" if sys.platform == "darwin" else ".so"
-    out_lib = _cache_dir() / f"libopenrose_geom_{digest}{ext}"
+    out_lib = _cache_dir() / f"libdemotic_geom_{digest}{ext}"
     if out_lib.is_file():
         return out_lib
 
     compiler = os.environ.get("CXX") or shutil.which("g++") or shutil.which("clang++")
     if not compiler:
         raise RuntimeError(
-            "No C++17 compiler (g++ or clang++) found to compile OpenRose native geometry engine."
+            "No C++17 compiler (g++ or clang++) found to compile Demotic native geometry engine."
         )
 
     # Atomic compile to temp file then rename (safe under concurrent pytest/worker processes)
@@ -134,7 +134,7 @@ def _load_library() -> ctypes.CDLL:
     i32_p = ctypes.POINTER(ctypes.c_int32)
     u8_p = ctypes.POINTER(ctypes.c_uint8)
 
-    lib.openrose_compute_sc.argtypes = [
+    lib.demotic_compute_sc.argtypes = [
         ctypes.c_int,
         dbl_p,
         dbl_p,
@@ -145,9 +145,9 @@ def _load_library() -> ctypes.CDLL:
         ctypes.c_double,
         ctypes.c_double,
     ]
-    lib.openrose_compute_sc.restype = _ScResultC
+    lib.demotic_compute_sc.restype = _ScResultC
 
-    lib.openrose_multiprobe_sasa_fraction.argtypes = [
+    lib.demotic_multiprobe_sasa_fraction.argtypes = [
         ctypes.c_int,
         dbl_p,
         dbl_p,
@@ -156,9 +156,9 @@ def _load_library() -> ctypes.CDLL:
         ctypes.c_int,
         dbl_p,
     ]
-    lib.openrose_multiprobe_sasa_fraction.restype = None
+    lib.demotic_multiprobe_sasa_fraction.restype = None
 
-    lib.openrose_compute_clashscore.argtypes = [
+    lib.demotic_compute_clashscore.argtypes = [
         ctypes.c_int,
         dbl_p,
         dbl_p,
@@ -173,7 +173,7 @@ def _load_library() -> ctypes.CDLL:
         i32_p,
         dbl_p,
     ]
-    lib.openrose_compute_clashscore.restype = _ClashResultC
+    lib.demotic_compute_clashscore.restype = _ClashResultC
 
     _LIB_CACHE = lib
     return lib
@@ -201,7 +201,7 @@ def compute_connolly_sc(
         raise ValueError("radii and mol_ids must match len(coords).")
 
     lib = _load_library()
-    res = lib.openrose_compute_sc(
+    res = lib.demotic_compute_sc(
         len(c),
         c.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
         r.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
@@ -268,7 +268,7 @@ def compute_multiprobe_sasa_fractions(
         return out
 
     lib = _load_library()
-    lib.openrose_multiprobe_sasa_fraction(
+    lib.demotic_multiprobe_sasa_fraction(
         n,
         c.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
         r.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
@@ -305,7 +305,7 @@ def compute_native_clashscore(
     out_ov = np.zeros(max_report_pairs, dtype=np.float64)
 
     lib = _load_library()
-    res = lib.openrose_compute_clashscore(
+    res = lib.demotic_compute_clashscore(
         len(c),
         c.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
         r.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),

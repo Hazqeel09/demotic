@@ -21,7 +21,7 @@ import biotite.structure.io.pdb as pdb_io
 import biotite.structure.io.pdbx as pdbx_io
 import numpy as np
 
-from openrose.types import CANONICAL_AA3, WATER_RESNAMES
+from demotic.types import CANONICAL_AA3, WATER_RESNAMES
 
 StructureFormat = Literal["pdb", "cif"]
 

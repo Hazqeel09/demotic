@@ -19,10 +19,10 @@ import torch.nn as nn
 from tmol import ParameterDatabase, ScoreType
 from tmol.score import _non_memoized_beta2016
 
-from openrose.core.batch import PoseBatch
-from openrose.core.pose import Pose
-from openrose.scoring.restraints import Restraint
-from openrose.types import DeviceLike, resolve_device
+from demotic.core.batch import PoseBatch
+from demotic.core.pose import Pose
+from demotic.scoring.restraints import Restraint
+from demotic.types import DeviceLike, resolve_device
 
 # Convenient PyRosetta-familiar aliases mapped onto canonical tmol ScoreType names
 SCORE_TERM_ALIASES: dict[str, str] = {
@@ -83,7 +83,7 @@ class DifferentiableEnergyModule(nn.Module):
 
 
 class ScoreFunction:
-    """OpenRose all-atom differentiable score function (Rosetta ``beta2016`` / ``beta_nov2016_cart``)."""
+    """Demotic all-atom differentiable score function (Rosetta ``beta2016`` / ``beta_nov2016_cart``)."""
 
     def __init__(
         self,

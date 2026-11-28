@@ -12,8 +12,8 @@ from collections.abc import Iterator, Sequence
 import torch
 from tmol import ParameterDatabase, PoseStack, PoseStackBuilder
 
-from openrose.core.pose import Pose
-from openrose.types import DeviceLike, resolve_device
+from demotic.core.pose import Pose
+from demotic.types import DeviceLike, resolve_device
 
 
 class PoseBatch:

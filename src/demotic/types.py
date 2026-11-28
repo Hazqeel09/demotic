@@ -1,4 +1,4 @@
-"""Core types, amino acid tables, and device utilities for OpenRose."""
+"""Core types, amino acid tables, and device utilities for Demotic."""
 
 from __future__ import annotations
 

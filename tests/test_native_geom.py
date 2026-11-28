@@ -1,4 +1,4 @@
-"""Tests for OpenRose C++17+OpenMP native geometry kernels (Connolly SC, multi-probe SASA, clashscore)."""
+"""Tests for Demotic C++17+OpenMP native geometry kernels (Connolly SC, multi-probe SASA, clashscore)."""
 
 from __future__ import annotations
 
@@ -8,8 +8,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from openrose.core import load_atom_array
-from openrose.native import (
+from demotic.core import load_atom_array
+from demotic.native import (
     assign_connolly_sc_radii,
     compute_connolly_sc,
     compute_multiprobe_sasa_fractions,

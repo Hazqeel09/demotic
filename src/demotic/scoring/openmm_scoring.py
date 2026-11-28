@@ -15,7 +15,7 @@ import openmm
 from openmm import app, unit
 from pdbfixer import PDBFixer
 
-from openrose.core.pose import Pose
+from demotic.core.pose import Pose
 
 SolventModel = Literal["gbn2", "obc2", "vacuum"]
 OpenMMPlatformName = Literal["auto", "CUDA", "OpenCL", "CPU", "Reference"]
@@ -65,7 +65,7 @@ def prepare_openmm_topology_and_positions(
     ph: float = 7.4,
     repair_missing_atoms: bool = True,
 ) -> tuple[app.Topology, unit.Quantity]:
-    """Convert an OpenRose ``Pose`` to an OpenMM ``(Topology, positions)`` using PDBFixer."""
+    """Convert an Demotic ``Pose`` to an OpenMM ``(Topology, positions)`` using PDBFixer."""
     pdb_str = pose.to_pdb_string()
     fixer = PDBFixer(pdbfile=io.StringIO(pdb_str))
     if repair_missing_atoms:

@@ -1,4 +1,4 @@
-"""Native C++17+OpenMP structural geometry kernels for OpenRose."""
+"""Native C++17+OpenMP structural geometry kernels for Demotic."""
 
 from .atomic_radii import assign_connolly_sc_radii, assign_molprobity_radii
 from .build import (

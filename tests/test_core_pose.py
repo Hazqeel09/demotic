@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 import torch
 
-from openrose.core import Pose, PoseBatch, load_atom_array
+from demotic.core import Pose, PoseBatch, load_atom_array
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
