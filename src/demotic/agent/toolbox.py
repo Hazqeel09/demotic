@@ -20,6 +20,7 @@ from demotic.analysis.interface import InterfaceAnalyzer, interface_score_ensemb
 from demotic.analysis.metrics import compute_clashscore
 from demotic.analysis.surface import compute_packstat, compute_shape_complementarity
 from demotic.core.pose import Pose
+from demotic.core.prep import prepare_structure
 from demotic.design.developability import compute_developability
 from demotic.design.docking import DockingRefiner
 from demotic.design.scanning import AlanineScanner
@@ -42,9 +43,12 @@ from demotic.validation.decoy_generator import DecoyKind, make_decoys
 class LoadPoseInput(BaseModel):
     path: str | None = Field(default=None, description="Path to a PDB or mmCIF structure file.")
     sequence: str | None = Field(default=None, description="1-letter amino acid sequence (use '/' for multiple chains) to build an idealized extended pose.")
+    boltz_dir: str | None = Field(default=None, description="Path to a Boltz-1/2/Gen output directory (auto-loads structure + PAE + pLDDT).")
+    alphafold_dir: str | None = Field(default=None, description="Path to an AlphaFold2/3/ColabFold output directory (auto-loads structure + PAE + pLDDT).")
     pose_id: str | None = Field(default=None, description="Optional friendly handle name.")
     chains: list[str] | None = Field(default=None, description="Optional chain ID whitelist.")
     prepare_ligands: bool = Field(default=False, description="Parameterize small-molecule ligands with RosettaGenFF (recommended for mmCIF complexes).")
+    fix_structure: bool = Field(default=False, description="Repair missing heavy atoms & nonstandard residues via PDBFixer before loading.")
     device: str | None = Field(default=None, description="'auto', 'cuda', or 'cpu'.")
 
 
@@ -472,31 +476,77 @@ class AgentToolbox:
         )
 
     def _handle_load_pose(self, inp: LoadPoseInput) -> ToolResponse:
-        if bool(inp.path) == bool(inp.sequence):
-            raise ValueError("Provide exactly one of `path` or `sequence`.")
+        sources = [bool(inp.path), bool(inp.sequence), bool(inp.boltz_dir), bool(inp.alphafold_dir)]
+        if sum(sources) != 1:
+            raise ValueError(
+                "Provide exactly one of `path`, `sequence`, `boltz_dir`, or `alphafold_dir`."
+            )
         dev = inp.device or self.workspace.default_device
-        if inp.path:
-            pose = Pose.from_file(
-                inp.path,
+        prep_info: dict[str, object] | None = None
+        if inp.boltz_dir:
+            loaded_obj: Any = Pose.from_boltz(
+                inp.boltz_dir,
                 chains=inp.chains,
                 prepare_ligands=inp.prepare_ligands,
                 device=dev,
-                name=inp.pose_id or Path(inp.path).stem,
+                name=inp.pose_id,
             )
+            pose = loaded_obj.pose
+            op = "load_boltz"
+            params: dict[str, object] = {"boltz_dir": inp.boltz_dir, "chains": inp.chains}
+        elif inp.alphafold_dir:
+            loaded_obj = Pose.from_alphafold(
+                inp.alphafold_dir,
+                chains=inp.chains,
+                prepare_ligands=inp.prepare_ligands,
+                device=dev,
+                name=inp.pose_id,
+            )
+            pose = loaded_obj.pose
+            op = "load_alphafold"
+            params = {"alphafold_dir": inp.alphafold_dir, "chains": inp.chains}
+        elif inp.path:
+            if inp.fix_structure and not inp.prepare_ligands:
+                prep_rep = prepare_structure(
+                    inp.path,
+                    chains=inp.chains,
+                    device=dev,
+                    name=inp.pose_id or Path(inp.path).stem,
+                )
+                pose = prep_rep.pose
+                prep_info = prep_rep.to_dict()
+            else:
+                pose = Pose.from_file(
+                    inp.path,
+                    chains=inp.chains,
+                    prepare_ligands=inp.prepare_ligands,
+                    device=dev,
+                    name=inp.pose_id or Path(inp.path).stem,
+                )
+            loaded_obj = pose
             op = "load_file"
-            params: dict[str, object] = {
+            params = {
                 "path": inp.path,
                 "chains": inp.chains,
                 "prepare_ligands": inp.prepare_ligands,
+                "fix_structure": inp.fix_structure,
             }
         else:
             assert inp.sequence is not None
             pose = Pose.from_sequence(inp.sequence, device=dev, name=inp.pose_id or "seq_pose")
+            loaded_obj = pose
             op = "from_sequence"
             params = {"sequence_len": len(inp.sequence)}
 
-        entry = self.workspace.register(pose, pose_id=inp.pose_id, operation=op, params=params)
+        entry = self.workspace.register(loaded_obj, pose_id=inp.pose_id, operation=op, params=params)
         ligs = [f"{r.pdb_label}:{r.res_name}" for r in pose.ligand_residues]
+        data: dict[str, Any] = {
+            "ledger_entry": entry.to_dict(),
+            "ligands": ligs,
+            "has_confidence_arrays": self.workspace.get_prediction(entry.pose_id) is not None,
+        }
+        if prep_info is not None:
+            data["prep_report"] = prep_info
         return ToolResponse(
             ok=True,
             tool="load_pose",
@@ -505,7 +555,7 @@ class AgentToolbox:
                 f"Loaded `{entry.pose_id}` ({pose.n_residues} residues, chains={pose.chains}, "
                 f"ligands={ligs}, device={pose.device}, sha256={entry.sha256})."
             ),
-            data={"ledger_entry": entry.to_dict(), "ligands": ligs},
+            data=data,
             next_suggested_tools=("diagnose_pose", "score_pose", "analyze_interface", "analyze_ligand"),
         )
 
@@ -570,23 +620,27 @@ class AgentToolbox:
         )
 
     def _handle_diagnose_pose(self, inp: DiagnosePoseInput) -> ToolResponse:
-        pose = self.workspace.get(inp.pose_id)
+        pred = self.workspace.get_prediction(inp.pose_id)
+        target: Any = pred if pred is not None else self.workspace.get(inp.pose_id)
         rep = DesignDoctor(
             interface=inp.interface,
             designable_chains=inp.designable_chains,
             pack_separated=inp.pack_separated,
-        ).diagnose(pose)
+        ).diagnose(target)
+        bucket = rep.failure_bucket()
+        payload = rep.to_dict()
+        payload["failure_bucket"] = bucket.to_dict()  # type: ignore[attr-defined]
         top_defects = [f"{d.defect_type}@{','.join(d.residues)}" for d in rep.defects[:4]]
         return ToolResponse(
             ok=True,
             tool="diagnose_pose",
             pose_id=inp.pose_id,
             summary=(
-                f"`{inp.pose_id}` verdict={rep.overall_status.upper()} "
+                f"`{inp.pose_id}` verdict={rep.overall_status.upper()} bucket={bucket.primary_bucket} "  # type: ignore[attr-defined]
                 f"({rep.n_pass} pass, {rep.n_warn} warn, {rep.n_fail} fail); "
                 f"protected_anchors={rep.protected_anchors[:5]}; top_defects={top_defects}."
             ),
-            data=rep.to_dict(),
+            data=payload,
             next_suggested_tools=("repair_pose", "relax_pose", "alanine_scan"),
         )
 

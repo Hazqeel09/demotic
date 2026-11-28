@@ -30,6 +30,18 @@ class ClashReport:
     n_atoms: int
     worst_clashes: list[tuple[str, str, float]]  # (atom_i_desc, atom_j_desc, overlap_A)
 
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "n_clashes": self.n_clashes,
+            "clashscore": round(self.clashscore, 3),
+            "max_overlap": round(self.max_overlap, 4),
+            "n_atoms": self.n_atoms,
+            "worst_clashes": [
+                {"atom_i": a, "atom_j": b, "overlap_A": round(ov, 4)}
+                for a, b, ov in self.worst_clashes[:20]
+            ],
+        }
+
 
 @dataclass(frozen=True)
 class RamachandranReport:
@@ -49,6 +61,20 @@ class RamachandranReport:
     psi_deg: np.ndarray
     omega_deg: np.ndarray
 
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "n_evaluated": self.n_evaluated,
+            "n_favored": self.n_favored,
+            "n_allowed": self.n_allowed,
+            "n_outliers": self.n_outliers,
+            "favored_pct": round(self.favored_pct, 2),
+            "allowed_pct": round(self.allowed_pct, 2),
+            "outlier_pct": round(self.outlier_pct, 2),
+            "n_cis_peptides": self.n_cis_peptides,
+            "n_cis_nonpro": self.n_cis_nonpro,
+            "outlier_residues": list(self.outlier_residues),
+        }
+
 
 @dataclass(frozen=True)
 class DockQReport:
@@ -62,6 +88,18 @@ class DockQReport:
     n_native_contacts: int
     n_recovered_contacts: int
     n_interface_backbone_atoms: int
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "dockq": round(self.dockq, 4),
+            "fnat": round(self.fnat, 4),
+            "irmsd": round(self.irmsd, 4),
+            "lrmsd": round(self.lrmsd, 4),
+            "capri_class": self.capri_class,
+            "n_native_contacts": self.n_native_contacts,
+            "n_recovered_contacts": self.n_recovered_contacts,
+            "n_interface_backbone_atoms": self.n_interface_backbone_atoms,
+        }
 
 
 @dataclass(frozen=True)

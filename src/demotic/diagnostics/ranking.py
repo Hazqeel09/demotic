@@ -23,6 +23,7 @@ from scipy.stats import kendalltau, spearmanr
 
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
 from demotic.validation.certification import CertificationReport
+from demotic.validation.metrics_registry import METRIC_REGISTRY
 
 AxisDirection = Literal["min", "max"]
 MissingPolicy = Literal["penalize_worst", "median_impute", "renormalize_available"]
@@ -38,6 +39,25 @@ class RankAxis:
     weight: float = 1.0
     certification: CertificationReport | None = None
     noise_std: float = 0.0  # within-design scorer noise sigma (from check_reproducibility / ensemble)
+
+    @classmethod
+    def from_registry(
+        cls,
+        name: str,
+        *,
+        weight: float = 1.0,
+        certification: CertificationReport | None = None,
+        noise_std: float = 0.0,
+    ) -> RankAxis:
+        """Construct a ``RankAxis`` using the physical orientation declared in ``METRIC_REGISTRY``."""
+        spec = METRIC_REGISTRY.get(name)
+        return cls(
+            name=spec.name,
+            direction="max" if spec.higher_is_better else "min",
+            weight=weight,
+            certification=certification,
+            noise_std=noise_std,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +121,7 @@ class CertifiedRankReport:
     indistinguishable_top_set: tuple[str, ...]
     loao_stability: list[LOAOAxisStability]
     most_influential_axis: str | None
+    veto_role_warnings: list[str] = field(default_factory=list)
     provenance: ProvenanceStamp | None = None
 
     def to_dict(self) -> dict[str, object]:
@@ -115,6 +136,7 @@ class CertifiedRankReport:
             "most_influential_axis": self.most_influential_axis,
             "loao_stability": [s.to_dict() for s in self.loao_stability],
             "rankings": [r.to_dict() for r in self.rankings],
+            "veto_role_warnings": list(self.veto_role_warnings),
             "provenance": self.provenance.to_dict() if self.provenance else None,
         }
 
@@ -291,12 +313,22 @@ def aggregate_certified_ranks(
 
     active: list[RankAxis] = []
     excluded: dict[str, str] = {}
+    veto_warnings: list[str] = []
     for ax in axes:
         if require_certified and ax.certification is not None and not ax.certification.passed:
             excluded[ax.name] = (
                 f"verdict={ax.certification.verdict} (AUC={ax.certification.auc:.3f})"
             )
             continue
+        try:
+            reg_spec = METRIC_REGISTRY.get(ax.name)
+            if reg_spec.role == "veto":
+                veto_warnings.append(
+                    f"Axis `{ax.name}` is declared `role='veto'` (tier={reg_spec.tier}): "
+                    "prefer enforcing it as a hard veto in `select_diverse_shortlist` rather than a ranking axis."
+                )
+        except KeyError:
+            pass
         active.append(ax)
 
     if not active:
@@ -421,5 +453,6 @@ def aggregate_certified_ranks(
         indistinguishable_top_set=indist,
         loao_stability=loao,
         most_influential_axis=most_infl,
+        veto_role_warnings=veto_warnings,
         provenance=prov,
     )

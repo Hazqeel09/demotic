@@ -29,6 +29,7 @@ from demotic.analysis.metrics import (
     compute_secondary_structure,
 )
 from demotic.analysis.surface import PackStatResult, compute_packstat
+from demotic.core.adapters import PredictedComplex
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance
 from demotic.design.developability import DevelopabilityReport, compute_developability
@@ -169,6 +170,12 @@ class DiagnosticReport:
     residue_energy_attribution: dict[str, dict[str, float]]
     provenance: ProvenanceStamp | None = None
 
+    def failure_bucket(self, **kwargs: object) -> object:
+        """Classify this ``DiagnosticReport`` into a canonical biophysical failure bucket."""
+        from demotic.diagnostics.failure_modes import diagnose_failure_bucket
+
+        return diagnose_failure_bucket(diagnostic=self, **kwargs)  # type: ignore[arg-type]
+
     def to_dict(self) -> dict[str, object]:
         return {
             "pose_name": self.pose_name,
@@ -299,12 +306,18 @@ class DesignDoctor:
 
     def diagnose(
         self,
-        pose: Pose,
+        pose: Pose | PredictedComplex,
         *,
         pae: np.ndarray | None = None,
         plddt: np.ndarray | None = None,
     ) -> DiagnosticReport:
-        """Execute full open-box diagnostic audit on ``pose``."""
+        """Execute full open-box diagnostic audit on a ``Pose`` or ``PredictedComplex``."""
+        if isinstance(pose, PredictedComplex):
+            if pae is None:
+                pae = pose.pae
+            if plddt is None:
+                plddt = pose.plddt
+            pose = pose.pose
         sfxn = self.scorefxn or ScoreFunction.beta2016(device=pose.device, param_db=pose.param_db)
         residues = pose.residues
         n_res = pose.n_residues
@@ -509,6 +522,11 @@ class DesignDoctor:
             )
 
         if conf_rep is not None:
+            regime_note = (
+                f" [REGIME={conf_rep.regime}: {conf_rep.regime_explanation}]"
+                if conf_rep.regime != "reliable"
+                else ""
+            )
             gates.extend(
                 [
                     GateCheck(
@@ -518,7 +536,7 @@ class DesignDoctor:
                         threshold_desc=">= 0.70 (warn >= 0.60)",
                         status=_eval_gate_ge(conf_rep.ipsae_min, 0.70, 0.60),
                         citation="Dunbrack 2025/2026 (ipSAE v4)",
-                        explanation="Directional inter-chain confidence immune to disordered-tail dilution.",
+                        explanation=f"Directional inter-chain confidence immune to disordered-tail dilution.{regime_note}",
                     ),
                     GateCheck(
                         name="pdockq2",

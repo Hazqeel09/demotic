@@ -14,6 +14,7 @@ from demotic.ligand.properties import LigandProperties, compute_ligand_propertie
 from demotic.movers.relax import CartesianMinMover
 from demotic.scoring.score_function import ScoreFunction
 from demotic.selectors.selectors import ResidueIndexSelector
+from demotic.types import EnergyValue
 
 
 @dataclass(frozen=True)
@@ -40,6 +41,21 @@ class LigandInterfaceReport:
     dG_terms: dict[str, float] = field(default_factory=dict)
     per_residue_dG: dict[str, float] = field(default_factory=dict)
     provenance: ProvenanceStamp | None = None
+
+    @property
+    def dG_cross_energy(self) -> EnergyValue:
+        """Units-typed cross-interface RosettaGenFF binding energy (``REU``)."""
+        return EnergyValue(self.dG_cross, "REU")
+
+    @property
+    def dG_separated_energy(self) -> EnergyValue:
+        """Units-typed separated RosettaGenFF binding energy (``REU``)."""
+        return EnergyValue(self.dG_separated, "REU")
+
+    @property
+    def ligand_strain_energy(self) -> EnergyValue:
+        """Units-typed internal ligand conformational strain energy (``REU``)."""
+        return EnergyValue(self.ligand_strain_reu, "REU")
 
     def to_dict(self) -> dict[str, object]:
         return {

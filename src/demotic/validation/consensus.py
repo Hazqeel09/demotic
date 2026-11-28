@@ -23,7 +23,7 @@ from typing import Literal
 import numpy as np
 
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
-from demotic.validation.calibration import ScoreCalibrator
+from demotic.validation.calibration import ScoreCalibrator, _logit, _sigmoid
 from demotic.validation.target_calibration import target_z_score
 
 
@@ -31,14 +31,12 @@ def _clip_prob(p: float) -> float:
     return min(max(float(p), 1e-6), 1.0 - 1e-6)
 
 
-def _logit(p: float) -> float:
-    pc = _clip_prob(p)
-    return math.log(pc / (1.0 - pc))
+def _scalar_logit(p: float) -> float:
+    return float(_logit(np.array([_clip_prob(p)], dtype=np.float64))[0])
 
 
-def _sigmoid(z: float) -> float:
-    zc = min(max(float(z), -40.0), 40.0)
-    return 1.0 / (1.0 + math.exp(-zc))
+def _scalar_sigmoid(z: float) -> float:
+    return float(_sigmoid(np.array([float(z)], dtype=np.float64))[0])
 
 
 def _bernoulli_kl(p: float, q: float) -> float:
@@ -145,8 +143,8 @@ def aggregate_predictor_consensus(
             for k in names
         }
         # Reliability-weighted log-odds pooling (Logarithmic Opinion Pool)
-        pooled_logit = sum(w_norm[k] * _logit(cal_probs[k]) for k in names)
-        cons_prob = _sigmoid(pooled_logit)
+        pooled_logit = sum(w_norm[k] * _scalar_logit(cal_probs[k]) for k in names)
+        cons_prob = _scalar_sigmoid(pooled_logit)
         cons_score = cons_prob
         vals = list(cal_probs.values())
         spread = float(max(vals) - min(vals)) if len(vals) > 1 else 0.0

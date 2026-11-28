@@ -23,7 +23,9 @@ from typing import Literal
 import numpy as np
 
 from demotic.analysis.interface import _parse_interface_spec
+from demotic.core.adapters import PredictedComplex
 from demotic.core.pose import Pose
+from demotic.core.provenance import ProvenanceStamp, capture_provenance
 from demotic.selectors.selectors import ChainSelector
 
 ConfidenceRegime = Literal[
@@ -181,6 +183,7 @@ class ConfidenceReport:
     asymmetry_gap: float = 0.0
     regime: ConfidenceRegime = "reliable"
     regime_explanation: str = ""
+    provenance: ProvenanceStamp | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -216,14 +219,15 @@ class ConfidenceReport:
             "regime_explanation": self.regime_explanation,
             "pae_cutoff": self.pae_cutoff,
             "contact_cutoff": self.contact_cutoff,
+            "provenance": self.provenance.to_dict() if self.provenance else None,
         }
 
 
 def compute_interface_confidence(
-    pose: Pose,
-    pae: np.ndarray,
-    plddt: np.ndarray,
-    interface: str | tuple[Sequence[str], Sequence[str]],
+    pose: Pose | PredictedComplex,
+    pae: np.ndarray | None = None,
+    plddt: np.ndarray | None = None,
+    interface: str | tuple[Sequence[str], Sequence[str]] | None = None,
     *,
     pae_cutoff: float = 10.0,
     contact_cutoff: float = 8.0,
@@ -232,19 +236,27 @@ def compute_interface_confidence(
 ) -> ConfidenceReport:
     """Compute exact Dunbrack ipSAE v4, pDockQ, pDockQ2, and LIS/cLIS/iLIS.
 
-    Parameters
-    ----------
-    pose:
-        Predicted complex ``Pose``.
-    pae:
-        Predicted Aligned Error matrix of shape ``(n_residues, n_residues)`` in Angstroms.
-    plddt:
-        Per-residue pLDDT array of shape ``(n_residues,)``. Automatically normalized to
-        ``[0, 100]`` if supplied in ``[0, 1]`` (e.g. Boltz-2 raw output).
-    interface:
-        Interface string (e.g. ``'A_B'``, ``'HL_A'``) or ``(chains_a, chains_b)``.
+    Accepts either ``(pose, pae, plddt, interface)`` OR directly a ``PredictedComplex``
+    (from ``Pose.from_boltz`` / ``Pose.from_alphafold``):
+    ``compute_interface_confidence(predicted_complex, interface='E_I')``.
     """
-    n_res = pose.n_residues
+    if isinstance(pose, PredictedComplex):
+        if pae is None:
+            pae = pose.pae
+        if plddt is None:
+            plddt = pose.plddt
+        actual_pose = pose.pose
+    else:
+        actual_pose = pose
+
+    if interface is None:
+        raise ValueError("interface must be provided (e.g. 'E_I' or (['E'], ['I'])).")
+    if pae is None:
+        raise ValueError("PAE matrix is required (pass `pae` or a PredictedComplex containing PAE).")
+    if plddt is None:
+        plddt = np.full(actual_pose.n_residues, 90.0, dtype=np.float64)
+
+    n_res = actual_pose.n_residues
     pae_mat = np.asarray(pae, dtype=np.float64)
     plddt_arr = np.asarray(plddt, dtype=np.float64)
 
@@ -259,13 +271,13 @@ def compute_interface_confidence(
     if plddt_arr.size > 0 and float(np.max(plddt_arr)) <= 1.0:
         plddt_arr = plddt_arr * 100.0
 
-    pa, pb = _parse_interface_spec(pose, interface)
-    mask_a = ChainSelector(pa).apply(pose)
-    mask_b = ChainSelector(pb).apply(pose)
+    pa, pb = _parse_interface_spec(actual_pose, interface)
+    mask_a = ChainSelector(pa).apply(actual_pose)
+    mask_b = ChainSelector(pb).apply(actual_pose)
     idx_a = np.flatnonzero(mask_a)
     idx_b = np.flatnonzero(mask_b)
 
-    cb = _cb_or_ca_coords(pose)
+    cb = _cb_or_ca_coords(actual_pose)
     dist_ab = np.linalg.norm(cb[idx_a, None, :] - cb[None, idx_b, :], axis=-1)  # (na, nb)
     pae_ab = pae_mat[np.ix_(idx_a, idx_b)]  # (na, nb)
     pae_ba = pae_mat[np.ix_(idx_b, idx_a)]  # (nb, na)
@@ -398,6 +410,15 @@ def compute_interface_confidence(
         asymmetry_gap=abs(res_ab - res_ba),
         regime=regime,
         regime_explanation=regime_expl,
+        provenance=capture_provenance(
+            pose=actual_pose,
+            parameters={
+                "interface": f"{''.join(pa)}_{''.join(pb)}",
+                "pae_cutoff": pae_cutoff,
+                "contact_cutoff": contact_cutoff,
+                "nucleic_acid": nucleic_acid,
+            },
+        ),
     )
 
 

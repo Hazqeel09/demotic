@@ -28,9 +28,11 @@ import pandas as pd
 from scipy.stats import spearmanr
 
 from demotic.analysis.metrics import compute_tm_score
+from demotic.core.adapters import PredictedComplex
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
 from demotic.diagnostics.diagnosis import DesignDoctor, DiagnosticReport
+from demotic.diagnostics.failure_modes import diagnose_failure_bucket, summarize_cohort_buckets
 
 ObjectiveDirection = Literal["min", "max"]
 VetoOp = Literal["<=", ">=", "<", ">"]
@@ -151,6 +153,7 @@ class CampaignEntry:
     metrics: dict[str, float]
     failed_gates: tuple[str, ...]
     report: DiagnosticReport | None = None
+    failure_bucket: str = "passes_all"
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -161,6 +164,7 @@ class CampaignEntry:
             ),
             "overall_status": self.overall_status,
             "n_fail": self.n_fail,
+            "failure_bucket": self.failure_bucket,
             "failed_gates": list(self.failed_gates),
             "metrics": {k: round(v, 4) for k, v in self.metrics.items()},
         }
@@ -179,6 +183,7 @@ class CampaignReport:
     recurring_defect_residues: list[tuple[str, str, int]]  # (residue, defect_type, count)
     metric_correlations: dict[str, dict[str, float]]
     regional_attributions: list[RegionalAttribution] = field(default_factory=list)
+    failure_bucket_summary: dict[str, object] = field(default_factory=dict)
     provenance: ProvenanceStamp | None = None
 
     def to_dataframe(self) -> pd.DataFrame:
@@ -190,6 +195,7 @@ class CampaignReport:
                 "crowding_distance": e.crowding_distance,
                 "status": e.overall_status,
                 "n_fail": e.n_fail,
+                "failure_bucket": e.failure_bucket,
                 "failed_gates": ",".join(e.failed_gates),
             }
             row.update(e.metrics)
@@ -202,6 +208,7 @@ class CampaignReport:
             "n_all_pass": self.n_all_pass,
             "objectives": self.objectives,
             "pareto_front_names": [e.name for e in self.pareto_front],
+            "failure_bucket_summary": dict(self.failure_bucket_summary),
             "bottlenecks": [b.to_dict() for b in self.bottlenecks],
             "regional_attributions": [r.to_dict() for r in self.regional_attributions],
             "recurring_defect_residues": [
@@ -940,8 +947,16 @@ class CampaignAnalyzer:
         mat = np.array([[m[k] for k in obj_names] for m in metrics_list], dtype=np.float64)
         ranks, crowding = compute_pareto_ranks_and_crowding(mat, obj_dirs)
 
+        bucket_reports = [
+            diagnose_failure_bucket(design_name=rep.pose_name, diagnostic=rep)
+            for rep in reports
+        ]
+        bucket_summary = summarize_cohort_buckets(bucket_reports)
+
         entries: list[CampaignEntry] = []
-        for idx, (rep, m_dict) in enumerate(zip(reports, metrics_list, strict=True)):
+        for idx, (rep, m_dict, brep) in enumerate(
+            zip(reports, metrics_list, bucket_reports, strict=True)
+        ):
             failed = tuple(g.name for g in rep.gates if g.status == "fail")
             entries.append(
                 CampaignEntry(
@@ -953,6 +968,7 @@ class CampaignAnalyzer:
                     metrics=m_dict,
                     failed_gates=failed,
                     report=rep,
+                    failure_bucket=brep.primary_bucket,
                 )
             )
         entries.sort(key=lambda e: (e.pareto_rank, -e.crowding_distance, e.n_fail))
@@ -1059,11 +1075,12 @@ class CampaignAnalyzer:
             recurring_defect_residues=recurring,
             metric_correlations=corr_matrix,
             regional_attributions=regional_attributions,
+            failure_bucket_summary=bucket_summary,
             provenance=prov,
         )
 
-    def analyze_poses(self, poses: Sequence[Pose]) -> CampaignReport:
-        """Diagnose a sequence of ``Pose`` candidates and produce a ``CampaignReport``."""
+    def analyze_poses(self, poses: Sequence[Pose | PredictedComplex]) -> CampaignReport:
+        """Diagnose a sequence of ``Pose`` or ``PredictedComplex`` candidates into a ``CampaignReport``."""
         if not poses:
             raise ValueError("CampaignAnalyzer.analyze_poses requires at least one Pose.")
         doctor = DesignDoctor(

@@ -7,26 +7,15 @@ experiment provenance DAG with SHA-256 coordinate checksums.
 
 from __future__ import annotations
 
-import hashlib
 import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
+from demotic.core.adapters import PredictedComplex
 from demotic.core.pose import Pose
-
-
-def _pose_sha256(pose: Pose) -> str:
-    """Deterministic SHA-256 fingerprint over chains, residue identities, and coordinates (1e-3 A)."""
-    h = hashlib.sha256()
-    h.update("|".join(pose.chains).encode("utf-8"))
-    h.update(b"\x00")
-    res_sig = ",".join(f"{r.pdb_label}:{r.res_name}" for r in pose.residues)
-    h.update(res_sig.encode("utf-8"))
-    h.update(b"\x00")
-    coords_np = pose.coords.detach().cpu().numpy().round(3).tobytes()
-    h.update(coords_np)
-    return h.hexdigest()[:16]
+from demotic.core.provenance import hash_pose
 
 
 @dataclass(frozen=True)
@@ -65,6 +54,7 @@ class AgentWorkspace:
     def __init__(self, *, default_device: str = "auto") -> None:
         self.default_device = default_device
         self._poses: dict[str, Pose] = {}
+        self._predictions: dict[str, PredictedComplex] = {}
         self._ledger: list[LedgerEntry] = []
         self._counter = 0
 
@@ -85,7 +75,7 @@ class AgentWorkspace:
 
     def register(
         self,
-        pose: Pose,
+        pose: Pose | PredictedComplex,
         *,
         pose_id: str | None = None,
         parent_id: str | None = None,
@@ -93,11 +83,25 @@ class AgentWorkspace:
         params: dict[str, object] | None = None,
         metrics: dict[str, float] | None = None,
     ) -> LedgerEntry:
-        """Store a ``Pose`` under a unique handle and append a SHA-256 provenance record."""
-        pid = self._allocate_id(pose_id or pose.name)
-        stored = pose.clone()
+        """Store a ``Pose`` (or ``PredictedComplex``) under a unique handle and append a SHA-256 record."""
+        pred_obj: PredictedComplex | None = pose if isinstance(pose, PredictedComplex) else None
+        raw_pose = pose.pose if pred_obj is not None else pose
+        pid = self._allocate_id(pose_id or raw_pose.name)
+        stored = raw_pose.clone()
         stored.name = pid
         self._poses[pid] = stored
+        if pred_obj is not None:
+            self._predictions[pid] = PredictedComplex(
+                pose=stored,
+                pae=pred_obj.pae,
+                plddt=pred_obj.plddt,
+                source=pred_obj.source,
+                iptm=pred_obj.iptm,
+                ptm=pred_obj.ptm,
+                confidence_score=pred_obj.confidence_score,
+                chain_pair_iptm=dict(pred_obj.chain_pair_iptm),
+                metadata=dict(pred_obj.metadata),
+            )
 
         entry = LedgerEntry(
             step=len(self._ledger) + 1,
@@ -106,7 +110,7 @@ class AgentWorkspace:
             parent_id=parent_id,
             operation=operation,
             params=dict(params) if params else {},
-            sha256=_pose_sha256(stored),
+            sha256=hash_pose(stored),
             n_residues=stored.n_residues,
             chains=tuple(stored.chains),
             metrics=dict(metrics) if metrics else {},
@@ -122,7 +126,12 @@ class AgentWorkspace:
             )
         return self._poses[pose_id]
 
+    def get_prediction(self, pose_id: str) -> PredictedComplex | None:
+        """Return attached ``PredictedComplex`` (PAE/pLDDT) if loaded from Boltz/AlphaFold."""
+        return self._predictions.get(pose_id)
+
     def drop(self, pose_id: str) -> bool:
+        self._predictions.pop(pose_id, None)
         return self._poses.pop(pose_id, None) is not None
 
     def list_poses(self) -> list[dict[str, object]]:
@@ -130,18 +139,19 @@ class AgentWorkspace:
         out: list[dict[str, object]] = []
         for pid, pose in self._poses.items():
             entry = latest_by_id.get(pid)
-            out.append(
-                {
-                    "pose_id": pid,
-                    "chains": pose.chains,
-                    "n_residues": pose.n_residues,
-                    "n_ligands": len(pose.ligand_residues),
-                    "device": str(pose.device),
-                    "parent_id": entry.parent_id if entry else None,
-                    "operation": entry.operation if entry else None,
-                    "sha256": entry.sha256 if entry else _pose_sha256(pose),
-                }
-            )
+            pred = self._predictions.get(pid)
+            row: dict[str, Any] = {
+                "pose_id": pid,
+                "chains": pose.chains,
+                "n_residues": pose.n_residues,
+                "n_ligands": len(pose.ligand_residues),
+                "device": str(pose.device),
+                "parent_id": entry.parent_id if entry else None,
+                "operation": entry.operation if entry else None,
+                "sha256": entry.sha256 if entry else hash_pose(pose),
+                "has_confidence_arrays": pred is not None and pred.pae is not None,
+            }
+            out.append(row)
         return out
 
     def ledger(self) -> list[dict[str, object]]:

@@ -29,6 +29,7 @@ from demotic.scoring.openmm_scoring import (
     _select_platform,
     prepare_openmm_topology_and_positions,
 )
+from demotic.types import EnergyValue
 
 
 @dataclass(frozen=True)
@@ -55,6 +56,13 @@ class DynamicsReport:
     ensemble_mmgbsa_dG_mean_kcal_mol: float | None
     ensemble_mmgbsa_dG_std_kcal_mol: float | None
     final_pose: Pose
+
+    @property
+    def ensemble_mmgbsa_dG_energy(self) -> EnergyValue | None:
+        """Units-typed ensemble MM-GBSA binding free energy (``kcal/mol``)."""
+        if self.ensemble_mmgbsa_dG_mean_kcal_mol is None:
+            return None
+        return EnergyValue(self.ensemble_mmgbsa_dG_mean_kcal_mol, "kcal/mol")
 
     def to_dict(self) -> dict[str, object]:
         return {

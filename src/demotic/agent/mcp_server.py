@@ -11,20 +11,13 @@ import contextlib
 import json
 import math
 import sys
-from importlib.metadata import PackageNotFoundError, version
 from typing import Any, TextIO
 
 from demotic.agent.toolbox import AgentToolbox
 from demotic.agent.workspace import AgentWorkspace
+from demotic.core.provenance import _package_version
 
 MCP_PROTOCOL_VERSION = "2025-03-26"
-
-
-def _package_version() -> str:
-    try:
-        return version("demotic")
-    except PackageNotFoundError:
-        return "0.3.0"
 
 
 def _sanitize_json(obj: Any) -> Any:
@@ -92,7 +85,7 @@ class DemoticMCPServer:
                     },
                     "serverInfo": {
                         "name": "demotic",
-                        "version": _package_version(),
+                        "version": _package_version("demotic", "0.6.0"),
                     },
                 }
             elif method == "ping":
