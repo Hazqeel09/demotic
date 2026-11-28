@@ -120,3 +120,17 @@ class TestCLI:
         dq = json.loads(res_dq.stdout)
         assert dq["capri_class"] == "High"
         assert abs(dq["dockq"] - 1.0) < 1e-4
+
+        res_dev = runner.invoke(app, ["developability", str(FIXTURES / "1UBQ.pdb"), "--json"])
+        assert res_dev.exit_code == 0
+        dev_d = json.loads(res_dev.stdout)
+        assert 6.0 <= dev_d["isoelectric_point"] <= 7.5
+        assert dev_d["sap_positive_sum_5a"] > 0.0
+
+        res_lig = runner.invoke(
+            app, ["ligand", str(FIXTURES / "1STP.cif"), "--no-strain", "--device", "cpu", "--json"]
+        )
+        assert res_lig.exit_code == 0
+        lig_d = json.loads(res_lig.stdout)
+        assert lig_d["ligand_resname"] == "BTN"
+        assert lig_d["sc_value"] > 0.65

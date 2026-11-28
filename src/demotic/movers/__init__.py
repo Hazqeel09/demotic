@@ -1,4 +1,4 @@
-"""Composable Mover protocols for packing, mutagenesis, relaxation, and rigid-body geometry."""
+"""Composable Mover protocols for packing, mutagenesis, relaxation, and geometry."""
 
 from .base import MonteCarloMover, Mover, RepeatMover, SequenceMover
 from .geometry import AlignMover, RigidBodyPerturbMover, TranslateMover, kabsch_transform

@@ -5,6 +5,7 @@ Named after the Demotic ("for the people") script on the Rosetta Stone.
 
 from demotic.analysis import (
     ClashReport,
+    ConfidenceReport,
     DockQReport,
     InterfaceAnalyzer,
     InterfaceReport,
@@ -12,6 +13,7 @@ from demotic.analysis import (
     RamachandranReport,
     compute_clashscore,
     compute_dockq,
+    compute_interface_confidence,
     compute_lddt,
     compute_packstat,
     compute_ramachandran,
@@ -24,10 +26,36 @@ from demotic.analysis import (
     find_disulfides,
     find_hbonds,
     find_salt_bridges,
+    load_confidence_arrays,
     validate_structure,
 )
 from demotic.core import Pose, PoseBatch, load_atom_array, write_atom_array
-from demotic.design import AlanineScanner, MutationScanResult, SiteSaturationScanner
+from demotic.design import (
+    AlanineScanner,
+    ChemicalLiability,
+    DevelopabilityReport,
+    DockingDecoy,
+    DockingRefiner,
+    DockingResult,
+    MutationScanResult,
+    SiteSaturationScanner,
+    SymmetricAlanineScanner,
+    SymmetricMutateMover,
+    SymmetricScanResult,
+    SymmetrySpec,
+    compute_developability,
+    compute_isoelectric_point,
+    compute_net_charge,
+)
+from demotic.dynamics import DynamicsReport, DynamicsRunner
+from demotic.ligand import (
+    LigandInteractionProfile,
+    LigandInterfaceAnalyzer,
+    LigandInterfaceReport,
+    LigandProperties,
+    compute_ligand_properties,
+    profile_ligand_interactions,
+)
 from demotic.movers import (
     AlignMover,
     CartesianMinMover,
@@ -71,7 +99,7 @@ from demotic.selectors import (
     SurfaceSelector,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "AlanineScanner",
@@ -80,10 +108,18 @@ __all__ = [
     "BuriedSelector",
     "CartesianMinMover",
     "ChainSelector",
+    "ChemicalLiability",
     "ClashReport",
+    "ConfidenceReport",
+    "DevelopabilityReport",
     "DifferentiableOptimizeMover",
     "DihedralRestraint",
     "DockQReport",
+    "DockingDecoy",
+    "DockingRefiner",
+    "DockingResult",
+    "DynamicsReport",
+    "DynamicsRunner",
     "FastRelaxMover",
     "FlatBottomDistanceRestraint",
     "HarmonicCoordinateRestraint",
@@ -92,6 +128,10 @@ __all__ = [
     "InterfaceReport",
     "InterfaceSelector",
     "KinematicMinMover",
+    "LigandInteractionProfile",
+    "LigandInterfaceAnalyzer",
+    "LigandInterfaceReport",
+    "LigandProperties",
     "MonteCarloMover",
     "Mover",
     "MutateResidueMover",
@@ -118,12 +158,21 @@ __all__ = [
     "SequenceMover",
     "SiteSaturationScanner",
     "SurfaceSelector",
+    "SymmetricAlanineScanner",
+    "SymmetricMutateMover",
+    "SymmetricScanResult",
+    "SymmetrySpec",
     "TaskSpec",
     "TranslateMover",
     "__version__",
     "compute_clashscore",
+    "compute_developability",
     "compute_dockq",
+    "compute_interface_confidence",
+    "compute_isoelectric_point",
     "compute_lddt",
+    "compute_ligand_properties",
+    "compute_net_charge",
     "compute_packstat",
     "compute_ramachandran",
     "compute_rmsd",
@@ -137,6 +186,8 @@ __all__ = [
     "find_salt_bridges",
     "get_fa_scorefxn",
     "load_atom_array",
+    "load_confidence_arrays",
+    "profile_ligand_interactions",
     "validate_structure",
     "write_atom_array",
 ]

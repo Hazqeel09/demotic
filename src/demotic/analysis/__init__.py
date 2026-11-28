@@ -1,5 +1,10 @@
 """Biophysical surface, interaction, interface, and structural quality analysis."""
 
+from .confidence import (
+    ConfidenceReport,
+    compute_interface_confidence,
+    load_confidence_arrays,
+)
 from .interactions import (
     BuriedUnsatResult,
     DisulfideBond,
@@ -36,6 +41,7 @@ from .surface import (
 __all__ = [
     "BuriedUnsatResult",
     "ClashReport",
+    "ConfidenceReport",
     "DisulfideBond",
     "DockQReport",
     "HydrogenBond",
@@ -48,6 +54,7 @@ __all__ = [
     "SasaResult",
     "compute_clashscore",
     "compute_dockq",
+    "compute_interface_confidence",
     "compute_lddt",
     "compute_packstat",
     "compute_ramachandran",
@@ -60,5 +67,6 @@ __all__ = [
     "find_disulfides",
     "find_hbonds",
     "find_salt_bridges",
+    "load_confidence_arrays",
     "validate_structure",
 ]

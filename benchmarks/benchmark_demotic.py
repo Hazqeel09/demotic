@@ -92,6 +92,35 @@ def main() -> None:
         ],
     }
 
+    # 4. Protein-Ligand RosettaGenFF + PLIP + RDKit + Strain on 1STP (Streptavidin-Biotin)
+    t0 = time.perf_counter()
+    stp = dm.Pose.from_file(FIXTURES / "1STP.cif", device=dev, prepare_ligands=True)
+    lig_rep = dm.LigandInterfaceAnalyzer(compute_strain=True, compute_sc=True).analyze(stp)
+    t_lig_s = time.perf_counter() - t0
+    results["1STP_ligand"] = {
+        "ligand": lig_rep.ligand_resname,
+        "dG_cross_reu": round(lig_rep.dG_cross, 2),
+        "ligand_efficiency": round(lig_rep.ligand_efficiency, 3),
+        "ligand_strain_reu": round(lig_rep.ligand_strain_reu, 2),
+        "buried_fraction": round(lig_rep.ligand_buried_fraction, 3),
+        "sc_value": round(lig_rep.sc_value, 4),
+        "plip_hbonds": len(lig_rep.interactions.hbonds),
+        "plip_hydrophobic": len(lig_rep.interactions.hydrophobic_contacts),
+        "qed": round(lig_rep.properties.qed, 3) if lig_rep.properties else None,
+        "elapsed_s": round(t_lig_s, 2),
+    }
+
+    # 5. Biologics Developability (3D SAP + pI) on 1UBQ
+    t0 = time.perf_counter()
+    dev_rep = dm.compute_developability(ubq)
+    t_dev_ms = (time.perf_counter() - t0) * 1000.0
+    results["1UBQ_developability"] = {
+        "pI": round(dev_rep.isoelectric_point, 2),
+        "sap_pos_sum_5a": round(dev_rep.sap_positive_sum_5a, 2),
+        "sap_max_5a": round(dev_rep.sap_max_5a, 3),
+        "elapsed_ms": round(t_dev_ms, 1),
+    }
+
     print(json.dumps(results, indent=2))
 
 

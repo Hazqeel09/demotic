@@ -259,3 +259,150 @@ def dockq(
         f"fnat={rep.fnat:.3f} ({rep.n_recovered_contacts}/{rep.n_native_contacts}) | "
         f"iRMSD={rep.irmsd:.3f} A | LRMSD={rep.lrmsd:.3f} A"
     )
+
+
+@app.command()
+def ligand(
+    structure: Annotated[Path, typer.Argument(help="Input protein-ligand mmCIF/PDB structure.")],
+    resname: Annotated[str | None, typer.Option("--ligand", help="Ligand 3-letter code (auto if omitted).")] = None,
+    strain: Annotated[bool, typer.Option("--strain/--no-strain")] = True,
+    device: Annotated[str, typer.Option("--device")] = "auto",
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Analyze protein-ligand energetics (RosettaGenFF), strain, Connolly Sc, PLIP interactions, and RDKit descriptors."""
+    pose = dm.Pose.from_file(structure, device=device, prepare_ligands=True)
+    rep = dm.LigandInterfaceAnalyzer(ligand_resname=resname, compute_strain=strain).analyze(pose)
+    if json_out:
+        typer.echo(json.dumps(rep.to_dict(), indent=2))
+        return
+
+    table = Table(title=f"Ligand Analysis: {structure.name} ({rep.ligand_label}:{rep.ligand_resname})")
+    table.add_column("Metric", style="cyan")
+    table.add_column("Value", justify="right", style="bold")
+    table.add_row("dG_cross / dG_separated (REU)", f"{rep.dG_cross:.2f} / {rep.dG_separated:.2f}")
+    table.add_row("Ligand Efficiency (LE)", f"{rep.ligand_efficiency:.3f} REU/heavy")
+    table.add_row("Ligand Strain (REU)", f"{rep.ligand_strain_reu:.2f}")
+    table.add_row("Buried SASA", f"{rep.ligand_buried_sasa:.1f} A^2 ({100.0 * rep.ligand_buried_fraction:.1f}%)")
+    table.add_row("Shape Complementarity (Sc)", f"{rep.sc_value:.4f}")
+    table.add_row(
+        "PLIP Interactions",
+        f"HB={len(rep.interactions.hbonds)} Hydro={len(rep.interactions.hydrophobic_contacts)} "
+        f"Pi={len(rep.interactions.pi_stacking)} CatPi={len(rep.interactions.cation_pi)} "
+        f"XBond={len(rep.interactions.halogen_bonds)}",
+    )
+    if rep.properties is not None:
+        p = rep.properties
+        table.add_row(
+            "RDKit Properties",
+            f"MW={p.molecular_weight:.1f} cLogP={p.clogp:.2f} TPSA={p.tpsa:.1f} QED={p.qed:.3f} Ro5={p.passes_ro5}",
+        )
+    console.print(table)
+
+
+@app.command()
+def developability(
+    structure: Annotated[Path, typer.Argument(help="Input PDB/mmCIF structure.")],
+    ph: Annotated[float, typer.Option("--ph")] = 7.4,
+    chains: Annotated[str | None, typer.Option("--chains")] = None,
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Profile biologics developability: 3D SAP (Chennamsetty 2009), charge patches, pI, and exposed liabilities."""
+    pose = dm.Pose.from_file(structure, chains=_parse_chains(chains), device="cpu")
+    rep = dm.compute_developability(pose, ph=ph)
+    if json_out:
+        typer.echo(json.dumps(rep.to_dict(), indent=2))
+        return
+
+    table = Table(title=f"Developability Profile: {structure.name} (pH {ph})")
+    table.add_column("Metric", style="cyan")
+    table.add_column("Value", justify="right", style="bold")
+    table.add_row("Net Charge / pI", f"{rep.net_charge:+.2f} / pI={rep.isoelectric_point:.2f}")
+    table.add_row("SAP 5A (pos sum / max)", f"{rep.sap_positive_sum_5a:.2f} / {rep.sap_max_5a:.3f}")
+    table.add_row("SAP 10A (pos sum / max)", f"{rep.sap_positive_sum_10a:.2f} / {rep.sap_max_10a:.3f}")
+    table.add_row("Charge Patches 10A (+ / -)", f"{rep.max_positive_patch_10a:.2f} / {rep.max_negative_patch_10a:.2f}")
+    table.add_row("Chemical Liabilities (exposed high)", f"{len(rep.liabilities)} ({rep.n_exposed_high_risk_liabilities})")
+    console.print(table)
+
+
+@app.command()
+def confidence(
+    structure: Annotated[Path, typer.Argument(help="Predicted complex PDB/mmCIF.")],
+    pae_file: Annotated[Path, typer.Argument(help="Boltz-2 .npz or AF3/AF2 .json PAE file.")],
+    partners: Annotated[str, typer.Option("-i", "--interface", help="Interface spec, e.g. 'A_B'.")],
+    plddt_file: Annotated[Path | None, typer.Option("--plddt")] = None,
+    pae_cutoff: Annotated[float, typer.Option("--pae-cutoff")] = 10.0,
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Compute exact Dunbrack ipSAE v4, pDockQ, pDockQ2, and LIS from PAE/pLDDT outputs."""
+    pose = dm.Pose.from_file(structure, device="cpu")
+    pae, plddt = dm.load_confidence_arrays(pae_file, plddt_path=plddt_file)
+    if plddt is None:
+        import numpy as np
+
+        plddt = np.full(pose.n_residues, 90.0, dtype=np.float64)
+    rep = dm.compute_interface_confidence(pose, pae, plddt, partners, pae_cutoff=pae_cutoff)
+    if json_out:
+        typer.echo(json.dumps(rep.to_dict(), indent=2))
+        return
+    console.print(
+        f"[bold green]ipSAE_min={rep.ipsae_min:.4f} | ipSAE_max={rep.ipsae_max:.4f}[/bold green] | "
+        f"pDockQ={rep.pdockq:.3f} | pDockQ2={rep.pdockq2:.3f} | iLIS={rep.ilis:.3f} | "
+        f"mean iPAE={rep.mean_interface_pae:.2f} A"
+    )
+
+
+@app.command()
+def dynamics(
+    structure: Annotated[Path, typer.Argument(help="Input PDB/mmCIF structure.")],
+    steps: Annotated[int, typer.Option("--steps")] = 2000,
+    report_interval: Annotated[int, typer.Option("--interval")] = 200,
+    temperature: Annotated[float, typer.Option("--temp")] = 300.0,
+    partners: Annotated[str | None, typer.Option("-i", "--interface")] = None,
+    chains: Annotated[str | None, typer.Option("--chains")] = None,
+    output: Annotated[Path | None, typer.Option("-o", "--output")] = None,
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Run GPU OpenMM Langevin MD stability & optional ensemble MM-GBSA analysis."""
+    pose = dm.Pose.from_file(structure, chains=_parse_chains(chains), device="cpu")
+    rep = dm.DynamicsRunner(
+        temperature_k=temperature,
+        n_steps=steps,
+        report_interval=report_interval,
+        interface=partners,
+    ).run(pose)
+    if output is not None:
+        rep.final_pose.save(output)
+    if json_out:
+        typer.echo(json.dumps(rep.to_dict(), indent=2))
+        return
+    console.print(
+        f"[bold green]MD ({rep.platform}, {rep.total_time_ps:.2f} ps @ {rep.temperature_k:.0f} K)[/bold green] | "
+        f"CA RMSD mean={rep.ca_rmsd_mean_A:.2f} A (final={rep.ca_rmsd_final_A:.2f} A) | "
+        f"Rg={rep.rg_mean_A:.2f} A"
+    )
+
+
+@app.command()
+def dock(
+    structure: Annotated[Path, typer.Argument(help="Input complex PDB/mmCIF.")],
+    partners: Annotated[str, typer.Option("-i", "--interface", help="Interface spec, e.g. 'A_B'.")],
+    n_decoys: Annotated[int, typer.Option("--decoys")] = 4,
+    chains: Annotated[str | None, typer.Option("--chains")] = None,
+    output: Annotated[Path | None, typer.Option("-o", "--output", help="Save best decoy.")] = None,
+    device: Annotated[str, typer.Option("--device")] = "auto",
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Run GPU local rigid-body Monte Carlo docking refinement and rank decoys."""
+    pose = dm.Pose.from_file(structure, chains=_parse_chains(chains), device=device)
+    res = dm.DockingRefiner(partners, n_decoys=n_decoys).run(pose)
+    if output is not None:
+        res.best.pose.save(output)
+    if json_out:
+        typer.echo(json.dumps(res.to_dict(), indent=2))
+        return
+    best = res.best
+    console.print(
+        f"[bold green]Best Decoy #{best.decoy_id}/{len(res.decoys)}[/bold green] | "
+        f"dG_sep={best.dG_separated:.2f} REU | Sc={best.sc_value:.4f} | "
+        f"iRMSD={best.irmsd_to_ref:.2f} A | DockQ={best.dockq_to_ref:.3f}"
+    )
