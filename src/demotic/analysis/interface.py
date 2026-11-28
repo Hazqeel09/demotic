@@ -41,7 +41,7 @@ from demotic.selectors.selectors import (
     InterfaceSelector,
     ResidueIndexSelector,
 )
-from demotic.types import HYDROPHOBIC_AA1
+from demotic.types import HYDROPHOBIC_AA1, EnergyValue
 
 
 @dataclass(frozen=True)
@@ -85,6 +85,23 @@ class InterfaceReport:
     # Optional independent AMBER ff14SB + GBn2 MM-GBSA cross-validation (kcal/mol)
     openmm_dG_mmgbsa_kcal_mol: float | None = None
     provenance: ProvenanceStamp | None = None
+
+    @property
+    def dG_separated_energy(self) -> EnergyValue:
+        """Units-typed Rosetta separated binding energy (``REU``)."""
+        return EnergyValue(self.dG_separated, "REU")
+
+    @property
+    def dG_cross_energy(self) -> EnergyValue:
+        """Units-typed Rosetta cross-interface binding energy (``REU``)."""
+        return EnergyValue(self.dG_cross, "REU")
+
+    @property
+    def openmm_dG_mmgbsa_energy(self) -> EnergyValue | None:
+        """Units-typed OpenMM AMBER/GBn2 MM-GBSA binding free energy (``kcal/mol``)."""
+        if self.openmm_dG_mmgbsa_kcal_mol is None:
+            return None
+        return EnergyValue(self.openmm_dG_mmgbsa_kcal_mol, "kcal/mol")
 
     def to_dict(self) -> dict[str, object]:
         return {

@@ -22,7 +22,7 @@ from tmol.score import _non_memoized_beta2016
 from demotic.core.batch import PoseBatch
 from demotic.core.pose import Pose
 from demotic.scoring.restraints import Restraint
-from demotic.types import DeviceLike, resolve_device
+from demotic.types import DeviceLike, EnergyValue, resolve_device
 
 # Convenient PyRosetta-familiar aliases mapped onto canonical tmol ScoreType names
 SCORE_TERM_ALIASES: dict[str, str] = {
@@ -54,6 +54,11 @@ class ScoreBreakdown:
 
     total: float
     terms: dict[str, float]
+
+    @property
+    def total_energy(self) -> EnergyValue:
+        """Units-typed total Rosetta energy (``REU``)."""
+        return EnergyValue(self.total, "REU")
 
     def to_dict(self) -> dict[str, float]:
         out = {"total": self.total}

@@ -1,5 +1,6 @@
 """Core macromolecular representations and structure I/O."""
 
+from .adapters import PredictedComplex, load_alphafold_complex, load_boltz_complex
 from .batch import PoseBatch
 from .io import (
     clean_atom_array,
@@ -7,6 +8,7 @@ from .io import (
     write_atom_array,
 )
 from .pose import Pose
+from .prep import StructurePrepReport, prepare_structure
 from .provenance import (
     ProvenanceStamp,
     capture_provenance,
@@ -20,7 +22,9 @@ from .provenance import (
 __all__ = [
     "Pose",
     "PoseBatch",
+    "PredictedComplex",
     "ProvenanceStamp",
+    "StructurePrepReport",
     "capture_provenance",
     "clean_atom_array",
     "get_git_state",
@@ -28,6 +32,9 @@ __all__ = [
     "hash_payload",
     "hash_pose",
     "hash_poses",
+    "load_alphafold_complex",
     "load_atom_array",
+    "load_boltz_complex",
+    "prepare_structure",
     "write_atom_array",
 ]

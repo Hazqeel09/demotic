@@ -16,6 +16,7 @@ from openmm import app, unit
 from pdbfixer import PDBFixer
 
 from demotic.core.pose import Pose
+from demotic.types import EnergyValue
 
 SolventModel = Literal["gbn2", "obc2", "vacuum"]
 OpenMMPlatformName = Literal["auto", "CUDA", "OpenCL", "CPU", "Reference"]
@@ -152,6 +153,16 @@ class OpenMMEnergyBreakdown:
     forcefield: str
     solvent: SolventModel
     platform: str
+
+    @property
+    def total_energy(self) -> EnergyValue:
+        """Units-typed total physical potential energy (``kcal/mol``)."""
+        return EnergyValue(self.total_kcal_mol, "kcal/mol")
+
+    @property
+    def gb_solvation_energy(self) -> EnergyValue:
+        """Units-typed implicit-solvent GB solvation energy (``kcal/mol``)."""
+        return EnergyValue(self.gb_solvation_kcal_mol, "kcal/mol")
 
     def to_dict(self) -> dict[str, float | str]:
         return {

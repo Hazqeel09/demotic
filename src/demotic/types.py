@@ -126,3 +126,108 @@ def resolve_device(device: DeviceLike = None) -> torch.device:
 
 
 SecondaryStructureCode = Literal["H", "E", "C"]
+
+EnergyUnit = Literal["REU", "kcal/mol", "kJ/mol"]
+KCAL_TO_KJ: float = 4.184  # Exact thermochemical calorie (NIST / IUPAC)
+
+
+class UnitMismatchError(TypeError):
+    """Raised when attempting to compare, add, or convert incompatible energy units (e.g. REU vs kJ/mol)."""
+
+
+@dataclass(frozen=True, slots=True)
+class EnergyValue:
+    """Units-typed energy value preventing silent conflation of Rosetta REU, kcal/mol, and kJ/mol.
+
+    - Supports exact SI conversion between physical units ``'kcal/mol'`` and ``'kJ/mol'``
+      via ``.to('kcal/mol')`` / ``.to('kJ/mol')`` (factor ``4.184``).
+    - Explicitly refuses conversion or direct arithmetic/comparison between statistical
+      Rosetta Energy Units (``'REU'``) and physical force-field units (``'kcal/mol'`` / ``'kJ/mol'``).
+    """
+
+    value: float
+    unit: EnergyUnit
+
+    def __post_init__(self) -> None:
+        if self.unit not in ("REU", "kcal/mol", "kJ/mol"):
+            raise ValueError(
+                f"Invalid EnergyUnit {self.unit!r}; expected 'REU', 'kcal/mol', or 'kJ/mol'."
+            )
+        object.__setattr__(self, "value", float(self.value))
+
+    def to(self, target_unit: EnergyUnit) -> EnergyValue:
+        """Convert to ``target_unit`` (exact physical kcal/mol <-> kJ/mol only; REU refuses conversion)."""
+        if target_unit == self.unit:
+            return self
+        if self.unit == "REU" or target_unit == "REU":
+            raise UnitMismatchError(
+                f"Cannot convert between statistical Rosetta Energy Units ('REU') and physical unit "
+                f"{target_unit if self.unit == 'REU' else self.unit!r}. Keep Rosetta REU and "
+                "OpenMM physical energies separate."
+            )
+        if self.unit == "kcal/mol" and target_unit == "kJ/mol":
+            return EnergyValue(self.value * KCAL_TO_KJ, "kJ/mol")
+        if self.unit == "kJ/mol" and target_unit == "kcal/mol":
+            return EnergyValue(self.value / KCAL_TO_KJ, "kcal/mol")
+        raise UnitMismatchError(f"Unsupported energy conversion: {self.unit!r} -> {target_unit!r}.")
+
+    def _align_other(self, other: object) -> EnergyValue:
+        if not isinstance(other, EnergyValue):
+            raise UnitMismatchError(
+                f"Cannot combine or compare EnergyValue({self.unit!r}) with untyped {type(other).__name__}; "
+                "wrap with EnergyValue(..., unit=...) to make units explicit."
+            )
+        if other.unit == self.unit:
+            return other
+        if self.unit != "REU" and other.unit != "REU":
+            return other.to(self.unit)
+        raise UnitMismatchError(
+            f"Incompatible energy units: {self.unit!r} vs {other.unit!r}. "
+            "Never compare or add Rosetta REU with OpenMM kcal/mol or kJ/mol."
+        )
+
+    def __add__(self, other: object) -> EnergyValue:
+        rhs = self._align_other(other)
+        return EnergyValue(self.value + rhs.value, self.unit)
+
+    def __sub__(self, other: object) -> EnergyValue:
+        rhs = self._align_other(other)
+        return EnergyValue(self.value - rhs.value, self.unit)
+
+    def __neg__(self) -> EnergyValue:
+        return EnergyValue(-self.value, self.unit)
+
+    def __mul__(self, scalar: float) -> EnergyValue:
+        if isinstance(scalar, (int, float)) and not isinstance(scalar, bool):
+            return EnergyValue(self.value * float(scalar), self.unit)
+        return NotImplemented
+
+    def __rmul__(self, scalar: float) -> EnergyValue:
+        return self.__mul__(scalar)
+
+    def __truediv__(self, scalar: float) -> EnergyValue:
+        if isinstance(scalar, (int, float)) and not isinstance(scalar, bool):
+            return EnergyValue(self.value / float(scalar), self.unit)
+        return NotImplemented
+
+    def __lt__(self, other: object) -> bool:
+        rhs = self._align_other(other)
+        return self.value < rhs.value
+
+    def __le__(self, other: object) -> bool:
+        rhs = self._align_other(other)
+        return self.value <= rhs.value
+
+    def __gt__(self, other: object) -> bool:
+        rhs = self._align_other(other)
+        return self.value > rhs.value
+
+    def __ge__(self, other: object) -> bool:
+        rhs = self._align_other(other)
+        return self.value >= rhs.value
+
+    def to_dict(self) -> dict[str, object]:
+        return {"value": round(self.value, 6), "unit": self.unit}
+
+    def __str__(self) -> str:
+        return f"{self.value:.3f} {self.unit}"

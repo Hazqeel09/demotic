@@ -154,6 +154,60 @@ class Pose:
         )
 
     @classmethod
+    def from_boltz(
+        cls,
+        structure_or_dir: str | Path,
+        *,
+        pae_path: str | Path | None = None,
+        plddt_path: str | Path | None = None,
+        confidence_json: str | Path | None = None,
+        model_index: int = 0,
+        chains: Sequence[str] | None = None,
+        prepare_ligands: bool = False,
+        device: DeviceLike = "auto",
+        name: str | None = None,
+    ) -> Any:
+        """Load a Boltz-1 / Boltz-2 / BoltzGen output directory or files into a ``PredictedComplex``."""
+        from demotic.core.adapters import load_boltz_complex
+
+        return load_boltz_complex(
+            structure_or_dir,
+            pae_path=pae_path,
+            plddt_path=plddt_path,
+            confidence_json=confidence_json,
+            model_index=model_index,
+            chains=chains,
+            prepare_ligands=prepare_ligands,
+            device=device,
+            name=name,
+        )
+
+    @classmethod
+    def from_alphafold(
+        cls,
+        structure_or_dir: str | Path,
+        *,
+        full_data_json: str | Path | None = None,
+        summary_json: str | Path | None = None,
+        chains: Sequence[str] | None = None,
+        prepare_ligands: bool = False,
+        device: DeviceLike = "auto",
+        name: str | None = None,
+    ) -> Any:
+        """Load an AlphaFold3 / AlphaFold2 / ColabFold output directory or files into a ``PredictedComplex``."""
+        from demotic.core.adapters import load_alphafold_complex
+
+        return load_alphafold_complex(
+            structure_or_dir,
+            full_data_json=full_data_json,
+            summary_json=summary_json,
+            chains=chains,
+            prepare_ligands=prepare_ligands,
+            device=device,
+            name=name,
+        )
+
+    @classmethod
     def from_pdb_string(
         cls,
         pdb_text: str,
