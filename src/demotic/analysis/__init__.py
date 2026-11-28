@@ -1,7 +1,9 @@
 """Biophysical surface, interaction, interface, and structural quality analysis."""
 
 from .confidence import (
+    ConfidenceRegime,
     ConfidenceReport,
+    classify_confidence_regime,
     compute_interface_confidence,
     load_confidence_arrays,
 )
@@ -39,6 +41,19 @@ from .metrics import (
     compute_tm_score,
     validate_structure,
 )
+from .specificity import (
+    SpecificityMarginReport,
+    SpecificityVerdict,
+    compute_specificity_margin,
+)
+from .stability import (
+    BoundVsUnboundReport,
+    MonomerStabilityReport,
+    MonomerVerdict,
+    PreorgVerdict,
+    analyze_bound_vs_unbound,
+    analyze_monomer_stability,
+)
 from .surface import (
     PackStatResult,
     SasaResult,
@@ -51,8 +66,10 @@ from .surface import (
 
 __all__ = [
     "DEFAULT_INTERFACE_FLOORS",
+    "BoundVsUnboundReport",
     "BuriedUnsatResult",
     "ClashReport",
+    "ConfidenceRegime",
     "ConfidenceReport",
     "DeltaBunsResult",
     "DisulfideBond",
@@ -62,12 +79,20 @@ __all__ = [
     "InterfaceAnalyzer",
     "InterfaceEnsembleMetric",
     "InterfaceReport",
+    "MonomerStabilityReport",
+    "MonomerVerdict",
     "PackStatResult",
+    "PreorgVerdict",
     "QualityReport",
     "RamachandranReport",
     "SaltBridge",
     "SasaResult",
+    "SpecificityMarginReport",
+    "SpecificityVerdict",
+    "analyze_bound_vs_unbound",
+    "analyze_monomer_stability",
     "buns_batch",
+    "classify_confidence_regime",
     "compute_clashscore",
     "compute_dockq",
     "compute_interface_confidence",
@@ -78,6 +103,7 @@ __all__ = [
     "compute_sasa",
     "compute_secondary_structure",
     "compute_shape_complementarity",
+    "compute_specificity_margin",
     "compute_tm_score",
     "find_buried_unsatisfied_hbonds",
     "find_disulfides",

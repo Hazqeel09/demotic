@@ -24,6 +24,17 @@ from .diagnosis import (
     StrengthFinding,
 )
 from .explain import DiffReport, explain_diff
+from .failure_modes import (
+    FailureBucket,
+    FailureBucketReport,
+    diagnose_failure_bucket,
+    summarize_cohort_buckets,
+)
+from .portfolio import (
+    PortfolioCandidate,
+    PortfolioSelectionReport,
+    select_hit_portfolio,
+)
 from .ranking import (
     CertifiedRankReport,
     LOAOAxisStability,
@@ -45,10 +56,14 @@ __all__ = [
     "DesignRepairer",
     "DiagnosticReport",
     "DiffReport",
+    "FailureBucket",
+    "FailureBucketReport",
     "FailureRegime",
     "GateBottleneck",
     "GateCheck",
     "LOAOAxisStability",
+    "PortfolioCandidate",
+    "PortfolioSelectionReport",
     "RankAxis",
     "RankedCandidate",
     "RecommendedAction",
@@ -61,6 +76,9 @@ __all__ = [
     "aggregate_certified_ranks",
     "compute_constrained_pareto_ranks",
     "compute_pareto_ranks_and_crowding",
+    "diagnose_failure_bucket",
     "explain_diff",
     "select_diverse_shortlist",
+    "select_hit_portfolio",
+    "summarize_cohort_buckets",
 ]

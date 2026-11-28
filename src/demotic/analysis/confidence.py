@@ -18,12 +18,73 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 
 from demotic.analysis.interface import _parse_interface_spec
 from demotic.core.pose import Pose
 from demotic.selectors.selectors import ChainSelector
+
+ConfidenceRegime = Literal[
+    "reliable",
+    "d0_floor_biased",
+    "asymmetric_length_biased",
+    "sparse_interface",
+]
+
+
+def classify_confidence_regime(
+    n_iface_a: int,
+    n_iface_b: int,
+    d0_ab: float,
+    d0_ba: float,
+    ipsae_ab: float,
+    ipsae_ba: float,
+    *,
+    nucleic_acid: bool = False,
+) -> tuple[ConfidenceRegime, bool, str]:
+    """Diagnose whether ipSAE is in a reliable, d0-floor-saturated, length-asymmetric, or sparse regime.
+
+    Exposes the hidden length-scaling behavior of Dunbrack's ``d0(n0res)`` normalization so
+    callers never silently compare a d0-floor-compressed peptide interface against a large
+    globular interface on the same raw numeric scale.
+    """
+    d0_floor = 2.0 if nucleic_acid else 1.0
+    d0_floor_hit = (d0_ab <= d0_floor + 1e-6) or (d0_ba <= d0_floor + 1e-6)
+    n_tot = int(n_iface_a + n_iface_b)
+    asym = abs(float(ipsae_ab) - float(ipsae_ba))
+
+    if n_tot < 8 or min(n_iface_a, n_iface_b) < 3:
+        return (
+            "sparse_interface",
+            d0_floor_hit,
+            f"Very sparse physical interface ({n_iface_a}+{n_iface_b} residues): confidence metrics "
+            "are dominated by a handful of contacts and should not be trusted alone.",
+        )
+    if d0_floor_hit:
+        return (
+            "d0_floor_biased",
+            True,
+            f"ipSAE hit the d0={d0_floor:.1f} A floor (d0_ab={d0_ab:.2f} A, d0_ba={d0_ba:.2f} A; "
+            f"n_iface={n_iface_a}+{n_iface_b}). Small/peptide interfaces are systematically "
+            "compressed relative to larger interfaces; use target-calibrated Z-scores rather than "
+            "fixed global ipSAE cutoffs.",
+        )
+    if asym > 0.15:
+        return (
+            "asymmetric_length_biased",
+            False,
+            f"Strong directional ipSAE asymmetry (|ab - ba| = {asym:.3f}; ab={ipsae_ab:.3f}, "
+            f"ba={ipsae_ba:.3f}, d0_ab={d0_ab:.2f} A, d0_ba={d0_ba:.2f} A) caused by unequal "
+            "partner sizes or disordered tails. Inspect ipsae_min, ipsae_max, and d0dom separately.",
+        )
+    return (
+        "reliable",
+        False,
+        f"Well-populated interface ({n_iface_a}+{n_iface_b} residues, d0_ab={d0_ab:.2f} A, "
+        f"d0_ba={d0_ba:.2f} A, asymmetry={asym:.3f}) in the unbiased ipSAE operating regime.",
+    )
 
 
 def _calc_d0(length: float, *, nucleic_acid: bool = False) -> float:
@@ -110,6 +171,16 @@ class ConfidenceReport:
     n_interface_contacts: int
     pae_cutoff: float
     contact_cutoff: float
+    # Length-aware ipSAE regime diagnostics (exposes d0 floor & partner-length bias)
+    n_interface_residues_a: int = 0
+    n_interface_residues_b: int = 0
+    n_interface_residues: int = 0
+    d0_ab_used: float = 1.0
+    d0_ba_used: float = 1.0
+    d0_floor_hit: bool = False
+    asymmetry_gap: float = 0.0
+    regime: ConfidenceRegime = "reliable"
+    regime_explanation: str = ""
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -134,6 +205,15 @@ class ConfidenceReport:
             "min_interface_pae": self.min_interface_pae,
             "mean_interface_plddt": self.mean_interface_plddt,
             "n_interface_contacts": self.n_interface_contacts,
+            "n_interface_residues_a": self.n_interface_residues_a,
+            "n_interface_residues_b": self.n_interface_residues_b,
+            "n_interface_residues": self.n_interface_residues,
+            "d0_ab_used": round(self.d0_ab_used, 4),
+            "d0_ba_used": round(self.d0_ba_used, 4),
+            "d0_floor_hit": self.d0_floor_hit,
+            "asymmetry_gap": round(self.asymmetry_gap, 4),
+            "regime": self.regime,
+            "regime_explanation": self.regime_explanation,
             "pae_cutoff": self.pae_cutoff,
             "contact_cutoff": self.contact_cutoff,
         }
@@ -190,8 +270,8 @@ def compute_interface_confidence(
     pae_ab = pae_mat[np.ix_(idx_a, idx_b)]  # (na, nb)
     pae_ba = pae_mat[np.ix_(idx_b, idx_a)]  # (nb, na)
 
-    def _directional_ipsae(sub_pae: np.ndarray) -> tuple[float, float, float, float]:
-        """Return (ipsae_d0res, ipsae_d0dom, ipsae_d0chn, iptm_d0chn) for one direction."""
+    def _directional_ipsae(sub_pae: np.ndarray) -> tuple[float, float, float, float, float]:
+        """Return (ipsae_d0res, ipsae_d0dom, ipsae_d0chn, iptm_d0chn, d0_at_best_row)."""
         na, nb = sub_pae.shape
         n0_chn = float(na + nb)
         d0_chn = _calc_d0(n0_chn, nucleic_acid=nucleic_acid)
@@ -201,8 +281,9 @@ def compute_interface_confidence(
         iptm_val = float(np.max(ptm_chn.mean(axis=1))) if nb > 0 else 0.0
 
         valid = sub_pae < pae_cutoff
+        d0_floor = 2.0 if nucleic_acid else 1.0
         if not np.any(valid):
-            return 0.0, 0.0, 0.0, iptm_val
+            return 0.0, 0.0, 0.0, iptm_val, d0_floor
 
         # ipsae_d0chn
         row_counts = valid.sum(axis=1)
@@ -224,16 +305,23 @@ def compute_interface_confidence(
         ptm_res = _ptm_kernel(sub_pae, d0_res[:, None])
         ipsae_res_byres = np.zeros(na, dtype=np.float64)
         ipsae_res_byres[has_valid] = (ptm_res * valid).sum(axis=1)[has_valid] / row_counts[has_valid]
-        ipsae_res = float(np.max(ipsae_res_byres))
+        best_row = int(np.argmax(ipsae_res_byres))
+        ipsae_res = float(ipsae_res_byres[best_row])
+        d0_best = float(d0_res[best_row])
 
-        return ipsae_res, ipsae_dom, ipsae_chn, iptm_val
+        return ipsae_res, ipsae_dom, ipsae_chn, iptm_val, d0_best
 
-    res_ab, dom_ab, chn_ab, iptm_ab = _directional_ipsae(pae_ab)
-    res_ba, dom_ba, chn_ba, iptm_ba = _directional_ipsae(pae_ba)
+    res_ab, dom_ab, chn_ab, iptm_ab, d0_ab = _directional_ipsae(pae_ab)
+    res_ba, dom_ba, chn_ba, iptm_ba, d0_ba = _directional_ipsae(pae_ba)
 
     # Physical contact mask (CB-CB <= contact_cutoff = 8.0 A) for pDockQ, pDockQ2, cLIS
     contact_mask = dist_ab <= contact_cutoff
     n_contacts = int(contact_mask.sum())
+    n_if_a = int(np.any(contact_mask, axis=1).sum())
+    n_if_b = int(np.any(contact_mask, axis=0).sum())
+    regime, d0_floor_hit, regime_expl = classify_confidence_regime(
+        n_if_a, n_if_b, d0_ab, d0_ba, res_ab, res_ba, nucleic_acid=nucleic_acid
+    )
 
     if n_contacts > 0:
         a_if = idx_a[np.any(contact_mask, axis=1)]
@@ -301,6 +389,15 @@ def compute_interface_confidence(
         n_interface_contacts=n_contacts,
         pae_cutoff=float(pae_cutoff),
         contact_cutoff=float(contact_cutoff),
+        n_interface_residues_a=n_if_a,
+        n_interface_residues_b=n_if_b,
+        n_interface_residues=n_if_a + n_if_b,
+        d0_ab_used=d0_ab,
+        d0_ba_used=d0_ba,
+        d0_floor_hit=d0_floor_hit,
+        asymmetry_gap=abs(res_ab - res_ba),
+        regime=regime,
+        regime_explanation=regime_expl,
     )
 
 
