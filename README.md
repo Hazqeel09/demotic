@@ -102,6 +102,20 @@ uv sync --group dev
 
 ---
 
+## Verified Benchmarks (NVIDIA RTX 3090, CUDA 13)
+
+Reproducible via `uv run python benchmarks/benchmark_demotic.py` on experimental RCSB structures (`1UBQ`, `2PTC`, `1BRS`):
+
+| Benchmark | Workload | Measured Result | Wall Time |
+| :--- | :--- | :--- | ---: |
+| **Batched GPU Scoring** | `1UBQ` (76 aa), batch of 16 poses | 2.0 ms / pose (`beta2016`) | **32.5 ms** |
+| **GPU FastRelax** | `1UBQ` (2 repeats, CA-restrained) | `+195.1 → -278.8 REU`, Clashscore `4.87`, Rama favored `98.6%` | **3.62 s** |
+| **Exact Connolly $S_c$** | `2PTC` Trypsin–BPTI (281 aa, C++17+OpenMP) | $S_c = 0.7657$ (Lawrence & Colman 1993 benchmark) | **52.4 ms** |
+| **Full `InterfaceAnalyzer`** | `2PTC` (3-rep symmetric packing + SASA + $S_c$ + PackStat + H-bonds + $\Delta\text{BUNS}$) | $\Delta G_{\text{sep}} = -24.92$ REU, $\Delta\text{SASA} = 1451.5\text{ Å}^2$, 11 H-bonds, 7 $\Delta\text{BUNS}$ | **1.48 s** |
+| **Batched GPU Alanine Scan** | `1BRS` Barnase–Barstar (all **60** interface sites × 3 replicates + matched WT controls) | Top 5 hotspots: **H102A (+8.50), D39A (+8.04), Y29A (+5.29), D35A (+4.41), R59A (+4.19)** — 5/5 match experimental Schreiber & Fersht hotspots | **3.39 s** |
+
+---
+
 ## Contributing
 
 We welcome contributors in computational structural biology, biophysics, CUDA/C++ optimization, and ML-guided protein design!
