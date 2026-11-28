@@ -1,0 +1,253 @@
+"""Robust PDB / mmCIF / string structure I/O and sanitization.
+
+Handles real-world crystal structure edge cases proactively:
+- Alternate conformations (selects highest occupancy or specified altloc, never duplicates atoms)
+- Crystal waters (HOH/WAT/DOD) and non-polymer heterogens
+- Multi-model files (NMR/ensembles)
+- Chain subsetting
+- Non-standard residue aliases (e.g., MSE -> MET optional conversion)
+- Insertion codes preserved cleanly
+"""
+
+from __future__ import annotations
+
+import io
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Literal
+
+import biotite.structure as struc
+import biotite.structure.io.pdb as pdb_io
+import biotite.structure.io.pdbx as pdbx_io
+import numpy as np
+
+from openrose.types import CANONICAL_AA3, WATER_RESNAMES
+
+StructureFormat = Literal["pdb", "cif"]
+
+
+def _infer_format(source: str | Path, fmt: StructureFormat | None = None) -> StructureFormat:
+    if fmt is not None:
+        return fmt
+    suffix = Path(source).suffix.lower()
+    if suffix in {".cif", ".mmcif"}:
+        return "cif"
+    if suffix in {".pdb", ".ent"}:
+        return "pdb"
+    raise ValueError(
+        f"Cannot infer structure format from extension {suffix!r} for {source!r}; "
+        "pass format='pdb' or format='cif'."
+    )
+
+
+def load_atom_array(
+    source: str | Path,
+    *,
+    format: StructureFormat | None = None,
+    model: int = 1,
+    altloc: str = "occupancy",
+    chains: Sequence[str] | None = None,
+    remove_waters: bool = True,
+    remove_heterogens: bool = True,
+    remove_hydrogens: bool = False,
+    convert_mse_to_met: bool = True,
+) -> struc.AtomArray:
+    """Load a PDB or mmCIF structure into a clean ``biotite.structure.AtomArray``.
+
+    Parameters
+    ----------
+    source:
+        Path to a ``.pdb`` / ``.cif`` / ``.mmcif`` file.
+    format:
+        Explicit file format (``'pdb'`` or ``'cif'``). Inferred from extension if omitted.
+    model:
+        1-based model index for multi-model structures (default: 1).
+    altloc:
+        Alternate-location resolution strategy passed to Biotite
+        (``'occupancy'`` [default], ``'first'``, ``'all'``, or a specific char like ``'A'``).
+    chains:
+        Optional whitelist of chain IDs to keep (in their original order).
+        Raises ``ValueError`` if any requested chain is absent.
+    remove_waters:
+        Drop crystallographic water residues (HOH/WAT/DOD).
+    remove_heterogens:
+        Drop non-polymer HETATM residues (ions, buffers, ligands). Set to ``False``
+        for protein–ligand or metalloprotein complexes.
+    remove_hydrogens:
+        Drop hydrogen atoms (useful before re-protonating at a target pH).
+    convert_mse_to_met:
+        Convert selenomethionine (MSE, atom SE) to standard MET (atom SD).
+    """
+    path = Path(source)
+    if not path.is_file():
+        raise FileNotFoundError(f"Structure file not found: {path}")
+
+    resolved_fmt = _infer_format(path, format)
+    if resolved_fmt == "pdb":
+        pdb_file = pdb_io.PDBFile.read(str(path))
+        arr = pdb_file.get_structure(
+            model=model,
+            altloc=altloc,
+            extra_fields=["b_factor", "occupancy", "charge"],
+        )
+    else:
+        cif_file = pdbx_io.CIFFile.read(str(path))
+        arr = pdbx_io.get_structure(
+            cif_file,
+            model=model,
+            altloc=altloc,
+            extra_fields=["b_factor", "occupancy", "charge"],
+            use_author_fields=True,
+        )
+
+    if isinstance(arr, struc.AtomArrayStack):
+        arr = arr[0]
+
+    return clean_atom_array(
+        arr,
+        chains=chains,
+        remove_waters=remove_waters,
+        remove_heterogens=remove_heterogens,
+        remove_hydrogens=remove_hydrogens,
+        convert_mse_to_met=convert_mse_to_met,
+    )
+
+
+def load_atom_array_from_string(
+    content: str,
+    *,
+    format: StructureFormat = "pdb",
+    model: int = 1,
+    altloc: str = "occupancy",
+    chains: Sequence[str] | None = None,
+    remove_waters: bool = True,
+    remove_heterogens: bool = True,
+    remove_hydrogens: bool = False,
+    convert_mse_to_met: bool = True,
+) -> struc.AtomArray:
+    """Parse an in-memory PDB or mmCIF string into a cleaned ``AtomArray``."""
+    buf = io.StringIO(content)
+    if format == "pdb":
+        pdb_file = pdb_io.PDBFile.read(buf)
+        arr = pdb_file.get_structure(
+            model=model,
+            altloc=altloc,
+            extra_fields=["b_factor", "occupancy", "charge"],
+        )
+    elif format == "cif":
+        cif_file = pdbx_io.CIFFile.read(buf)
+        arr = pdbx_io.get_structure(
+            cif_file,
+            model=model,
+            altloc=altloc,
+            extra_fields=["b_factor", "occupancy", "charge"],
+            use_author_fields=True,
+        )
+    else:
+        raise ValueError(f"Unsupported format {format!r}; expected 'pdb' or 'cif'.")
+
+    if isinstance(arr, struc.AtomArrayStack):
+        arr = arr[0]
+
+    return clean_atom_array(
+        arr,
+        chains=chains,
+        remove_waters=remove_waters,
+        remove_heterogens=remove_heterogens,
+        remove_hydrogens=remove_hydrogens,
+        convert_mse_to_met=convert_mse_to_met,
+    )
+
+
+def clean_atom_array(
+    arr: struc.AtomArray,
+    *,
+    chains: Sequence[str] | None = None,
+    remove_waters: bool = True,
+    remove_heterogens: bool = True,
+    remove_hydrogens: bool = False,
+    convert_mse_to_met: bool = True,
+) -> struc.AtomArray:
+    """Sanitize a Biotite ``AtomArray`` with strict fail-loud validation."""
+    if len(arr) == 0:
+        raise ValueError("Input AtomArray contains zero atoms.")
+
+    out = arr.copy()
+
+    # Optional MSE -> MET conversion before heterogen filtering so MSE polymers are preserved
+    if convert_mse_to_met:
+        mse_mask = out.res_name == "MSE"
+        if np.any(mse_mask):
+            out.res_name[mse_mask] = "MET"
+            out.hetero[mse_mask] = False
+            se_mask = mse_mask & ((out.atom_name == "SE") | (out.element == "SE"))
+            out.atom_name[se_mask] = "SD"
+            out.element[se_mask] = "S"
+
+    mask = np.ones(len(out), dtype=bool)
+
+    if remove_waters:
+        mask &= ~np.isin(out.res_name, list(WATER_RESNAMES))
+
+    if remove_heterogens:
+        # Keep canonical amino acids (and polymer nucleic acids marked hetero=False)
+        is_canonical_aa = np.isin(out.res_name, list(CANONICAL_AA3))
+        mask &= (~out.hetero) | is_canonical_aa
+
+    if remove_hydrogens:
+        mask &= ~np.isin(out.element, ["H", "D"])
+
+    if chains is not None:
+        requested = list(chains)
+        if not requested:
+            raise ValueError("chains filter cannot be an empty sequence.")
+        present = set(np.unique(out.chain_id[mask]).tolist())
+        missing = [c for c in requested if c not in present]
+        if missing:
+            raise ValueError(
+                f"Requested chain(s) {missing} not found in structure. "
+                f"Available chains after filtering: {sorted(present)}"
+            )
+        mask &= np.isin(out.chain_id, requested)
+
+    out = out[mask]
+    if len(out) == 0:
+        raise ValueError("No atoms remain after applying structure filters.")
+
+    # Validate coordinates are finite (no NaN/Inf silent corruption)
+    if not np.all(np.isfinite(out.coord)):
+        n_bad = int(np.sum(~np.all(np.isfinite(out.coord), axis=1)))
+        raise ValueError(f"Structure contains {n_bad} atom(s) with non-finite coordinates.")
+
+    return out
+
+
+def write_atom_array(
+    arr: struc.AtomArray,
+    path: str | Path,
+    *,
+    format: StructureFormat | None = None,
+) -> Path:
+    """Write an ``AtomArray`` to PDB or mmCIF format."""
+    out_path = Path(path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    resolved_fmt = _infer_format(out_path, format)
+
+    if resolved_fmt == "pdb":
+        pdb_file = pdb_io.PDBFile()
+        pdb_file.set_structure(arr)
+        pdb_file.write(str(out_path))
+    else:
+        cif_file = pdbx_io.CIFFile()
+        pdbx_io.set_structure(cif_file, arr)
+        cif_file.write(str(out_path))
+    return out_path
+
+
+def atom_array_to_pdb_string(arr: struc.AtomArray) -> str:
+    """Serialize an ``AtomArray`` to a PDB-format string."""
+    pdb_file = pdb_io.PDBFile()
+    pdb_file.set_structure(arr)
+    buf = io.StringIO()
+    pdb_file.write(buf)
+    return buf.getvalue()
