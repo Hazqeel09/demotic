@@ -10,6 +10,7 @@ References
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -121,17 +122,18 @@ class DevelopabilityReport:
 
 
 def compute_net_charge(
-    sequences: list[str],
+    sequences: str | Sequence[str],
     *,
     ph: float = 7.4,
     disulfide_cys_count: int = 0,
 ) -> float:
-    """Compute Henderson-Hasselbalch net charge across polymer chains at target ``ph``."""
+    """Compute Henderson-Hasselbalch net charge across polymer chain(s) at target ``ph``."""
+    seq_list = [sequences] if isinstance(sequences, str) else list(sequences)
     charge = 0.0
-    free_cys_remaining = max(0, sum(s.count("C") for s in sequences) - disulfide_cys_count)
+    free_cys_remaining = max(0, sum(s.count("C") for s in seq_list) - disulfide_cys_count)
     cys_counted = 0
 
-    for seq in sequences:
+    for seq in seq_list:
         if not seq:
             continue
         # N- and C-termini
@@ -150,15 +152,16 @@ def compute_net_charge(
 
 
 def compute_isoelectric_point(
-    sequences: list[str],
+    sequences: str | Sequence[str],
     *,
     disulfide_cys_count: int = 0,
 ) -> float:
     """Compute exact isoelectric point (pI) via bisection to 1e-4 pH accuracy."""
+    seq_list = [sequences] if isinstance(sequences, str) else list(sequences)
     lo, hi = 0.0, 14.0
     for _ in range(40):
         mid = 0.5 * (lo + hi)
-        if compute_net_charge(sequences, ph=mid, disulfide_cys_count=disulfide_cys_count) > 0.0:
+        if compute_net_charge(seq_list, ph=mid, disulfide_cys_count=disulfide_cys_count) > 0.0:
             lo = mid
         else:
             hi = mid

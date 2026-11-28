@@ -1,0 +1,654 @@
+"""Censoring-Aware Gaussian Process Surrogate & Kriging-Believer Batch Active Learning for DBTL.
+
+Implements exact, zero-heavy-dependency Bayesian optimization over Demotic biophysical
+descriptors + optional sequence similarity kernels:
+- **Matérn-5/2 Feature Kernel + Sequence Identity Kernel** (exact Cholesky GP with multi-start
+  L-BFGS-B marginal log-likelihood optimization, Rasmussen & Williams 2006).
+- **Censoring-Aware Observation Model**: handles ``right_censored`` non-binders (e.g. SPR
+  ``KD > 10,000 nM``) and ``left_censored`` assay saturation without distorting GP targets
+  (adjusts pseudo-target past the censoring bound with elevated observation variance).
+- **Analytical Leave-One-Out Cross-Validation (LOO-CV)** (Rasmussen & Williams Eq. 5.12):
+  computes exact LOO Spearman rank correlation and RMSE in O(1) extra matrix operations.
+- **Kriging Believer Batch Active Learning** (Ginsbourger et al. 2010): supports Expected
+  Improvement (EI), Upper Confidence Bound (UCB), Probability of Improvement (PI), and
+  Thompson Sampling (TS) with sequential hallucinated variance updates + sequence diversity
+  guard so an entire wet-lab synthesis plate never collapses into near-clones.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Literal
+
+import numpy as np
+from scipy.linalg import cho_factor, cho_solve
+from scipy.optimize import minimize
+from scipy.stats import norm, spearmanr
+
+from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
+from demotic.dbtl.ledger import CensoringKind, DBTLLedger, DesignRecord
+
+AcquisitionKind = Literal["ei", "ucb", "pi", "ts"]
+
+
+def _seq_similarity_matrix(seqs_a: Sequence[str], seqs_b: Sequence[str]) -> np.ndarray:
+    """Fast length-normalized sequence identity kernel matrix in [0, 1]."""
+    na, nb = len(seqs_a), len(seqs_b)
+    mat = np.zeros((na, nb), dtype=np.float64)
+    for i, sa in enumerate(seqs_a):
+        for j, sb in enumerate(seqs_b):
+            if not sa or not sb:
+                mat[i, j] = 1.0 if sa == sb else 0.0
+            elif len(sa) == len(sb):
+                mat[i, j] = sum(a == b for a, b in zip(sa, sb, strict=True)) / len(sa)
+            else:
+                k = 3
+                if min(len(sa), len(sb)) < k:
+                    mat[i, j] = sum(a == b for a, b in zip(sa, sb, strict=False)) / max(
+                        len(sa), len(sb)
+                    )
+                else:
+                    set_a = {sa[p : p + k] for p in range(len(sa) - k + 1)}
+                    set_b = {sb[p : p + k] for p in range(len(sb) - k + 1)}
+                    mat[i, j] = len(set_a & set_b) / max(len(set_a | set_b), 1)
+    return mat
+
+
+def _matern52_kernel(X1: np.ndarray, X2: np.ndarray, lengthscale: float) -> np.ndarray:
+    """Exact isotropic Matérn-5/2 covariance kernel."""
+    ls = max(float(lengthscale), 1e-4)
+    sq_dists = (
+        np.sum(X1 * X1, axis=1, keepdims=True)
+        + np.sum(X2 * X2, axis=1, keepdims=True).T
+        - 2.0 * (X1 @ X2.T)
+    )
+    r = np.sqrt(np.maximum(sq_dists, 0.0)) / ls
+    sqrt5_r = np.sqrt(5.0) * r
+    return (1.0 + sqrt5_r + (5.0 / 3.0) * (r * r)) * np.exp(-sqrt5_r)
+
+
+class GaussianProcessSurrogate:
+    """Exact Matérn-5/2 (+ optional sequence kernel) Gaussian Process with censoring support.
+
+    Always models an internal **higher-is-better** utility ``u`` (so if the raw assay is
+    lower-is-better such as ``K_D``, pass ``higher_is_better=False`` and optionally
+    ``log_transform=True`` to model ``-log10(KD)`` — i.e., ``pKD``!).
+    """
+
+    def __init__(
+        self,
+        *,
+        higher_is_better: bool = True,
+        log_transform: bool = False,
+        sequence_kernel_weight: float = 0.0,
+        seed: int = 42,
+    ) -> None:
+        if not (0.0 <= sequence_kernel_weight <= 1.0):
+            raise ValueError("sequence_kernel_weight must be in [0, 1].")
+        self.higher_is_better = bool(higher_is_better)
+        self.log_transform = bool(log_transform)
+        self.sequence_kernel_weight = float(sequence_kernel_weight)
+        self.seed = int(seed)
+
+        self._fitted = False
+        self._x_mean = np.zeros(1)
+        self._x_std = np.ones(1)
+        self._y_mean = 0.0
+        self._y_std = 1.0
+        self._X_train = np.zeros((0, 1))
+        self._seqs_train: list[str] = []
+        self._y_train_std = np.zeros(0)
+        self._noise_diag = np.zeros(0)
+        self._lengthscale = 1.0
+        self._signal_var = 1.0
+        self._noise_var = 0.05
+        self._L_factor: tuple[np.ndarray, bool] | None = None
+        self._alpha = np.zeros(0)
+        self._loo_spearman = float("nan")
+        self._loo_rmse = float("nan")
+
+    def _to_utility(self, values: np.ndarray) -> np.ndarray:
+        arr = np.asarray(values, dtype=np.float64)
+        if self.log_transform:
+            arr = np.log10(np.maximum(arr, 1e-12))
+        return arr if self.higher_is_better else -arr
+
+    def _from_utility(self, util: np.ndarray) -> np.ndarray:
+        raw = util if self.higher_is_better else -util
+        if self.log_transform:
+            return np.power(10.0, raw)
+        return raw
+
+    def _kernel(
+        self,
+        X1: np.ndarray,
+        X2: np.ndarray,
+        seqs1: Sequence[str] | None,
+        seqs2: Sequence[str] | None,
+        lengthscale: float,
+        signal_var: float,
+    ) -> np.ndarray:
+        k_feat = _matern52_kernel(X1, X2, lengthscale)
+        if self.sequence_kernel_weight > 0.0 and seqs1 is not None and seqs2 is not None:
+            k_seq = _seq_similarity_matrix(seqs1, seqs2)
+            w = self.sequence_kernel_weight
+            k = (1.0 - w) * k_feat + w * k_seq
+        else:
+            k = k_feat
+        return float(signal_var) * k
+
+    def fit(
+        self,
+        X: np.ndarray,
+        y: np.ndarray,
+        *,
+        censoring: Sequence[CensoringKind] | None = None,
+        sequences: Sequence[str] | None = None,
+    ) -> GaussianProcessSurrogate:
+        """Fit exact GP hyperparameters via multi-start marginal log-likelihood optimization."""
+        X_arr = np.asarray(X, dtype=np.float64)
+        y_raw = np.asarray(y, dtype=np.float64)
+        if X_arr.ndim != 2 or len(X_arr) != len(y_raw):
+            raise ValueError(f"X shape {X_arr.shape} incompatible with y length {len(y_raw)}.")
+        n, d = X_arr.shape
+        if n < 2:
+            raise ValueError(f"GaussianProcessSurrogate requires >= 2 observations, got {n}.")
+
+        # Standardize features safely (guard zero-variance columns)
+        self._x_mean = np.mean(X_arr, axis=0)
+        x_std = np.std(X_arr, axis=0)
+        self._x_std = np.where(x_std > 1e-9, x_std, 1.0)
+        X_norm = (X_arr - self._x_mean) / self._x_std
+
+        # Transform target to internal higher-is-better utility space
+        u = self._to_utility(y_raw)
+
+        # Censoring-aware pseudo-target + heteroscedastic noise adjustment
+        censor_list: list[CensoringKind] = (
+            list(censoring) if censoring is not None else ["exact"] * n
+        )
+        u_scale = max(float(np.std(u)), 1e-3)
+        u_adj = u.copy()
+        extra_noise = np.zeros(n, dtype=np.float64)
+        for i, c in enumerate(censor_list):
+            if c == "exact":
+                continue
+            # If raw assay is lower-is-better (e.g. KD) and right_censored (>10uM), utility u=-log10(KD) is LEFT-censored (worse than bound).
+            # If raw assay is higher-is-better (e.g. Tm) and left_censored (<40C), utility u is LEFT-censored (worse than bound).
+            is_worse_than_bound = (
+                (c == "right_censored" and not self.higher_is_better)
+                or (c == "left_censored" and self.higher_is_better)
+            )
+            if is_worse_than_bound:
+                u_adj[i] = u[i] - 0.75 * u_scale
+            else:
+                u_adj[i] = u[i] + 0.75 * u_scale
+            extra_noise[i] = 0.35  # elevated variance reflecting inequality uncertainty
+
+        self._y_mean = float(np.mean(u_adj))
+        self._y_std = max(float(np.std(u_adj)), 1e-6)
+        y_std_vec = (u_adj - self._y_mean) / self._y_std
+
+        seqs = list(sequences) if sequences is not None else [""] * n
+        self._X_train = X_norm
+        self._seqs_train = seqs
+        self._y_train_std = y_std_vec
+        self._noise_diag = extra_noise
+
+        # Multi-start marginal log-likelihood optimization in log-parameter space
+        def neg_lml(log_params: np.ndarray) -> float:
+            ls = float(np.exp(log_params[0]))
+            sv = float(np.exp(log_params[1]))
+            nv = float(np.exp(log_params[2]))
+            K = self._kernel(X_norm, X_norm, seqs, seqs, ls, sv)
+            K[np.diag_indices(n)] += nv + extra_noise + 1e-6
+            try:
+                L, lower = cho_factor(K, lower=True, check_finite=False)
+                alpha = cho_solve((L, lower), y_std_vec, check_finite=False)
+                lml = (
+                    -0.5 * float(y_std_vec @ alpha)
+                    - float(np.sum(np.log(np.diag(L))))
+                    - 0.5 * n * np.log(2.0 * np.pi)
+                )
+                return -lml if np.isfinite(lml) else 1e12
+            except np.linalg.LinAlgError:
+                return 1e12
+
+        bounds = [
+            (np.log(0.15), np.log(max(20.0, float(np.sqrt(d)) * 10.0))),
+            (np.log(0.05), np.log(10.0)),
+            (np.log(1e-3), np.log(2.0)),
+        ]
+        inits = [
+            np.log([max(1.0, float(np.sqrt(d))), 1.0, 0.08]),
+            np.log([0.5, 0.8, 0.25]),
+            np.log([3.0, 1.2, 0.02]),
+        ]
+        best_res = None
+        for x0 in inits:
+            x0_c = np.clip(x0, [b[0] for b in bounds], [b[1] for b in bounds])
+            res = minimize(neg_lml, x0_c, method="L-BFGS-B", bounds=bounds)
+            if best_res is None or res.fun < best_res.fun:
+                best_res = res
+
+        assert best_res is not None
+        self._lengthscale = float(np.exp(best_res.x[0]))
+        self._signal_var = float(np.exp(best_res.x[1]))
+        self._noise_var = float(np.exp(best_res.x[2]))
+
+        # Final Cholesky factorization + analytical LOO-CV (Rasmussen & Williams Eq. 5.12)
+        K = self._kernel(X_norm, X_norm, seqs, seqs, self._lengthscale, self._signal_var)
+        K[np.diag_indices(n)] += self._noise_var + extra_noise + 1e-6
+        self._L_factor = cho_factor(K, lower=True, check_finite=False)
+        self._alpha = cho_solve(self._L_factor, y_std_vec, check_finite=False)
+
+        K_inv = cho_solve(self._L_factor, np.eye(n), check_finite=False)
+        diag_kinv = np.maximum(np.diag(K_inv), 1e-12)
+        loo_pred_std = y_std_vec - (self._alpha / diag_kinv)
+        loo_pred_u = loo_pred_std * self._y_std + self._y_mean
+        self._loo_rmse = float(np.sqrt(np.mean((loo_pred_u - u_adj) ** 2)))
+        if n >= 3 and np.std(loo_pred_u) > 1e-12 and np.std(u_adj) > 1e-12:
+            r_val = float(spearmanr(loo_pred_u, u_adj).statistic)
+            self._loo_spearman = r_val if np.isfinite(r_val) else 0.0
+        else:
+            self._loo_spearman = float("nan")
+
+        self._fitted = True
+        return self
+
+    @property
+    def loo_spearman(self) -> float:
+        return self._loo_spearman
+
+    @property
+    def loo_rmse(self) -> float:
+        return self._loo_rmse
+
+    def predict_utility(
+        self,
+        X_cand: np.ndarray,
+        *,
+        sequences: Sequence[str] | None = None,
+        return_cov: bool = False,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Predict posterior mean and epistemic std (or full covariance) in utility space."""
+        if not self._fitted or self._L_factor is None:
+            raise RuntimeError("GaussianProcessSurrogate must be fitted before calling predict().")
+        X_arr = np.asarray(X_cand, dtype=np.float64)
+        X_norm = (X_arr - self._x_mean) / self._x_std
+        c_seqs = list(sequences) if sequences is not None else [""] * len(X_norm)
+
+        K_star = self._kernel(
+            X_norm, self._X_train, c_seqs, self._seqs_train, self._lengthscale, self._signal_var
+        )
+        mean_std = K_star @ self._alpha
+        mean_u = mean_std * self._y_std + self._y_mean
+
+        V = cho_solve(self._L_factor, K_star.T, check_finite=False)
+        if return_cov:
+            K_ss = self._kernel(
+                X_norm, X_norm, c_seqs, c_seqs, self._lengthscale, self._signal_var
+            )
+            cov_std = K_ss - K_star @ V
+            cov_std = 0.5 * (cov_std + cov_std.T)
+            cov_u = cov_std * (self._y_std ** 2)
+            return mean_u, cov_u
+
+        k_diag = np.full(len(X_norm), self._signal_var, dtype=np.float64)
+        var_std = np.maximum(k_diag - np.sum(K_star * V.T, axis=1), 1e-12)
+        std_u = np.sqrt(var_std) * self._y_std
+        return mean_u, std_u
+
+
+@dataclass(frozen=True)
+class NextRoundProposal:
+    """One active-learning candidate selected for the next wet-lab synthesis round."""
+
+    rank: int
+    design_id: str
+    predicted_utility: float
+    predicted_assay_value: float
+    epistemic_std: float
+    acquisition_score: float
+    prob_improvement_over_best: float
+    role: Literal["exploit", "balanced", "explore"]
+    rationale: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "rank": self.rank,
+            "design_id": self.design_id,
+            "predicted_utility": round(self.predicted_utility, 4),
+            "predicted_assay_value": round(self.predicted_assay_value, 4),
+            "epistemic_std": round(self.epistemic_std, 4),
+            "acquisition_score": round(self.acquisition_score, 4),
+            "prob_improvement_over_best": round(self.prob_improvement_over_best, 4),
+            "role": self.role,
+            "rationale": self.rationale,
+        }
+
+
+@dataclass(frozen=True)
+class ActiveLearningReport:
+    """Kriging-Believer active-learning next-round synthesis recommendation report."""
+
+    assay_name: str
+    acquisition: AcquisitionKind
+    n_training_points: int
+    n_candidates_evaluated: int
+    batch_size: int
+    feature_names: tuple[str, ...]
+    surrogate_loo_spearman: float
+    surrogate_loo_rmse: float
+    best_observed_utility: float
+    proposals: list[NextRoundProposal]
+    provenance: ProvenanceStamp | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "assay_name": self.assay_name,
+            "acquisition": self.acquisition,
+            "n_training_points": self.n_training_points,
+            "n_candidates_evaluated": self.n_candidates_evaluated,
+            "batch_size": self.batch_size,
+            "feature_names": list(self.feature_names),
+            "surrogate_loo_spearman": (
+                None
+                if not np.isfinite(self.surrogate_loo_spearman)
+                else round(self.surrogate_loo_spearman, 4)
+            ),
+            "surrogate_loo_rmse": (
+                None
+                if not np.isfinite(self.surrogate_loo_rmse)
+                else round(self.surrogate_loo_rmse, 4)
+            ),
+            "best_observed_utility": round(self.best_observed_utility, 4),
+            "proposals": [p.to_dict() for p in self.proposals],
+            "provenance": self.provenance.to_dict() if self.provenance else None,
+        }
+
+    def to_markdown(self) -> str:
+        rho_str = (
+            f"{self.surrogate_loo_spearman:.3f}"
+            if np.isfinite(self.surrogate_loo_spearman)
+            else "n/a"
+        )
+        lines = [
+            f"# Demotic DBTL Active-Learning Next-Round Proposal (`{self.assay_name}`)",
+            "",
+            f"- **Acquisition Strategy:** `{self.acquisition.upper()}` (Kriging Believer batch diversification)",
+            f"- **Training Observations:** `{self.n_training_points}` | **Candidate Pool:** `{self.n_candidates_evaluated}` | **Selected Batch:** `{len(self.proposals)}`",
+            f"- **Surrogate Analytical LOO-CV:** Spearman $\\rho$ = `{rho_str}`, RMSE = `{self.surrogate_loo_rmse:.3f}`",
+            "",
+            "| Rank | Design | Pred Assay | Uncertainty ($\\sigma$) | P(Improve) | Acq | Role |",
+            "| ---: | :--- | ---: | ---: | ---: | ---: | :--- |",
+        ]
+        for p in self.proposals:
+            lines.append(
+                f"| {p.rank} | `{p.design_id}` | {p.predicted_assay_value:.3g} | "
+                f"{p.epistemic_std:.3f} | {100.0 * p.prob_improvement_over_best:.1f}% | "
+                f"{p.acquisition_score:.4f} | `{p.role}` |"
+            )
+        if self.provenance is not None:
+            lines.extend(["", f"*Provenance: `{self.provenance.short_line()}`*"])
+        return "\n".join(lines)
+
+
+def _acquisition_values(
+    mu: np.ndarray,
+    sigma: np.ndarray,
+    y_best: float,
+    kind: AcquisitionKind,
+    *,
+    beta: float,
+    rng: np.random.Generator,
+    cov: np.ndarray | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Compute acquisition vector and P(improvement over y_best)."""
+    s = np.maximum(sigma, 1e-9)
+    z = (mu - y_best) / s
+    pi = norm.cdf(z)
+    if kind == "ei":
+        acq = (mu - y_best) * pi + s * norm.pdf(z)
+    elif kind == "ucb":
+        acq = mu + float(beta) * s
+    elif kind == "pi":
+        acq = pi
+    elif kind == "ts":
+        if cov is not None:
+            jitter = 1e-6 * np.eye(len(mu))
+            L = np.linalg.cholesky(cov + jitter)
+            acq = mu + L @ rng.standard_normal(len(mu))
+        else:
+            acq = rng.normal(mu, s)
+    else:
+        raise ValueError(f"Unsupported acquisition kind {kind!r}; expected ei/ucb/pi/ts.")
+    return np.asarray(acq, dtype=np.float64), np.asarray(pi, dtype=np.float64)
+
+
+class ActiveLearningAdvisor:
+    """Closed-loop Kriging-Believer Batch Active Learning Advisor over a ``DBTLLedger``."""
+
+    def __init__(
+        self,
+        *,
+        acquisition: AcquisitionKind = "ei",
+        ucb_beta: float = 1.96,
+        log_transform: bool = False,
+        sequence_kernel_weight: float = 0.2,
+        max_sequence_identity_in_batch: float = 0.95,
+        seed: int = 42,
+    ) -> None:
+        self.acquisition: AcquisitionKind = acquisition
+        self.ucb_beta = float(ucb_beta)
+        self.log_transform = bool(log_transform)
+        self.sequence_kernel_weight = float(sequence_kernel_weight)
+        self.max_sequence_identity_in_batch = float(max_sequence_identity_in_batch)
+        self.seed = int(seed)
+
+    def propose_next_round(
+        self,
+        ledger: DBTLLedger,
+        assay_name: str,
+        *,
+        batch_size: int = 8,
+        feature_names: Sequence[str] | None = None,
+        candidate_pool: Sequence[DesignRecord] | None = None,
+    ) -> ActiveLearningReport:
+        """Fit censoring-aware GP on tested designs in ``ledger`` and pick diverse next-round batch."""
+        if batch_size < 1:
+            raise ValueError(f"batch_size must be >= 1, got {batch_size}.")
+
+        latest = ledger.latest_assays(assay_name)
+        train_pairs: list[tuple[DesignRecord, float, CensoringKind]] = []
+        higher_is_better: bool | None = None
+        for did, meas in latest.items():
+            rec = ledger.designs.get(did)
+            if rec is None:
+                continue
+            train_pairs.append((rec, meas.value, meas.censoring))
+            if higher_is_better is None:
+                higher_is_better = meas.higher_is_better
+
+        if len(train_pairs) < 2:
+            raise ValueError(
+                f"ActiveLearningAdvisor requires >= 2 tested designs in ledger for assay {assay_name!r}, "
+                f"found {len(train_pairs)}."
+            )
+        assert higher_is_better is not None
+
+        candidates = (
+            list(candidate_pool)
+            if candidate_pool is not None
+            else ledger.untested_designs(assay_name)
+        )
+        if not candidates:
+            raise ValueError(
+                f"No untested candidate designs available in ledger for assay {assay_name!r}."
+            )
+
+        # Determine shared numeric features across training set and candidates
+        if feature_names is not None:
+            feat_cols = tuple(feature_names)
+        else:
+            common = set(train_pairs[0][0].features.keys())
+            for rec, _, _ in train_pairs[1:]:
+                common &= set(rec.features.keys())
+            for cand in candidates:
+                common &= set(cand.features.keys())
+            feat_cols = tuple(sorted(common))
+
+        if not feat_cols:
+            raise ValueError(
+                "No shared numeric features found between tested designs and untested candidates."
+            )
+
+        X_train = np.array(
+            [[rec.features[f] for f in feat_cols] for rec, _, _ in train_pairs], dtype=np.float64
+        )
+        y_train = np.array([val for _, val, _ in train_pairs], dtype=np.float64)
+        censor_train = [c for _, _, c in train_pairs]
+        seqs_train = [rec.sequence for rec, _, _ in train_pairs]
+        has_seqs = all(bool(s) for s in seqs_train) and all(bool(c.sequence) for c in candidates)
+
+        gp = GaussianProcessSurrogate(
+            higher_is_better=higher_is_better,
+            log_transform=self.log_transform,
+            sequence_kernel_weight=self.sequence_kernel_weight if has_seqs else 0.0,
+            seed=self.seed,
+        ).fit(X_train, y_train, censoring=censor_train, sequences=seqs_train if has_seqs else None)
+
+        # Best observed exact (or overall) utility for EI/PI reference
+        exact_vals = np.array(
+            [val for _, val, c in train_pairs if c == "exact"], dtype=np.float64
+        )
+        ref_vals = exact_vals if len(exact_vals) > 0 else y_train
+        y_best_u = float(np.max(gp._to_utility(ref_vals)))
+
+        X_cand = np.array(
+            [[c.features[f] for f in feat_cols] for c in candidates], dtype=np.float64
+        )
+        seqs_cand = [c.sequence for c in candidates]
+        mu0, cov0 = gp.predict_utility(
+            X_cand, sequences=seqs_cand if has_seqs else None, return_cov=True
+        )
+        sigma0 = np.sqrt(np.maximum(np.diag(cov0), 1e-12))
+
+        # Kriging Believer sequential batch selection (exact Schur-complement variance update!)
+        rng = np.random.default_rng(self.seed)
+        mu_cur = mu0.copy()
+        cov_cur = cov0.copy()
+        selected_indices: list[int] = []
+        proposals: list[NextRoundProposal] = []
+        n_pick = min(int(batch_size), len(candidates))
+
+        med_sigma0 = float(np.median(sigma0))
+        med_mu0 = float(np.median(mu0))
+        obs_noise_u2 = max(gp._noise_var * (gp._y_std ** 2), 1e-6)
+
+        for step in range(n_pick):
+            sig_cur = np.sqrt(np.maximum(np.diag(cov_cur), 1e-12))
+            acq, pi = _acquisition_values(
+                mu_cur,
+                sig_cur,
+                y_best_u,
+                self.acquisition,
+                beta=self.ucb_beta,
+                rng=rng,
+                cov=cov_cur if self.acquisition == "ts" else None,
+            )
+            # Mask already-selected candidates and optionally near-identical sequence clones
+            acq_masked = acq.copy()
+            for idx in selected_indices:
+                acq_masked[idx] = -np.inf
+
+            if has_seqs and selected_indices and self.max_sequence_identity_in_batch < 1.0:
+                sel_seqs = [seqs_cand[i] for i in selected_indices]
+                sim_mat = _seq_similarity_matrix(seqs_cand, sel_seqs)
+                max_sim = np.max(sim_mat, axis=1)
+                # Only apply sequence-clone veto if diverse alternatives remain
+                diverse_mask = max_sim <= self.max_sequence_identity_in_batch
+                if np.any(diverse_mask & np.isfinite(acq_masked)):
+                    acq_masked[~diverse_mask] = -np.inf
+
+            best_idx = int(np.argmax(acq_masked))
+            if not np.isfinite(acq_masked[best_idx]):
+                break
+
+            selected_indices.append(best_idx)
+            pred_u = float(mu0[best_idx])
+            pred_raw = float(gp._from_utility(np.array([pred_u]))[0])
+            ep_std = float(sigma0[best_idx])
+            pi_val = float(pi[best_idx])
+            acq_val = float(acq[best_idx])
+
+            if pred_u >= med_mu0 and ep_std <= med_sigma0:
+                role: Literal["exploit", "balanced", "explore"] = "exploit"
+                rationale = (
+                    f"High predicted performance (assay={pred_raw:.3g}) with low uncertainty "
+                    f"(sigma={ep_std:.3f}); exploits validated high-affinity region."
+                )
+            elif ep_std > med_sigma0 and pred_u < med_mu0:
+                role = "explore"
+                rationale = (
+                    f"High epistemic uncertainty (sigma={ep_std:.3f}) in under-sampled region; "
+                    f"maximizes information gain for subsequent DBTL rounds."
+                )
+            else:
+                role = "balanced"
+                rationale = (
+                    f"Strong upside (pred={pred_raw:.3g}, P(improve)={100.0 * pi_val:.1f}%) "
+                    f"with informative uncertainty (sigma={ep_std:.3f})."
+                )
+
+            proposals.append(
+                NextRoundProposal(
+                    rank=step + 1,
+                    design_id=candidates[best_idx].design_id,
+                    predicted_utility=pred_u,
+                    predicted_assay_value=pred_raw,
+                    epistemic_std=ep_std,
+                    acquisition_score=acq_val,
+                    prob_improvement_over_best=pi_val,
+                    role=role,
+                    rationale=rationale,
+                )
+            )
+
+            # Kriging Believer exact Schur-complement covariance update (hallucinating y_hat = mu_cur[best_idx]):
+            # Mean remains unchanged under Kriging Believer, while covariance shrinks strictly:
+            # Cov_new = Cov_cur - (c @ c^T) / (c_ii + sigma_n^2)
+            c_col = cov_cur[:, best_idx : best_idx + 1]
+            denom = float(cov_cur[best_idx, best_idx]) + obs_noise_u2
+            cov_cur = cov_cur - (c_col @ c_col.T) / max(denom, 1e-12)
+            cov_cur = 0.5 * (cov_cur + cov_cur.T)
+
+        prov = capture_provenance(
+            input_sha256=hash_payload(
+                {
+                    "train": [r.design_id for r, _, _ in train_pairs],
+                    "candidates": [c.design_id for c in candidates],
+                }
+            ),
+            parameters={
+                "assay_name": assay_name,
+                "acquisition": self.acquisition,
+                "batch_size": batch_size,
+                "feature_names": list(feat_cols),
+                "log_transform": self.log_transform,
+            },
+        )
+        return ActiveLearningReport(
+            assay_name=assay_name,
+            acquisition=self.acquisition,
+            n_training_points=len(train_pairs),
+            n_candidates_evaluated=len(candidates),
+            batch_size=len(proposals),
+            feature_names=feat_cols,
+            surrogate_loo_spearman=gp.loo_spearman,
+            surrogate_loo_rmse=gp.loo_rmse,
+            best_observed_utility=y_best_u,
+            proposals=proposals,
+            provenance=prov,
+        )

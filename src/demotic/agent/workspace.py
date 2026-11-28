@@ -130,6 +130,11 @@ class AgentWorkspace:
         """Return attached ``PredictedComplex`` (PAE/pLDDT) if loaded from Boltz/AlphaFold."""
         return self._predictions.get(pose_id)
 
+    def get_pose_or_complex(self, pose_id: str) -> Pose | PredictedComplex:
+        """Return attached ``PredictedComplex`` if present, otherwise the ``Pose``."""
+        pose = self.get(pose_id)
+        return self._predictions.get(pose_id, pose)
+
     def drop(self, pose_id: str) -> bool:
         self._predictions.pop(pose_id, None)
         return self._poses.pop(pose_id, None) is not None

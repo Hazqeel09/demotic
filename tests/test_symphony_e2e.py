@@ -47,6 +47,7 @@ def test_strict_acyclic_layered_dag_and_report_harmony() -> None:
         "ligand": 6,
         "dynamics": 6,
         "design": 6,
+        "dbtl": 6,
         "validation": 6,
         "diagnostics": 6,
         "pipeline": 6,

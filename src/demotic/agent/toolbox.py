@@ -18,9 +18,14 @@ from demotic.agent.workspace import AgentWorkspace
 from demotic.analysis.interactions import find_disulfides
 from demotic.analysis.interface import InterfaceAnalyzer, interface_score_ensemble
 from demotic.analysis.metrics import compute_clashscore
+from demotic.analysis.specificity import compute_specificity_margin
+from demotic.analysis.stability import analyze_bound_vs_unbound, analyze_monomer_stability
 from demotic.analysis.surface import compute_packstat, compute_shape_complementarity
 from demotic.core.pose import Pose
 from demotic.core.prep import prepare_structure
+from demotic.dbtl.active_learning import AcquisitionKind, ActiveLearningAdvisor
+from demotic.dbtl.ledger import DBTLLedger
+from demotic.design.antibody import analyze_antibody_interface
 from demotic.design.developability import compute_developability
 from demotic.design.docking import DockingRefiner
 from demotic.design.scanning import AlanineScanner
@@ -183,6 +188,39 @@ class ShortlistDiverseInput(BaseModel):
     tm_threshold: float = Field(default=0.80, ge=0.0, le=1.0, description="TM-score clustering threshold.")
     seq_id_threshold: float = Field(default=0.85, ge=0.0, le=1.0, description="Sequence identity clustering threshold.")
     max_clashscore: float = Field(default=15.0, ge=0.0, description="Hard veto cutoff on MolProbity clashscore.")
+
+
+class AnalyzeAntibodyInput(BaseModel):
+    pose_id: str = Field(description="Antibody or nanobody (VHH) complex pose handle.")
+    antibody_chains: list[str] | None = Field(default=None, description="Optional antibody chain IDs (auto-detected via IMGT anchors if omitted).")
+    antigen_chains: list[str] | None = Field(default=None, description="Optional antigen chain IDs (remaining chains if omitted).")
+    target_epitope: list[str] | None = Field(default=None, description="Optional requested target epitope residue labels, e.g. ['C:45', 'C:48-52'].")
+    contact_cutoff: float = Field(default=4.5, gt=0.0, le=12.0, description="Heavy-atom contact distance cutoff in Angstroms.")
+    ph: float = Field(default=7.4, ge=1.0, le=13.0, description="Solution pH for TAP electrostatic calculations.")
+
+
+class AnalyzeStabilityInput(BaseModel):
+    pose_id: str = Field(description="Pose handle to analyze for monomer stability (or bound complex).")
+    unbound_pose_id: str | None = Field(default=None, description="Optional unbound monomer pose handle to compute bound-vs-unbound conformational pre-organization & reorganization strain.")
+    binder_chains: list[str] | None = Field(default=None, description="Optional binder chain IDs within bound complex (required when unbound_pose_id is provided on a multichain complex).")
+
+
+class CheckSpecificityInput(BaseModel):
+    design_name: str = Field(default="design", description="Name of the candidate binder being audited.")
+    on_target_scores: list[float] = Field(min_length=1, description="On-target binding scores (or ensemble draws).")
+    off_target_scores: dict[str, list[float]] = Field(description="Mapping off_target_name -> list of off-target scores.")
+    metric_name: str = Field(default="dG_separated", description="Name of the binding metric being compared.")
+    higher_is_better: bool = Field(default=False, description="True for ipSAE/Sc; False for dG_separated/KD.")
+    margin_threshold: float = Field(default=1.0, ge=0.0, description="Minimum selectivity margin required to pass.")
+
+
+class DBTLAdviseInput(BaseModel):
+    assay_name: str = Field(description="Wet-lab assay name (e.g. 'spr_kd_nm', 'binding_binary').")
+    designs: list[dict[str, Any]] = Field(min_length=2, description="List of design dicts: {'design_id', 'features': {...}, 'sequence': '', 'in_silico_passed': true}.")
+    assays: list[dict[str, Any]] = Field(min_length=2, description="List of wet-lab assay dicts: {'design_id', 'value', 'higher_is_better': false, 'censoring': 'exact', 'is_hit': true/false}.")
+    batch_size: int = Field(default=4, ge=1, le=96, description="Number of untested candidates to propose for the next wet-lab round.")
+    acquisition: str = Field(default="ei", description="Active-learning acquisition function: 'ei', 'ucb', 'pi', or 'ts'.")
+    log_transform: bool = Field(default=False, description="Apply log10 transform to assay values (recommended for KD/IC50 in nM).")
 
 
 # ---------------------------------------------------------------------------
@@ -473,6 +511,30 @@ class AgentToolbox:
             "Apply hard vetoes + Deb Constrained-Domination Pareto + TM-score/sequence clustering to select a diverse top-k shortlist.",
             ShortlistDiverseInput,
             self._handle_shortlist_diverse,
+        )
+        self._register(
+            "analyze_antibody",
+            "Run IMGT VH/VHH/VL annotation, Germinal paratope/CDR-helix collapse audit, Raybould TAP 5-metric developability, and optional epitope-targeting verification.",
+            AnalyzeAntibodyInput,
+            self._handle_analyze_antibody,
+        )
+        self._register(
+            "analyze_stability",
+            "Analyze standalone monomer stability (fold score, packstat, clashes, SS) and optional bound-vs-unbound conformational pre-organization & reorganization strain.",
+            AnalyzeStabilityInput,
+            self._handle_analyze_stability,
+        )
+        self._register(
+            "check_specificity",
+            "Compute target vs off-target selectivity margin (Delta_spec), bootstrap 95% CI, and noise-normalized Z-score.",
+            CheckSpecificityInput,
+            self._handle_check_specificity,
+        )
+        self._register(
+            "dbtl_advise",
+            "Closed-loop DBTL wet-lab intelligence: audit in-silico judges against experimental hits/failures, emit autonomous design rule updates, and propose the next Kriging-Believer active-learning batch.",
+            DBTLAdviseInput,
+            self._handle_dbtl_advise,
         )
 
     def _handle_load_pose(self, inp: LoadPoseInput) -> ToolResponse:
@@ -985,4 +1047,137 @@ class AgentToolbox:
             ),
             data=sl.to_dict(),
             next_suggested_tools=("score_interface_ensemble", "save_pose"),
+        )
+
+    def _handle_analyze_antibody(self, inp: AnalyzeAntibodyInput) -> ToolResponse:
+        pose_or_pred = self.workspace.get_pose_or_complex(inp.pose_id)
+        rep = analyze_antibody_interface(
+            pose_or_pred,
+            antibody_chains=inp.antibody_chains,
+            antigen_chains=inp.antigen_chains,
+            target_epitope=inp.target_epitope,
+            contact_cutoff=inp.contact_cutoff,
+            ph=inp.ph,
+        )
+        return ToolResponse(
+            ok=True,
+            tool="analyze_antibody",
+            pose_id=inp.pose_id,
+            summary=(
+                f"Antibody audit `{inp.pose_id}` ({rep.modality}): "
+                f"CDR contacts={100.0 * rep.cdr_contact_fraction:.1f}% ({rep.n_cdr_contacts}/{rep.n_total_binder_contacts}), "
+                f"CDR helix={100.0 * rep.cdr_helix_fraction:.1f}%, TAP red_flags={rep.tap.n_red_flags}, "
+                f"CDR liabilities={len(rep.cdr_exposed_liabilities)}."
+            ),
+            data=rep.to_dict(),
+            next_suggested_tools=("diagnose_pose", "repair_pose", "analyze_interface"),
+        )
+
+    def _handle_analyze_stability(self, inp: AnalyzeStabilityInput) -> ToolResponse:
+        pose = self.workspace.get(inp.pose_id)
+        if inp.unbound_pose_id is not None:
+            unbound = self.workspace.get(inp.unbound_pose_id)
+            b_chains = inp.binder_chains if inp.binder_chains else pose.chains
+            rep = analyze_bound_vs_unbound(pose, unbound, binder_chains=b_chains)
+            return ToolResponse(
+                ok=True,
+                tool="analyze_stability",
+                pose_id=inp.pose_id,
+                summary=(
+                    f"Bound vs unbound stability `{inp.pose_id}` vs `{inp.unbound_pose_id}`: "
+                    f"CA-RMSD={rep.ca_rmsd_A:.2f} A, TM={rep.tm_score:.3f}, "
+                    f"dE_reorg={rep.reorganization_strain.value:+.2f} {rep.reorganization_strain.unit}, "
+                    f"verdict={rep.verdict}."
+                ),
+                data=rep.to_dict(),
+                next_suggested_tools=("diagnose_pose", "relax_pose"),
+            )
+        mono = analyze_monomer_stability(pose)
+        return ToolResponse(
+            ok=True,
+            tool="analyze_stability",
+            pose_id=inp.pose_id,
+            summary=(
+                f"Monomer stability `{inp.pose_id}`: score/res={mono.energy_per_residue_reu:.2f} REU, "
+                f"packstat={mono.packstat:.3f}, clashscore={mono.clashscore:.2f}, verdict={mono.verdict}."
+            ),
+            data=mono.to_dict(),
+            next_suggested_tools=("diagnose_pose", "developability"),
+        )
+
+    def _handle_check_specificity(self, inp: CheckSpecificityInput) -> ToolResponse:
+        rep = compute_specificity_margin(
+            inp.on_target_scores,
+            inp.off_target_scores,
+            target_name=inp.design_name,
+            metric_name=inp.metric_name,
+            higher_is_better=inp.higher_is_better,
+            min_margin=inp.margin_threshold,
+        )
+        z_str = f"{rep.z_margin:+.2f}" if rep.z_margin is not None else "n/a"
+        return ToolResponse(
+            ok=True,
+            tool="check_specificity",
+            summary=(
+                f"Specificity `{inp.design_name}` ({inp.metric_name}): "
+                f"Delta_spec={rep.delta_spec:+.3f} vs worst off-target `{rep.worst_off_target}` "
+                f"(Z={z_str}, verdict={rep.verdict})."
+            ),
+            data=rep.to_dict(),
+            next_suggested_tools=("campaign_rank", "shortlist_diverse"),
+        )
+
+    def _handle_dbtl_advise(self, inp: DBTLAdviseInput) -> ToolResponse:
+        ledger = DBTLLedger()
+        for d in inp.designs:
+            ledger.register_design(
+                str(d["design_id"]),
+                round_id=int(d.get("round_id", 0)),
+                sequence=str(d.get("sequence", "")),
+                features=d.get("features", {}),
+                failure_bucket=str(d.get("failure_bucket", "unknown")),
+                in_silico_passed=bool(d.get("in_silico_passed", True)),
+            )
+        for a in inp.assays:
+            ledger.record_assay(
+                str(a["design_id"]),
+                inp.assay_name,
+                float(a["value"]),
+                higher_is_better=bool(a.get("higher_is_better", False)),
+                censoring=str(a.get("censoring", "exact")),  # type: ignore[arg-type]
+                is_hit=a.get("is_hit"),
+                hit_threshold=a.get("hit_threshold"),
+            )
+        audit_dict: dict[str, object] | None = None
+        try:
+            audit_rep = ledger.audit_in_silico_judges(inp.assay_name, n_bootstrap=200)
+            audit_dict = audit_rep.to_dict()
+        except ValueError:
+            audit_dict = None
+
+        al_dict: dict[str, object] | None = None
+        untested = ledger.untested_designs(inp.assay_name)
+        if untested:
+            acq: AcquisitionKind = inp.acquisition.lower()  # type: ignore[assignment]
+            advisor = ActiveLearningAdvisor(acquisition=acq, log_transform=inp.log_transform)
+            al_rep = advisor.propose_next_round(
+                ledger,
+                inp.assay_name,
+                batch_size=min(inp.batch_size, len(untested)),
+            )
+            al_dict = al_rep.to_dict()
+
+        n_prop = len(al_dict["proposals"]) if isinstance(al_dict, dict) else 0
+        return ToolResponse(
+            ok=True,
+            tool="dbtl_advise",
+            summary=(
+                f"DBTL analysis for `{inp.assay_name}`: {len(inp.assays)} wet-lab readout(s), "
+                f"{len(untested)} untested candidate(s), proposed {n_prop} next-round design(s)."
+            ),
+            data={
+                "prospective_audit": audit_dict,
+                "active_learning": al_dict,
+            },
+            next_suggested_tools=("diagnose_pose", "repair_pose", "campaign_rank"),
         )

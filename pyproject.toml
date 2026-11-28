@@ -1,6 +1,6 @@
 [project]
 name = "demotic"
-version = "0.6.0"
+version = "0.7.0"
 description = "Open-source, GPU-native, differentiable macromolecular modeling, design, relaxation, and interface analysis platform — beyond PyRosetta"
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -21,7 +21,7 @@ keywords = [
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: MIT License",
+    "License :: Other/Proprietary License",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Topic :: Scientific/Engineering :: Bio-Informatics",

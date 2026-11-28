@@ -53,12 +53,20 @@ def _quiet_atomworks():
 
 
 def _strip_terminal_variants(block_name: str) -> str:
-    """Normalize tmol block names like 'MET:nterm', 'GLY:cterm', 'CYS:disulfide', 'HIS_D'."""
+    """Normalize tmol block names like 'MET:nterm', 'GLY:cterm', 'CYS:disulfide', 'HIS_D', 'HIS_POS'."""
     base = block_name.split(":")[0]
-    if base in {"HIS_D", "HIS_E", "HID", "HIE", "HIP"}:
+    if base in {"HIS_D", "HIS_E", "HIS_POS", "HID", "HIE", "HIP", "HSD", "HSE", "HSP"}:
         return "HIS"
-    if base in {"CYD", "CYX"}:
+    if base in {"CYD", "CYX", "CYS_D", "CYM"}:
         return "CYS"
+    if base == "ASH":
+        return "ASP"
+    if base == "GLH":
+        return "GLU"
+    if base == "LYN":
+        return "LYS"
+    if base == "MSE":
+        return "MET"
     return base
 
 

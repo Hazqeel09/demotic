@@ -101,6 +101,9 @@ class MetricRegistry:
         self._specs[spec.name] = spec
         return spec
 
+    def __contains__(self, name: object) -> bool:
+        return isinstance(name, str) and name in self._specs
+
     def get(self, name: str) -> MetricSpec:
         if name not in self._specs:
             raise KeyError(

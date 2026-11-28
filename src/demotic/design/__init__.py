@@ -1,5 +1,19 @@
-"""GPU protein design protocols: mutational scanning, developability, and symmetric oligomer design."""
+"""GPU protein design protocols: antibody/VHH engineering, mutational scanning, developability, and symmetry."""
 
+from .antibody import (
+    AntibodyChainAnnotation,
+    AntibodyReport,
+    CDRRegionName,
+    CDRSelector,
+    DomainType,
+    EpitopeTargetingReport,
+    TAPFlag,
+    TAPProfile,
+    analyze_antibody_interface,
+    analyze_epitope_targeting,
+    annotate_antibody,
+    annotate_antibody_chain,
+)
 from .developability import (
     ChemicalLiability,
     DevelopabilityReport,
@@ -22,17 +36,29 @@ from .symmetry import (
 
 __all__ = [
     "AlanineScanner",
+    "AntibodyChainAnnotation",
+    "AntibodyReport",
+    "CDRRegionName",
+    "CDRSelector",
     "ChemicalLiability",
     "DevelopabilityReport",
     "DockingDecoy",
     "DockingRefiner",
     "DockingResult",
+    "DomainType",
+    "EpitopeTargetingReport",
     "MutationScanResult",
     "SiteSaturationScanner",
     "SymmetricAlanineScanner",
     "SymmetricMutateMover",
     "SymmetricScanResult",
     "SymmetrySpec",
+    "TAPFlag",
+    "TAPProfile",
+    "analyze_antibody_interface",
+    "analyze_epitope_targeting",
+    "annotate_antibody",
+    "annotate_antibody_chain",
     "compute_developability",
     "compute_isoelectric_point",
     "compute_net_charge",

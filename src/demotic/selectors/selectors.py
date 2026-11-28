@@ -403,3 +403,77 @@ class SecondaryStructureSelector(ResidueSelector):
                 out[i] = code in self.ss_types
             return out
         return np.array([c in self.ss_types for c in sse], dtype=bool)
+
+
+class EpitopeSelector(ResidueSelector):
+    """Selects target epitope residues specified by PDB labels (e.g. ``'C:45'`` or ``'C:45-52'``).
+
+    Optionally expands the selection to include neighboring target residues within ``patch_radius``
+    Angstroms (useful for defining epitope neighborhoods or excluding non-epitope contacts).
+    """
+
+    def __init__(
+        self,
+        residues: Sequence[str],
+        *,
+        patch_radius: float = 0.0,
+        same_chain_only: bool = True,
+    ) -> None:
+        if not residues:
+            raise ValueError("EpitopeSelector requires at least one residue label (e.g. 'C:45').")
+        if patch_radius < 0.0:
+            raise ValueError(f"patch_radius must be >= 0, got {patch_radius}.")
+        self.residues = tuple(str(r).strip() for r in residues)
+        self.patch_radius = float(patch_radius)
+        self.same_chain_only = bool(same_chain_only)
+
+    def _seed_mask(self, pose: Pose) -> tuple[np.ndarray, set[str]]:
+        out = np.zeros(pose.n_residues, dtype=bool)
+        seed_chains: set[str] = set()
+        # Support exact PDB labels ('C:45', 'C:45A') and integer ranges ('C:45-52')
+        exact_labels: set[str] = set()
+        ranges: list[tuple[str, int, int]] = []
+        for spec in self.residues:
+            if ":" not in spec:
+                raise ValueError(
+                    f"Epitope residue specifier {spec!r} must include chain prefix, e.g. 'C:45' or 'C:45-52'."
+                )
+            ch, rest = spec.split(":", 1)
+            ch = ch.strip()
+            rest = rest.strip()
+            seed_chains.add(ch)
+            if "-" in rest and not rest.startswith("-"):
+                a_s, b_s = rest.split("-", 1)
+                ranges.append((ch, int(a_s), int(b_s)))
+            else:
+                exact_labels.add(f"{ch}:{rest}")
+
+        for r in pose.residues:
+            if r.pdb_label in exact_labels:
+                out[r.index] = True
+                continue
+            for ch, lo, hi in ranges:
+                if r.chain_id == ch and lo <= r.res_id <= hi:
+                    out[r.index] = True
+                    break
+        return out, seed_chains
+
+    def apply(self, pose: Pose) -> np.ndarray:
+        seed_mask, seed_chains = self._seed_mask(pose)
+        if self.patch_radius <= 0.0 or not np.any(seed_mask):
+            return seed_mask
+        coords, atom_res = _heavy_coords_by_residue(pose)
+        seed_atoms = seed_mask[atom_res]
+        if not np.any(seed_atoms):
+            return seed_mask
+        tree_seed = cKDTree(coords[seed_atoms])
+        tree_all = cKDTree(coords)
+        hits = tree_seed.query_ball_tree(tree_all, r=self.patch_radius)
+        out = seed_mask.copy()
+        for nbrs in hits:
+            if nbrs:
+                out[atom_res[nbrs]] = True
+        if self.same_chain_only:
+            chain_mask = np.array([r.chain_id in seed_chains for r in pose.residues], dtype=bool)
+            out &= chain_mask
+        return out
