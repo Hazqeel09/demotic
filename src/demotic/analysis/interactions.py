@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import numpy as np
@@ -9,6 +12,7 @@ from scipy.spatial import cKDTree
 
 from demotic.analysis.surface import compute_sasa
 from demotic.core.pose import Pose
+from demotic.selectors.selectors import ChainSelector, InterfaceSelector
 
 # Charged side-chain heavy atoms for ionic salt-bridge detection (Barlow & Thornton 1983)
 _POSITIVE_ATOMS: dict[str, set[str]] = {
@@ -316,3 +320,116 @@ def find_buried_unsatisfied_hbonds(
         n_unsat=len(unsat),
         unsat_atoms=unsat,
     )
+
+
+@dataclass(frozen=True)
+class DeltaBunsResult:
+    """Interface-specific Buried Unsatisfied Polar Atoms (dBUNS = bound - unbound)."""
+
+    bound_buns: int
+    unbound_buns: int
+    delta_unsat_hbonds: int
+    bound_result: BuriedUnsatResult
+
+
+def _compute_single_buns(
+    pose: Pose,
+    interface: str | tuple[Sequence[str], Sequence[str]] | None,
+    sasa_burial_cutoff: float,
+    probe_radius: float,
+    interface_cutoff: float,
+) -> BuriedUnsatResult | DeltaBunsResult:
+    if interface is None:
+        return find_buried_unsatisfied_hbonds(
+            pose,
+            sasa_burial_cutoff=sasa_burial_cutoff,
+            probe_radius=probe_radius,
+        )
+
+    if isinstance(interface, str):
+        if "_" not in interface:
+            raise ValueError(f"Interface spec must contain '_', got {interface!r}.")
+        lhs, rhs = interface.split("_", 1)
+        chains_a = list(lhs)
+        chains_b = list(rhs)
+    else:
+        chains_a = list(interface[0])
+        chains_b = list(interface[1])
+
+    iface_mask = InterfaceSelector(
+        ChainSelector(chains_a), ChainSelector(chains_b), cutoff=interface_cutoff
+    ).apply(pose)
+    bound_res = find_buried_unsatisfied_hbonds(
+        pose,
+        sasa_burial_cutoff=sasa_burial_cutoff,
+        probe_radius=probe_radius,
+        residue_mask=iface_mask,
+    )
+    bound_keys = {(lbl, aname) for _, lbl, aname, _ in bound_res.unsat_atoms}
+
+    pose_a = pose.extract_chains(chains_a, no_opt_h=True)
+    pose_b = pose.extract_chains(chains_b, no_opt_h=True)
+    unb_a = find_buried_unsatisfied_hbonds(
+        pose_a, sasa_burial_cutoff=sasa_burial_cutoff, probe_radius=probe_radius
+    )
+    unb_b = find_buried_unsatisfied_hbonds(
+        pose_b, sasa_burial_cutoff=sasa_burial_cutoff, probe_radius=probe_radius
+    )
+    unbound_keys = {
+        (lbl, aname) for _, lbl, aname, _ in (unb_a.unsat_atoms + unb_b.unsat_atoms)
+    }
+    newly_unsat = bound_keys - unbound_keys
+    return DeltaBunsResult(
+        bound_buns=bound_res.n_unsat,
+        unbound_buns=len(bound_keys & unbound_keys),
+        delta_unsat_hbonds=len(newly_unsat),
+        bound_result=bound_res,
+    )
+
+
+def buns_batch(
+    poses: Sequence[Pose],
+    *,
+    interface: str | tuple[Sequence[str], Sequence[str]] | None = None,
+    sasa_burial_cutoff: float = 0.5,
+    probe_radius: float = 1.4,
+    interface_cutoff: float = 8.0,
+    max_workers: int | None = None,
+) -> list[BuriedUnsatResult] | list[DeltaBunsResult]:
+    """High-throughput parallel BUNS / interface dBUNS evaluation across a batch of poses.
+
+    Leverages GIL-releasing C/C++ FreeSASA and cKDTree kernels across worker threads.
+    When ``interface`` is provided (e.g. ``'E_I'``), returns exact interface ``DeltaBunsResult``
+    objects (newly buried unsatisfied polar atoms upon binding); otherwise returns whole-pose
+    ``BuriedUnsatResult`` objects.
+    """
+    if not poses:
+        return []
+    import freesasa
+
+    freesasa.setVerbosity(freesasa.nowarnings)
+    # Pre-warm lazy atom-array / residue caches on main thread to avoid cross-thread races
+    for p in poses:
+        _ = p.to_atom_array()
+        _ = p.residues
+
+    workers = max_workers or min(len(poses), max(1, os.cpu_count() or 1))
+    if workers <= 1 or len(poses) == 1:
+        return [
+            _compute_single_buns(p, interface, sasa_burial_cutoff, probe_radius, interface_cutoff)
+            for p in poses
+        ]  # type: ignore[return-value]
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futs = [
+            pool.submit(
+                _compute_single_buns,
+                p,
+                interface,
+                sasa_burial_cutoff,
+                probe_radius,
+                interface_cutoff,
+            )
+            for p in poses
+        ]
+        return [f.result() for f in futs]  # type: ignore[return-value]

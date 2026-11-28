@@ -7,15 +7,24 @@ from .confidence import (
 )
 from .interactions import (
     BuriedUnsatResult,
+    DeltaBunsResult,
     DisulfideBond,
     HydrogenBond,
     SaltBridge,
+    buns_batch,
     find_buried_unsatisfied_hbonds,
     find_disulfides,
     find_hbonds,
     find_salt_bridges,
 )
-from .interface import InterfaceAnalyzer, InterfaceReport
+from .interface import (
+    DEFAULT_INTERFACE_FLOORS,
+    EnsembleInterfaceReport,
+    InterfaceAnalyzer,
+    InterfaceEnsembleMetric,
+    InterfaceReport,
+    interface_score_ensemble,
+)
 from .metrics import (
     ClashReport,
     DockQReport,
@@ -36,22 +45,29 @@ from .surface import (
     compute_packstat,
     compute_sasa,
     compute_shape_complementarity,
+    packstat_batch,
+    shape_complementarity_batch,
 )
 
 __all__ = [
+    "DEFAULT_INTERFACE_FLOORS",
     "BuriedUnsatResult",
     "ClashReport",
     "ConfidenceReport",
+    "DeltaBunsResult",
     "DisulfideBond",
     "DockQReport",
+    "EnsembleInterfaceReport",
     "HydrogenBond",
     "InterfaceAnalyzer",
+    "InterfaceEnsembleMetric",
     "InterfaceReport",
     "PackStatResult",
     "QualityReport",
     "RamachandranReport",
     "SaltBridge",
     "SasaResult",
+    "buns_batch",
     "compute_clashscore",
     "compute_dockq",
     "compute_interface_confidence",
@@ -67,6 +83,9 @@ __all__ = [
     "find_disulfides",
     "find_hbonds",
     "find_salt_bridges",
+    "interface_score_ensemble",
     "load_confidence_arrays",
+    "packstat_batch",
+    "shape_complementarity_batch",
     "validate_structure",
 ]

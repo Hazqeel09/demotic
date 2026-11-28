@@ -13,7 +13,9 @@ from demotic.native import (
     ShapeComplementarityResult,
     assign_connolly_sc_radii,
     compute_connolly_sc,
+    compute_connolly_sc_batch,
     compute_multiprobe_sasa_fractions,
+    compute_multiprobe_sasa_fractions_batch,
 )
 from demotic.selectors.selectors import ChainSelector, ResidueSelector, _pdb_atom_name
 
@@ -275,3 +277,201 @@ def compute_packstat(
         n_buried_atoms=n_buried,
         per_residue_packstat=per_res,
     )
+
+
+def _extract_sc_inputs(
+    pose: Pose,
+    partner_a: str | Sequence[str] | ResidueSelector,
+    partner_b: str | Sequence[str] | ResidueSelector,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    sel_a = partner_a if isinstance(partner_a, ResidueSelector) else ChainSelector(partner_a)
+    sel_b = partner_b if isinstance(partner_b, ResidueSelector) else ChainSelector(partner_b)
+    mask_a = sel_a.apply(pose)
+    mask_b = sel_b.apply(pose)
+    if np.any(mask_a & mask_b):
+        raise ValueError("Shape complementarity partners A and B must be disjoint.")
+
+    arr = pose.to_atom_array()
+    heavy = arr[~np.isin(arr.element, ["H", "D"])]
+    res_lookup = {(r.chain_id, r.res_id, r.ins_code): r.index for r in pose.residues}
+
+    coords_list: list[np.ndarray] = []
+    res_names_list: list[str] = []
+    atom_names_list: list[str] = []
+    elems_list: list[str] = []
+    mol_ids_list: list[int] = []
+
+    for ch, rnum, ic, rname, aname, elem, xyz in zip(
+        heavy.chain_id,
+        heavy.res_id,
+        heavy.ins_code,
+        heavy.res_name,
+        heavy.atom_name,
+        heavy.element,
+        heavy.coord,
+        strict=True,
+    ):
+        r_idx = res_lookup.get((str(ch).strip() or "A", int(rnum), str(ic).strip()))
+        if r_idx is None:
+            continue
+        if mask_a[r_idx]:
+            mol = 0
+        elif mask_b[r_idx]:
+            mol = 1
+        else:
+            continue
+        coords_list.append(xyz)
+        res_names_list.append(str(rname))
+        atom_names_list.append(str(aname))
+        elems_list.append(str(elem))
+        mol_ids_list.append(mol)
+
+    if not coords_list:
+        raise ValueError("No heavy atoms selected for shape complementarity partners.")
+
+    coords = np.asarray(coords_list, dtype=np.float64)
+    radii = assign_connolly_sc_radii(
+        np.asarray(res_names_list),
+        np.asarray(atom_names_list),
+        np.asarray(elems_list),
+    )
+    mol_ids = np.asarray(mol_ids_list, dtype=np.int32)
+    return coords, radii, mol_ids
+
+
+def shape_complementarity_batch(
+    poses: Sequence[Pose],
+    partner_a: str | Sequence[str] | ResidueSelector,
+    partner_b: str | Sequence[str] | ResidueSelector | None = None,
+    *,
+    probe_radius: float = 1.7,
+    dot_density: float = 15.0,
+    peripheral_band: float = 1.5,
+    separation_cutoff: float = 8.0,
+    gaussian_w: float = 0.5,
+) -> list[ShapeComplementarityResult]:
+    """High-throughput batched Connolly Sc across many complexes in a single GIL-free OpenMP C++17 call.
+
+    Accepts either ``(poses, partner_a, partner_b)`` or an interface spec string like
+    ``shape_complementarity_batch(poses, "E_I")`` when ``partner_b is None``.
+    """
+    if not poses:
+        return []
+    if partner_b is None:
+        if isinstance(partner_a, str) and "_" in partner_a:
+            lhs, rhs = partner_a.split("_", 1)
+            pa: str | Sequence[str] | ResidueSelector = list(lhs)
+            pb: str | Sequence[str] | ResidueSelector = list(rhs)
+        else:
+            raise ValueError(
+                "Provide both partner_a and partner_b, or an interface spec string like 'E_I'."
+            )
+    else:
+        pa, pb = partner_a, partner_b
+
+    coords_list: list[np.ndarray] = []
+    radii_list: list[np.ndarray] = []
+    mol_ids_list: list[np.ndarray] = []
+    for pose in poses:
+        c, r, m = _extract_sc_inputs(pose, pa, pb)
+        coords_list.append(c)
+        radii_list.append(r)
+        mol_ids_list.append(m)
+
+    return compute_connolly_sc_batch(
+        coords_list,
+        radii_list,
+        mol_ids_list,
+        probe_radius=probe_radius,
+        dot_density=dot_density,
+        peripheral_band=peripheral_band,
+        separation_cutoff=separation_cutoff,
+        gaussian_w=gaussian_w,
+    )
+
+
+def packstat_batch(
+    poses: Sequence[Pose],
+    *,
+    residue_masks: Sequence[np.ndarray | None] | None = None,
+    n_sphere_pts: int = 162,
+) -> list[PackStatResult]:
+    """High-throughput batched multi-probe Sheffler-Baker PackStat in a single GIL-free OpenMP call."""
+    if not poses:
+        return []
+    if residue_masks is not None and len(residue_masks) != len(poses):
+        raise ValueError("residue_masks length must match len(poses).")
+
+    coords_list: list[np.ndarray] = []
+    radii_list: list[np.ndarray] = []
+    atom_res_list: list[np.ndarray] = []
+
+    for pose in poses:
+        arr = pose.to_atom_array()
+        heavy = arr[~np.isin(arr.element, ["H", "D"])]
+        res_lookup = {(r.chain_id, r.res_id, r.ins_code): r.index for r in pose.residues}
+        atom_res_idx = np.full(len(heavy), -1, dtype=np.int64)
+        for i, (ch, rnum, ic) in enumerate(
+            zip(heavy.chain_id, heavy.res_id, heavy.ins_code, strict=True)
+        ):
+            atom_res_idx[i] = res_lookup.get((str(ch).strip() or "A", int(rnum), str(ic).strip()), -1)
+        coords_list.append(heavy.coord.astype(np.float64))
+        radii_list.append(assign_connolly_sc_radii(heavy.res_name, heavy.atom_name, heavy.element))
+        atom_res_list.append(atom_res_idx)
+
+    fracs_list = compute_multiprobe_sasa_fractions_batch(
+        coords_list, radii_list, _PACKSTAT_PROBES, n_sphere_pts=n_sphere_pts
+    )
+
+    results: list[PackStatResult] = []
+    for idx, (pose, fracs, atom_res_idx) in enumerate(
+        zip(poses, fracs_list, atom_res_list, strict=True)
+    ):
+        rmask = residue_masks[idx] if residue_masks is not None else None
+        water_exp = fracs[:, _WATER_PROBE_IDX]
+        bulk_burial = 1.0 - fracs[:, _BULK_PROBE_IDX]
+        is_buried = (water_exp < 0.08) & (bulk_burial > 0.75)
+        void_frac = fracs[:, _INTERSTITIAL_SLICE].mean(axis=1)
+        atom_pack = np.exp(-5.0 * void_frac)
+
+        if rmask is not None:
+            in_region = np.array(
+                [bool(rmask[r]) if r >= 0 else False for r in atom_res_idx], dtype=bool
+            )
+        else:
+            in_region = atom_res_idx >= 0
+
+        sel_buried = is_buried & in_region
+        n_buried = int(sel_buried.sum())
+        if n_buried > 0:
+            w = bulk_burial[sel_buried]
+            overall_packstat = float(np.average(atom_pack[sel_buried], weights=w))
+            mean_void = float(np.average(void_frac[sel_buried], weights=w))
+        elif int(in_region.sum()) > 0:
+            w = np.clip(bulk_burial[in_region], 1e-4, 1.0)
+            overall_packstat = float(np.average(atom_pack[in_region], weights=w))
+            mean_void = float(np.average(void_frac[in_region], weights=w))
+        else:
+            overall_packstat = 0.0
+            mean_void = 1.0
+
+        per_res = np.zeros(pose.n_residues, dtype=np.float64)
+        for r_idx in range(pose.n_residues):
+            rm = atom_res_idx == r_idx
+            if not np.any(rm):
+                continue
+            rb = rm & is_buried
+            if np.any(rb):
+                per_res[r_idx] = float(np.average(atom_pack[rb], weights=bulk_burial[rb]))
+            else:
+                per_res[r_idx] = float(atom_pack[rm].mean())
+
+        results.append(
+            PackStatResult(
+                packstat=float(np.clip(overall_packstat, 0.0, 1.0)),
+                mean_void_fraction=mean_void,
+                n_buried_atoms=n_buried,
+                per_residue_packstat=per_res,
+            )
+        )
+    return results

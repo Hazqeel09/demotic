@@ -175,6 +175,33 @@ def _load_library() -> ctypes.CDLL:
     ]
     lib.demotic_compute_clashscore.restype = _ClashResultC
 
+    lib.demotic_compute_sc_batch.argtypes = [
+        ctypes.c_int,
+        i32_p,
+        dbl_p,
+        dbl_p,
+        i32_p,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.POINTER(_ScResultC),
+    ]
+    lib.demotic_compute_sc_batch.restype = None
+
+    lib.demotic_multiprobe_sasa_fraction_batch.argtypes = [
+        ctypes.c_int,
+        i32_p,
+        dbl_p,
+        dbl_p,
+        ctypes.c_int,
+        dbl_p,
+        ctypes.c_int,
+        dbl_p,
+    ]
+    lib.demotic_multiprobe_sasa_fraction_batch.restype = None
+
     _LIB_CACHE = lib
     return lib
 
@@ -329,3 +356,136 @@ def compute_native_clashscore(
         max_overlap=float(res.max_overlap),
         clashing_pairs=pairs,
     )
+
+
+def _sc_c_to_python(res: _ScResultC) -> ShapeComplementarityResult:
+    if res.status == 1:
+        raise ValueError("Both interacting partners must contain at least one atom.")
+    if res.status == 2:
+        raise ValueError(
+            "Coincident atoms detected within the same partner (distance <= 0.01 A). "
+            "Ensure alternate conformations (altlocs) are deduplicated."
+        )
+    if res.status == 3:
+        return ShapeComplementarityResult(
+            sc=0.0,
+            sc_ab=0.0,
+            sc_ba=0.0,
+            median_distance=float("inf"),
+            mean_distance=float("inf"),
+            trimmed_area=0.0,
+            n_dots_a=int(res.n_dots_a),
+            n_dots_b=int(res.n_dots_b),
+            n_trimmed_a=int(res.n_trimmed_a),
+            n_trimmed_b=int(res.n_trimmed_b),
+        )
+    return ShapeComplementarityResult(
+        sc=float(res.sc),
+        sc_ab=float(res.sc_ab),
+        sc_ba=float(res.sc_ba),
+        median_distance=float(res.median_distance),
+        mean_distance=float(res.mean_distance),
+        trimmed_area=float(res.trimmed_area),
+        n_dots_a=int(res.n_dots_a),
+        n_dots_b=int(res.n_dots_b),
+        n_trimmed_a=int(res.n_trimmed_a),
+        n_trimmed_b=int(res.n_trimmed_b),
+    )
+
+
+def compute_connolly_sc_batch(
+    coords_list: list[np.ndarray],
+    radii_list: list[np.ndarray],
+    mol_ids_list: list[np.ndarray],
+    *,
+    probe_radius: float = 1.7,
+    dot_density: float = 15.0,
+    peripheral_band: float = 1.5,
+    separation_cutoff: float = 8.0,
+    gaussian_w: float = 0.5,
+) -> list[ShapeComplementarityResult]:
+    """Compute exact Connolly Sc for a batch of complexes in one GIL-free OpenMP C++17 pass."""
+    n_poses = len(coords_list)
+    if n_poses == 0:
+        return []
+    if len(radii_list) != n_poses or len(mol_ids_list) != n_poses:
+        raise ValueError("coords_list, radii_list, and mol_ids_list must have identical length.")
+
+    offsets = np.zeros(n_poses + 1, dtype=np.int32)
+    c_parts: list[np.ndarray] = []
+    r_parts: list[np.ndarray] = []
+    m_parts: list[np.ndarray] = []
+    for i in range(n_poses):
+        c = np.ascontiguousarray(coords_list[i], dtype=np.float64)
+        r = np.ascontiguousarray(radii_list[i], dtype=np.float64)
+        m = np.ascontiguousarray(mol_ids_list[i], dtype=np.int32)
+        if c.ndim != 2 or c.shape[1] != 3:
+            raise ValueError(f"Item {i}: coords must have shape (N, 3), got {c.shape}.")
+        if r.shape != (len(c),) or m.shape != (len(c),):
+            raise ValueError(f"Item {i}: radii and mol_ids must match len(coords).")
+        c_parts.append(c)
+        r_parts.append(r)
+        m_parts.append(m)
+        offsets[i + 1] = offsets[i] + len(c)
+
+    all_c = np.ascontiguousarray(np.concatenate(c_parts, axis=0), dtype=np.float64)
+    all_r = np.ascontiguousarray(np.concatenate(r_parts, axis=0), dtype=np.float64)
+    all_m = np.ascontiguousarray(np.concatenate(m_parts, axis=0), dtype=np.int32)
+
+    out_arr = (_ScResultC * n_poses)()
+    lib = _load_library()
+    lib.demotic_compute_sc_batch(
+        n_poses,
+        offsets.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
+        all_c.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+        all_r.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+        all_m.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
+        float(probe_radius),
+        float(dot_density),
+        float(peripheral_band),
+        float(separation_cutoff),
+        float(gaussian_w),
+        out_arr,
+    )
+    return [_sc_c_to_python(out_arr[i]) for i in range(n_poses)]
+
+
+def compute_multiprobe_sasa_fractions_batch(
+    coords_list: list[np.ndarray],
+    radii_list: list[np.ndarray],
+    probe_radii: np.ndarray,
+    *,
+    n_sphere_pts: int = 162,
+) -> list[np.ndarray]:
+    """Compute multi-probe SASA fractions for a batch of structures in one GIL-free OpenMP pass."""
+    n_poses = len(coords_list)
+    if n_poses == 0:
+        return []
+    p = np.ascontiguousarray(probe_radii, dtype=np.float64)
+    offsets = np.zeros(n_poses + 1, dtype=np.int32)
+    c_parts: list[np.ndarray] = []
+    r_parts: list[np.ndarray] = []
+    for i in range(n_poses):
+        c = np.ascontiguousarray(coords_list[i], dtype=np.float64)
+        r = np.ascontiguousarray(radii_list[i], dtype=np.float64)
+        c_parts.append(c)
+        r_parts.append(r)
+        offsets[i + 1] = offsets[i] + len(c)
+
+    total_atoms = int(offsets[-1])
+    out = np.zeros((total_atoms, len(p)), dtype=np.float64)
+    if total_atoms > 0 and len(p) > 0:
+        all_c = np.ascontiguousarray(np.concatenate(c_parts, axis=0), dtype=np.float64)
+        all_r = np.ascontiguousarray(np.concatenate(r_parts, axis=0), dtype=np.float64)
+        lib = _load_library()
+        lib.demotic_multiprobe_sasa_fraction_batch(
+            n_poses,
+            offsets.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
+            all_c.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+            all_r.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+            len(p),
+            p.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+            int(n_sphere_pts),
+            out.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+        )
+    return [out[int(offsets[i]) : int(offsets[i + 1])].copy() for i in range(n_poses)]

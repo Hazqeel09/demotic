@@ -1134,4 +1134,101 @@ ClashResultC demotic_compute_clashscore(
     return res;
 }
 
+// ---------------------------------------------------------------------------
+// Batched Multi-Pose Parallel Kernels (GIL-free outer OpenMP across complexes)
+// ---------------------------------------------------------------------------
+// For B > 1 poses, outer OpenMP assigns each thread a full complex with zero
+// synchronization contention and optimal L1/L2 cache locality. For B == 1,
+// executes directly so inner OpenMP threads parallelize the single complex.
+void demotic_compute_sc_batch(
+    int n_poses,
+    const int32_t* pose_offsets,  // [n_poses + 1]
+    const double* coords,         // [total_atoms * 3]
+    const double* radii,          // [total_atoms]
+    const int32_t* mol_ids,       // [total_atoms]
+    double rp,
+    double dot_density,
+    double peripheral_band,
+    double separation_cutoff,
+    double gaussian_w,
+    ScResultC* out_results        // [n_poses]
+) {
+    if (n_poses <= 0) return;
+    if (n_poses == 1) {
+        int start = pose_offsets[0];
+        int count = pose_offsets[1] - start;
+        out_results[0] = demotic_compute_sc(
+            count,
+            coords + 3 * start,
+            radii + start,
+            mol_ids + start,
+            rp,
+            dot_density,
+            peripheral_band,
+            separation_cutoff,
+            gaussian_w
+        );
+        return;
+    }
+
+    #pragma omp parallel for schedule(dynamic, 1)
+    for (int b = 0; b < n_poses; ++b) {
+        int start = pose_offsets[b];
+        int count = pose_offsets[b + 1] - start;
+        out_results[b] = demotic_compute_sc(
+            count,
+            coords + 3 * start,
+            radii + start,
+            mol_ids + start,
+            rp,
+            dot_density,
+            peripheral_band,
+            separation_cutoff,
+            gaussian_w
+        );
+    }
+}
+
+void demotic_multiprobe_sasa_fraction_batch(
+    int n_poses,
+    const int32_t* pose_offsets,  // [n_poses + 1]
+    const double* coords,         // [total_atoms * 3]
+    const double* radii,          // [total_atoms]
+    int n_probes,
+    const double* probe_radii,
+    int n_sphere_pts,
+    double* out_sasa_frac         // [total_atoms * n_probes]
+) {
+    if (n_poses <= 0 || n_probes <= 0 || n_sphere_pts <= 0) return;
+    if (n_poses == 1) {
+        int start = pose_offsets[0];
+        int count = pose_offsets[1] - start;
+        demotic_multiprobe_sasa_fraction(
+            count,
+            coords + 3 * start,
+            radii + start,
+            n_probes,
+            probe_radii,
+            n_sphere_pts,
+            out_sasa_frac + static_cast<size_t>(start) * n_probes
+        );
+        return;
+    }
+
+    #pragma omp parallel for schedule(dynamic, 1)
+    for (int b = 0; b < n_poses; ++b) {
+        int start = pose_offsets[b];
+        int count = pose_offsets[b + 1] - start;
+        demotic_multiprobe_sasa_fraction(
+            count,
+            coords + 3 * start,
+            radii + start,
+            n_probes,
+            probe_radii,
+            n_sphere_pts,
+            out_sasa_frac + static_cast<size_t>(start) * n_probes
+        );
+    }
+}
+
 }  // extern "C"

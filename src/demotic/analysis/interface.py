@@ -14,8 +14,10 @@ Computes:
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import Literal
 
 import numpy as np
 
@@ -30,6 +32,7 @@ from demotic.analysis.surface import (
     compute_shape_complementarity,
 )
 from demotic.core.pose import Pose
+from demotic.core.provenance import ProvenanceStamp, capture_provenance
 from demotic.movers.packing import PackRotamersMover, TaskSpec
 from demotic.scoring.openmm_scoring import OpenMMScoreFunction
 from demotic.scoring.score_function import ScoreFunction
@@ -81,6 +84,7 @@ class InterfaceReport:
     unsat_hbond_atoms: list[str] = field(default_factory=list)
     # Optional independent AMBER ff14SB + GBn2 MM-GBSA cross-validation (kcal/mol)
     openmm_dG_mmgbsa_kcal_mol: float | None = None
+    provenance: ProvenanceStamp | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -113,6 +117,7 @@ class InterfaceReport:
             "per_residue_dG": self.per_residue_dG,
             "unsat_hbond_atoms": self.unsat_hbond_atoms,
             "openmm_dG_mmgbsa_kcal_mol": self.openmm_dG_mmgbsa_kcal_mol,
+            "provenance": self.provenance.to_dict() if self.provenance else None,
         }
 
 
@@ -409,4 +414,286 @@ class InterfaceAnalyzer:
             per_residue_dG=per_res_dg,
             unsat_hbond_atoms=newly_unsat,
             openmm_dG_mmgbsa_kcal_mol=omm_dg,
+            provenance=capture_provenance(
+                pose=pose,
+                parameters={
+                    "interface": f"{''.join(pa)}_{''.join(pb)}",
+                    "pack_separated": self.pack_separated,
+                    "pack_input": self.pack_input,
+                    "n_pack_replicates": self.n_pack_replicates,
+                    "seed": self.seed,
+                },
+            ),
         )
+
+
+def _wilson_ci95_iface(k: int, n: int) -> tuple[float, float]:
+    if n <= 0:
+        return (0.0, 1.0)
+    z = 1.959963984540054
+    p = k / n
+    denom = 1.0 + z * z / n
+    center = (p + z * z / (2.0 * n)) / denom
+    half = (z * math.sqrt((p * (1.0 - p) + z * z / (4.0 * n)) / n)) / denom
+    return (max(0.0, center - half), min(1.0, center + half))
+
+
+DEFAULT_INTERFACE_FLOORS: dict[str, tuple[Literal[">=", "<="], float]] = {
+    "dG_separated": ("<=", -15.0),
+    "sc_value": (">=", 0.65),
+    "dSASA_int": (">=", 800.0),
+    "delta_unsat_hbonds": ("<=", 3.0),
+}
+
+
+@dataclass(frozen=True)
+class InterfaceEnsembleMetric:
+    """Robust non-parametric distribution + Wilson-CI floor convergence stats for an interface metric."""
+
+    name: str
+    n_draws: int
+    median: float
+    iqr: float
+    q25: float
+    q75: float
+    mad: float
+    mean: float
+    std: float
+    min_val: float
+    max_val: float
+    values: tuple[float, ...]
+    floor_direction: Literal[">=", "<="] | None = None
+    floor_value: float | None = None
+    convergence_rate: float | None = None
+    convergence_ci95_low: float | None = None
+    convergence_ci95_high: float | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        out: dict[str, object] = {
+            "name": self.name,
+            "n_draws": self.n_draws,
+            "median": round(self.median, 4),
+            "iqr": round(self.iqr, 4),
+            "q25": round(self.q25, 4),
+            "q75": round(self.q75, 4),
+            "mad": round(self.mad, 4),
+            "mean": round(self.mean, 4),
+            "std": round(self.std, 4),
+            "min": round(self.min_val, 4),
+            "max": round(self.max_val, 4),
+            "values": [round(v, 4) for v in self.values],
+        }
+        if self.floor_direction is not None and self.floor_value is not None:
+            out["floor"] = f"{self.floor_direction} {self.floor_value}"
+            out["convergence_rate"] = (
+                None if self.convergence_rate is None else round(self.convergence_rate, 4)
+            )
+            out["convergence_ci95"] = [
+                None if self.convergence_ci95_low is None else round(self.convergence_ci95_low, 4),
+                None if self.convergence_ci95_high is None else round(self.convergence_ci95_high, 4),
+            ]
+        return out
+
+
+@dataclass(frozen=True)
+class EnsembleInterfaceReport:
+    """Multi-draw interface scoring distribution with median, IQR, and joint convergence rate."""
+
+    pose_name: str
+    partner_a: tuple[str, ...]
+    partner_b: tuple[str, ...]
+    n_draws: int
+    metrics: dict[str, InterfaceEnsembleMetric]
+    joint_convergence_rate: float
+    joint_convergence_ci95: tuple[float, float]
+    floors: dict[str, tuple[Literal[">=", "<="], float]]
+    draws: tuple[InterfaceReport, ...]
+    provenance: ProvenanceStamp | None = None
+
+    @property
+    def dG_separated_median(self) -> float:
+        return self.metrics["dG_separated"].median
+
+    @property
+    def dG_separated_iqr(self) -> float:
+        return self.metrics["dG_separated"].iqr
+
+    @property
+    def convergence_rate(self) -> float:
+        return self.joint_convergence_rate
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "pose_name": self.pose_name,
+            "partner_a": list(self.partner_a),
+            "partner_b": list(self.partner_b),
+            "n_draws": self.n_draws,
+            "joint_convergence_rate": round(self.joint_convergence_rate, 4),
+            "joint_convergence_ci95": [
+                round(self.joint_convergence_ci95[0], 4),
+                round(self.joint_convergence_ci95[1], 4),
+            ],
+            "floors": {k: f"{d} {v}" for k, (d, v) in self.floors.items()},
+            "metrics": {k: m.to_dict() for k, m in self.metrics.items()},
+            "provenance": self.provenance.to_dict() if self.provenance else None,
+        }
+
+    def to_markdown(self) -> str:
+        lines = [
+            f"# Demotic Ensemble Interface Score: `{self.pose_name}` ({''.join(self.partner_a)}_{''.join(self.partner_b)}, n={self.n_draws})",
+            "",
+            f"**Joint Convergence Rate:** `{self.joint_convergence_rate:.1%}` "
+            f"(Wilson 95% CI: `[{self.joint_convergence_ci95[0]:.1%}, {self.joint_convergence_ci95[1]:.1%}]`)",
+            "",
+            "| Metric | Median | IQR | Range | Floor | Convergence |",
+            "| :--- | ---: | ---: | :--- | :--- | ---: |",
+        ]
+        for m in self.metrics.values():
+            fl = f"{m.floor_direction} {m.floor_value}" if m.floor_direction else "—"
+            cv = f"{m.convergence_rate:.1%}" if m.convergence_rate is not None else "—"
+            lines.append(
+                f"| `{m.name}` | {m.median:.3f} | {m.iqr:.3f} | "
+                f"[{m.min_val:.2f}, {m.max_val:.2f}] | {fl} | {cv} |"
+            )
+        if self.provenance is not None:
+            lines.extend(["", f"*Provenance: `{self.provenance.short_line()}`*"])
+        return "\n".join(lines)
+
+
+def interface_score_ensemble(
+    pose: Pose,
+    interface: str | tuple[Sequence[str], Sequence[str]],
+    *,
+    n: int = 5,
+    floors: Mapping[str, tuple[Literal[">=", "<="], float]] | None = None,
+    pack_separated: bool = True,
+    pack_input: bool | None = None,
+    compute_sc: bool = True,
+    compute_packstat_metric: bool = True,
+    compute_openmm_mmgbsa: bool = False,
+    base_seed: int = 42,
+    strict_clean_git: bool = False,
+) -> EnsembleInterfaceReport:
+    """Evaluate ``InterfaceAnalyzer`` across ``n`` independent stochastic packing draws.
+
+    Returns robust non-parametric distributions (median, IQR, MAD) for every interface
+    metric plus per-metric and joint **convergence rates** (fraction of draws passing all
+    biophysical floors) with exact Wilson 95% confidence intervals.
+    """
+    if n < 2:
+        raise ValueError(f"interface_score_ensemble requires n >= 2 draws, got {n}.")
+
+    pa, pb = _parse_interface_spec(pose, interface)
+    active_floors: dict[str, tuple[Literal[">=", "<="], float]] = (
+        dict(floors) if floors is not None else dict(DEFAULT_INTERFACE_FLOORS)
+    )
+    if not compute_sc:
+        active_floors.pop("sc_value", None)
+
+    draws: list[InterfaceReport] = []
+    for draw_i in range(n):
+        seed_i = base_seed + draw_i * 997
+        analyzer = InterfaceAnalyzer(
+            (pa, pb),
+            pack_separated=pack_separated,
+            pack_input=pack_input,
+            n_pack_replicates=1,
+            compute_sc=compute_sc,
+            compute_packstat_metric=compute_packstat_metric,
+            compute_openmm_mmgbsa=compute_openmm_mmgbsa,
+            seed=seed_i,
+        )
+        draws.append(analyzer.analyze(pose))
+
+    tracked_fields = [
+        "dG_separated",
+        "dG_cross",
+        "dSASA_int",
+        "dG_per_dSASA",
+        "sc_value",
+        "interface_packstat",
+        "interface_hbonds",
+        "delta_unsat_hbonds",
+    ]
+    if compute_openmm_mmgbsa:
+        tracked_fields.append("openmm_dG_mmgbsa_kcal_mol")
+
+    metrics: dict[str, InterfaceEnsembleMetric] = {}
+    for fname in tracked_fields:
+        vals = [float(getattr(r, fname)) for r in draws if getattr(r, fname) is not None]
+        if not vals:
+            continue
+        arr = np.asarray(vals, dtype=np.float64)
+        q25, med, q75 = (float(x) for x in np.quantile(arr, [0.25, 0.5, 0.75]))
+        mad = float(np.median(np.abs(arr - med)))
+        fl = active_floors.get(fname)
+        fl_dir: Literal[">=", "<="] | None = None
+        fl_val: float | None = None
+        conv: float | None = None
+        c_lo: float | None = None
+        c_hi: float | None = None
+        if fl is not None:
+            fl_dir, fl_val = fl
+            n_ok = int(np.sum(arr >= fl_val)) if fl_dir == ">=" else int(np.sum(arr <= fl_val))
+            conv = n_ok / len(arr)
+            c_lo, c_hi = _wilson_ci95_iface(n_ok, len(arr))
+        metrics[fname] = InterfaceEnsembleMetric(
+            name=fname,
+            n_draws=len(arr),
+            median=med,
+            iqr=q75 - q25,
+            q25=q25,
+            q75=q75,
+            mad=mad,
+            mean=float(np.mean(arr)),
+            std=float(np.std(arr, ddof=1)) if len(arr) > 1 else 0.0,
+            min_val=float(np.min(arr)),
+            max_val=float(np.max(arr)),
+            values=tuple(float(v) for v in arr),
+            floor_direction=fl_dir,
+            floor_value=fl_val,
+            convergence_rate=conv,
+            convergence_ci95_low=c_lo,
+            convergence_ci95_high=c_hi,
+        )
+
+    n_joint_ok = 0
+    for r in draws:
+        ok = True
+        for fname, (direction, thr) in active_floors.items():
+            v = getattr(r, fname, None)
+            if v is None:
+                continue
+            fv = float(v)
+            if (direction == ">=" and fv < thr) or (direction == "<=" and fv > thr):
+                ok = False
+                break
+        if ok:
+            n_joint_ok += 1
+
+    joint_conv = n_joint_ok / n
+    joint_ci = _wilson_ci95_iface(n_joint_ok, n)
+
+    prov = capture_provenance(
+        pose=pose,
+        parameters={
+            "interface": f"{''.join(pa)}_{''.join(pb)}",
+            "n_draws": n,
+            "pack_separated": pack_separated,
+            "base_seed": base_seed,
+            "floors": {k: f"{d} {v}" for k, (d, v) in active_floors.items()},
+        },
+        strict_clean_git=strict_clean_git,
+    )
+    return EnsembleInterfaceReport(
+        pose_name=pose.name,
+        partner_a=pa,
+        partner_b=pb,
+        n_draws=n,
+        metrics=metrics,
+        joint_convergence_rate=joint_conv,
+        joint_convergence_ci95=joint_ci,
+        floors=active_floors,
+        draws=tuple(draws),
+        provenance=prov,
+    )
