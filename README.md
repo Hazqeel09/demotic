@@ -6,7 +6,7 @@
 
 [![License: Modified MIT](https://img.shields.io/badge/License-Modified%20MIT-blue.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](pyproject.toml)
-[![Version 0.7.0](https://img.shields.io/badge/version-0.7.0-brightgreen.svg)](pyproject.toml)
+[![Version 0.8.0](https://img.shields.io/badge/version-0.8.0-brightgreen.svg)](pyproject.toml)
 
 ---
 
@@ -16,9 +16,13 @@ Legacy PyRosetta is locked behind restrictive non-commercial licensing, single-s
 
 **Demotic** unifies top open-source physics engines, a spatial-hash-accelerated C++17+OpenMP batched geometry engine, a **Glass-Box diagnostic & closed-loop repair engine**, a **statistical judge certification & reproducibility suite**, and an **agentic-ready MCP server + multi-LLM toolbox** behind one clean, composable, PyTorch-native Python API & CLI — **free under Modified MIT terms for researchers, academics, individuals, and organizations under $100K/mo revenue**:
 
-| Capability | Legacy PyRosetta | Fragmented OSS Scripts (e.g. OpenGerminal) | **Demotic v0.7.0** |
+| Capability | Legacy PyRosetta | Fragmented OSS Scripts (e.g. OpenGerminal) | **Demotic v0.8.0** |
 | :--- | :--- | :--- | :--- |
 | **License** | Non-commercial / paid commercial | Mixed / ad-hoc | **Modified MIT** (Free for researchers, academics, individuals & orgs ≤ $100K/mo; commercial 5% profit-share license > $100K/mo) |
+| **Differentiable Physics Steering (`demotic.steer`)** | None (post-hoc only) | Non-differentiable filters | **GPU-native batched `[B, N, 3]` PyTorch autograd steering**: smooth clash, interface/epitope, **differentiable dBUNS**, and **differentiable dSAP** with **Feynman-Kac / SMC log-weights** & clipped coordinate gradients for BoltzGen / RFdiffusion / Chai / BindCraft |
+| **Pluggable Quantum-Grade MLIPs (`scoring.mlip`)** | Classical force field only | External scripts | **`MLIPScoreFunction` & `MLIPBackend` Protocol**: zero-lock-in bridge to **MACE-OFF / UMA / ORB / AIMNet2 / ASE** and differentiable PyTorch potentials (strict `kcal/mol` `EnergyValue` + exact atomic forces) |
+| **Solvent-Aware Interface Physics (`solvation`)** | Implicit vacuum/EEF1 | Ignores water penalties | **`analyze_interface_solvation`**: exact **Wesson-Eisenberg ASP** polar desolvation penalty vs apolar burial gain (`kcal/mol`) + **3D-grid interfacial bridging vs frustrated cavity waters** |
+| **Multi-State, pH-Switch & Escape Landscapes (`demotic.landscape`)** | Manual multi-state scripts | Single static snapshot | **`evaluate_landscape`** (exact Boltzmann populations, $F$, $S$, population shift), **`analyze_ph_switch`** (pH 7.4→5.5 recycling-antibody Debye-Hückel His switches), and **`analyze_escape_resilience`** (viral/cancer mutant panel CVaR) |
 | **Antibody / VHH & Epitope Engineering** | Slow CPU `AntibodyInfo` | 5 cobbled tools (`OpenMM`+`FreeSASA`+`FASPR`+`Biopython`+`sc-rs`) | **Native `analyze_antibody_interface` & `CDRSelector` / `EpitopeSelector`**: structure- & 3D-disulfide-verified IMGT `VH`/`VHH`/`VL_kappa`/`VL_lambda`, **Germinal paratope & CDR helical-collapse audit**, **exact Raybould (2019 PNAS) TAP** (`PSH`/`PPC`/`PNC`/`SFvCSP`), and general **epitope-targeting recall/precision/F1** |
 | **Closed-Loop Wet-Lab DBTL & Active Learning** | None | Static in-silico filtering | **Native `demotic.dbtl`**: atomic JSONL **`DBTLLedger`** (censoring-aware `KD > 10 uM`), **prospective judge calibration audit & autonomous design rule rewriter**, **censoring-aware Matérn-5/2 + sequence Gaussian Process** (exact analytical LOO-CV), and **Kriging-Believer batch active learning** (`EI`/`UCB`/`PI`/`TS`) |
 | **Model-Agnostic Generative Co-Design** | None | Hardcoded to one model | **`CoDesignCampaign` & `CandidateGenerator` Protocol**: plug in BoltzGen, OpenGerminal, BindCraft, Chai-2, RFdiffusion3, or Demotic's GPU `PhysicsMutagenesisGenerator` via one closed loop (Round 0 correlated Portfolio → Round ≥ 1 Kriging-Believer Active Learning) |
@@ -31,7 +35,7 @@ Legacy PyRosetta is locked behind restrictive non-commercial licensing, single-s
 | **Certified Ranking, Hit Portfolios & Failure Buckets** | Linear weighted sums | Near-clone shortlists | **`aggregate_certified_ranks`** (auto-excludes uncertified axes, LOAO stability, bootstrap rank CIs), **correlated submodular `select_hit_portfolio`** (maximizes $P(\ge 1\text{ hit})$), **Deb Constrained-Domination NSGA-II**, and **`diagnose_failure_bucket`** |
 | **Glass-Box Diagnostics & Repair** | Black-box scalar scores | None | **`DesignDoctor`**, **`explain_diff`**, **`DesignRepairer`**, **`CampaignAnalyzer`** (literature-cited gates, protected anchors, causal defects, closed-loop GPU repair, counterfactual & regional attribution) |
 | **Resumable Sweeps, Immutable Stages & Provenance** | Manual scripts | Lost work / overwritten batches | **Atomic JSONL `BatchRunner`** (checkpoint resume, persistent crash-restarting process timeout) + **Immutable `StagePipeline`** (commit-sealed tags) + **Cryptographic `ProvenanceStamp`** in every report |
-| **Agentic & MCP Native** | Not supported | Fragile shell wrappers | **Stateful `AgentWorkspace`** (SHA-256 provenance DAG), **24-tool `AgentToolbox`** (strict Pydantic schemas for **OpenAI / Anthropic / Gemini / MCP** with actionable `recovery_hint`), zero-dependency JSON-RPC 2.0 **`demotic mcp`** server, `AGENTS.md` & `SKILL.md` |
+| **Agentic & MCP Native** | Not supported | Fragile shell wrappers | **Stateful `AgentWorkspace`** (SHA-256 provenance DAG), **28-tool `AgentToolbox`** (strict Pydantic schemas for **OpenAI / Anthropic / Gemini / MCP** with actionable `recovery_hint`), zero-dependency JSON-RPC 2.0 **`demotic mcp`** server, `AGENTS.md` & `SKILL.md` |
 | **Protein–Protein Interfaces** | CPU-only, restricted | Placeholders for SC / packstat / BUNS | **Zero-placeholder `InterfaceAnalyzer`**: symmetric bound/unbound packing, FreeSASA `dSASA`, **exact C++17+OpenMP Connolly `sc_value`**, multi-probe **`packstat`**, H-bonds, salt bridges, exact **`delta_unsat_hbonds`**, optional **OpenMM MM-GBSA** |
 | **Protein–Ligand & Drug Design** | Complex `.params` setup | Separate tools | **Native `LigandInterfaceAnalyzer`**: automatic RosettaGenFF (`prepare_ligands=True`), **PLIP** non-covalent profiler (H-bonds, hydrophobic, $\pi$-stacking, cation-$\pi$, halogen bonds), **RDKit** QED/Ro5/cLogP, **ligand strain energy**, ligand efficiency, Connolly $S_c$ |
 | **AF3 / Boltz-2 Confidence** | Not supported | Standalone scripts | **Built-in `compute_interface_confidence`**: exact **Dunbrack (2025/2026 v4) `ipSAE`**, **`pDockQ`**, **`pDockQ2`**, **`LIS`/`cLIS`/`iLIS`** directly from Boltz-2 `.npz` or AF3/AF2 `.json` |
@@ -105,7 +109,7 @@ sweep = runner.run(candidate_dict)                                          # Re
 
 Demotic is built from the ground up for autonomous AI scientists and coding agents (Claude Desktop, Claude Code, Cursor, Antigravity, OpenAI/Anthropic/Gemini SDKs):
 
-- **MCP Server (`demotic mcp`)**: Zero-dependency JSON-RPC 2.0 stdio server exposing 24 validated tools and two workspace resources (`demotic://workspace/poses`, `demotic://workspace/ledger`).
+- **MCP Server (`demotic mcp`)**: Zero-dependency JSON-RPC 2.0 stdio server exposing 28 validated tools and two workspace resources (`demotic://workspace/poses`, `demotic://workspace/ledger`).
 - **Stateful Handle Workspace + SHA-256 Provenance DAG**: Keeps multi-megabyte PDB coordinates out of LLM context windows while tracking every parent→child transformation.
 - **Multi-Provider Schemas**: Export strict Pydantic schemas via `AgentToolbox().openai_tools()`, `.anthropic_tools()`, `.gemini_tools()`, `.mcp_tools()`, or `demotic tools-schema --provider openai`.
 - **Agent Docs**: Includes [AGENTS.md](AGENTS.md) and [skills/demotic/SKILL.md](skills/demotic/SKILL.md).

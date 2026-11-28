@@ -41,6 +41,12 @@ from .metrics import (
     compute_tm_score,
     validate_structure,
 )
+from .solvation import (
+    InterfacialWaterSite,
+    SolvationReport,
+    WaterSiteClass,
+    analyze_interface_solvation,
+)
 from .specificity import (
     SpecificityMarginReport,
     SpecificityVerdict,
@@ -79,6 +85,7 @@ __all__ = [
     "InterfaceAnalyzer",
     "InterfaceEnsembleMetric",
     "InterfaceReport",
+    "InterfacialWaterSite",
     "MonomerStabilityReport",
     "MonomerVerdict",
     "PackStatResult",
@@ -87,9 +94,12 @@ __all__ = [
     "RamachandranReport",
     "SaltBridge",
     "SasaResult",
+    "SolvationReport",
     "SpecificityMarginReport",
     "SpecificityVerdict",
+    "WaterSiteClass",
     "analyze_bound_vs_unbound",
+    "analyze_interface_solvation",
     "analyze_monomer_stability",
     "buns_batch",
     "classify_confidence_regime",

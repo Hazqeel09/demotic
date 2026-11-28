@@ -1,0 +1,29 @@
+"""Differentiable Physics Steering (`demotic.steer`) for Diffusion, SMC/Feynman-Kac & Hallucination Loops.
+
+Moves Demotic from post-hoc filtering into the generative sampling loop itself: exposes GPU-native,
+batched ``[B, N, 3]`` PyTorch autograd biophysical potentials (clash, interface/epitope contact,
+differentiable buried-unsatisfied-polar dBUNS surrogate, and differentiable 3D hydrophobic SAP)
+with exact clipped coordinate gradients and Feynman-Kac / SMC log-weights.
+"""
+
+from .steering import (
+    PhysicsSteeringGuide,
+    SteeredPoseReport,
+    SteeringStepReport,
+    SteeringWeights,
+    differentiable_buns_loss,
+    differentiable_clash_loss,
+    differentiable_interface_contact_loss,
+    differentiable_sap_loss,
+)
+
+__all__ = [
+    "PhysicsSteeringGuide",
+    "SteeredPoseReport",
+    "SteeringStepReport",
+    "SteeringWeights",
+    "differentiable_buns_loss",
+    "differentiable_clash_loss",
+    "differentiable_interface_contact_loss",
+    "differentiable_sap_loss",
+]

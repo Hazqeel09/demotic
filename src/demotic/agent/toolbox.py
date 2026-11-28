@@ -18,6 +18,7 @@ from demotic.agent.workspace import AgentWorkspace
 from demotic.analysis.interactions import find_disulfides
 from demotic.analysis.interface import InterfaceAnalyzer, interface_score_ensemble
 from demotic.analysis.metrics import compute_clashscore
+from demotic.analysis.solvation import analyze_interface_solvation
 from demotic.analysis.specificity import compute_specificity_margin
 from demotic.analysis.stability import analyze_bound_vs_unbound, analyze_monomer_stability
 from demotic.analysis.surface import compute_packstat, compute_shape_complementarity
@@ -33,11 +34,14 @@ from demotic.diagnostics.campaign import CampaignAnalyzer, select_diverse_shortl
 from demotic.diagnostics.diagnosis import DesignDoctor
 from demotic.diagnostics.explain import explain_diff
 from demotic.diagnostics.repair import DesignRepairer
+from demotic.landscape.multistate import analyze_ph_switch
 from demotic.ligand.analyzer import LigandInterfaceAnalyzer
 from demotic.movers.packing import MutateResidueMover
 from demotic.movers.relax import FastRelaxMover, OpenMMRelaxMover
+from demotic.scoring.mlip import MLIPScoreFunction
 from demotic.scoring.openmm_scoring import OpenMMScoreFunction
 from demotic.scoring.score_function import ScoreFunction
+from demotic.steer.steering import PhysicsSteeringGuide, SteeringWeights
 from demotic.validation.certification import certify
 from demotic.validation.decoy_generator import DecoyKind, make_decoys
 
@@ -221,6 +225,34 @@ class DBTLAdviseInput(BaseModel):
     batch_size: int = Field(default=4, ge=1, le=96, description="Number of untested candidates to propose for the next wet-lab round.")
     acquisition: str = Field(default="ei", description="Active-learning acquisition function: 'ei', 'ucb', 'pi', or 'ts'.")
     log_transform: bool = Field(default=False, description="Apply log10 transform to assay values (recommended for KD/IC50 in nM).")
+
+
+class AnalyzeSolvationInput(BaseModel):
+    pose_id: str = Field(description="Complex pose handle.")
+    interface: str = Field(description="Interface split, e.g. 'E_I' or 'AB_C'.")
+    grid_spacing: float = Field(default=0.85, ge=0.5, le=2.0, description="3D interfacial cavity water grid spacing in Angstroms.")
+
+
+class SteerPoseInput(BaseModel):
+    pose_id: str = Field(description="Source pose handle to steer with differentiable physics.")
+    interface: str | None = Field(default=None, description="Optional interface spec like 'E_I'.")
+    target_epitope: list[str] | None = Field(default=None, description="Optional target epitope residue labels.")
+    n_steps: int = Field(default=20, ge=1, le=200, description="Number of differentiable physics steering gradient steps.")
+    lr: float = Field(default=0.025, gt=0.0, le=0.5, description="Coordinate steering step size.")
+    tether_weight: float = Field(default=0.5, ge=0.0, le=10.0, description="Harmonic backbone tether weight.")
+    output_pose_id: str | None = Field(default=None, description="Optional handle name for the steered pose.")
+
+
+class AnalyzePHSwitchInput(BaseModel):
+    pose_id: str = Field(description="Complex pose handle.")
+    interface: str = Field(description="Interface split, e.g. 'E_I' or 'AB_C'.")
+    ph_high: float = Field(default=7.4, ge=1.0, le=13.0, description="Physiological pH (default 7.4).")
+    ph_low: float = Field(default=5.5, ge=1.0, le=13.0, description="Acidic endosomal pH (default 5.5).")
+
+
+class ScoreMLIPInput(BaseModel):
+    pose_id: str = Field(description="Pose handle to evaluate with the pluggable MLIP backend.")
+    interface: str | None = Field(default=None, description="Optional interface split (e.g. 'E_I') to also compute rigid binding dG in kcal/mol.")
 
 
 # ---------------------------------------------------------------------------
@@ -535,6 +567,30 @@ class AgentToolbox:
             "Closed-loop DBTL wet-lab intelligence: audit in-silico judges against experimental hits/failures, emit autonomous design rule updates, and propose the next Kriging-Believer active-learning batch.",
             DBTLAdviseInput,
             self._handle_dbtl_advise,
+        )
+        self._register(
+            "analyze_solvation",
+            "Compute Wesson-Eisenberg ASP polar/apolar desolvation free energy (kcal/mol) and 3D-grid interfacial bridging vs frustrated cavity water sites.",
+            AnalyzeSolvationInput,
+            self._handle_analyze_solvation,
+        )
+        self._register(
+            "steer_pose",
+            "Run GPU differentiable physics steering (clash + interface/epitope + dBUNS + dSAP autograd) and register the steered pose.",
+            SteerPoseInput,
+            self._handle_steer_pose,
+        )
+        self._register(
+            "analyze_ph_switch",
+            "Evaluate pH-dependent cross-interface electrostatic binding shift (pH 7.4 vs 5.5) and identify recycling-antibody Histidine switch sites.",
+            AnalyzePHSwitchInput,
+            self._handle_analyze_ph_switch,
+        )
+        self._register(
+            "score_mlip",
+            "Score atomic potential energy (kcal/mol), exact forces (fmax), and optional interface dG via Demotic's pluggable MLIP backend.",
+            ScoreMLIPInput,
+            self._handle_score_mlip,
         )
 
     def _handle_load_pose(self, inp: LoadPoseInput) -> ToolResponse:
@@ -1180,4 +1236,107 @@ class AgentToolbox:
                 "active_learning": al_dict,
             },
             next_suggested_tools=("diagnose_pose", "repair_pose", "campaign_rank"),
+        )
+
+    def _handle_analyze_solvation(self, inp: AnalyzeSolvationInput) -> ToolResponse:
+        pose_or_pred = self.workspace.get_pose_or_complex(inp.pose_id)
+        rep = analyze_interface_solvation(
+            pose_or_pred, inp.interface, grid_spacing=inp.grid_spacing
+        )
+        return ToolResponse(
+            ok=True,
+            tool="analyze_solvation",
+            pose_id=inp.pose_id,
+            summary=(
+                f"Solvation `{inp.pose_id}` ({inp.interface}): apolar={rep.apolar_burial_gain.value:+.2f}, "
+                f"polar_penalty={rep.polar_desolvation_penalty.value:+.2f} kcal/mol, "
+                f"bridging_waters={rep.n_bridging_waters}, frustrated_cavities={rep.n_frustrated_cavity_waters}."
+            ),
+            data=rep.to_dict(),
+            next_suggested_tools=("diagnose_pose", "repair_pose"),
+        )
+
+    def _handle_steer_pose(self, inp: SteerPoseInput) -> ToolResponse:
+        pose = self.workspace.get(inp.pose_id)
+        guide = PhysicsSteeringGuide.from_pose(
+            pose,
+            interface=inp.interface,
+            target_epitope=inp.target_epitope,
+            weights=SteeringWeights(),
+            device=pose.device,
+        )
+        rep = guide.steer_pose(
+            pose,
+            n_steps=inp.n_steps,
+            lr=inp.lr,
+            tether_weight=inp.tether_weight,
+        )
+        entry = self.workspace.register(
+            rep.steered_pose,
+            pose_id=inp.output_pose_id or f"{inp.pose_id}_steered",
+            parent_id=inp.pose_id,
+            operation="steer_pose",
+            params={"n_steps": inp.n_steps, "lr": inp.lr, "interface": inp.interface},
+        )
+        return ToolResponse(
+            ok=True,
+            tool="steer_pose",
+            pose_id=entry.pose_id,
+            summary=(
+                f"Steered `{inp.pose_id}` -> `{entry.pose_id}` ({inp.n_steps} steps): "
+                f"loss {rep.initial_loss:.3f} -> {rep.final_loss:.3f} "
+                f"(max disp={rep.max_atom_displacement_A:.2f} A)."
+            ),
+            data=rep.to_dict(),
+            next_suggested_tools=("explain_diff", "diagnose_pose"),
+        )
+
+    def _handle_analyze_ph_switch(self, inp: AnalyzePHSwitchInput) -> ToolResponse:
+        pose_or_pred = self.workspace.get_pose_or_complex(inp.pose_id)
+        rep = analyze_ph_switch(
+            pose_or_pred,
+            inp.interface,
+            ph_high=inp.ph_high,
+            ph_low=inp.ph_low,
+        )
+        return ToolResponse(
+            ok=True,
+            tool="analyze_ph_switch",
+            pose_id=inp.pose_id,
+            summary=(
+                f"pH switch `{inp.pose_id}` ({inp.interface}, pH {inp.ph_high}->{inp.ph_low}): "
+                f"ddG={rep.ddg_ph_switch.value:+.3f} kcal/mol, interface His={rep.n_interface_histidines}, "
+                f"acid_releasing={rep.is_acid_releasing_switch}."
+            ),
+            data=rep.to_dict(),
+            next_suggested_tools=("mutate_pose", "diagnose_pose"),
+        )
+
+    def _handle_score_mlip(self, inp: ScoreMLIPInput) -> ToolResponse:
+        pose = self.workspace.get(inp.pose_id)
+        mlip = MLIPScoreFunction(device=pose.device)
+        if inp.interface:
+            brep = mlip.score_binding(pose, inp.interface)
+            return ToolResponse(
+                ok=True,
+                tool="score_mlip",
+                pose_id=inp.pose_id,
+                summary=(
+                    f"MLIP (`{brep.backend_name}`) `{inp.pose_id}` ({inp.interface}): "
+                    f"dG_bind={brep.dG_bind.value:+.2f} kcal/mol."
+                ),
+                data=brep.to_dict(),
+                next_suggested_tools=("diagnose_pose", "analyze_solvation"),
+            )
+        rep = mlip.score_pose(pose)
+        return ToolResponse(
+            ok=True,
+            tool="score_mlip",
+            pose_id=inp.pose_id,
+            summary=(
+                f"MLIP (`{rep.backend_name}`) `{inp.pose_id}`: "
+                f"E={rep.energy.value:+.2f} kcal/mol, fmax={rep.fmax_kcal_mol_A:.2f} kcal/(mol*A)."
+            ),
+            data=rep.to_dict(),
+            next_suggested_tools=("steer_pose", "relax_pose"),
         )

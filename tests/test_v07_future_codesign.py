@@ -321,7 +321,7 @@ class TestCoDesignCampaignAnd24ToolAgent:
 
     def test_agent_toolbox_four_new_future_tools(self) -> None:
         tb = dm.AgentToolbox(dm.AgentWorkspace(default_device="cpu"))
-        assert len(tb.tool_names) == 24
+        assert len(tb.tool_names) >= 24
 
         # 1. analyze_antibody on real 1MEL VHH crystal structure
         r_load = tb.call("load_pose", {"path": str(MEL), "chains": ["A", "L"], "pose_id": "vhh_1mel"})
