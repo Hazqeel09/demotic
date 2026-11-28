@@ -96,9 +96,9 @@ uv sync --group dev
 - [x] **Dual-Physics Scoring & Autograd (`demotic.scoring`)**: Rosetta `beta2016` (all 25 terms, per-residue & symmetric pair matrices, finite-difference-verified PyTorch autograd), differentiable restraints (`HarmonicCoordinate`, `HarmonicDistance`, `FlatBottomDistance`, `Dihedral`), and `OpenMMScoreFunction` (AMBER ff14SB + GBn2).
 - [x] **Selectors & Movers (`demotic.selectors`, `demotic.movers`)**: Composable `ResidueSelector` algebra, `PackRotamersMover`, `MutateResidueMover`, `MutateSequenceMover`, `CartesianMinMover`, `KinematicMinMover`, `FastRelaxMover` (single & batched GPU), `OpenMMRelaxMover` (minimization + Langevin MD), `DifferentiableOptimizeMover`, `MonteCarloMover`, `AlignMover` (Kabsch SVD), `SequenceMover` (`>>`).
 - [x] **Interface Analysis & Mutational Scanning (`demotic.analysis`, `demotic.design`)**: Complete `InterfaceAnalyzer` (symmetric bound/unbound packing, FreeSASA `dSASA`, Connolly `Sc`, multi-probe `packstat`, H-bonds, salt bridges, exact `delta_unsat_hbonds`, OpenMM MM-GBSA) and batched GPU `AlanineScanner` & `SiteSaturationScanner`.
-- [ ] **Structural Quality & Benchmarking Suite (`demotic.analysis.metrics`)** *(in progress)*: MolProbity clashscore wrapper, Ramachandran analysis, Kabsch RMSD, TM-score (Zhang & Skolnick 2004), lDDT (Mariani et al. 2013), DockQ v2 (Basu & Wallner 2016 / Mirabello & Wallner 2024).
-- [ ] **Production CLI (`demotic`)** *(in progress)*: `demotic score`, `relax`, `pack`, `interface`, `alanine-scan`, `mutate`, `validate`, `dockq`.
-- [ ] **Generative / Equivariant Packing Plugins** *(roadmap)*: Plug-in adapters for FlowPacker / ProteinMPNN / LigandMPNN & ligand-interface workflows.
+- [x] **Structural Quality & Benchmarking Suite (`demotic.analysis.metrics`)**: MolProbity all-atom clashscore (C++17+OpenMP with exact 1-2/1-3/1-4 covalent exclusions & H-bond allowance), Richardson/Lovell Ramachandran analysis, Kabsch RMSD, TM-score (Zhang & Skolnick 2004), lDDT (Mariani et al. 2013), DockQ v2 (Basu & Wallner 2016 / Mirabello & Wallner 2024), P-SEA secondary structure.
+- [x] **Production CLI (`demotic`)**: `demotic info`, `score`, `relax`, `interface`, `alanine-scan`, `validate`, `dockq` (all supporting `--json` structured output).
+- [ ] **Generative & Equivariant Packing Plugins** *(roadmap)*: Plug-in adapters for FlowPacker / ProteinMPNN / LigandMPNN, small-molecule ligand-interface workflows, and Boltzmann ensemble MD sampling.
 
 ---
 
