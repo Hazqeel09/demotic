@@ -61,26 +61,66 @@ def _flatten_numeric_output(out: Any, prefix: str = "") -> dict[str, float]:
     )
 
 
-def _compute_icc_1_1(matrix: np.ndarray) -> float | None:
-    """Exact Shrout & Fleiss (1979) one-way random-effects ICC(1,1) on shape (n_inputs, n_repeats).
-
-    Measures reliability of a single scorer draw for distinguishing inputs:
-    ``ICC = (MSB - MSW) / (MSB + (k - 1) * MSW)``.
-    Returns ``None`` if ``n_inputs < 2`` or total variance is zero.
-    """
+def _compute_variance_components(matrix: np.ndarray) -> tuple[float | None, float | None, float | None]:
+    """One-way random-effects variance decomposition (Shrout & Fleiss 1979): (icc_1_1, var_between, var_within)."""
     n, k = matrix.shape
     if n < 2 or k < 2:
-        return None
+        return None, None, None
     grand_mean = float(np.mean(matrix))
     row_means = np.mean(matrix, axis=1)
     ss_between = float(k * np.sum((row_means - grand_mean) ** 2))
     ss_within = float(np.sum((matrix - row_means[:, None]) ** 2))
     msb = ss_between / (n - 1)
     msw = ss_within / (n * (k - 1))
+    var_within = max(0.0, msw)
+    var_between = max(0.0, (msb - msw) / k)
     denom = msb + (k - 1) * msw
     if denom <= 1e-18:
-        return 1.0 if msw <= 1e-18 else 0.0
-    return float(np.clip((msb - msw) / denom, -1.0, 1.0))
+        icc = 1.0 if msw <= 1e-18 else 0.0
+    else:
+        icc = float(np.clip((msb - msw) / denom, -1.0, 1.0))
+    return icc, var_between, var_within
+
+
+def spearman_brown_draws_needed(icc_1_1: float, target_reliability: float = 0.90) -> int | None:
+    """Exact Spearman-Brown prophecy formula: number of draws k* per design for ICC(1, k) >= target_reliability.
+
+    Answers 'more seeds per design, or more designs?' quantitatively:
+    ``k* = ceil(rho_target * (1 - ICC) / (ICC * (1 - rho_target)))``.
+    Returns ``1`` if single-draw ICC already meets ``target_reliability``, or ``None`` if ``ICC <= 0``.
+    """
+    if not (0.0 < target_reliability < 1.0):
+        raise ValueError(f"target_reliability must be in (0, 1), got {target_reliability}.")
+    if icc_1_1 >= target_reliability:
+        return 1
+    if icc_1_1 <= 1e-9:
+        return None
+    k_star = (target_reliability * (1.0 - icc_1_1)) / (icc_1_1 * (1.0 - target_reliability))
+    return max(1, int(math.ceil(k_star - 1e-12)))
+
+
+@dataclass(frozen=True, slots=True)
+class VarianceDecomposition:
+    """Answers 'more seeds per design, or more designs?' via ICC(1,1) + Spearman-Brown prophecy."""
+
+    icc_1_1: float
+    between_variance: float
+    within_variance: float
+    between_fraction: float
+    within_fraction: float
+    recommended_draws_for_090_icc: int | None
+    budget_advice: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "icc_1_1": round(self.icc_1_1, 4),
+            "between_variance": round(self.between_variance, 8),
+            "within_variance": round(self.within_variance, 8),
+            "between_fraction": round(self.between_fraction, 4),
+            "within_fraction": round(self.within_fraction, 4),
+            "recommended_draws_for_090_icc": self.recommended_draws_for_090_icc,
+            "budget_advice": self.budget_advice,
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,6 +173,7 @@ class DeterminismReport:
     mdd_95: float
     icc_1_1: float | None
     per_metric: dict[str, MetricDeterminismStats] = field(default_factory=dict)
+    variance_decomposition: dict[str, VarianceDecomposition] = field(default_factory=dict)
     summary: str = ""
     provenance: ProvenanceStamp | None = None
 
@@ -155,6 +196,7 @@ class DeterminismReport:
             "icc_1_1": None if self.icc_1_1 is None else round(self.icc_1_1, 4),
             "summary": self.summary,
             "per_metric": {k: v.to_dict() for k, v in self.per_metric.items()},
+            "variance_decomposition": {k: v.to_dict() for k, v in self.variance_decomposition.items()},
             "provenance": self.provenance.to_dict() if self.provenance else None,
         }
 
@@ -240,6 +282,7 @@ def check_reproducibility(
     ordered_keys = sorted(common_keys)
 
     per_metric: dict[str, MetricDeterminismStats] = {}
+    var_decomp: dict[str, VarianceDecomposition] = {}
     for mk in ordered_keys:
         mat = np.array(
             [[raw_runs[i][r][mk] for r in range(n_repeats)] for i in range(len(inputs))],
@@ -269,7 +312,37 @@ def check_reproducibility(
         within_var = ss_within / (len(inputs) * (n_repeats - 1))
         within_std = float(math.sqrt(max(0.0, within_var)))
         mdd_95 = float(1.959963984540054 * math.sqrt(2.0) * within_std)
-        icc = _compute_icc_1_1(mat)
+        icc, v_bet, v_win = _compute_variance_components(mat)
+
+        if icc is not None and v_bet is not None and v_win is not None:
+            tot_v = v_bet + v_win
+            b_frac = (v_bet / tot_v) if tot_v > 1e-18 else 1.0
+            w_frac = 1.0 - b_frac
+            k_rec = spearman_brown_draws_needed(icc, target_reliability=0.90)
+            if k_rec == 1:
+                advice = (
+                    f"Single-draw reliable (ICC={icc:.3f}, {100.0 * b_frac:.0f}% between-design variance): "
+                    "spend compute on MORE DESIGNS rather than extra seeds."
+                )
+            elif k_rec is not None:
+                advice = (
+                    f"Within-design noise is {100.0 * w_frac:.0f}% of total variance (ICC={icc:.3f}): "
+                    f"average >= {k_rec} seed(s)/draws per design to reach 0.90 ranking reliability."
+                )
+            else:
+                advice = (
+                    f"Scorer variance is dominated by noise (ICC={icc:.3f} <= 0): "
+                    "averaging seeds will not rescue ranking; replace or recalibrate the scorer."
+                )
+            var_decomp[mk] = VarianceDecomposition(
+                icc_1_1=icc,
+                between_variance=v_bet,
+                within_variance=v_win,
+                between_fraction=b_frac,
+                within_fraction=w_frac,
+                recommended_draws_for_090_icc=k_rec,
+                budget_advice=advice,
+            )
 
         per_metric[mk] = MetricDeterminismStats(
             metric=mk,
@@ -343,6 +416,7 @@ def check_reproducibility(
         mdd_95=worst.mdd_95,
         icc_1_1=min_icc,
         per_metric=per_metric,
+        variance_decomposition=var_decomp,
         summary=summary,
         provenance=prov,
     )

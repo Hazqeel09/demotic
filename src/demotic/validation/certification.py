@@ -26,6 +26,7 @@ import numpy as np
 from scipy.stats import beta as beta_dist
 
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
+from demotic.validation.calibration import ScoreCalibrator, fit_score_calibrator
 from demotic.validation.decoy_generator import GeneratedDecoy
 
 CertificationVerdict = Literal["certified", "rejected", "underpowered"]
@@ -246,11 +247,23 @@ class CertificationReport:
     decoy_iqr: float
     per_decoy_kind: dict[str, PerDecoyKindMetrics] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    calibrator: ScoreCalibrator | None = None
     provenance: ProvenanceStamp | None = None
 
     @property
     def passed(self) -> bool:
         return self.verdict == "certified"
+
+    def predict_proba(
+        self,
+        scores: float | Sequence[float] | np.ndarray,
+        *,
+        prior_positive: float | None = None,
+    ) -> float | np.ndarray:
+        """Return calibrated ``P(positive | score)`` with optional Bayes prior shift."""
+        if self.calibrator is None:
+            raise RuntimeError("No ScoreCalibrator attached to this CertificationReport.")
+        return self.calibrator.predict_proba(scores, prior_positive=prior_positive)
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -290,6 +303,7 @@ class CertificationReport:
                 "decoy_iqr": round(self.decoy_iqr, 4),
             },
             "per_decoy_kind": {k: v.to_dict() for k, v in self.per_decoy_kind.items()},
+            "calibrator": self.calibrator.to_dict() if self.calibrator else None,
             "warnings": list(self.warnings),
             "provenance": self.provenance.to_dict() if self.provenance else None,
         }
@@ -534,6 +548,8 @@ def certify(
         strict_clean_git=strict_clean_git,
     )
 
+    cal = fit_score_calibrator(raw_pos, raw_neg, higher_is_better=inferred_higher, method="platt")
+
     return CertificationReport(
         descriptor_name=name,
         verdict=verdict,
@@ -566,6 +582,7 @@ def certify(
         decoy_iqr=d_q75 - d_q25,
         per_decoy_kind=per_kind,
         warnings=warnings,
+        calibrator=cal,
         provenance=prov,
     )
 

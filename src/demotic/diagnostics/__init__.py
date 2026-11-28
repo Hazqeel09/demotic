@@ -24,6 +24,13 @@ from .diagnosis import (
     StrengthFinding,
 )
 from .explain import DiffReport, explain_diff
+from .ranking import (
+    CertifiedRankReport,
+    LOAOAxisStability,
+    RankAxis,
+    RankedCandidate,
+    aggregate_certified_ranks,
+)
 from .repair import AppliedRepair, DesignRepairer, RepairReport
 
 __all__ = [
@@ -32,6 +39,7 @@ __all__ = [
     "CampaignAnalyzer",
     "CampaignEntry",
     "CampaignReport",
+    "CertifiedRankReport",
     "DefectFinding",
     "DesignDoctor",
     "DesignRepairer",
@@ -40,6 +48,9 @@ __all__ = [
     "FailureRegime",
     "GateBottleneck",
     "GateCheck",
+    "LOAOAxisStability",
+    "RankAxis",
+    "RankedCandidate",
     "RecommendedAction",
     "RegionalAttribution",
     "RepairReport",
@@ -47,6 +58,7 @@ __all__ = [
     "ShortlistReport",
     "StrengthFinding",
     "VetoedDesign",
+    "aggregate_certified_ranks",
     "compute_constrained_pareto_ranks",
     "compute_pareto_ranks_and_crowding",
     "explain_diff",

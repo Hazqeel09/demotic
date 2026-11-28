@@ -6,7 +6,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](pyproject.toml)
-[![Version 0.4.0](https://img.shields.io/badge/version-0.4.0-brightgreen.svg)](pyproject.toml)
+[![Version 0.5.0](https://img.shields.io/badge/version-0.5.0-brightgreen.svg)](pyproject.toml)
 
 ---
 
@@ -16,17 +16,18 @@ Legacy PyRosetta is locked behind restrictive non-commercial licensing, single-s
 
 **Demotic** unifies top permissive open-source physics engines, a spatial-hash-accelerated C++17+OpenMP batched geometry engine, a **Glass-Box diagnostic & closed-loop repair engine**, a **statistical judge certification & reproducibility suite**, and an **agentic-ready MCP server + multi-LLM toolbox** behind one clean, composable, PyTorch-native Python API & CLI — **100% MIT licensed and commercial-ready**:
 
-| Capability | Legacy PyRosetta | Fragmented OSS Scripts | **Demotic v0.4.0** |
+| Capability | Legacy PyRosetta | Fragmented OSS Scripts | **Demotic v0.5.0** |
 | :--- | :--- | :--- | :--- |
 | **License** | Non-commercial / paid commercial | Mixed / ad-hoc | **100% OSI Permissive (MIT)** |
-| **Physics Engines** | Single engine (Rosetta C++ CPU) | Single engine or subprocess hacks | **Dual-Physics Core**: GPU Rosetta `beta2016` / `RosettaGenFF` (`tmol`) **+** GPU AMBER `ff14SB` + `GBn2` (`OpenMM`) |
+| **Physics Engines & Units Safety** | Single engine (Rosetta C++ CPU) | Conflated kJ/mol & REU | **Dual-Physics Core** (`tmol` GPU Rosetta `beta2016`/`RosettaGenFF` + `OpenMM` AMBER `ff14SB`/`GBn2` + native PDBFixer `prepare_structure`) with **units-typed `EnergyValue`** refusing cross-unit `REU` vs `kcal/mol`/`kJ/mol` errors |
 | **Differentiability** | None | Low-level tensors only | **First-class PyTorch Autograd** through atomic coordinates + differentiable restraints (`L-BFGS`/`Adam` or ML loops) |
-| **Judge Certification & Adversarial Decoys** | None | Anecdotal 2-sample checks | **`validation.certify`** (exact ROC-AUC + bootstrap 95% CI, **BEDROC(20)**, PR-AUC, permutation $p$, Clopper-Pearson FPR cutoff, **power gating**, per-decoy blind-spot attribution) + **`validation.make_decoys`** (6 matched adversarial classes incl. **greasy hydrophobic traps**, charge-swap, rigid-body) |
-| **Reproducibility & Ensemble Scoring** | Single-draw trust | Unreported GPU drift | **`check_reproducibility`** (exact determinism, repeat deltas, **Shrout–Fleiss ICC(1,1)**, **Minimum Detectable Difference $\text{MDD}_{95}$**) + **`interface_score_ensemble` / `score_ensemble`** (median, IQR, MAD, **Wilson 95% CI convergence rate**) |
+| **Judge Certification & Posterior Calibration** | None | Anecdotal 2-sample checks | **`validation.certify`** (ROC-AUC + bootstrap CI, **BEDROC(20)**, PR-AUC, permutation $p$, Clopper-Pearson FPR cutoff, power gating, per-decoy blind-spot breakdown) + **`ScoreCalibrator`** (Platt / Isotonic PAVA + Bayes prior-shift $P(\text{binder}\mid s)$) + **`validation.make_decoys`** (6 adversarial classes) |
+| **Reproducibility, ICC & Ensemble Scoring** | Single-draw trust | Unreported GPU drift | **`check_reproducibility`** (determinism, $\text{MDD}_{95}$, **Shrout–Fleiss ICC(1,1)** + **Spearman-Brown draws-needed advisor**) + **`interface_score_ensemble` / `score_ensemble`** (median, IQR, Wilson 95% CI convergence rate) |
 | **High-Throughput Batched Geometry** | Single-pose CPU | Slow Python loops (~8 s/pose) | **GIL-free C++17+OpenMP `shape_complementarity_batch` & `packstat_batch` + parallel `buns_batch`** (processes hundreds of complexes in seconds) |
-| **Smart Shortlisting & Conformal Cascades** | Linear weighted sums | Ad-hoc cutoffs | **Deb (2002) Constrained-Domination NSGA-II** + **`select_diverse_shortlist`** (hard vetoes + TM-score/SeqID clustering + MaxMin) + **Counterfactual & Regional Gate Attribution** + **Conformal Risk Control `PrefilterLadder`** (finite-sample recall guarantee) |
-| **Glass-Box Diagnostics & Repair** | Black-box scalar scores | None | **`DesignDoctor`**, **`explain_diff`**, **`DesignRepairer`**, **`CampaignAnalyzer`** (literature-cited gates, protected binding anchors, exact residue/atom/term root causes, closed-loop GPU repair) |
-| **Resumable Sweeps & Provenance** | Manual scripts | Lost work on mid-run crash | **Atomic JSONL `BatchRunner`** (checkpoint resume, input-hash invalidation, per-item process/thread timeouts, fault isolation) + **Cryptographic `ProvenanceStamp`** (git commit, dirty flag & files, SHA-256 input hash) in every report |
+| **Certified Ranking, Diverse Pareto & Conformal Cascades** | Linear weighted sums | Bare integer ranks | **`aggregate_certified_ranks`** (auto-excludes uncertified axes, **LOAO stability**, **bootstrap 95% rank CIs** & indistinguishable top set) + **Deb Constrained-Domination NSGA-II** + **`select_diverse_shortlist`** + **Conformal `PrefilterLadder`** |
+| **Boltz / AlphaFold Native Adapters** | Not supported | 200-line hand-rolled glue | **`Pose.from_boltz` / `Pose.from_alphafold`** returning aligned `PredictedComplex` (auto-discovered `.cif`/`.npz`/`.json`, `[0,1]`→`[0,100]` pLDDT normalization) + CI **golden-value confidence regression table** (Dunbrack ipSAE v4, Zhu 2023 pDockQ2, Bryant pDockQ, Kim LIS) |
+| **Glass-Box Diagnostics & Repair** | Black-box scalar scores | None | **`DesignDoctor`**, **`explain_diff`**, **`DesignRepairer`**, **`CampaignAnalyzer`** (literature-cited gates, protected binding anchors, exact residue/atom/term root causes, closed-loop GPU repair, counterfactual & regional gate attribution) |
+| **Resumable Sweeps, Immutable Stages & Provenance** | Manual scripts | Lost work / overwritten batches | **Atomic JSONL `BatchRunner`** (checkpoint resume, persistent crash-restarting process timeout) + **Immutable `StagePipeline`** (commit-sealed tags) + **Cryptographic `ProvenanceStamp`** in every report |
 | **Agentic & MCP Native** | Not supported | Fragile shell wrappers | **Stateful `AgentWorkspace`** (SHA-256 provenance DAG), **20-tool `AgentToolbox`** (strict Pydantic schemas for **OpenAI / Anthropic / Gemini / MCP** with actionable `recovery_hint`), zero-dependency JSON-RPC 2.0 **`demotic mcp`** server, `AGENTS.md` & `SKILL.md` |
 | **Protein–Protein Interfaces** | CPU-only, restricted | Placeholders for SC / packstat / BUNS | **Zero-placeholder `InterfaceAnalyzer`**: symmetric bound/unbound packing, FreeSASA `dSASA`, **exact C++17+OpenMP Connolly `sc_value`**, multi-probe **`packstat`**, H-bonds, salt bridges, exact **`delta_unsat_hbonds`**, optional **OpenMM MM-GBSA** |
 | **Protein–Ligand & Drug Design** | Complex `.params` setup | Separate tools | **Native `LigandInterfaceAnalyzer`**: automatic RosettaGenFF (`prepare_ligands=True`), **PLIP** non-covalent profiler (H-bonds, hydrophobic, $\pi$-stacking, cation-$\pi$, halogen bonds), **RDKit** QED/Ro5/cLogP, **ligand strain energy**, ligand efficiency, Connolly $S_c$ |

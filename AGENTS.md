@@ -4,11 +4,11 @@ This repository implements **Demotic** — an open-source, GPU-native, different
 
 ## Architecture (Strict Acyclic Layered DAG)
 Never introduce circular imports across layers:
-- **Layer 0–1**: `demotic.types`, `demotic.core` (`Pose`, `PoseBatch`, `io`, `provenance` [`ProvenanceStamp`, `capture_provenance`]), `demotic.native` (C++17+OpenMP single & batched Connolly $S_c$, multi-probe SASA, MolProbity clashscore).
+- **Layer 0–1**: `demotic.types` (`EnergyValue`, `UnitMismatchError`), `demotic.core` (`Pose`, `PoseBatch`, `io`, `adapters` [`Pose.from_boltz`, `Pose.from_alphafold`, `PredictedComplex`], `prep` [`prepare_structure` via PDBFixer], `provenance` [`ProvenanceStamp`, `capture_provenance`]), `demotic.native` (C++17+OpenMP single & batched Connolly $S_c$, multi-probe SASA, MolProbity clashscore).
 - **Layer 2**: `demotic.scoring` (`ScoreFunction` beta2016 + PyTorch autograd, differentiable `Restraint`s, `OpenMMScoreFunction`).
 - **Layer 3–4**: `demotic.selectors` (boolean algebra `& | ~ -`), `demotic.movers` (`PackRotamers`, `MutateResidue`, `FastRelax`, `OpenMMRelax`, `DifferentiableOptimize`, `MonteCarlo`, `Align`, `SequenceMover` `>>`).
-- **Layer 5**: `demotic.analysis` (`surface` [single & batched $S_c$/PackStat], `interactions` [single & batched BUNS/dBUNS], `interface` [`InterfaceAnalyzer`, `interface_score_ensemble`], `metrics`, `confidence` [Dunbrack ipSAE v4, pDockQ2, LIS]).
-- **Layer 6**: `demotic.ligand` (RosettaGenFF, PLIP, RDKit), `demotic.dynamics` (GPU OpenMM MD + ensemble MM-GBSA), `demotic.design` (`scanning`, `developability`, `symmetry`, `docking`), `demotic.diagnostics` (`DesignDoctor`, `explain_diff`, `DesignRepairer`, `CampaignAnalyzer`, `select_diverse_shortlist`), `demotic.validation` (`certify`, `make_decoys`, `check_reproducibility`, `score_ensemble`, `PrefilterLadder`), `demotic.pipeline` (`BatchRunner`).
+- **Layer 5**: `demotic.analysis` (`surface` [single & batched $S_c$/PackStat], `interactions` [single & batched BUNS/dBUNS], `interface` [`InterfaceAnalyzer`, `interface_score_ensemble`], `metrics`, `confidence` [Dunbrack ipSAE v4, Zhu 2023 pDockQ2, Bryant pDockQ, Kim LIS]).
+- **Layer 6**: `demotic.ligand` (RosettaGenFF, PLIP, RDKit), `demotic.dynamics` (GPU OpenMM MD + ensemble MM-GBSA), `demotic.design` (`scanning`, `developability`, `symmetry`, `docking`), `demotic.diagnostics` (`DesignDoctor`, `explain_diff`, `DesignRepairer`, `CampaignAnalyzer`, `select_diverse_shortlist`, `aggregate_certified_ranks`), `demotic.validation` (`certify`, `ScoreCalibrator`, `make_decoys`, `check_reproducibility`, `score_ensemble`, `PrefilterLadder`), `demotic.pipeline` (`BatchRunner`, `StagePipeline`).
 - **Layer 7**: `demotic.agent` (`AgentWorkspace`, `AgentToolbox` [20 tools], `DemoticMCPServer`), `demotic.cli`, `demotic.__init__`.
 
 ## Recommended Agentic Design Loop (Glass-Box)

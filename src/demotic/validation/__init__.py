@@ -1,5 +1,6 @@
 """Scientific Judge Validation, Adversarial Decoys, Reproducibility Auditing, and Conformal Prefilter Ladders."""
 
+from .calibration import CalibrationMethod, ScoreCalibrator, fit_score_calibrator
 from .certification import (
     CertificationReport,
     CertificationVerdict,
@@ -26,14 +27,17 @@ from .reproducibility import (
     EnsembleScoreReport,
     MetricDeterminismStats,
     ReproducibilityVerdict,
+    VarianceDecomposition,
     check_reproducibility,
     score_ensemble,
+    spearman_brown_draws_needed,
     summarize_ensemble_metric,
 )
 
 __all__ = [
     "DEFAULT_DECOY_KINDS",
     "CalibratedTier",
+    "CalibrationMethod",
     "CertificationReport",
     "CertificationVerdict",
     "DecoyKind",
@@ -48,10 +52,14 @@ __all__ = [
     "PrefilterLadder",
     "PrefilterTier",
     "ReproducibilityVerdict",
+    "ScoreCalibrator",
+    "VarianceDecomposition",
     "certify",
     "check_reproducibility",
     "compare_descriptors",
+    "fit_score_calibrator",
     "make_decoys",
     "score_ensemble",
+    "spearman_brown_draws_needed",
     "summarize_ensemble_metric",
 ]
