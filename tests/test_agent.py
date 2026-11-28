@@ -63,10 +63,18 @@ def test_workspace_handle_allocation_and_provenance_dag(tmp_path: Path) -> None:
 def test_toolbox_schema_exporters_all_providers() -> None:
     tb = dm.AgentToolbox()
     names = tb.tool_names
-    assert len(names) == 16
-    assert {"load_pose", "diagnose_pose", "repair_pose", "explain_diff", "campaign_rank"}.issubset(
-        set(names)
-    )
+    assert len(names) == 20
+    assert {
+        "load_pose",
+        "diagnose_pose",
+        "repair_pose",
+        "explain_diff",
+        "campaign_rank",
+        "make_decoys",
+        "certify_descriptor",
+        "score_interface_ensemble",
+        "shortlist_diverse",
+    }.issubset(set(names))
 
     mcp = tb.mcp_tools()
     openai = tb.openai_tools()
@@ -295,7 +303,7 @@ def test_mcp_server_protocol_and_stdio_roundtrip() -> None:
 
     # ping & tools/list
     assert by_id[2]["result"] == {}
-    assert len(by_id[3]["result"]["tools"]) == 16
+    assert len(by_id[3]["result"]["tools"]) == 20
 
     # tools/call success & error
     load_res = by_id[4]["result"]
@@ -338,7 +346,7 @@ def test_cli_tools_schema_and_diagnose() -> None:
         res = runner.invoke(app, ["tools-schema", "--provider", provider])
         assert res.exit_code == 0, res.output
         data = json.loads(res.output)
-        assert isinstance(data, list) and len(data) == 16
+        assert isinstance(data, list) and len(data) == 20
 
     bad = runner.invoke(app, ["tools-schema", "--provider", "unknown"])
     assert bad.exit_code != 0

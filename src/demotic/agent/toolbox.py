@@ -16,12 +16,14 @@ from pydantic import BaseModel, Field, ValidationError
 
 from demotic.agent.workspace import AgentWorkspace
 from demotic.analysis.interactions import find_disulfides
-from demotic.analysis.interface import InterfaceAnalyzer
+from demotic.analysis.interface import InterfaceAnalyzer, interface_score_ensemble
+from demotic.analysis.metrics import compute_clashscore
+from demotic.analysis.surface import compute_packstat, compute_shape_complementarity
 from demotic.core.pose import Pose
 from demotic.design.developability import compute_developability
 from demotic.design.docking import DockingRefiner
 from demotic.design.scanning import AlanineScanner
-from demotic.diagnostics.campaign import CampaignAnalyzer
+from demotic.diagnostics.campaign import CampaignAnalyzer, select_diverse_shortlist
 from demotic.diagnostics.diagnosis import DesignDoctor
 from demotic.diagnostics.explain import explain_diff
 from demotic.diagnostics.repair import DesignRepairer
@@ -30,6 +32,8 @@ from demotic.movers.packing import MutateResidueMover
 from demotic.movers.relax import FastRelaxMover, OpenMMRelaxMover
 from demotic.scoring.openmm_scoring import OpenMMScoreFunction
 from demotic.scoring.score_function import ScoreFunction
+from demotic.validation.certification import certify
+from demotic.validation.decoy_generator import DecoyKind, make_decoys
 
 # ---------------------------------------------------------------------------
 # Strict Pydantic Input Schemas (used for validation + LLM JSON schema export)
@@ -136,6 +140,45 @@ class DockPoseInput(BaseModel):
 class CampaignRankInput(BaseModel):
     pose_ids: list[str] = Field(min_length=1, description="List of pose handles to compare and Pareto-rank.")
     interface: str | None = Field(default=None, description="Optional interface spec for interface objectives.")
+
+
+class MakeDecoysInput(BaseModel):
+    pose_id: str = Field(description="Reference positive pose handle.")
+    interface: str | None = Field(default=None, description="Optional interface spec like 'E_I' (required for rigid_body).")
+    kinds: list[str] = Field(
+        default=["sequence_scramble", "surface_shuffle", "greasy_interface", "charge_swap"],
+        description="Adversarial decoy kinds: sequence_scramble, surface_shuffle, chain_reverse, greasy_interface, charge_swap, rigid_body.",
+    )
+    n_per_kind: int = Field(default=1, ge=1, le=10, description="Number of decoys per kind.")
+    repack: bool = Field(default=True, description="Repack side chains on generated decoys.")
+    seed: int = Field(default=42, description="Deterministic RNG seed.")
+
+
+class CertifyDescriptorInput(BaseModel):
+    metric: str = Field(
+        description="Built-in metric to certify: 'total_score', 'clashscore', 'packstat', 'sc_value', 'dG_separated', 'dG_cross', 'delta_unsat_hbonds'."
+    )
+    control_pose_ids: list[str] = Field(min_length=1, description="Positive control pose handles.")
+    decoy_pose_ids: list[str] = Field(min_length=1, description="Negative decoy pose handles.")
+    interface: str | None = Field(default=None, description="Required for interface metrics (sc_value, dG_separated, dG_cross, delta_unsat_hbonds).")
+    target_fpr: float = Field(default=0.05, ge=0.0, lt=1.0, description="Target false-positive rate for cutoff calibration.")
+    min_samples_per_class: int = Field(default=5, ge=1, description="Minimum controls and decoys for full certification.")
+
+
+class ScoreInterfaceEnsembleInput(BaseModel):
+    pose_id: str = Field(description="Complex pose handle.")
+    interface: str = Field(description="Interface spec like 'E_I'.")
+    n: int = Field(default=5, ge=2, le=20, description="Number of independent stochastic packing draws.")
+    pack_separated: bool = Field(default=True, description="Symmetrically repack bound & unbound states per draw.")
+
+
+class ShortlistDiverseInput(BaseModel):
+    pose_ids: list[str] = Field(min_length=1, description="Candidate pose handles to shortlist.")
+    k: int = Field(default=5, ge=1, le=100, description="Maximum number of diverse candidates to return.")
+    interface: str | None = Field(default=None, description="Optional interface spec for interface objectives.")
+    tm_threshold: float = Field(default=0.80, ge=0.0, le=1.0, description="TM-score clustering threshold.")
+    seq_id_threshold: float = Field(default=0.85, ge=0.0, le=1.0, description="Sequence identity clustering threshold.")
+    max_clashscore: float = Field(default=15.0, ge=0.0, description="Hard veto cutoff on MolProbity clashscore.")
 
 
 # ---------------------------------------------------------------------------
@@ -399,9 +442,33 @@ class AgentToolbox:
         )
         self._register(
             "campaign_rank",
-            "Run NSGA-II Pareto frontier ranking and cohort failure-mode bottleneck attribution over multiple pose handles.",
+            "Run NSGA-II Pareto frontier ranking, counterfactual gate attribution, and regional defect analysis over multiple pose handles.",
             CampaignRankInput,
             self._handle_campaign_rank,
+        )
+        self._register(
+            "make_decoys",
+            "Generate adversarial property-matched negative decoys (sequence_scramble, surface_shuffle, chain_reverse, greasy_interface, charge_swap, rigid_body) and register their pose handles.",
+            MakeDecoysInput,
+            self._handle_make_decoys,
+        )
+        self._register(
+            "certify_descriptor",
+            "Statistically certify a biophysical judge (ROC-AUC, bootstrap CI, BEDROC(20), permutation p-value, FPR cutoff, and power gating) on workspace controls vs decoys.",
+            CertifyDescriptorInput,
+            self._handle_certify_descriptor,
+        )
+        self._register(
+            "score_interface_ensemble",
+            "Run multi-draw interface scoring returning robust median, IQR, and Wilson-CI convergence rate above biophysical floors.",
+            ScoreInterfaceEnsembleInput,
+            self._handle_score_interface_ensemble,
+        )
+        self._register(
+            "shortlist_diverse",
+            "Apply hard vetoes + Deb Constrained-Domination Pareto + TM-score/sequence clustering to select a diverse top-k shortlist.",
+            ShortlistDiverseInput,
+            self._handle_shortlist_diverse,
         )
 
     def _handle_load_pose(self, inp: LoadPoseInput) -> ToolResponse:
@@ -729,5 +796,139 @@ class AgentToolbox:
                 f"({[e.name for e in rep.pareto_front[:5]]}); top bottleneck gate: `{top_bottle}`."
             ),
             data=rep.to_dict(),
-            next_suggested_tools=("diagnose_pose", "repair_pose", "save_pose"),
+            next_suggested_tools=("shortlist_diverse", "diagnose_pose", "repair_pose", "save_pose"),
+        )
+
+    def _handle_make_decoys(self, inp: MakeDecoysInput) -> ToolResponse:
+        pose = self.workspace.get(inp.pose_id)
+        kinds_typed: list[DecoyKind] = [k for k in inp.kinds]  # type: ignore[misc]
+        decoys = make_decoys(
+            pose,
+            interface=inp.interface,
+            kinds=kinds_typed,
+            n_per_kind=inp.n_per_kind,
+            repack=inp.repack,
+            seed=inp.seed,
+        )
+        decoy_ids: list[str] = []
+        decoy_meta: list[dict[str, object]] = []
+        for dec in decoys:
+            entry = self.workspace.register(
+                dec.pose,
+                pose_id=dec.pose.name,
+                parent_id=inp.pose_id,
+                operation=f"make_decoy_{dec.kind}",
+                params={"kind": dec.kind, "interface": inp.interface, "n_mutations": dec.n_mutations},
+            )
+            decoy_ids.append(entry.pose_id)
+            meta = dec.to_dict()
+            meta["pose_id"] = entry.pose_id
+            decoy_meta.append(meta)
+        return ToolResponse(
+            ok=True,
+            tool="make_decoys",
+            pose_id=inp.pose_id,
+            summary=f"Generated {len(decoy_ids)} adversarial decoy(s) from `{inp.pose_id}` across kinds {inp.kinds}.",
+            data={"decoy_pose_ids": decoy_ids, "decoys": decoy_meta},
+            next_suggested_tools=("certify_descriptor", "campaign_rank"),
+        )
+
+    def _handle_certify_descriptor(self, inp: CertifyDescriptorInput) -> ToolResponse:
+        controls = [self.workspace.get(pid) for pid in inp.control_pose_ids]
+        decoys = [self.workspace.get(pid) for pid in inp.decoy_pose_ids]
+        m = inp.metric.strip()
+        iface_metrics = {"sc_value", "dG_separated", "dG_cross", "delta_unsat_hbonds"}
+        if m in iface_metrics and not inp.interface:
+            raise ValueError(f"Metric {m!r} requires `interface` (e.g. 'E_I').")
+
+        higher_map: dict[str, bool] = {
+            "total_score": False,
+            "clashscore": False,
+            "packstat": True,
+            "sc_value": True,
+            "dG_separated": False,
+            "dG_cross": False,
+            "delta_unsat_hbonds": False,
+        }
+        if m not in higher_map:
+            raise ValueError(
+                f"Unknown metric {m!r}. Supported: {sorted(higher_map.keys())}."
+            )
+
+        def _eval(p: Pose) -> float:
+            if m == "total_score":
+                return ScoreFunction.beta2016(device=p.device, param_db=p.param_db).score(p)
+            if m == "clashscore":
+                return compute_clashscore(p).clashscore
+            if m == "packstat":
+                return compute_packstat(p).packstat
+            assert inp.interface is not None
+            if m == "sc_value":
+                lhs, rhs = inp.interface.split("_", 1)
+                return compute_shape_complementarity(p, list(lhs), list(rhs)).sc
+            rep = InterfaceAnalyzer(inp.interface, pack_separated=False).analyze(p)
+            return float(getattr(rep, m))
+
+        cert = certify(
+            _eval,
+            controls,
+            decoys,
+            descriptor_name=m,
+            target_fpr=inp.target_fpr,
+            higher_is_better=higher_map[m],
+            min_samples_per_class=inp.min_samples_per_class,
+        )
+        return ToolResponse(
+            ok=True,
+            tool="certify_descriptor",
+            summary=(
+                f"Certify `{m}`: verdict={cert.verdict.upper()}, AUC={cert.auc:.3f} "
+                f"(95% CI [{cert.auc_ci95_low:.3f}, {cert.auc_ci95_high:.3f}]), "
+                f"BEDROC(20)={cert.bedroc_20:.3f}, p={cert.permutation_p_value:.3g}."
+            ),
+            data=cert.to_dict(),
+            next_suggested_tools=("campaign_rank", "shortlist_diverse"),
+        )
+
+    def _handle_score_interface_ensemble(self, inp: ScoreInterfaceEnsembleInput) -> ToolResponse:
+        pose = self.workspace.get(inp.pose_id)
+        ens = interface_score_ensemble(
+            pose,
+            inp.interface,
+            n=inp.n,
+            pack_separated=inp.pack_separated,
+        )
+        return ToolResponse(
+            ok=True,
+            tool="score_interface_ensemble",
+            pose_id=inp.pose_id,
+            summary=(
+                f"Ensemble ({inp.n} draws) `{inp.pose_id}` ({inp.interface}): "
+                f"dG_sep median={ens.dG_separated_median:.2f} (IQR={ens.dG_separated_iqr:.2f}), "
+                f"joint convergence={100.0 * ens.joint_convergence_rate:.1f}%."
+            ),
+            data=ens.to_dict(),
+            next_suggested_tools=("diagnose_pose", "repair_pose"),
+        )
+
+    def _handle_shortlist_diverse(self, inp: ShortlistDiverseInput) -> ToolResponse:
+        poses = [self.workspace.get(pid) for pid in inp.pose_ids]
+        camp = CampaignAnalyzer(interface=inp.interface).analyze_poses(poses)
+        sl = select_diverse_shortlist(
+            camp,
+            poses=poses,
+            k=inp.k,
+            hard_vetoes={"clashscore": ("<=", inp.max_clashscore)},
+            tm_threshold=inp.tm_threshold,
+            seq_id_threshold=inp.seq_id_threshold,
+        )
+        return ToolResponse(
+            ok=True,
+            tool="shortlist_diverse",
+            summary=(
+                f"Shortlisted {len(sl.selected)}/{inp.k} diverse candidates from {sl.n_input} designs "
+                f"({sl.n_vetoed} vetoed, {sl.n_clusters} clusters): {[s.name for s in sl.selected]}."
+            ),
+            data=sl.to_dict(),
+            next_suggested_tools=("score_interface_ensemble", "save_pose"),
         )

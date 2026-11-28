@@ -6,23 +6,28 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](pyproject.toml)
-[![Version 0.3.0](https://img.shields.io/badge/version-0.3.0-brightgreen.svg)](pyproject.toml)
+[![Version 0.4.0](https://img.shields.io/badge/version-0.4.0-brightgreen.svg)](pyproject.toml)
 
 ---
 
 ## Why Demotic?
 
-Legacy PyRosetta is locked behind restrictive non-commercial licensing, single-structure CPU execution, non-differentiable C++ bindings, and opaque black-box scores — and it lacks molecular dynamics, AlphaFold3/Boltz-2 confidence scoring, biologics developability, causal diagnostics, and native AI-agent integration. Fragmented "PyRosetta-free" glue scripts rely on subprocess hacks and hardcoded placeholders (`0.70` for Shape Complementarity, missing `packstat` and `delta_unsat_hbonds`).
+Legacy PyRosetta is locked behind restrictive non-commercial licensing, single-structure CPU execution, non-differentiable C++ bindings, and opaque black-box scores — and it lacks molecular dynamics, AlphaFold3/Boltz-2 confidence scoring, biologics developability, judge certification, reproducibility auditing, conformal pre-filter cascades, resumable pipelines, and native AI-agent integration. Fragmented "PyRosetta-free" glue scripts rely on subprocess hacks and hardcoded placeholders (`0.70` for Shape Complementarity, missing `packstat` and `delta_unsat_hbonds`).
 
-**Demotic** unifies top permissive open-source physics engines, a spatial-hash-accelerated C++17+OpenMP geometry engine, a **Glass-Box diagnostic & closed-loop repair engine**, and an **agentic-ready MCP server + multi-LLM toolbox** behind one clean, composable, PyTorch-native Python API & CLI — **100% MIT licensed and commercial-ready**:
+**Demotic** unifies top permissive open-source physics engines, a spatial-hash-accelerated C++17+OpenMP batched geometry engine, a **Glass-Box diagnostic & closed-loop repair engine**, a **statistical judge certification & reproducibility suite**, and an **agentic-ready MCP server + multi-LLM toolbox** behind one clean, composable, PyTorch-native Python API & CLI — **100% MIT licensed and commercial-ready**:
 
-| Capability | Legacy PyRosetta | Fragmented OSS Scripts | **Demotic v0.3.0** |
+| Capability | Legacy PyRosetta | Fragmented OSS Scripts | **Demotic v0.4.0** |
 | :--- | :--- | :--- | :--- |
 | **License** | Non-commercial / paid commercial | Mixed / ad-hoc | **100% OSI Permissive (MIT)** |
 | **Physics Engines** | Single engine (Rosetta C++ CPU) | Single engine or subprocess hacks | **Dual-Physics Core**: GPU Rosetta `beta2016` / `RosettaGenFF` (`tmol`) **+** GPU AMBER `ff14SB` + `GBn2` (`OpenMM`) |
 | **Differentiability** | None | Low-level tensors only | **First-class PyTorch Autograd** through atomic coordinates + differentiable restraints (`L-BFGS`/`Adam` or ML loops) |
-| **Glass-Box Diagnostics & Repair** | Black-box scalar scores | None | **`DesignDoctor`**, **`explain_diff`**, **`DesignRepairer`**, **`CampaignAnalyzer`** (literature-cited gates, protected binding anchors, exact residue/atom/term root causes, closed-loop GPU repair, exact **NSGA-II Pareto** + sole-blocker cohort attribution) |
-| **Agentic & MCP Native** | Not supported | Fragile shell wrappers | **Stateful `AgentWorkspace`** (SHA-256 provenance DAG), **16-tool `AgentToolbox`** (strict Pydantic schemas for **OpenAI / Anthropic / Gemini / MCP** with actionable `recovery_hint`), zero-dependency JSON-RPC 2.0 **`demotic mcp`** server, `AGENTS.md` & `SKILL.md` |
+| **Judge Certification & Adversarial Decoys** | None | Anecdotal 2-sample checks | **`validation.certify`** (exact ROC-AUC + bootstrap 95% CI, **BEDROC(20)**, PR-AUC, permutation $p$, Clopper-Pearson FPR cutoff, **power gating**, per-decoy blind-spot attribution) + **`validation.make_decoys`** (6 matched adversarial classes incl. **greasy hydrophobic traps**, charge-swap, rigid-body) |
+| **Reproducibility & Ensemble Scoring** | Single-draw trust | Unreported GPU drift | **`check_reproducibility`** (exact determinism, repeat deltas, **Shrout–Fleiss ICC(1,1)**, **Minimum Detectable Difference $\text{MDD}_{95}$**) + **`interface_score_ensemble` / `score_ensemble`** (median, IQR, MAD, **Wilson 95% CI convergence rate**) |
+| **High-Throughput Batched Geometry** | Single-pose CPU | Slow Python loops (~8 s/pose) | **GIL-free C++17+OpenMP `shape_complementarity_batch` & `packstat_batch` + parallel `buns_batch`** (processes hundreds of complexes in seconds) |
+| **Smart Shortlisting & Conformal Cascades** | Linear weighted sums | Ad-hoc cutoffs | **Deb (2002) Constrained-Domination NSGA-II** + **`select_diverse_shortlist`** (hard vetoes + TM-score/SeqID clustering + MaxMin) + **Counterfactual & Regional Gate Attribution** + **Conformal Risk Control `PrefilterLadder`** (finite-sample recall guarantee) |
+| **Glass-Box Diagnostics & Repair** | Black-box scalar scores | None | **`DesignDoctor`**, **`explain_diff`**, **`DesignRepairer`**, **`CampaignAnalyzer`** (literature-cited gates, protected binding anchors, exact residue/atom/term root causes, closed-loop GPU repair) |
+| **Resumable Sweeps & Provenance** | Manual scripts | Lost work on mid-run crash | **Atomic JSONL `BatchRunner`** (checkpoint resume, input-hash invalidation, per-item process/thread timeouts, fault isolation) + **Cryptographic `ProvenanceStamp`** (git commit, dirty flag & files, SHA-256 input hash) in every report |
+| **Agentic & MCP Native** | Not supported | Fragile shell wrappers | **Stateful `AgentWorkspace`** (SHA-256 provenance DAG), **20-tool `AgentToolbox`** (strict Pydantic schemas for **OpenAI / Anthropic / Gemini / MCP** with actionable `recovery_hint`), zero-dependency JSON-RPC 2.0 **`demotic mcp`** server, `AGENTS.md` & `SKILL.md` |
 | **Protein–Protein Interfaces** | CPU-only, restricted | Placeholders for SC / packstat / BUNS | **Zero-placeholder `InterfaceAnalyzer`**: symmetric bound/unbound packing, FreeSASA `dSASA`, **exact C++17+OpenMP Connolly `sc_value`**, multi-probe **`packstat`**, H-bonds, salt bridges, exact **`delta_unsat_hbonds`**, optional **OpenMM MM-GBSA** |
 | **Protein–Ligand & Drug Design** | Complex `.params` setup | Separate tools | **Native `LigandInterfaceAnalyzer`**: automatic RosettaGenFF (`prepare_ligands=True`), **PLIP** non-covalent profiler (H-bonds, hydrophobic, $\pi$-stacking, cation-$\pi$, halogen bonds), **RDKit** QED/Ro5/cLogP, **ligand strain energy**, ligand efficiency, Connolly $S_c$ |
 | **AF3 / Boltz-2 Confidence** | Not supported | Standalone scripts | **Built-in `compute_interface_confidence`**: exact **Dunbrack (2025/2026 v4) `ipSAE`**, **`pDockQ`**, **`pDockQ2`**, **`LIS`/`cLIS`/`iLIS`** directly from Boltz-2 `.npz` or AF3/AF2 `.json` |
@@ -72,19 +77,31 @@ md_rep = dm.DynamicsRunner(n_steps=2000, interface="E_I").run(relaxed)
 pae, plddt = dm.load_confidence_arrays("pae_model_0.npz")
 conf = dm.compute_interface_confidence(relaxed, pae, plddt, "E_I")
 
-# 10. Glass-Box Diagnostics, Causal Diff, Automated Repair & NSGA-II Campaign Ranking
+# 10. Glass-Box Diagnostics, Causal Diff, Automated Repair & Diverse Pareto Shortlist
 diag = dm.DesignDoctor(interface="E_I", designable_chains=["I"]).diagnose(pose)
-print(diag.to_markdown())                                  # What works, protected anchors, root-cause defects
 repair = dm.DesignRepairer(interface="E_I", designable_chains=["I"]).repair(pose)
-diff = dm.explain_diff(pose, repair.repaired_pose)         # Exact term/residue/clash/H-bond causal delta
+diff = dm.explain_diff(pose, repair.repaired_pose)
 campaign = dm.CampaignAnalyzer(interface="E_I").analyze_poses([pose, relaxed, repair.repaired_pose])
+shortlist = dm.select_diverse_shortlist(campaign, poses=[pose, relaxed, repair.repaired_pose], k=5)
+
+# 11. Trustworthy Judges, Adversarial Decoys, Reproducibility/ICC & Ensemble Scoring
+decoys = dm.validation.make_decoys(pose, interface="E_I", kinds=("sequence_scramble", "greasy_interface", "rigid_body"))
+cert = dm.validation.certify(my_scorer, controls, decoys, target_fpr=0.05)  # ROC-AUC, BEDROC(20), CI, power gate
+det = dm.check_reproducibility(my_scorer, test_poses, n_repeats=3)          # determinism, MDD_95, ICC(1,1)
+ens = dm.interface_score_ensemble(relaxed, "E_I", n=5)                      # median, IQR, Wilson-CI convergence
+
+# 12. High-Throughput Batched Geometry, Conformal Prefilter Ladder & Resumable BatchRunner
+scs = dm.shape_complementarity_batch(pose_list, "E_I")                      # GIL-free OpenMP C++17 batch
+buns = dm.buns_batch(pose_list, interface="E_I")                            # Parallel FreeSASA + H-bond dBUNS
+runner = dm.BatchRunner(score_fn, checkpoint_path="sweep.jsonl", timeout_s=60.0, isolation="process")
+sweep = runner.run(candidate_dict)                                          # Resumable + ProvenanceStamp
 ```
 
 ### Agentic & MCP Integration
 
 Demotic is built from the ground up for autonomous AI scientists and coding agents (Claude Desktop, Claude Code, Cursor, Antigravity, OpenAI/Anthropic/Gemini SDKs):
 
-- **MCP Server (`demotic mcp`)**: Zero-dependency JSON-RPC 2.0 stdio server exposing 16 validated tools and two workspace resources (`demotic://workspace/poses`, `demotic://workspace/ledger`).
+- **MCP Server (`demotic mcp`)**: Zero-dependency JSON-RPC 2.0 stdio server exposing 20 validated tools and two workspace resources (`demotic://workspace/poses`, `demotic://workspace/ledger`).
 - **Stateful Handle Workspace + SHA-256 Provenance DAG**: Keeps multi-megabyte PDB coordinates out of LLM context windows while tracking every parent→child transformation.
 - **Multi-Provider Schemas**: Export strict Pydantic schemas via `AgentToolbox().openai_tools()`, `.anthropic_tools()`, `.gemini_tools()`, `.mcp_tools()`, or `demotic tools-schema --provider openai`.
 - **Agent Docs**: Includes [AGENTS.md](AGENTS.md) and [skills/demotic/SKILL.md](skills/demotic/SKILL.md).
@@ -121,6 +138,9 @@ demotic repair 2PTC.pdb -i E_I --designable I -o fixed.pdb  # Closed-loop GPU bo
 demotic campaign d1.pdb d2.pdb d3.pdb -i E_I          # NSGA-II Pareto front + sole-blocker bottlenecks
 demotic mcp                                           # Start JSON-RPC 2.0 MCP server over stdio
 demotic tools-schema --provider openai                # Export OpenAI / Anthropic / Gemini / MCP schemas
+demotic provenance 2PTC.pdb --strict-clean --json     # Cryptographic commit + dirty-file + input-hash stamp
+demotic ensemble 2PTC.pdb -i E_I -n 5                 # Multi-draw median, IQR & floor convergence rate
+demotic decoys 2PTC.pdb -i E_I -o decoys/             # Generate adversarial negative decoys
 ```
 
 ---

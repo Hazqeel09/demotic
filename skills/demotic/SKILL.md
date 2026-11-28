@@ -21,9 +21,11 @@ Always diagnose *before* mutating or relaxing so you preserve binding anchors an
    - Automated GPU bottleneck fixing: `repair_pose(pose_id=..., interface="A_B", designable_chains=["B"])`
    - Targeted single-site edit: `mutate_pose(pose_id=..., target="B:42", new_aa="L")`
    - Relaxation: `relax_pose(pose_id=..., engine="fastrelax")` or `engine="openmm"`
-4. **Explain & Verify**:
+4. **Explain, Certify & Shortlist**:
    - Always call `explain_diff(pose_before, pose_after)` to verify which energy terms, residues, clashes, and H-bonds actually improved.
-   - When comparing >= 2 candidates, call `campaign_rank(pose_ids=[...], interface="A_B")` to extract the **NSGA-II Pareto frontier** and cohort failure-mode bottlenecks.
+   - Before trusting any custom cutoff, generate adversarial decoys with `make_decoys` (including `greasy_interface` and `rigid_body`) and audit your judge with `certify_descriptor` (or `demotic.validation.certify`) and `check_reproducibility`.
+   - Use `score_interface_ensemble` (median, IQR, Wilson-CI convergence rate) instead of single-draw scores.
+   - When selecting from >= 2 candidates, call `campaign_rank` (counterfactual & regional attribution) followed by `shortlist_diverse` (hard vetoes + Deb Constrained-Domination Pareto + TM-score/sequence clustering).
 
 ## MCP Server Configuration
 

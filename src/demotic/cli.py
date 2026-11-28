@@ -549,3 +549,84 @@ def tools_schema(
             f"Unknown provider {provider!r}; expected one of: mcp, openai, anthropic, gemini."
         )
     typer.echo(json.dumps(payload, indent=2))
+
+
+@app.command()
+def provenance(
+    structure: Annotated[Path | None, typer.Argument(help="Optional file to include SHA-256 fingerprint.")] = None,
+    strict_clean: Annotated[bool, typer.Option("--strict-clean", help="Fail if working tree has uncommitted edits.")] = False,
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Emit Demotic cryptographic provenance stamp (commit, dirty flag, dirty files, versions)."""
+    inp_hash = dm.hash_file(structure) if structure is not None else None
+    stamp = dm.capture_provenance(
+        input_sha256=inp_hash,
+        refresh_git=True,
+        strict_clean_git=strict_clean,
+    )
+    if json_out:
+        typer.echo(json.dumps(stamp.to_dict(), indent=2))
+        return
+    console.print(f"[bold cyan]Provenance:[/bold cyan] {stamp.short_line()}")
+    if stamp.git_dirty_files:
+        console.print(f"[yellow]Dirty tracked files:[/yellow] {', '.join(stamp.git_dirty_files)}")
+
+
+@app.command()
+def ensemble(
+    structure: Annotated[Path, typer.Argument(help="Input complex PDB/mmCIF.")],
+    partners: Annotated[str, typer.Option("-i", "--interface", help="Interface spec, e.g. 'E_I'.")],
+    draws: Annotated[int, typer.Option("-n", "--draws", help="Number of independent packing draws.")] = 5,
+    chains: Annotated[str | None, typer.Option("--chains")] = None,
+    device: Annotated[str, typer.Option("--device")] = "auto",
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Run multi-draw ensemble interface scoring reporting median, IQR, and floor convergence rate."""
+    pose = dm.Pose.from_file(structure, chains=_parse_chains(chains), device=device)
+    rep = dm.interface_score_ensemble(pose, partners, n=draws)
+    if json_out:
+        typer.echo(json.dumps(rep.to_dict(), indent=2))
+        return
+    typer.echo(rep.to_markdown())
+
+
+@app.command()
+def decoys(
+    structure: Annotated[Path, typer.Argument(help="Reference positive PDB/mmCIF structure.")],
+    output_dir: Annotated[Path, typer.Option("-o", "--output-dir", help="Directory to write decoy PDB files.")],
+    partners: Annotated[str | None, typer.Option("-i", "--interface")] = None,
+    kinds: Annotated[
+        str,
+        typer.Option(
+            "--kinds",
+            help="Comma-separated kinds: sequence_scramble,surface_shuffle,chain_reverse,greasy_interface,charge_swap,rigid_body.",
+        ),
+    ] = "sequence_scramble,surface_shuffle,greasy_interface,charge_swap",
+    n_per_kind: Annotated[int, typer.Option("--n-per-kind")] = 1,
+    repack: Annotated[bool, typer.Option("--repack/--no-repack")] = True,
+    chains: Annotated[str | None, typer.Option("--chains")] = None,
+    device: Annotated[str, typer.Option("--device")] = "auto",
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Generate systematic adversarial property-matched negative decoys for judge certification."""
+    pose = dm.Pose.from_file(structure, chains=_parse_chains(chains), device=device)
+    kind_list = [k.strip() for k in kinds.split(",") if k.strip()]
+    generated = dm.make_decoys(
+        pose,
+        interface=partners,
+        kinds=kind_list,  # type: ignore[arg-type]
+        n_per_kind=n_per_kind,
+        repack=repack,
+    )
+    output_dir.mkdir(parents=True, exist_ok=True)
+    saved: list[dict[str, object]] = []
+    for dec in generated:
+        out_file = output_dir / f"{dec.pose.name}.pdb"
+        dec.pose.save(out_file)
+        d_meta = dec.to_dict()
+        d_meta["path"] = str(out_file)
+        saved.append(d_meta)
+    if json_out:
+        typer.echo(json.dumps(saved, indent=2))
+        return
+    console.print(f"[bold green]Generated {len(saved)} adversarial decoy(s)[/bold green] in {output_dir}")
