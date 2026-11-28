@@ -45,8 +45,17 @@ def _heavy_coords_by_residue(pose: Pose) -> tuple[np.ndarray, np.ndarray]:
     return np.asarray(coords_list, dtype=np.float64), np.asarray(res_idx_list, dtype=np.int64)
 
 
+def _pdb_atom_name(atom_name: str) -> str:
+    """Format an atom name to 4-char PDB column alignment expected by FreeSASA classifier."""
+    s = atom_name.strip()
+    if len(s) >= 4:
+        return s[:4]
+    return f" {s:<3s}"
+
+
 def _residue_sasa(pose: Pose, probe_radius: float = 1.4) -> np.ndarray:
     """Compute per-residue total SASA (A^2) via FreeSASA Lee-Richards."""
+    freesasa.setVerbosity(freesasa.nowarnings)
     arr = pose.to_atom_array()
     heavy = arr[~np.isin(arr.element, ["H", "D"])]
     residues = pose.residues
@@ -70,7 +79,7 @@ def _residue_sasa(pose: Pose, probe_radius: float = 1.4) -> np.ndarray:
         if idx is None:
             continue
         struct.addAtom(
-            str(aname).strip(),
+            _pdb_atom_name(str(aname)),
             str(rname).strip(),
             f"{int(rnum)}{ic_s}",
             ch_s[0],
@@ -373,12 +382,21 @@ class SecondaryStructureSelector(ResidueSelector):
 
     def apply(self, pose: Pose) -> np.ndarray:
         arr = pose.to_atom_array()
-        # Biotite annotate_sse assigns per-residue 'a' (helix), 'b' (sheet), 'c' (coil)
+        # Biotite 2.0 returns integer codes (0=coil, 1=alpha-helix, 2=beta-sheet, -1=none);
+        # Biotite 1.x returned ('a', 'b', 'c'). Support both cleanly.
         sse_raw = struc.annotate_sse(arr)
-        code_map = {"a": "H", "b": "E", "c": "C", "": "C"}
-        sse = np.array([code_map.get(str(x), "C") for x in sse_raw])
+        code_map: dict[object, str] = {
+            1: "H",
+            2: "E",
+            0: "C",
+            -1: "C",
+            "a": "H",
+            "b": "E",
+            "c": "C",
+            "": "C",
+        }
+        sse = np.array([code_map.get(x.item() if hasattr(x, "item") else x, "C") for x in sse_raw])
         if len(sse) != pose.n_residues:
-            # Align safely if non-polymer residues were skipped by annotate_sse
             out = np.zeros(pose.n_residues, dtype=bool)
             poly_idx = [r.index for r in pose.residues if r.is_polymer]
             for i, code in zip(poly_idx[: len(sse)], sse, strict=False):
