@@ -42,7 +42,31 @@ def _get_forcefield(ff_xml: str, solvent: SolventModel) -> app.ForceField:
     return ff
 
 
+_VALIDATED_AUTO_PLATFORM: openmm.Platform | None = None
+
+
+def _probe_openmm_platform(name: str) -> openmm.Platform | None:
+    """Verify an OpenMM platform can actually compile kernels and create a Context on this host."""
+    try:
+        plat = openmm.Platform.getPlatformByName(name)
+        sys = openmm.System()
+        sys.addParticle(1.0)
+        nb = openmm.NonbondedForce()
+        nb.addParticle(0.0, 0.3, 0.0)
+        sys.addForce(nb)
+        integ = openmm.VerletIntegrator(0.001 * unit.picoseconds)
+        ctx = openmm.Context(sys, integ, plat)
+        ctx.setPositions([openmm.Vec3(0.0, 0.0, 0.0)] * unit.nanometers)
+        ctx.getState(getEnergy=True)
+        del ctx
+        del integ
+        return plat
+    except Exception:
+        return None
+
+
 def _select_platform(preferred: OpenMMPlatformName = "auto") -> openmm.Platform:
+    global _VALIDATED_AUTO_PLATFORM
     available = [
         openmm.Platform.getPlatform(i).getName()
         for i in range(openmm.Platform.getNumPlatforms())
@@ -53,10 +77,18 @@ def _select_platform(preferred: OpenMMPlatformName = "auto") -> openmm.Platform:
                 f"Requested OpenMM platform {preferred!r} not available (found: {available})."
             )
         return openmm.Platform.getPlatformByName(preferred)
+
+    if _VALIDATED_AUTO_PLATFORM is not None:
+        return _VALIDATED_AUTO_PLATFORM
+
     for name in ("CUDA", "OpenCL", "CPU", "Reference"):
         if name in available:
-            return openmm.Platform.getPlatformByName(name)
-    return openmm.Platform.getPlatformByName("Reference")
+            plat = _probe_openmm_platform(name)
+            if plat is not None:
+                _VALIDATED_AUTO_PLATFORM = plat
+                return plat
+    _VALIDATED_AUTO_PLATFORM = openmm.Platform.getPlatformByName("Reference")
+    return _VALIDATED_AUTO_PLATFORM
 
 
 def prepare_openmm_topology_and_positions(

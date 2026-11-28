@@ -1,0 +1,402 @@
+"""Biologics developability profiling: 3D SAP (Chennamsetty 2009), electrostatic patches, pI, and 3D-exposed liabilities.
+
+References
+----------
+- Chennamsetty, N. et al. (2009). *Design of therapeutic proteins with enhanced stability* (SAP), PNAS 106(29):11937-11942.
+- Black, S. D. & Mould, D. R. (1991). *Development of hydrophobicity parameters*, Anal. Biochem. 193:72-82.
+- Tien, M. Z. et al. (2013). *Maximum allowed solvent accessibilities of residues in proteins*, PLOS ONE 8(11):e80635.
+- Raybould, M. I. J. et al. (2019). *Five computational developability guidelines for therapeutic antibody profiling (TAP)*, PNAS.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Literal
+
+import numpy as np
+from scipy.spatial import cKDTree
+
+from demotic.analysis.interactions import find_disulfides
+from demotic.analysis.surface import compute_sasa
+from demotic.core.pose import Pose
+from demotic.types import BACKBONE_ATOMS
+
+# Black & Mould (1991) hydrophobicity scale normalized with Glycine = 0.0 (Chennamsetty et al. 2009)
+_BLACK_MOULD_RAW: dict[str, float] = {
+    "ALA": 0.616, "ARG": 0.000, "ASN": 0.236, "ASP": 0.028, "CYS": 0.680,
+    "GLN": 0.251, "GLU": 0.043, "GLY": 0.501, "HIS": 0.165, "ILE": 0.943,
+    "LEU": 0.943, "LYS": 0.283, "MET": 0.738, "PHE": 1.000, "PRO": 0.711,
+    "SER": 0.359, "THR": 0.450, "TRP": 0.878, "TYR": 0.880, "VAL": 0.839,
+}
+BLACK_MOULD_GLY_ZERO: dict[str, float] = {
+    aa: val - _BLACK_MOULD_RAW["GLY"] for aa, val in _BLACK_MOULD_RAW.items()
+}
+
+# Reference fully-exposed side-chain SASA (A^2, Tien et al. 2013 / Ala-X-Ala standard)
+REF_SIDECHAIN_SASA: dict[str, float] = {
+    "ALA": 67.0, "ARG": 196.0, "ASN": 113.0, "ASP": 106.0, "CYS": 104.0,
+    "GLN": 144.0, "GLU": 138.0, "GLY": 1.0, "HIS": 151.0, "ILE": 140.0,
+    "LEU": 137.0, "LYS": 167.0, "MET": 160.0, "PHE": 175.0, "PRO": 105.0,
+    "SER": 80.0, "THR": 102.0, "TRP": 217.0, "TYR": 187.0, "VAL": 117.0,
+}
+
+# Standard Bjellqvist / EMBOSS ionizable side-chain & terminal pKa values
+_PKA_POS: dict[str, float] = {"K": 10.54, "R": 12.48, "H": 6.04}
+_PKA_NEG: dict[str, float] = {"D": 3.90, "E": 4.07, "C": 8.37, "Y": 10.46}
+_PKA_NTERM = 8.00
+_PKA_CTERM = 3.10
+
+
+@dataclass(frozen=True, slots=True)
+class ChemicalLiability:
+    """Sequence + 3D-exposure chemical degradation or manufacturing liability."""
+
+    liability_type: Literal[
+        "n_glycosylation",
+        "deamidation",
+        "isomerization",
+        "oxidation",
+        "unpaired_cysteine",
+    ]
+    severity: Literal["high", "medium", "low"]
+    pdb_label: str
+    residue_index: int
+    motif: str
+    sidechain_sasa_A2: float
+    is_exposed: bool
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "type": self.liability_type,
+            "severity": self.severity,
+            "pdb_label": self.pdb_label,
+            "residue_index": self.residue_index,
+            "motif": self.motif,
+            "sidechain_sasa_A2": round(self.sidechain_sasa_A2, 2),
+            "is_exposed": self.is_exposed,
+        }
+
+
+@dataclass(frozen=True)
+class DevelopabilityReport:
+    """Comprehensive biologics developability & aggregation profile."""
+
+    net_charge: float
+    ph: float
+    isoelectric_point: float
+    # Spatial Aggregation Propensity (Chennamsetty et al. 2009)
+    sap_positive_sum_5a: float
+    sap_max_5a: float
+    sap_positive_sum_10a: float
+    sap_max_10a: float
+    per_residue_sap_5a: np.ndarray
+    per_residue_sap_10a: np.ndarray
+    top_aggregation_hotspots: list[tuple[str, str, float]]  # (pdb_label, aa1, sap_5a)
+    # 3D Electrostatic Surface Patches (TAP-style viscosity / polyreactivity indicators)
+    max_positive_patch_10a: float
+    max_negative_patch_10a: float
+    # Structure-aware chemical liabilities
+    liabilities: list[ChemicalLiability] = field(default_factory=list)
+    n_exposed_high_risk_liabilities: int = 0
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "net_charge": round(self.net_charge, 3),
+            "ph": self.ph,
+            "isoelectric_point": round(self.isoelectric_point, 3),
+            "sap_positive_sum_5a": round(self.sap_positive_sum_5a, 3),
+            "sap_max_5a": round(self.sap_max_5a, 4),
+            "sap_positive_sum_10a": round(self.sap_positive_sum_10a, 3),
+            "sap_max_10a": round(self.sap_max_10a, 4),
+            "top_aggregation_hotspots": [
+                {"pdb_label": lbl, "aa": aa, "sap_5a": round(val, 4)}
+                for lbl, aa, val in self.top_aggregation_hotspots
+            ],
+            "max_positive_patch_10a": round(self.max_positive_patch_10a, 3),
+            "max_negative_patch_10a": round(self.max_negative_patch_10a, 3),
+            "n_liabilities_total": len(self.liabilities),
+            "n_exposed_high_risk_liabilities": self.n_exposed_high_risk_liabilities,
+            "liabilities": [liab.to_dict() for liab in self.liabilities],
+        }
+
+
+def compute_net_charge(
+    sequences: list[str],
+    *,
+    ph: float = 7.4,
+    disulfide_cys_count: int = 0,
+) -> float:
+    """Compute Henderson-Hasselbalch net charge across polymer chains at target ``ph``."""
+    charge = 0.0
+    free_cys_remaining = max(0, sum(s.count("C") for s in sequences) - disulfide_cys_count)
+    cys_counted = 0
+
+    for seq in sequences:
+        if not seq:
+            continue
+        # N- and C-termini
+        charge += 1.0 / (1.0 + 10.0 ** (ph - _PKA_NTERM))
+        charge -= 1.0 / (1.0 + 10.0 ** (_PKA_CTERM - ph))
+        for aa in seq:
+            if aa in _PKA_POS:
+                charge += 1.0 / (1.0 + 10.0 ** (ph - _PKA_POS[aa]))
+            elif aa == "C":
+                if cys_counted < free_cys_remaining:
+                    charge -= 1.0 / (1.0 + 10.0 ** (_PKA_NEG["C"] - ph))
+                    cys_counted += 1
+            elif aa in _PKA_NEG:
+                charge -= 1.0 / (1.0 + 10.0 ** (_PKA_NEG[aa] - ph))
+    return float(charge)
+
+
+def compute_isoelectric_point(
+    sequences: list[str],
+    *,
+    disulfide_cys_count: int = 0,
+) -> float:
+    """Compute exact isoelectric point (pI) via bisection to 1e-4 pH accuracy."""
+    lo, hi = 0.0, 14.0
+    for _ in range(40):
+        mid = 0.5 * (lo + hi)
+        if compute_net_charge(sequences, ph=mid, disulfide_cys_count=disulfide_cys_count) > 0.0:
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
+
+
+def compute_developability(
+    pose: Pose,
+    *,
+    ph: float = 7.4,
+    exposure_sasa_cutoff: float = 15.0,
+) -> DevelopabilityReport:
+    """Run full 3D biologics developability assessment on ``pose``."""
+    residues = pose.residues
+    n_res = len(residues)
+    arr = pose.to_atom_array()
+    sasa_res = compute_sasa(pose, probe_radius=1.4)
+    disulfides = find_disulfides(pose)
+    disulfide_res_indices = {d.res_i for d in disulfides} | {d.res_j for d in disulfides}
+
+    res_lookup = {(r.chain_id, r.res_id, r.ins_code): r.index for r in residues}
+    is_heavy = ~np.isin(arr.element, ["H", "D"])
+    heavy_idx = np.flatnonzero(is_heavy)
+
+    heavy_coords = arr.coord[heavy_idx].astype(np.float64)
+    heavy_sasa = sasa_res.per_atom[heavy_idx]
+    heavy_res_idx = np.full(len(heavy_idx), -1, dtype=np.int64)
+    heavy_is_sc = np.zeros(len(heavy_idx), dtype=bool)
+    heavy_hydro_term = np.zeros(len(heavy_idx), dtype=np.float64)
+    heavy_charge_term = np.zeros(len(heavy_idx), dtype=np.float64)
+
+    per_res_sc_sasa = np.zeros(n_res, dtype=np.float64)
+
+    # Precompute partial residue charges at target pH for 3D electrostatic patches
+    res_charge = np.zeros(n_res, dtype=np.float64)
+    for r in residues:
+        if r.aa1 in _PKA_POS:
+            res_charge[r.index] = 1.0 / (1.0 + 10.0 ** (ph - _PKA_POS[r.aa1]))
+        elif r.aa1 in {"D", "E"}:
+            res_charge[r.index] = -1.0 / (1.0 + 10.0 ** (_PKA_NEG[r.aa1] - ph))
+
+    for local_i, orig_i in enumerate(heavy_idx):
+        ch = str(arr.chain_id[orig_i]).strip() or "A"
+        rnum = int(arr.res_id[orig_i])
+        ic = str(arr.ins_code[orig_i]).strip()
+        r_idx = res_lookup.get((ch, rnum, ic), -1)
+        if r_idx < 0:
+            continue
+        heavy_res_idx[local_i] = r_idx
+        aname = str(arr.atom_name[orig_i]).strip().upper()
+        is_sc = aname not in BACKBONE_ATOMS
+        heavy_is_sc[local_i] = is_sc
+        rname = residues[r_idx].res_name
+        atom_sasa = float(heavy_sasa[local_i])
+        if is_sc:
+            per_res_sc_sasa[r_idx] += atom_sasa
+            ref_sasa = REF_SIDECHAIN_SASA.get(rname, 120.0)
+            frac = min(1.0, atom_sasa / ref_sasa)
+            heavy_hydro_term[local_i] = frac * BLACK_MOULD_GLY_ZERO.get(rname, 0.0)
+            heavy_charge_term[local_i] = frac * res_charge[r_idx]
+
+    # Exact Chennamsetty et al. (2009) atomic SAP at R=5 A and R=10 A via cKDTree
+    tree = cKDTree(heavy_coords)
+    atom_sap_5 = np.zeros(len(heavy_idx), dtype=np.float64)
+    atom_sap_10 = np.zeros(len(heavy_idx), dtype=np.float64)
+    atom_pos_10 = np.zeros(len(heavy_idx), dtype=np.float64)
+    atom_neg_10 = np.zeros(len(heavy_idx), dtype=np.float64)
+
+    nbrs_5 = tree.query_ball_tree(tree, r=5.0)
+    nbrs_10 = tree.query_ball_tree(tree, r=10.0)
+
+    for i, js in enumerate(nbrs_5):
+        if js:
+            atom_sap_5[i] = float(heavy_hydro_term[js].sum())
+    for i, js in enumerate(nbrs_10):
+        if js:
+            atom_sap_10[i] = float(heavy_hydro_term[js].sum())
+            q_vals = heavy_charge_term[js]
+            atom_pos_10[i] = float(q_vals[q_vals > 0.0].sum())
+            atom_neg_10[i] = float((-q_vals[q_vals < 0.0]).sum())
+
+    # Aggregate atomic SAP to per-residue SAP (mean over heavy atoms in residue)
+    per_res_sap_5 = np.zeros(n_res, dtype=np.float64)
+    per_res_sap_10 = np.zeros(n_res, dtype=np.float64)
+    for r_idx in range(n_res):
+        rm = heavy_res_idx == r_idx
+        if np.any(rm):
+            per_res_sap_5[r_idx] = float(atom_sap_5[rm].mean())
+            per_res_sap_10[r_idx] = float(atom_sap_10[rm].mean())
+
+    sap_pos_sum_5 = float(np.maximum(per_res_sap_5, 0.0).sum())
+    sap_pos_sum_10 = float(np.maximum(per_res_sap_10, 0.0).sum())
+    sap_max_5 = float(per_res_sap_5.max()) if n_res > 0 else 0.0
+    sap_max_10 = float(per_res_sap_10.max()) if n_res > 0 else 0.0
+
+    # Top aggregation-prone residues sorted by SAP (5 A)
+    order = np.argsort(-per_res_sap_5)
+    top_hotspots = [
+        (residues[int(i)].pdb_label, residues[int(i)].aa1, float(per_res_sap_5[int(i)]))
+        for i in order[:10]
+        if per_res_sap_5[int(i)] > 0.05
+    ]
+
+    # Net charge & pI across polymer chains
+    chain_seqs: dict[str, list[tuple[int, str]]] = {}
+    for r in residues:
+        if r.is_polymer:
+            chain_seqs.setdefault(r.chain_id, []).append((r.index, r.aa1))
+
+    seq_strings = ["".join(aa for _, aa in items) for items in chain_seqs.values()]
+    net_q = compute_net_charge(seq_strings, ph=ph, disulfide_cys_count=len(disulfide_res_indices))
+    pi_val = compute_isoelectric_point(seq_strings, disulfide_cys_count=len(disulfide_res_indices))
+
+    # 3D-exposure-aware chemical liability scan per polymer chain
+    liabilities: list[ChemicalLiability] = []
+    for items in chain_seqs.values():
+        L = len(items)
+        for pos, (r_idx, aa) in enumerate(items):
+            sc_sasa = float(per_res_sc_sasa[r_idx])
+            exposed = sc_sasa >= exposure_sasa_cutoff
+            lbl = residues[r_idx].pdb_label
+
+            # 1. N-linked glycosylation: N - X(!=P) - [S|T]
+            if aa == "N" and pos + 2 < L:
+                aa_next = items[pos + 1][1]
+                aa_next2 = items[pos + 2][1]
+                if aa_next != "P" and aa_next2 in {"S", "T"}:
+                    liabilities.append(
+                        ChemicalLiability(
+                            liability_type="n_glycosylation",
+                            severity="high" if exposed else "low",
+                            pdb_label=lbl,
+                            residue_index=r_idx,
+                            motif=f"{aa}{aa_next}{aa_next2}",
+                            sidechain_sasa_A2=sc_sasa,
+                            is_exposed=exposed,
+                        )
+                    )
+
+            # 2. Asn deamidation: NG (high), NS/NT/NH (medium)
+            if aa == "N" and pos + 1 < L:
+                aa_next = items[pos + 1][1]
+                if aa_next == "G":
+                    liabilities.append(
+                        ChemicalLiability(
+                            liability_type="deamidation",
+                            severity="high" if exposed else "low",
+                            pdb_label=lbl,
+                            residue_index=r_idx,
+                            motif="NG",
+                            sidechain_sasa_A2=sc_sasa,
+                            is_exposed=exposed,
+                        )
+                    )
+                elif aa_next in {"S", "T", "H"}:
+                    liabilities.append(
+                        ChemicalLiability(
+                            liability_type="deamidation",
+                            severity="medium" if exposed else "low",
+                            pdb_label=lbl,
+                            residue_index=r_idx,
+                            motif=f"N{aa_next}",
+                            sidechain_sasa_A2=sc_sasa,
+                            is_exposed=exposed,
+                        )
+                    )
+
+            # 3. Asp isomerization: DG (high), DS/DT/DD (medium)
+            if aa == "D" and pos + 1 < L:
+                aa_next = items[pos + 1][1]
+                if aa_next == "G":
+                    liabilities.append(
+                        ChemicalLiability(
+                            liability_type="isomerization",
+                            severity="high" if exposed else "low",
+                            pdb_label=lbl,
+                            residue_index=r_idx,
+                            motif="DG",
+                            sidechain_sasa_A2=sc_sasa,
+                            is_exposed=exposed,
+                        )
+                    )
+                elif aa_next in {"S", "T", "D"}:
+                    liabilities.append(
+                        ChemicalLiability(
+                            liability_type="isomerization",
+                            severity="medium" if exposed else "low",
+                            pdb_label=lbl,
+                            residue_index=r_idx,
+                            motif=f"D{aa_next}",
+                            sidechain_sasa_A2=sc_sasa,
+                            is_exposed=exposed,
+                        )
+                    )
+
+            # 4. Met / Trp oxidation (only meaningful when solvent-exposed)
+            if aa in {"M", "W"} and exposed:
+                liabilities.append(
+                    ChemicalLiability(
+                        liability_type="oxidation",
+                        severity="medium" if sc_sasa >= 40.0 else "low",
+                        pdb_label=lbl,
+                        residue_index=r_idx,
+                        motif=aa,
+                        sidechain_sasa_A2=sc_sasa,
+                        is_exposed=True,
+                    )
+                )
+
+            # 5. Unpaired free Cysteine (non-disulfide)
+            if aa == "C" and r_idx not in disulfide_res_indices:
+                liabilities.append(
+                    ChemicalLiability(
+                        liability_type="unpaired_cysteine",
+                        severity="high" if exposed else "medium",
+                        pdb_label=lbl,
+                        residue_index=r_idx,
+                        motif="C",
+                        sidechain_sasa_A2=sc_sasa,
+                        is_exposed=exposed,
+                    )
+                )
+
+    n_exp_high = sum(1 for lb in liabilities if lb.is_exposed and lb.severity == "high")
+
+    return DevelopabilityReport(
+        net_charge=net_q,
+        ph=float(ph),
+        isoelectric_point=pi_val,
+        sap_positive_sum_5a=sap_pos_sum_5,
+        sap_max_5a=sap_max_5,
+        sap_positive_sum_10a=sap_pos_sum_10,
+        sap_max_10a=sap_max_10,
+        per_residue_sap_5a=per_res_sap_5,
+        per_residue_sap_10a=per_res_sap_10,
+        top_aggregation_hotspots=top_hotspots,
+        max_positive_patch_10a=float(atom_pos_10.max()) if len(atom_pos_10) else 0.0,
+        max_negative_patch_10a=float(atom_neg_10.max()) if len(atom_neg_10) else 0.0,
+        liabilities=liabilities,
+        n_exposed_high_risk_liabilities=n_exp_high,
+    )
