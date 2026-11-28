@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from demotic.core.pose import Pose
+from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_pose
 from demotic.design.scanning import MutationScanResult, _run_batched_mutations
 from demotic.diagnostics.diagnosis import DesignDoctor, DiagnosticReport
 from demotic.movers.packing import MutateResidueMover, _resolve_residue_index, _to_aa3
@@ -44,7 +45,7 @@ class AppliedRepair:
 
 @dataclass(frozen=True)
 class RepairReport:
-    """Full open-box provenance of a closed-loop ``DesignRepairer`` run."""
+    """Full open-box provenance of a closed-loop ``DesignRepairer`` run with joint verification & rollback."""
 
     before_diagnosis: DiagnosticReport
     after_diagnosis: DiagnosticReport
@@ -52,6 +53,11 @@ class RepairReport:
     applied_repairs: list[AppliedRepair]
     tested_candidates: list[MutationScanResult]
     relaxed: bool
+    joint_verified: bool = True
+    rolled_back: bool = False
+    rollback_reason: str | None = None
+    epistasis_delta: float | None = None
+    provenance: ProvenanceStamp | None = None
 
     @property
     def delta_total_score(self) -> float:
@@ -74,6 +80,12 @@ class RepairReport:
             "n_candidates_tested": len(self.tested_candidates),
             "applied_repairs": [r.to_dict() for r in self.applied_repairs],
             "relaxed": self.relaxed,
+            "joint_verified": self.joint_verified,
+            "rolled_back": self.rolled_back,
+            "rollback_reason": self.rollback_reason,
+            "epistasis_delta": (
+                None if self.epistasis_delta is None else round(self.epistasis_delta, 4)
+            ),
             "delta_total_score": round(self.delta_total_score, 3),
             "delta_dG_separated": (
                 round(self.delta_dG_separated, 3) if self.delta_dG_separated is not None else None
@@ -88,6 +100,7 @@ class RepairReport:
                 "warn": self.after_diagnosis.n_warn,
                 "fail": self.after_diagnosis.n_fail,
             },
+            "provenance": self.provenance.to_dict() if self.provenance else None,
         }
 
 
@@ -193,33 +206,106 @@ class DesignRepairer:
             : self.max_mutations_to_apply
         ]
 
-        current = pose.clone()
-        applied: list[AppliedRepair] = []
-        for idx, cand in enumerate(chosen):
-            current = MutateResidueMover(
-                cand.residue_index,
-                cand.mut_aa,
-                repack_radius=self.shell_radius,
-                scorefxn=sfxn,
-                seed=self.seed + 53 * idx,
-            ).apply(current)
-            applied.append(
-                AppliedRepair(
-                    pdb_label=cand.pdb_label,
-                    wt_aa=cand.wt_aa,
-                    mut_aa=cand.mut_aa,
-                    ddg_mean=cand.ddg_mean,
-                    ddg_ci95=cand.ddg_ci95,
-                    reason=reason_by_site.get(cand.residue_index, "Targeted defect repair"),
+        def _apply_subset(subset: Sequence[MutationScanResult]) -> tuple[Pose, list[AppliedRepair], bool, DiagnosticReport]:
+            cur = pose.clone()
+            app: list[AppliedRepair] = []
+            for idx, cand in enumerate(subset):
+                cur = MutateResidueMover(
+                    cand.residue_index,
+                    cand.mut_aa,
+                    repack_radius=self.shell_radius,
+                    scorefxn=sfxn,
+                    seed=self.seed + 53 * idx,
+                ).apply(cur)
+                app.append(
+                    AppliedRepair(
+                        pdb_label=cand.pdb_label,
+                        wt_aa=cand.wt_aa,
+                        mut_aa=cand.mut_aa,
+                        ddg_mean=cand.ddg_mean,
+                        ddg_ci95=cand.ddg_ci95,
+                        reason=reason_by_site.get(cand.residue_index, "Targeted defect repair"),
+                    )
                 )
-            )
+            did_rel = False
+            if self.relax_after or (not app and before.clash_report.clashscore > 10.0):
+                cur = FastRelaxMover(sfxn, num_repeats=1, constrain_ca=True).apply(cur)
+                did_rel = True
+            aft = doctor.diagnose(cur)
+            return cur, app, did_rel, aft
 
-        did_relax = False
-        if self.relax_after or (not applied and before.clash_report.clashscore > 10.0):
-            current = FastRelaxMover(sfxn, num_repeats=1, constrain_ca=True).apply(current)
-            did_relax = True
+        def _check_acceptable(aft: DiagnosticReport) -> tuple[bool, str | None]:
+            if aft.n_fail > before.n_fail:
+                return (
+                    False,
+                    f"Combined repair increased failed gates ({before.n_fail} -> {aft.n_fail}).",
+                )
+            if before.interface_report is not None and aft.interface_report is not None:
+                d_dg = aft.interface_report.dG_separated - before.interface_report.dG_separated
+                if d_dg > 0.50:
+                    return (
+                        False,
+                        f"Combined repair degraded interface dG_separated by {d_dg:+.2f} REU (> +0.50 REU).",
+                    )
+            else:
+                d_tot = aft.score_breakdown.total - before.score_breakdown.total
+                if (
+                    d_tot > 0.50
+                    and aft.developability_report.n_exposed_high_risk_liabilities
+                    >= before.developability_report.n_exposed_high_risk_liabilities
+                ):
+                    return (
+                        False,
+                        f"Combined repair degraded total energy by {d_tot:+.2f} REU without resolving liabilities.",
+                    )
+            return True, None
 
-        after = doctor.diagnose(current)
+        current, applied, did_relax, after = _apply_subset(chosen)
+        ok, fail_reason = _check_acceptable(after) if (applied or did_relax) else (True, None)
+
+        epistasis_delta: float | None = None
+        if len(applied) >= 2:
+            additive_sum = sum(r.ddg_mean for r in applied)
+            if before.interface_report is not None and after.interface_report is not None:
+                joint_delta = after.interface_report.dG_separated - before.interface_report.dG_separated
+            else:
+                joint_delta = after.score_breakdown.total - before.score_breakdown.total
+            epistasis_delta = float(joint_delta - additive_sum)
+
+        rolled_back = False
+        rollback_reason: str | None = None
+        if not ok:
+            recovered = False
+            if len(chosen) > 1:
+                for single in chosen:
+                    cand_pose, cand_app, cand_rel, cand_after = _apply_subset([single])
+                    s_ok, _ = _check_acceptable(cand_after)
+                    if s_ok:
+                        current, applied, did_relax, after = cand_pose, cand_app, cand_rel, cand_after
+                        rolled_back = True
+                        rollback_reason = (
+                            f"Joint combination rejected ({fail_reason}); backtracked to verified "
+                            f"single repair {single.pdb_label} {single.wt_aa}->{single.mut_aa}."
+                        )
+                        recovered = True
+                        break
+            if not recovered:
+                current = pose.clone()
+                applied = []
+                did_relax = False
+                after = before
+                rolled_back = True
+                rollback_reason = f"Rolled back to original pose: {fail_reason}"
+
+        prov = capture_provenance(
+            input_sha256=hash_pose(pose),
+            parameters={
+                "interface": str(self.interface) if self.interface else None,
+                "max_sites": self.max_sites,
+                "max_mutations_to_apply": self.max_mutations_to_apply,
+                "rolled_back": rolled_back,
+            },
+        )
         return RepairReport(
             before_diagnosis=before,
             after_diagnosis=after,
@@ -227,4 +313,9 @@ class DesignRepairer:
             applied_repairs=applied,
             tested_candidates=tested,
             relaxed=did_relax,
+            joint_verified=True,
+            rolled_back=rolled_back,
+            rollback_reason=rollback_reason,
+            epistasis_delta=epistasis_delta,
+            provenance=prov,
         )

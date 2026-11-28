@@ -27,7 +27,7 @@ from demotic.core.prep import prepare_structure
 from demotic.dbtl.active_learning import AcquisitionKind, ActiveLearningAdvisor
 from demotic.dbtl.ledger import DBTLLedger
 from demotic.design.antibody import analyze_antibody_interface
-from demotic.design.developability import compute_developability
+from demotic.design.developability import compute_developability, route_to_assay
 from demotic.design.docking import DockingRefiner
 from demotic.design.scanning import AlanineScanner
 from demotic.diagnostics.campaign import CampaignAnalyzer, select_diverse_shortlist
@@ -38,6 +38,8 @@ from demotic.landscape.multistate import analyze_ph_switch
 from demotic.ligand.analyzer import LigandInterfaceAnalyzer
 from demotic.movers.packing import MutateResidueMover
 from demotic.movers.relax import FastRelaxMover, OpenMMRelaxMover
+from demotic.planning.policy import MetricRule, SelectionPolicy, VetoRule, accept_improvement
+from demotic.planning.voi import ActionSpec, CandidateBelief, plan_next_action
 from demotic.scoring.mlip import MLIPScoreFunction
 from demotic.scoring.openmm_scoring import OpenMMScoreFunction
 from demotic.scoring.score_function import ScoreFunction
@@ -253,6 +255,35 @@ class AnalyzePHSwitchInput(BaseModel):
 class ScoreMLIPInput(BaseModel):
     pose_id: str = Field(description="Pose handle to evaluate with the pluggable MLIP backend.")
     interface: str | None = Field(default=None, description="Optional interface split (e.g. 'E_I') to also compute rigid binding dG in kcal/mol.")
+
+
+class PlanNextActionInput(BaseModel):
+    candidates: list[dict[str, Any]] = Field(min_length=1, description="List of candidate belief dicts: {'candidate_id', 'mean_utility', 'std_utility', 'is_vetoed': false}.")
+    actions: list[dict[str, Any]] = Field(min_length=1, description="List of action dicts: {'action_id', 'action_kind', 'candidate_id', 'cost_usd', 'turnaround_hours': 1.0, 'measurement_noise_std': 0.05}.")
+    budget_usd: float = Field(default=1000.0, gt=0.0, description="Remaining financial budget in USD.")
+    time_cost_per_hour_usd: float = Field(default=0.0, ge=0.0, description="Optional wall-clock opportunity cost per hour.")
+    min_voi_per_effective_cost: float = Field(default=1e-4, ge=0.0, description="Stopping rule ROI threshold.")
+
+
+class RouteToAssayInput(BaseModel):
+    pose_id: str | None = Field(default=None, description="Workspace pose handle (optional if sequence is provided).")
+    sequence: str | None = Field(default=None, description="1-letter amino acid sequence ('/' separated for multi-chain).")
+    is_cyclic: bool = Field(default=False, description="Whether the peptide is head-to-tail or disulfide cyclic.")
+    has_noncanonical_aa: bool = Field(default=False, description="Whether the construct requires non-canonical amino acids.")
+
+
+class AcceptImprovementInput(BaseModel):
+    baseline: dict[str, float] = Field(description="Baseline candidate metric dictionary.")
+    candidate: dict[str, float] = Field(description="Proposed candidate metric dictionary.")
+    primary_rules: list[dict[str, Any]] = Field(default_factory=list, description="Primary gain rules: [{'name', 'direction': 'max'|'min', 'min_gain': 0.0}].")
+    orthogonal_rules: list[dict[str, Any]] = Field(default_factory=list, description="Orthogonal non-regression/corroboration rules: [{'name', 'direction', 'min_gain': 0.0, 'max_regression': 0.0}].")
+    vetoes: list[dict[str, Any]] = Field(default_factory=list, description="Hard veto rules: [{'name', 'op': '<='|'>=', 'threshold': 15.0}].")
+    require_n_orthogonal_non_regressing: int = Field(default=0, ge=0)
+    require_n_orthogonal_improving: int = Field(default=0, ge=0)
+
+
+class SaveWorkspaceInput(BaseModel):
+    directory: str = Field(description="Destination directory path for durable workspace snapshot (poses + PredictedComplex arrays + SHA-256 ledger).")
 
 
 # ---------------------------------------------------------------------------
@@ -591,6 +622,30 @@ class AgentToolbox:
             "Score atomic potential energy (kcal/mol), exact forces (fmax), and optional interface dG via Demotic's pluggable MLIP backend.",
             ScoreMLIPInput,
             self._handle_score_mlip,
+        )
+        self._register(
+            "plan_next_action",
+            "Value-of-Information (Knowledge Gradient / EVPPI) decision planner choosing the highest-ROI next computation or wet-lab assay (or triggering the stopping rule).",
+            PlanNextActionInput,
+            self._handle_plan_next_action,
+        )
+        self._register(
+            "route_to_assay",
+            "Manufacturability & wet-lab synthesis/expression routing advisor (SPPS peptide vs oligo-pool display vs E. coli vs mammalian CHO/HEK + required QC checks).",
+            RouteToAssayInput,
+            self._handle_route_to_assay,
+        )
+        self._register(
+            "accept_improvement",
+            "Goodhart-safe orthogonal acceptance policy verifying primary gains are corroborated by orthogonal metrics and pass hard biophysical vetoes.",
+            AcceptImprovementInput,
+            self._handle_accept_improvement,
+        )
+        self._register(
+            "save_workspace",
+            "Persist the complete stateful AgentWorkspace (all Poses, PredictedComplex arrays, and SHA-256 provenance DAG) to a portable directory snapshot.",
+            SaveWorkspaceInput,
+            self._handle_save_workspace,
         )
 
     def _handle_load_pose(self, inp: LoadPoseInput) -> ToolResponse:
@@ -1339,4 +1394,130 @@ class AgentToolbox:
             ),
             data=rep.to_dict(),
             next_suggested_tools=("steer_pose", "relax_pose"),
+        )
+
+    def _handle_plan_next_action(self, inp: PlanNextActionInput) -> ToolResponse:
+        beliefs = [
+            CandidateBelief(
+                candidate_id=str(c["candidate_id"]),
+                mean_utility=float(c["mean_utility"]),
+                std_utility=float(c["std_utility"]),
+                is_vetoed=bool(c.get("is_vetoed", False)),
+            )
+            for c in inp.candidates
+        ]
+        actions = [
+            ActionSpec(
+                action_id=str(a["action_id"]),
+                action_kind=str(a["action_kind"]),  # type: ignore[arg-type]
+                candidate_id=str(a["candidate_id"]),
+                cost_usd=float(a["cost_usd"]),
+                turnaround_hours=float(a.get("turnaround_hours", 1.0)),
+                measurement_noise_std=float(a.get("measurement_noise_std", 0.05)),
+                description=str(a.get("description", "")),
+            )
+            for a in inp.actions
+        ]
+        rep = plan_next_action(
+            beliefs,
+            actions,
+            budget_usd=inp.budget_usd,
+            time_cost_per_hour_usd=inp.time_cost_per_hour_usd,
+            min_voi_per_effective_cost=inp.min_voi_per_effective_cost,
+        )
+        summary = (
+            f"VoI Planner: STOP ({rep.stop_reason})"
+            if rep.should_stop
+            else (
+                f"VoI Planner: run `{rep.recommended_action.action.action_id}` "
+                f"(`{rep.recommended_action.action.action_kind}` on `{rep.recommended_action.action.candidate_id}`, "
+                f"EVPPI={rep.recommended_action.evppi_utility_gain:.4f}, VoI/USD={rep.recommended_action.voi_per_usd:.5f})."
+                if rep.recommended_action
+                else "VoI Planner completed."
+            )
+        )
+        return ToolResponse(
+            ok=True,
+            tool="plan_next_action",
+            summary=summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("dbtl_advise", "save_workspace"),
+        )
+
+    def _handle_route_to_assay(self, inp: RouteToAssayInput) -> ToolResponse:
+        if bool(inp.pose_id) == bool(inp.sequence):
+            raise ValueError("Provide exactly one of `pose_id` or `sequence`.")
+        target: Any = self.workspace.get(inp.pose_id) if inp.pose_id else inp.sequence
+        rep = route_to_assay(
+            target,
+            is_cyclic=inp.is_cyclic,
+            has_noncanonical_aa=inp.has_noncanonical_aa,
+        )
+        return ToolResponse(
+            ok=True,
+            tool="route_to_assay",
+            pose_id=inp.pose_id,
+            summary=(
+                f"Assay routing ({rep.modality}, {rep.total_length} aa): primary=`{rep.primary_route}`, "
+                f"cost={rep.cost_class}, turnaround={rep.turnaround_class}."
+            ),
+            data=rep.to_dict(),
+            next_suggested_tools=("developability", "analyze_antibody"),
+        )
+
+    def _handle_accept_improvement(self, inp: AcceptImprovementInput) -> ToolResponse:
+        policy = SelectionPolicy(
+            primary_rules=tuple(
+                MetricRule(
+                    name=str(r["name"]),
+                    direction=str(r.get("direction", "max")),  # type: ignore[arg-type]
+                    min_gain=float(r.get("min_gain", 0.0)),
+                    max_regression=float(r.get("max_regression", 0.0)),
+                )
+                for r in inp.primary_rules
+            ),
+            orthogonal_rules=tuple(
+                MetricRule(
+                    name=str(r["name"]),
+                    direction=str(r.get("direction", "max")),  # type: ignore[arg-type]
+                    min_gain=float(r.get("min_gain", 0.0)),
+                    max_regression=float(r.get("max_regression", 0.0)),
+                )
+                for r in inp.orthogonal_rules
+            ),
+            vetoes=tuple(
+                VetoRule(
+                    name=str(v["name"]),
+                    op=str(v.get("op", "<=")),  # type: ignore[arg-type]
+                    threshold=float(v["threshold"]),
+                )
+                for v in inp.vetoes
+            ),
+            require_n_orthogonal_non_regressing=inp.require_n_orthogonal_non_regressing,
+            require_n_orthogonal_improving=inp.require_n_orthogonal_improving,
+        )
+        rep = accept_improvement(inp.baseline, inp.candidate, policy)
+        return ToolResponse(
+            ok=True,
+            tool="accept_improvement",
+            summary=(
+                f"Acceptance decision: {'ACCEPTED' if rep.accepted else 'REJECTED'} "
+                f"(goodhart_warning={rep.goodhart_warning}): {'; '.join(rep.reasons[:2])}"
+            ),
+            data=rep.to_dict(),
+            next_suggested_tools=("campaign_rank", "plan_next_action"),
+        )
+
+    def _handle_save_workspace(self, inp: SaveWorkspaceInput) -> ToolResponse:
+        snap_dir = self.workspace.save_snapshot(inp.directory)
+        return ToolResponse(
+            ok=True,
+            tool="save_workspace",
+            summary=f"Saved durable workspace snapshot ({len(self.workspace.list_poses())} poses, {len(self.workspace.ledger())} ledger steps) to `{snap_dir}`.",
+            data={
+                "snapshot_directory": str(snap_dir),
+                "n_poses": len(self.workspace.list_poses()),
+                "n_ledger_entries": len(self.workspace.ledger()),
+            },
+            next_suggested_tools=("list_poses",),
         )

@@ -33,6 +33,7 @@ from .failure_modes import (
 from .portfolio import (
     PortfolioCandidate,
     PortfolioSelectionReport,
+    evaluate_joint_hit_probability,
     select_hit_portfolio,
 )
 from .ranking import (
@@ -77,6 +78,7 @@ __all__ = [
     "compute_constrained_pareto_ranks",
     "compute_pareto_ranks_and_crowding",
     "diagnose_failure_bucket",
+    "evaluate_joint_hit_probability",
     "explain_diff",
     "select_diverse_shortlist",
     "select_hit_portfolio",

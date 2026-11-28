@@ -403,3 +403,220 @@ def compute_developability(
         liabilities=liabilities,
         n_exposed_high_risk_liabilities=n_exp_high,
     )
+
+
+# ---------------------------------------------------------------------------
+# Wet-Lab Synthesis & Expression Assay Routing Advisor (P3-7)
+# ---------------------------------------------------------------------------
+
+SynthesisRoute = Literal[
+    "spps_chemical",
+    "oligo_pool_display",
+    "ecoli_soluble_expression",
+    "mammalian_cho_hek",
+    "cell_free_ivtt",
+]
+
+
+@dataclass(frozen=True)
+class AssayRoutingReport:
+    """Manufacturability & wet-lab synthesis/expression routing recommendation."""
+
+    modality: str
+    n_chains: int
+    chain_lengths: tuple[int, ...]
+    total_length: int
+    n_cysteines: int
+    n_nglyc_motifs: int
+    isoelectric_point: float
+    primary_route: SynthesisRoute
+    alternative_routes: tuple[SynthesisRoute, ...]
+    cost_class: Literal["low", "medium", "high"]
+    turnaround_class: Literal["days", "1_2_weeks", "3_6_weeks"]
+    required_qc_checks: tuple[str, ...]
+    warnings: tuple[str, ...]
+    rationale: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "modality": self.modality,
+            "n_chains": self.n_chains,
+            "chain_lengths": list(self.chain_lengths),
+            "total_length": self.total_length,
+            "n_cysteines": self.n_cysteines,
+            "n_nglyc_motifs": self.n_nglyc_motifs,
+            "isoelectric_point": round(self.isoelectric_point, 2),
+            "primary_route": self.primary_route,
+            "alternative_routes": list(self.alternative_routes),
+            "cost_class": self.cost_class,
+            "turnaround_class": self.turnaround_class,
+            "required_qc_checks": list(self.required_qc_checks),
+            "warnings": list(self.warnings),
+            "rationale": self.rationale,
+        }
+
+
+def route_to_assay(
+    sequence_or_pose: str | Sequence[str] | Pose,
+    *,
+    is_cyclic: bool = False,
+    is_antibody: bool | None = None,
+    has_noncanonical_aa: bool = False,
+) -> AssayRoutingReport:
+    """Recommend wet-lab synthesis/expression route, cost class, and required QC checks.
+
+    Prevents costly downstream surprises (such as routing a 75-aa miniprotein to SPPS peptide
+    synthesis instead of oligo-pool yeast/phage display or E. coli expression, or sending an
+    N-glycosylated paired Fv to E. coli).
+    """
+    if isinstance(sequence_or_pose, Pose):
+        seqs = [
+            sequence_or_pose.sequence(chain=ch)
+            for ch in sequence_or_pose.chains
+            if any(r.chain_id == ch and r.is_polymer for r in sequence_or_pose.residues)
+        ]
+    elif isinstance(sequence_or_pose, str):
+        seqs = [s.strip().upper() for s in sequence_or_pose.split("/") if s.strip()]
+    else:
+        seqs = [str(s).strip().upper() for s in sequence_or_pose if str(s).strip()]
+
+    if not seqs:
+        raise ValueError("route_to_assay requires a non-empty sequence or Pose.")
+
+    lengths = tuple(len(s) for s in seqs)
+    total_len = sum(lengths)
+    max_len = max(lengths)
+    n_chains = len(seqs)
+    n_cys = sum(s.count("C") for s in seqs)
+    n_nglyc = 0
+    for s in seqs:
+        for i in range(len(s) - 2):
+            if s[i] == "N" and s[i + 1] != "P" and s[i + 2] in {"S", "T"}:
+                n_nglyc += 1
+
+    pi = compute_isoelectric_point(seqs)
+    # Heuristic Ig V-domain check if not explicitly specified
+    if is_antibody is None:
+        has_ig_motif = any(
+            95 <= len(s) <= 155 and ("WG" in s[85:] or "FG" in s[85:]) and s.count("C") >= 2
+            for s in seqs
+        )
+        ab_flag = has_ig_motif
+    else:
+        ab_flag = bool(is_antibody)
+
+    warnings: list[str] = []
+    if n_cys % 2 == 1:
+        warnings.append(
+            f"Odd cysteine count ({n_cys}): risk of unpaired free thiol dimerization/aggregation."
+        )
+    if n_nglyc > 0:
+        warnings.append(
+            f"Contains {n_nglyc} N-glycosylation sequon(s) (N-X-S/T); mammalian expression will "
+            "glycosylate exposed sites, potentially blocking binding if inside the paratope."
+        )
+    if 6.8 <= pi <= 7.8:
+        warnings.append(
+            f"Isoelectric point (pI={pi:.2f}) is close to physiological pH 7.4; monitor solubility/precipitation."
+        )
+
+    # Routing decision tree grounded in real biofoundry & CRO manufacturing boundaries
+    if (n_chains == 1 and max_len <= 45) or is_cyclic or has_noncanonical_aa:
+        modality = "cyclic_peptide" if is_cyclic else "linear_peptide"
+        primary: SynthesisRoute = "spps_chemical"
+        alts: tuple[SynthesisRoute, ...] = ("cell_free_ivtt",) if not has_noncanonical_aa else ()
+        cost_cls: Literal["low", "medium", "high"] = "low" if max_len <= 30 else "medium"
+        turnaround: Literal["days", "1_2_weeks", "3_6_weeks"] = "1_2_weeks"
+        qc = (
+            "LC-MS purity & exact mass",
+            "RP-HPLC solubility in assay buffer (DMSO tolerance)",
+            "Disulfide/cyclization regioisomer check" if (is_cyclic or n_cys >= 2) else "Met/Trp oxidation check",
+        )
+        if max_len > 45:
+            warnings.append(
+                f"Length {max_len} aa exceeds reliable SPPS yield ceiling (~45 aa); consider native chemical ligation or recombinant expression."
+            )
+        rationale = (
+            f"Length {max_len} aa ({modality}) fits solid-phase peptide synthesis (SPPS) directly."
+        )
+    elif ab_flag and n_chains == 1 and 95 <= max_len <= 165:
+        modality = "vhh_nanobody"
+        primary = "ecoli_soluble_expression" if n_nglyc == 0 else "mammalian_cho_hek"
+        alts = ("mammalian_cho_hek", "oligo_pool_display") if primary == "ecoli_soluble_expression" else ("ecoli_soluble_expression",)
+        cost_cls = "low" if primary == "ecoli_soluble_expression" else "medium"
+        turnaround = "1_2_weeks" if primary == "ecoli_soluble_expression" else "3_6_weeks"
+        qc = (
+            "Periplasmic / SHuffle disulfide-bond verification",
+            "SEC monomer fraction (>=95%)",
+            "nanoDSF Tm thermal stability",
+            "Raybould TAP / PSR polyreactivity screen",
+        )
+        rationale = (
+            f"Single-domain VHH ({max_len} aa) expresses cleanly in E. coli periplasm/SHuffle "
+            "(or mammalian CHO/HEK if human Fc-fused)."
+        )
+    elif ab_flag and n_chains >= 2:
+        modality = "paired_antibody_fv_igg"
+        primary = "mammalian_cho_hek"
+        alts = ("oligo_pool_display",)
+        cost_cls = "high"
+        turnaround = "3_6_weeks"
+        qc = (
+            "Protein A/L titer & SDS-PAGE heavy/light pairing",
+            "SEC-MALS aggregation / monomer %",
+            "nanoDSF Tm & Tonset",
+            "PSR / AC-SINS polyreactivity & viscosity (SFvCSP)",
+            "SPR/BLI multi-cycle kinetics (ka, kd, KD)",
+        )
+        rationale = (
+            f"Multi-chain antibody ({n_chains} chains, {total_len} aa total) requires mammalian "
+            "CHO/HEK secretion for native disulfide pairing and Fc/Fv folding."
+        )
+    elif n_chains == 1 and 46 <= max_len <= 115:
+        modality = "miniprotein_binder"
+        primary = "oligo_pool_display" if n_cys <= 4 else "ecoli_soluble_expression"
+        alts = ("ecoli_soluble_expression", "cell_free_ivtt")
+        cost_cls = "low"
+        turnaround = "1_2_weeks"
+        qc = (
+            "Oligo-pool twist/IDT synthesis (<=300 nt DNA fits 46-95 aa cleanly)",
+            "Yeast surface display / FACS expression + binding sort OR E. coli soluble titer",
+            "SEC monomer fraction & CD / nanoDSF Tm",
+            "3D SAP aggregation & protease stability",
+        )
+        rationale = (
+            f"Length {max_len} aa is beyond economical SPPS peptide synthesis (>45 aa) but ideal for "
+            "pooled oligo DNA synthesis + yeast/phage display screening or direct E. coli expression."
+        )
+    else:
+        modality = "globular_protein_or_complex"
+        primary = "mammalian_cho_hek" if (n_nglyc > 0 or n_cys >= 6 or n_chains > 1) else "ecoli_soluble_expression"
+        alts = ("cell_free_ivtt", "mammalian_cho_hek") if primary == "ecoli_soluble_expression" else ("ecoli_soluble_expression",)
+        cost_cls = "high" if primary == "mammalian_cho_hek" else "medium"
+        turnaround = "3_6_weeks" if primary == "mammalian_cho_hek" else "1_2_weeks"
+        qc = (
+            "Soluble expression titer & SDS-PAGE",
+            "SEC-MALS oligomerization state",
+            "nanoDSF Tm & functional activity/binding assay",
+        )
+        rationale = (
+            f"Complex/globular construct ({n_chains} chain(s), {total_len} aa, {n_cys} Cys, "
+            f"{n_nglyc} N-glyc motifs) routed to `{primary}`."
+        )
+
+    return AssayRoutingReport(
+        modality=modality,
+        n_chains=n_chains,
+        chain_lengths=lengths,
+        total_length=total_len,
+        n_cysteines=n_cys,
+        n_nglyc_motifs=n_nglyc,
+        isoelectric_point=float(pi),
+        primary_route=primary,
+        alternative_routes=alts,
+        cost_class=cost_cls,
+        turnaround_class=turnaround,
+        required_qc_checks=qc,
+        warnings=tuple(warnings),
+        rationale=rationale,
+    )

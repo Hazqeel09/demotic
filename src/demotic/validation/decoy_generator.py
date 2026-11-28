@@ -15,7 +15,7 @@ that expose specific failure modes of weak judges:
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -25,7 +25,7 @@ from demotic.analysis.interactions import find_disulfides
 from demotic.analysis.interface import _parse_interface_spec
 from demotic.analysis.metrics import compute_dockq, compute_rmsd
 from demotic.core.pose import Pose
-from demotic.core.provenance import hash_pose
+from demotic.core.provenance import ProvenanceStamp, hash_pose
 from demotic.movers.geometry import RigidBodyPerturbMover
 from demotic.movers.packing import (
     MutateResidueMover,
@@ -461,3 +461,232 @@ def make_decoys(
             )
 
     return decoys
+
+
+# ---------------------------------------------------------------------------
+# Progressive Multi-Depth Mutant Sensitivity Panel (P1-4)
+# ---------------------------------------------------------------------------
+
+MutantPanelKind = Literal["ala", "charge_reversal", "hydrophobic_knockout", "interface_scramble"]
+
+
+@dataclass(frozen=True)
+class MutantPanelItem:
+    """One progressive-depth interface mutant in a predictor-sensitivity panel."""
+
+    pose: Pose
+    depth: int
+    kind: MutantPanelKind
+    mutations: tuple[str, ...]
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "name": self.pose.name,
+            "depth": self.depth,
+            "kind": self.kind,
+            "n_mutations": len(self.mutations),
+            "mutations": list(self.mutations),
+        }
+
+
+@dataclass(frozen=True)
+class PredictorSensitivityReport:
+    """Measures whether a predictor/scorer responds monotonically to multi-depth hotspot knockouts."""
+
+    wt_score: float
+    higher_is_better: bool
+    mean_drop_by_depth: dict[int, float]  # positive drop = score worsened as expected!
+    mean_drop_by_kind: dict[str, float]
+    depth_monotonicity_spearman: float
+    single_mutant_insensitive: bool  # True if depth-1 barely moves while depth>=3 collapses (AF/Boltz artifact)
+    collapse_depth: int | None  # lowest depth whose mean drop >= collapse_threshold
+    item_drops: list[dict[str, object]]
+    provenance: ProvenanceStamp | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "wt_score": round(self.wt_score, 4),
+            "higher_is_better": self.higher_is_better,
+            "mean_drop_by_depth": {str(k): round(v, 4) for k, v in self.mean_drop_by_depth.items()},
+            "mean_drop_by_kind": {k: round(v, 4) for k, v in self.mean_drop_by_kind.items()},
+            "depth_monotonicity_spearman": (
+                None
+                if not np.isfinite(self.depth_monotonicity_spearman)
+                else round(self.depth_monotonicity_spearman, 4)
+            ),
+            "single_mutant_insensitive": self.single_mutant_insensitive,
+            "collapse_depth": self.collapse_depth,
+            "item_drops": self.item_drops,
+            "provenance": self.provenance.to_dict() if self.provenance else None,
+        }
+
+
+def mutant_panel(
+    pose: Pose,
+    *,
+    interface: str | tuple[Sequence[str], Sequence[str]],
+    depths: Sequence[int] = (1, 3),
+    kinds: Sequence[MutantPanelKind] = ("ala", "charge_reversal", "hydrophobic_knockout", "interface_scramble"),
+    target_chains: Sequence[str] | None = None,
+    interface_cutoff: float = 8.0,
+    repack: bool = True,
+    score_function: ScoreFunction | None = None,
+    seed: int = 42,
+) -> list[MutantPanelItem]:
+    """Generate a disulfide-safe progressive-depth interface mutant panel to test predictor sensitivity."""
+    chains_a, chains_b = _parse_interface_spec(pose, interface)
+    t_chains = tuple(str(c) for c in target_chains) if target_chains is not None else tuple(chains_b)
+
+    disulf: set[int] = set()
+    for dsb in find_disulfides(pose):
+        disulf.add(dsb.res_i)
+        disulf.add(dsb.res_j)
+
+    iface_mask = InterfaceSelector(
+        ChainSelector(chains_a), ChainSelector(chains_b), cutoff=interface_cutoff
+    ).apply(pose)
+    t_mask = ChainSelector(list(t_chains)).apply(pose)
+    pool = _canonical_protein_indices(pose, iface_mask & t_mask, skip_indices=disulf)
+    pool = [i for i in pool if AA3_TO_AA1[pose.residues[i].res_name] not in {"P", "G"}]
+    if not pool:
+        pool = _canonical_protein_indices(pose, t_mask, skip_indices=disulf)
+    if not pool:
+        raise ValueError(f"No mutable residues found on chains {t_chains} for mutant_panel.")
+
+    sfxn = score_function or ScoreFunction.beta2016(device=pose.device, param_db=pose.param_db)
+    rng = np.random.default_rng(seed)
+    charge_flip = {"K": "E", "R": "D", "D": "K", "E": "R", "H": "E"}
+    hydro_set = {"I", "L", "V", "F", "W", "Y", "M"}
+
+    items: list[MutantPanelItem] = []
+    step_seed = int(seed)
+    for depth in sorted({max(1, int(d)) for d in depths}):
+        d_eff = min(depth, len(pool))
+        for kind in kinds:
+            step_seed += 23
+            if kind == "charge_reversal":
+                charged = [i for i in pool if AA3_TO_AA1[pose.residues[i].res_name] in charge_flip]
+                chosen = list(charged[:d_eff])
+                if len(chosen) < d_eff:
+                    extra = [i for i in pool if i not in chosen]
+                    chosen.extend(extra[: d_eff - len(chosen)])
+                mut_map = {
+                    i: charge_flip.get(AA3_TO_AA1[pose.residues[i].res_name], "E")
+                    for i in chosen
+                }
+            elif kind == "hydrophobic_knockout":
+                hydros = [i for i in pool if AA3_TO_AA1[pose.residues[i].res_name] in hydro_set]
+                chosen = list(hydros[:d_eff])
+                if len(chosen) < d_eff:
+                    extra = [i for i in pool if i not in chosen]
+                    chosen.extend(extra[: d_eff - len(chosen)])
+                mut_map = dict.fromkeys(chosen, "D")
+            elif kind == "interface_scramble":
+                chosen = [int(x) for x in rng.choice(pool, size=d_eff, replace=False)]
+                aas = [AA3_TO_AA1[pose.residues[i].res_name] for i in chosen]
+                perm = list(aas)
+                perm = perm[1:] + perm[:1] if len(perm) >= 2 else ["A" if perm[0] != "A" else "D"]
+                mut_map = dict(zip(chosen, perm, strict=True))
+            else:  # "ala"
+                non_ala = [i for i in pool if AA3_TO_AA1[pose.residues[i].res_name] != "A"]
+                chosen = list(non_ala[:d_eff]) if non_ala else pool[:d_eff]
+                mut_map = {
+                    i: ("A" if AA3_TO_AA1[pose.residues[i].res_name] != "A" else "G")
+                    for i in chosen
+                }
+
+            mpose, muts = _apply_mutations_and_repack(
+                pose,
+                mut_map,
+                sfxn=sfxn,
+                repack=repack,
+                repack_radius=6.0,
+                seed=step_seed,
+                name=f"{pose.name}_d{depth}_{kind}",
+            )
+            items.append(MutantPanelItem(pose=mpose, depth=depth, kind=kind, mutations=muts))
+    return items
+
+
+def predictor_sensitivity(
+    score_fn: Callable[[Pose], float],
+    wt_pose: Pose,
+    panel: Sequence[MutantPanelItem],
+    *,
+    higher_is_better: bool = True,
+    collapse_threshold: float = 0.15,
+    single_mut_tolerance: float = 0.05,
+) -> PredictorSensitivityReport:
+    """Measure score drop vs mutation depth and flag single-mutant predictor insensitivity artifacts."""
+    from scipy.stats import spearmanr
+
+    from demotic.core.provenance import capture_provenance, hash_payload
+
+    if not panel:
+        raise ValueError("predictor_sensitivity requires at least one MutantPanelItem.")
+    wt_val = float(score_fn(wt_pose))
+    sign = 1.0 if higher_is_better else -1.0
+
+    by_depth: dict[int, list[float]] = {}
+    by_kind: dict[str, list[float]] = {}
+    depths_all: list[int] = []
+    drops_all: list[float] = []
+    item_rows: list[dict[str, object]] = []
+
+    for item in panel:
+        m_val = float(score_fn(item.pose))
+        # Positive drop means the mutant scored WORSE than WT (the physically expected response!)
+        drop = sign * (wt_val - m_val)
+        by_depth.setdefault(item.depth, []).append(drop)
+        by_kind.setdefault(item.kind, []).append(drop)
+        depths_all.append(item.depth)
+        drops_all.append(drop)
+        item_rows.append(
+            {
+                "name": item.pose.name,
+                "depth": item.depth,
+                "kind": item.kind,
+                "score": round(m_val, 4),
+                "score_drop": round(drop, 4),
+            }
+        )
+
+    mean_depth = {d: float(np.mean(vs)) for d, vs in sorted(by_depth.items())}
+    mean_kind = {k: float(np.mean(vs)) for k, vs in sorted(by_kind.items())}
+
+    if len(set(depths_all)) >= 2 and np.std(drops_all) > 1e-12:
+        r_val = float(spearmanr(depths_all, drops_all).statistic)
+        rho = r_val if np.isfinite(r_val) else 0.0
+    else:
+        rho = float("nan")
+
+    collapse_d: int | None = None
+    for d, avg_drop in sorted(mean_depth.items()):
+        if avg_drop >= float(collapse_threshold):
+            collapse_d = d
+            break
+
+    d1_drop = mean_depth.get(1)
+    max_deep_drop = max((v for d, v in mean_depth.items() if d >= 3), default=None)
+    single_insens = bool(
+        d1_drop is not None
+        and max_deep_drop is not None
+        and abs(d1_drop) <= float(single_mut_tolerance)
+        and max_deep_drop >= float(collapse_threshold)
+    )
+
+    prov = capture_provenance(
+        input_sha256=hash_payload([i.pose.name for i in panel]),
+        parameters={"higher_is_better": higher_is_better, "n_items": len(panel)},
+    )
+    return PredictorSensitivityReport(
+        wt_score=wt_val,
+        higher_is_better=higher_is_better,
+        mean_drop_by_depth=mean_depth,
+        mean_drop_by_kind=mean_kind,
+        depth_monotonicity_spearman=rho,
+        single_mutant_insensitive=single_insens,
+        collapse_depth=collapse_d,
+        item_drops=item_rows,
+        provenance=prov,
+    )

@@ -33,6 +33,14 @@ from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_pa
 from demotic.validation.certification import CertificationReport, certify
 
 CensoringKind = Literal["exact", "right_censored", "left_censored"]
+OutcomeStatus = Literal[
+    "quantitative",
+    "censored",
+    "no_detected_binding",
+    "failed_expression",
+    "assay_failed",
+    "not_tested",
+]
 RuleAction = Literal["tighten_gate", "keep_metric", "downweight_or_drop", "needs_more_data"]
 
 
@@ -93,7 +101,7 @@ class DesignRecord:
 
 @dataclass(frozen=True)
 class AssayMeasurement:
-    """Experimental wet-lab assay observation (with censoring & hit call)."""
+    """Experimental wet-lab assay observation (with rich outcome semantics, censoring & hit call)."""
 
     design_id: str
     round_id: int
@@ -102,13 +110,33 @@ class AssayMeasurement:
     unit: str = "unitless"
     higher_is_better: bool = False  # e.g. False for KD/IC50 (nM), True for Tm/expression/enrichment
     censoring: CensoringKind = "exact"
+    outcome_status: OutcomeStatus | None = None
     is_hit: bool | None = None
     hit_threshold: float | None = None
     notes: str = ""
     timestamp_utc: str = field(default_factory=_utc_now)
 
+    @property
+    def resolved_outcome_status(self) -> OutcomeStatus:
+        if self.outcome_status is not None:
+            return self.outcome_status
+        return "censored" if self.censoring != "exact" else "quantitative"
+
+    @property
+    def is_binding_informative(self) -> bool:
+        """False for failed_expression / assay_failed / not_tested so they never poison affinity models."""
+        return self.resolved_outcome_status not in (
+            "failed_expression",
+            "assay_failed",
+            "not_tested",
+        )
+
     def resolved_is_hit(self) -> bool | None:
-        """Return explicit ``is_hit`` or derive from ``value`` vs ``hit_threshold`` & censoring."""
+        """Return explicit ``is_hit`` or derive from ``value`` vs ``hit_threshold`` & outcome status."""
+        if not self.is_binding_informative:
+            return None
+        if self.resolved_outcome_status == "no_detected_binding":
+            return False if self.is_hit is None else bool(self.is_hit)
         if self.is_hit is not None:
             return bool(self.is_hit)
         if self.hit_threshold is None:
@@ -131,6 +159,7 @@ class AssayMeasurement:
             "unit": self.unit,
             "higher_is_better": self.higher_is_better,
             "censoring": self.censoring,
+            "outcome_status": self.resolved_outcome_status,
             "is_hit": self.is_hit,
             "hit_threshold": self.hit_threshold,
             "notes": self.notes,
@@ -142,6 +171,8 @@ class AssayMeasurement:
         censor = str(d.get("censoring", "exact"))
         if censor not in ("exact", "right_censored", "left_censored"):
             raise ValueError(f"Invalid censoring mode {censor!r}.")
+        ostatus = d.get("outcome_status")
+        ostatus_s = None if ostatus is None else str(ostatus)
         return cls(
             design_id=str(d["design_id"]),
             round_id=int(d.get("round_id", 0)),
@@ -150,6 +181,7 @@ class AssayMeasurement:
             unit=str(d.get("unit", "unitless")),
             higher_is_better=bool(d.get("higher_is_better", False)),
             censoring=censor,  # type: ignore[arg-type]
+            outcome_status=ostatus_s,  # type: ignore[arg-type]
             is_hit=None if d.get("is_hit") is None else bool(d["is_hit"]),
             hit_threshold=(
                 None if d.get("hit_threshold") is None else float(d["hit_threshold"])
@@ -157,6 +189,80 @@ class AssayMeasurement:
             notes=str(d.get("notes", "")),
             timestamp_utc=str(d.get("timestamp_utc", _utc_now())),
         )
+
+
+@dataclass(frozen=True)
+class FrozenPredictionSnapshot:
+    """Immutable pre-experiment prediction record preventing post-hoc calibration leakage."""
+
+    snapshot_id: str
+    round_id: int
+    assay_name: str
+    predicted_hit_probabilities: dict[str, float]
+    model_version: str = "demotic"
+    sha256: str = ""
+    timestamp_utc: str = field(default_factory=_utc_now)
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "record_type": "frozen_prediction",
+            "snapshot_id": self.snapshot_id,
+            "round_id": self.round_id,
+            "assay_name": self.assay_name,
+            "predicted_hit_probabilities": {
+                k: round(float(v), 6) for k, v in self.predicted_hit_probabilities.items()
+            },
+            "model_version": self.model_version,
+            "sha256": self.sha256,
+            "timestamp_utc": self.timestamp_utc,
+        }
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, object]) -> FrozenPredictionSnapshot:
+        preds = d.get("predicted_hit_probabilities", {})
+        return cls(
+            snapshot_id=str(d["snapshot_id"]),
+            round_id=int(d.get("round_id", 0)),
+            assay_name=str(d["assay_name"]),
+            predicted_hit_probabilities=(
+                {str(k): float(v) for k, v in preds.items()} if isinstance(preds, Mapping) else {}
+            ),
+            model_version=str(d.get("model_version", "demotic")),
+            sha256=str(d.get("sha256", "")),
+            timestamp_utc=str(d.get("timestamp_utc", _utc_now())),
+        )
+
+
+@dataclass(frozen=True)
+class FrozenEvaluationReport:
+    """Zero-leakage prospective calibration evaluation against a frozen pre-experiment snapshot."""
+
+    snapshot_id: str
+    assay_name: str
+    n_frozen: int
+    n_evaluated: int
+    n_hits: int
+    n_excluded_non_binding: int  # failed_expression / assay_failed excluded cleanly
+    brier_score: float
+    mean_predicted_prob: float
+    empirical_hit_rate: float
+    roc_auc: float | None
+    provenance: ProvenanceStamp | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "snapshot_id": self.snapshot_id,
+            "assay_name": self.assay_name,
+            "n_frozen": self.n_frozen,
+            "n_evaluated": self.n_evaluated,
+            "n_hits": self.n_hits,
+            "n_excluded_non_binding": self.n_excluded_non_binding,
+            "brier_score": round(self.brier_score, 5),
+            "mean_predicted_prob": round(self.mean_predicted_prob, 4),
+            "empirical_hit_rate": round(self.empirical_hit_rate, 4),
+            "roc_auc": None if self.roc_auc is None else round(self.roc_auc, 4),
+            "provenance": self.provenance.to_dict() if self.provenance else None,
+        }
 
 
 @dataclass(frozen=True)
@@ -315,6 +421,7 @@ class DBTLLedger:
         self.path: Path | None = Path(path) if path is not None else None
         self._designs: dict[str, DesignRecord] = {}
         self._assays: list[AssayMeasurement] = []
+        self._frozen_snapshots: dict[str, FrozenPredictionSnapshot] = {}
         if self.path is not None and self.path.exists():
             self._load()
 
@@ -331,6 +438,9 @@ class DBTLLedger:
                 self._designs[rec.design_id] = rec
             elif rtype == "assay":
                 self._assays.append(AssayMeasurement.from_dict(obj))
+            elif rtype == "frozen_prediction":
+                snap = FrozenPredictionSnapshot.from_dict(obj)
+                self._frozen_snapshots[snap.snapshot_id] = snap
 
     def _append_record(self, payload: Mapping[str, object]) -> None:
         if self.path is None:
@@ -387,6 +497,7 @@ class DBTLLedger:
         unit: str = "unitless",
         higher_is_better: bool = False,
         censoring: CensoringKind = "exact",
+        outcome_status: OutcomeStatus | None = None,
         is_hit: bool | None = None,
         hit_threshold: float | None = None,
         notes: str = "",
@@ -404,6 +515,7 @@ class DBTLLedger:
             unit=str(unit),
             higher_is_better=bool(higher_is_better),
             censoring=censoring,
+            outcome_status=outcome_status,
             is_hit=is_hit,
             hit_threshold=hit_threshold,
             notes=str(notes),
@@ -411,6 +523,100 @@ class DBTLLedger:
         self._assays.append(meas)
         self._append_record(meas.to_dict())
         return meas
+
+    def freeze_predictions(
+        self,
+        *,
+        round_id: int,
+        assay_name: str,
+        predicted_hit_probabilities: Mapping[str, float],
+        snapshot_id: str | None = None,
+        model_version: str = "demotic",
+    ) -> FrozenPredictionSnapshot:
+        """Freeze pre-experiment predictions cryptographically BEFORE wet-lab outcomes arrive."""
+        clean_probs = {
+            str(k): float(np.clip(float(v), 0.0, 1.0))
+            for k, v in predicted_hit_probabilities.items()
+        }
+        digest = hash_payload({"round_id": round_id, "assay_name": assay_name, "preds": clean_probs})
+        sid = snapshot_id or f"snap_r{round_id}_{assay_name}_{digest[:8]}"
+        if sid in self._frozen_snapshots:
+            raise ValueError(f"FrozenPredictionSnapshot {sid!r} is immutable and already exists.")
+        snap = FrozenPredictionSnapshot(
+            snapshot_id=sid,
+            round_id=int(round_id),
+            assay_name=str(assay_name),
+            predicted_hit_probabilities=clean_probs,
+            model_version=str(model_version),
+            sha256=digest,
+        )
+        self._frozen_snapshots[sid] = snap
+        self._append_record(snap.to_dict())
+        return snap
+
+    def evaluate_frozen_predictions(self, snapshot_id: str) -> FrozenEvaluationReport:
+        """Evaluate a frozen pre-experiment prediction snapshot against subsequently recorded outcomes."""
+        if snapshot_id not in self._frozen_snapshots:
+            raise KeyError(
+                f"Unknown frozen snapshot {snapshot_id!r}. Available: {sorted(self._frozen_snapshots)}"
+            )
+        snap = self._frozen_snapshots[snapshot_id]
+        latest = self.latest_assays(snap.assay_name)
+
+        y_true: list[float] = []
+        y_prob: list[float] = []
+        n_excl = 0
+        for did, p_pred in snap.predicted_hit_probabilities.items():
+            meas = latest.get(did)
+            if meas is None:
+                continue
+            if not meas.is_binding_informative:
+                n_excl += 1
+                continue
+            hit = meas.resolved_is_hit()
+            if hit is None:
+                continue
+            y_true.append(1.0 if hit else 0.0)
+            y_prob.append(float(p_pred))
+
+        if not y_true:
+            raise ValueError(
+                f"No binding-informative wet-lab outcomes found yet for frozen snapshot {snapshot_id!r}."
+            )
+        yt = np.asarray(y_true, dtype=np.float64)
+        yp = np.asarray(y_prob, dtype=np.float64)
+        brier = float(np.mean((yp - yt) ** 2))
+        n_pos = int(np.sum(yt > 0.5))
+        n_neg = len(yt) - n_pos
+        auc_val: float | None = None
+        if n_pos > 0 and n_neg > 0:
+            cert = certify(
+                None,
+                yp[yt > 0.5],
+                yp[yt <= 0.5],
+                descriptor_name=snapshot_id,
+                higher_is_better=True,
+                n_bootstrap=200,
+            )
+            auc_val = float(cert.auc)
+
+        prov = capture_provenance(
+            input_sha256=snap.sha256,
+            parameters={"snapshot_id": snapshot_id, "n_evaluated": len(yt), "n_excluded": n_excl},
+        )
+        return FrozenEvaluationReport(
+            snapshot_id=snapshot_id,
+            assay_name=snap.assay_name,
+            n_frozen=len(snap.predicted_hit_probabilities),
+            n_evaluated=len(yt),
+            n_hits=n_pos,
+            n_excluded_non_binding=n_excl,
+            brier_score=brier,
+            mean_predicted_prob=float(np.mean(yp)),
+            empirical_hit_rate=float(np.mean(yt)),
+            roc_auc=auc_val,
+            provenance=prov,
+        )
 
     def latest_assays(self, assay_name: str) -> dict[str, AssayMeasurement]:
         """Return the latest measurement per ``design_id`` for ``assay_name``."""

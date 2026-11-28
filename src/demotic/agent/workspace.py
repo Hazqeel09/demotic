@@ -167,3 +167,122 @@ class AgentWorkspace:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(self.ledger(), indent=2), encoding="utf-8")
         return out
+
+    def save_snapshot(self, directory: str | Path) -> Path:
+        """Persist the entire workspace (all Poses, PredictedComplex arrays, and SHA-256 ledger) to disk."""
+        import numpy as np
+
+        snap_dir = Path(directory)
+        poses_dir = snap_dir / "poses"
+        preds_dir = snap_dir / "predictions"
+        poses_dir.mkdir(parents=True, exist_ok=True)
+        preds_dir.mkdir(parents=True, exist_ok=True)
+
+        pose_manifest: list[dict[str, object]] = []
+        for pid, pose in self._poses.items():
+            pdb_path = poses_dir / f"{pid}.pdb"
+            pose.save(pdb_path)
+            entry_meta: dict[str, object] = {
+                "pose_id": pid,
+                "structure_file": f"poses/{pid}.pdb",
+                "sha256": hash_pose(pose),
+                "has_prediction": pid in self._predictions,
+            }
+            if pid in self._predictions:
+                pred = self._predictions[pid]
+                npz_path = preds_dir / f"{pid}.npz"
+                arrays: dict[str, Any] = {}
+                if pred.pae is not None:
+                    arrays["pae"] = pred.pae
+                if pred.plddt is not None:
+                    arrays["plddt"] = pred.plddt
+                if arrays:
+                    np.savez_compressed(npz_path, **arrays)
+                pred_meta = {
+                    "source": pred.source,
+                    "iptm": pred.iptm,
+                    "ptm": pred.ptm,
+                    "confidence_score": pred.confidence_score,
+                    "chain_pair_iptm": pred.chain_pair_iptm,
+                    "metadata": pred.metadata,
+                    "has_arrays": bool(arrays),
+                }
+                (preds_dir / f"{pid}.json").write_text(
+                    json.dumps(pred_meta, indent=2), encoding="utf-8"
+                )
+            pose_manifest.append(entry_meta)
+
+        manifest = {
+            "schema_version": 1,
+            "default_device": str(self.default_device),
+            "counter": self._counter,
+            "poses": pose_manifest,
+            "ledger": self.ledger(),
+        }
+        (snap_dir / "workspace.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+        return snap_dir
+
+    @classmethod
+    def load_snapshot(
+        cls,
+        directory: str | Path,
+        *,
+        device: str | None = None,
+    ) -> AgentWorkspace:
+        """Restore a durable ``AgentWorkspace`` snapshot (poses, confidence arrays & provenance DAG)."""
+        import numpy as np
+
+        snap_dir = Path(directory)
+        manifest_path = snap_dir / "workspace.json"
+        if not manifest_path.is_file():
+            raise FileNotFoundError(f"Workspace snapshot manifest not found: {manifest_path}")
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        dev = device if device is not None else manifest.get("default_device", "auto")
+        ws = cls(default_device=dev)
+        ws._counter = int(manifest.get("counter", 0))
+
+        for row in manifest.get("poses", []):
+            pid = str(row["pose_id"])
+            pdb_path = snap_dir / str(row["structure_file"])
+            pose = Pose.from_file(pdb_path, device=dev, name=pid)
+            ws._poses[pid] = pose
+            if row.get("has_prediction"):
+                pmeta_path = snap_dir / "predictions" / f"{pid}.json"
+                pmeta = json.loads(pmeta_path.read_text(encoding="utf-8"))
+                pae = None
+                plddt = None
+                npz_path = snap_dir / "predictions" / f"{pid}.npz"
+                if pmeta.get("has_arrays") and npz_path.is_file():
+                    data = np.load(npz_path)
+                    if "pae" in data:
+                        pae = data["pae"]
+                    if "plddt" in data:
+                        plddt = data["plddt"]
+                ws._predictions[pid] = PredictedComplex(
+                    pose=pose,
+                    pae=pae,
+                    plddt=plddt,
+                    source=str(pmeta.get("source", "snapshot")),
+                    iptm=pmeta.get("iptm"),
+                    ptm=pmeta.get("ptm"),
+                    confidence_score=pmeta.get("confidence_score"),
+                    chain_pair_iptm=dict(pmeta.get("chain_pair_iptm", {})),
+                    metadata=dict(pmeta.get("metadata", {})),
+                )
+
+        for le in manifest.get("ledger", []):
+            ws._ledger.append(
+                LedgerEntry(
+                    step=int(le["step"]),
+                    timestamp_utc=str(le["timestamp_utc"]),
+                    pose_id=str(le["pose_id"]),
+                    parent_id=le.get("parent_id"),
+                    operation=str(le["operation"]),
+                    params=dict(le.get("params", {})),
+                    sha256=str(le["sha256"]),
+                    n_residues=int(le["n_residues"]),
+                    chains=tuple(le.get("chains", ())),
+                    metrics=dict(le.get("metrics", {})),
+                )
+            )
+        return ws

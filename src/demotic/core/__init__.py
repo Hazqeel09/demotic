@@ -2,6 +2,14 @@
 
 from .adapters import PredictedComplex, load_alphafold_complex, load_boltz_complex
 from .batch import PoseBatch
+from .evidence import (
+    ClaimStatus,
+    EvidenceAuditReport,
+    EvidenceClaim,
+    EvidenceKind,
+    ValidationScope,
+    audit_evidence_claims,
+)
 from .io import (
     clean_atom_array,
     load_atom_array,
@@ -18,13 +26,31 @@ from .provenance import (
     hash_pose,
     hash_poses,
 )
+from .system import (
+    AssayCondition,
+    MolecularState,
+    MolecularSystem,
+    MolecularSystemReport,
+    PopulationSource,
+)
 
 __all__ = [
+    "AssayCondition",
+    "ClaimStatus",
+    "EvidenceAuditReport",
+    "EvidenceClaim",
+    "EvidenceKind",
+    "MolecularState",
+    "MolecularSystem",
+    "MolecularSystemReport",
+    "PopulationSource",
     "Pose",
     "PoseBatch",
     "PredictedComplex",
     "ProvenanceStamp",
     "StructurePrepReport",
+    "ValidationScope",
+    "audit_evidence_claims",
     "capture_provenance",
     "clean_atom_array",
     "get_git_state",

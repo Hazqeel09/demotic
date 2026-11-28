@@ -1,6 +1,16 @@
 """Scientific Judge Validation, Adversarial Decoys, Reproducibility Auditing, and Conformal Prefilter Ladders."""
 
-from .bench import BenchEvaluationReport, BenchItem, CalibrationBench
+from .bench import (
+    BenchEvaluationReport,
+    BenchItem,
+    BenchStratum,
+    CalibrationBench,
+    CeilingProbeReport,
+    TargetAuditReport,
+    ceiling_probe,
+    min_detectable_auc,
+    target_audit,
+)
 from .calibration import CalibrationMethod, ScoreCalibrator, fit_score_calibrator
 from .certification import (
     CertificationReport,
@@ -14,7 +24,12 @@ from .decoy_generator import (
     DEFAULT_DECOY_KINDS,
     DecoyKind,
     GeneratedDecoy,
+    MutantPanelItem,
+    MutantPanelKind,
+    PredictorSensitivityReport,
     make_decoys,
+    mutant_panel,
+    predictor_sensitivity,
 )
 from .metrics_registry import (
     METRIC_REGISTRY,
@@ -59,9 +74,11 @@ __all__ = [
     "METRIC_REGISTRY",
     "BenchEvaluationReport",
     "BenchItem",
+    "BenchStratum",
     "CalibratedTier",
     "CalibrationBench",
     "CalibrationMethod",
+    "CeilingProbeReport",
     "CertificationReport",
     "CertificationVerdict",
     "DecoyKind",
@@ -77,17 +94,22 @@ __all__ = [
     "MetricRole",
     "MetricSpec",
     "MetricTier",
+    "MutantPanelItem",
+    "MutantPanelKind",
     "PerDecoyKindMetrics",
     "PredictorConsensusReport",
+    "PredictorSensitivityReport",
     "PrefilterLadder",
     "PrefilterTier",
     "ReproducibilityVerdict",
     "ScoreCalibrator",
     "ShrinkageEstimate",
+    "TargetAuditReport",
     "TargetCalibrationResult",
     "VarianceDecomposition",
     "VetoCertificationReport",
     "aggregate_predictor_consensus",
+    "ceiling_probe",
     "certify",
     "certify_metric",
     "check_reproducibility",
@@ -97,8 +119,12 @@ __all__ = [
     "lower_confidence_bound",
     "make_decoys",
     "metric",
+    "min_detectable_auc",
+    "mutant_panel",
+    "predictor_sensitivity",
     "score_ensemble",
     "spearman_brown_draws_needed",
     "summarize_ensemble_metric",
+    "target_audit",
     "target_z_score",
 ]

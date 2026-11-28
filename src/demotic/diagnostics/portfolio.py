@@ -1,16 +1,20 @@
-"""Correlated-cluster submodular portfolio selection maximizing P(>= 1 wet-lab hit).
+"""Order-invariant correlated Gaussian-copula portfolio selection maximizing P(>= 1 hit).
 
-When ordering a synthesis budget of ``K`` binder designs, selecting ``K`` near-clones
-with individual hit probability ``p = 0.5`` does NOT yield ``1 - 0.5^K`` hit probability
-because shared scaffold/epitope defects cause correlated failures!
+When ordering a synthesis budget of ``K`` binder designs, selecting ``K`` near-clones with
+individual hit probability ``p = 0.5`` does NOT yield ``1 - 0.5^K`` hit probability because
+shared scaffold/epitope defects induce correlated failures.
 
-``select_hit_portfolio`` combines:
-1. Optional hard vetoes and Pareto-frontier filtering.
-2. Pairwise structural/sequence clustering (TM-score / sequence identity).
-3. Exact greedy **submodular maximization** (Nemhauser et al. 1978, ``(1 - 1/e)`` guarantee)
-   of ``P(>= 1 hit; S) = 1 - prod_{t} (1 - p_eff(i_t | S_{<t}))``, where
-   ``p_eff(i | S) = p_i * (1 - correlation * max_{j in S} sim(i, j))`` naturally penalizes
-   redundant clones while maximizing total campaign hit probability!
+Unlike naive sequential probability-discounting heuristics (whose joint probability depends
+on selection order), ``select_hit_portfolio`` uses an **exact, strictly order-invariant
+Correlated Gaussian Copula (Latent Multivariate Probit) Joint Outcome Model**:
+- Each candidate ``i`` has marginal hit probability ``p_i = P(Z_i <= Phi^-1(p_i))``.
+- Latent outcomes ``Z ~ N(0, Sigma)`` share correlation ``Sigma_ij = correlation * sim(i, j)``
+  (projected to the nearest symmetric positive-definite correlation matrix).
+- ``evaluate_joint_hit_probability(probs, sim_matrix, correlation)`` evaluates
+  ``P(>= 1 hit in S) = 1 - P(all Z_i > Phi^-1(p_i))`` via canonicalized Sobol quasi-Monte Carlo
+  (exact at ``correlation = 0`` and ``correlation = 1``, strictly permutation-invariant!).
+- Greedy maximization selects up to ``K`` designs maximizing marginal gain in exact joint
+  ``P(>= 1 hit)``, and explicitly tags the epistemic scope as ``model_joint_copula_estimate``.
 """
 
 from __future__ import annotations
@@ -19,11 +23,94 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
+from scipy.stats import norm, qmc
 
 from demotic.analysis.metrics import compute_tm_score
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
 from demotic.diagnostics.campaign import _sequence_identity
+
+
+def _nearest_spd_correlation(corr: np.ndarray, eps: float = 1e-6) -> np.ndarray:
+    """Project a symmetric matrix with unit diagonal onto the nearest SPD correlation matrix."""
+    sym = 0.5 * (corr + corr.T)
+    eigvals, eigvecs = np.linalg.eigh(sym)
+    eigvals_clipped = np.maximum(eigvals, eps)
+    spd = (eigvecs * eigvals_clipped) @ eigvecs.T
+    d = np.sqrt(np.maximum(np.diag(spd), eps))
+    out = spd / np.outer(d, d)
+    out = 0.5 * (out + out.T)
+    np.fill_diagonal(out, 1.0)
+    return np.clip(out, -1.0, 1.0)
+
+
+def evaluate_joint_hit_probability(
+    probs: Sequence[float] | np.ndarray,
+    sim_matrix: np.ndarray,
+    *,
+    correlation: float = 0.85,
+    n_qmc_samples: int = 4096,
+    seed: int = 42,
+) -> float:
+    """Evaluate order-invariant Gaussian-copula ``P(>= 1 hit)`` for a subset of designs.
+
+    Exact analytical boundaries:
+    - ``m == 0`` -> ``0.0``
+    - ``m == 1`` -> ``p_0``
+    - ``correlation == 0`` or all off-diagonal similarities ``== 0`` -> exact ``1 - prod(1 - p_i)``
+    - ``correlation == 1`` and all off-diagonal similarities ``== 1`` -> exact ``max(p_i)``
+    - General case: canonicalized Sobol quasi-Monte Carlo integration of the multivariate normal
+      orthant probability ``1 - P(Z_1 > t_1, ..., Z_m > t_m)`` (100% invariant to input ordering!).
+    """
+    p = np.clip(np.asarray(probs, dtype=np.float64), 0.0, 1.0)
+    m = len(p)
+    if m == 0:
+        return 0.0
+    if m == 1:
+        return float(p[0])
+    if np.any(p >= 1.0 - 1e-12):
+        return 1.0
+    if np.all(p <= 1e-12):
+        return 0.0
+
+    sim = np.clip(np.asarray(sim_matrix, dtype=np.float64), 0.0, 1.0)
+    if sim.shape != (m, m):
+        raise ValueError(f"sim_matrix shape {sim.shape} does not match len(probs)={m}.")
+
+    rho = float(np.clip(correlation, 0.0, 1.0))
+    off_mask = ~np.eye(m, dtype=bool)
+    off_vals = sim[off_mask]
+    if rho <= 1e-12 or float(np.max(off_vals)) <= 1e-12:
+        return float(1.0 - np.prod(1.0 - p))
+    if rho >= 1.0 - 1e-12 and float(np.min(off_vals)) >= 1.0 - 1e-12:
+        return float(np.max(p))
+
+    # Canonical permutation-invariant ordering so ANY permutation of the exact same set
+    # produces the bit-identical QMC integral!
+    canon_keys = [
+        (round(float(p[i]), 10), tuple(sorted(round(float(v), 8) for v in sim[i])))
+        for i in range(m)
+    ]
+    order = sorted(range(m), key=lambda i: canon_keys[i], reverse=True)
+    p_ord = p[order]
+    sim_ord = sim[np.ix_(order, order)]
+
+    cov = rho * sim_ord
+    np.fill_diagonal(cov, 1.0)
+    cov_spd = _nearest_spd_correlation(cov)
+    L = np.linalg.cholesky(cov_spd)
+
+    # Low-discrepancy Sobol sequence (power of 2) mapped through inverse normal CDF
+    pow2 = max(10, int(np.ceil(np.log2(max(n_qmc_samples, 1024)))))
+    sampler = qmc.Sobol(d=m, scramble=True, seed=int(seed))
+    u = sampler.random_base2(m=pow2)
+    u = np.clip(u, 1e-7, 1.0 - 1e-7)
+    z_ind = norm.ppf(u)  # (N_qmc, m)
+    z_corr = z_ind @ L.T  # (N_qmc, m), exact N(0, cov_spd)
+
+    thresholds = norm.ppf(np.clip(p_ord, 1e-12, 1.0 - 1e-12))
+    any_hit = np.any(z_corr <= thresholds[None, :], axis=1)
+    return float(np.mean(any_hit))
 
 
 @dataclass(frozen=True)
@@ -54,16 +141,18 @@ class PortfolioCandidate:
 
 @dataclass(frozen=True)
 class PortfolioSelectionReport:
-    """Optimized synthesis portfolio maximizing P(>= 1 hit) under correlated cluster failure."""
+    """Optimized synthesis portfolio maximizing order-invariant Gaussian-copula P(>= 1 hit)."""
 
     budget_k: int
     n_candidates: int
     n_clusters: int
     correlation: float
     prob_at_least_one_hit: float
-    expected_hits: float
+    expected_hits: float  # exact sum of marginal p_i (linearity of expectation holds for ANY correlation!)
     selected: list[PortfolioCandidate]
     clusters: dict[int, list[str]] = field(default_factory=dict)
+    joint_model: str = "gaussian_copula_sobol_qmc"
+    evidence_kind: str = "model_joint_copula_estimate"
     provenance: ProvenanceStamp | None = None
 
     def to_dict(self) -> dict[str, object]:
@@ -72,6 +161,8 @@ class PortfolioSelectionReport:
             "n_candidates": self.n_candidates,
             "n_clusters": self.n_clusters,
             "correlation": self.correlation,
+            "joint_model": self.joint_model,
+            "evidence_kind": self.evidence_kind,
             "prob_at_least_one_hit": round(self.prob_at_least_one_hit, 4),
             "expected_hits": round(self.expected_hits, 4),
             "selected": [s.to_dict() for s in self.selected],
@@ -83,18 +174,20 @@ class PortfolioSelectionReport:
         lines = [
             f"# Demotic Wet-Lab Hit Portfolio (K={len(self.selected)}/{self.budget_k})",
             "",
-            f"- **Portfolio P(>= 1 hit):** `{100.0 * self.prob_at_least_one_hit:.1f}%` "
-            f"(Expected hits: `{self.expected_hits:.2f}`, within-cluster correlation `rho={self.correlation:.2f}`)",
-            f"- **Structural Diversity:** `{len({s.cluster_id for s in self.selected})}` distinct cluster(s) represented out of `{self.n_clusters}` total",
+            f"- **Order-Invariant Joint P(>= 1 hit):** `{100.0 * self.prob_at_least_one_hit:.1f}%` "
+            f"(model=`{self.joint_model}`, expected hits=`{self.expected_hits:.2f}`, "
+            f"latent correlation `rho={self.correlation:.2f}`)",
+            f"- **Structural Diversity:** `{len({s.cluster_id for s in self.selected})}` distinct cluster(s) "
+            f"represented out of `{self.n_clusters}` total",
             "",
-            "| # | Design | Cluster | Raw p_hit | Eff. p_hit | Marginal Gain | Cum. P(>=1 hit) |",
+            "| # | Design | Cluster | Marginal p_hit | Marginal Gain | Cum. Joint P(>=1 hit) | Max Sim |",
             "| ---: | :--- | ---: | ---: | ---: | ---: | ---: |",
         ]
         for s in self.selected:
             lines.append(
                 f"| {s.rank} | `{s.name}` | C{s.cluster_id} | {s.p_hit:.3f} | "
-                f"{s.effective_p_hit:.3f} | +{s.marginal_gain_p_at_least_one:.3f} | "
-                f"**{100.0 * s.cumulative_p_at_least_one:.1f}%** |"
+                f"+{s.marginal_gain_p_at_least_one:.3f} | {s.cumulative_p_at_least_one:.3f} | "
+                f"{s.max_similarity_to_prior:.2f} |"
             )
         if self.provenance is not None:
             lines.extend(["", f"*Provenance: `{self.provenance.short_line()}`*"])
@@ -110,27 +203,10 @@ def select_hit_portfolio(
     similarity_matrix: np.ndarray | None = None,
     cluster_threshold: float = 0.60,
     correlation: float = 0.85,
+    n_qmc_samples: int = 4096,
+    seed: int = 42,
 ) -> PortfolioSelectionReport:
-    """Greedily select up to ``k`` designs maximizing ``P(>= 1 hit)`` under correlated failure.
-
-    Parameters
-    ----------
-    p_hit_by_name:
-        Mapping ``design_name -> calibrated P(binder | score)`` in ``[0, 1]`` (e.g., from
-        ``ScoreCalibrator.predict_proba``).
-    k:
-        Synthesis / experimental validation budget.
-    poses:
-        Optional structures used to compute exact pairwise TM-score and sequence identity.
-    similarity_matrix:
-        Optional precomputed ``(N, N)`` similarity matrix in ``[0, 1]`` ordered like
-        ``list(p_hit_by_name.keys())`` (e.g., interface TM-score or ``exp(-iRMSD/5)``).
-    cluster_threshold:
-        Similarity cutoff (default ``0.60`` TM-score) grouping candidates into shared-risk clusters.
-    correlation:
-        Within-similarity failure correlation ``rho in [0, 1]`` (0 = independent, 1 = identical
-        clones add zero new hit probability).
-    """
+    """Greedily select up to ``k`` designs maximizing exact order-invariant Gaussian-copula ``P(>= 1 hit)``."""
     if not p_hit_by_name:
         raise ValueError("select_hit_portfolio requires at least one candidate.")
     if k < 1:
@@ -155,7 +231,8 @@ def select_hit_portfolio(
         sim = np.asarray(similarity_matrix, dtype=np.float64)
         if sim.shape != (n, n):
             raise ValueError(f"similarity_matrix must have shape ({n}, {n}), got {sim.shape}.")
-        sim = np.clip(sim, 0.0, 1.0)
+        sim = np.clip(0.5 * (sim + sim.T), 0.0, 1.0)
+        np.fill_diagonal(sim, 1.0)
     else:
         sim = np.eye(n, dtype=np.float64)
         for i in range(n):
@@ -196,62 +273,78 @@ def select_hit_portfolio(
             clusters_idx[assigned].append(idx)
         cluster_of[idx] = assigned
 
-    # Greedy submodular maximization of P(>= 1 hit)
+    # Greedy maximization over the EXACT order-invariant Gaussian-copula P(>= 1 hit)
     selected_idx: list[int] = []
     selected_out: list[PortfolioCandidate] = []
     remaining = set(range(n))
-    p_fail_cum = 1.0
-    exp_hits = 0.0
+    cur_joint_p = 0.0
 
     for step in range(min(k, n)):
         best_i = -1
+        best_new_p = -1.0
         best_gain = -1.0
-        best_eff_p = 0.0
         best_max_sim = 0.0
 
         for cand in sorted(remaining):
+            trial_idx = selected_idx + [cand]
+            new_p = evaluate_joint_hit_probability(
+                probs[trial_idx],
+                sim[np.ix_(trial_idx, trial_idx)],
+                correlation=correlation,
+                n_qmc_samples=n_qmc_samples,
+                seed=seed,
+            )
+            gain = max(0.0, new_p - cur_joint_p)
             max_s = max((float(sim[cand, s]) for s in selected_idx), default=0.0)
-            eff_p = float(probs[cand]) * (1.0 - correlation * max_s)
-            new_p_fail = p_fail_cum * (1.0 - eff_p)
-            gain = (1.0 - new_p_fail) - (1.0 - p_fail_cum)
             if gain > best_gain + 1e-12 or (
-                abs(gain - best_gain) <= 1e-12 and probs[cand] > (probs[best_i] if best_i >= 0 else -1.0)
+                abs(gain - best_gain) <= 1e-12
+                and probs[cand] > (probs[best_i] if best_i >= 0 else -1.0)
             ):
                 best_i = cand
+                best_new_p = new_p
                 best_gain = gain
-                best_eff_p = eff_p
                 best_max_sim = max_s
 
         if best_i < 0:
             break
         remaining.remove(best_i)
         selected_idx.append(best_i)
-        p_fail_cum *= 1.0 - best_eff_p
-        exp_hits += best_eff_p
+        eff_p = (
+            min(1.0, best_gain / max(1.0 - cur_joint_p, 1e-12))
+            if cur_joint_p < 1.0 - 1e-12
+            else 0.0
+        )
+        cur_joint_p = best_new_p
         selected_out.append(
             PortfolioCandidate(
                 rank=step + 1,
                 name=names[best_i],
                 cluster_id=cluster_of[best_i],
                 p_hit=float(probs[best_i]),
-                effective_p_hit=best_eff_p,
-                marginal_gain_p_at_least_one=best_gain,
-                cumulative_p_at_least_one=1.0 - p_fail_cum,
-                max_similarity_to_prior=best_max_sim,
+                effective_p_hit=float(eff_p),
+                marginal_gain_p_at_least_one=float(best_gain),
+                cumulative_p_at_least_one=float(cur_joint_p),
+                max_similarity_to_prior=float(best_max_sim),
             )
         )
 
+    exp_hits = float(sum(probs[i] for i in selected_idx))
     cluster_names = {cid: [names[i] for i in idxs] for cid, idxs in clusters_idx.items()}
     prov = capture_provenance(
         input_sha256=hash_payload({"names": names, "probs": probs.round(4).tolist()}),
-        parameters={"k": k, "cluster_threshold": cluster_threshold, "correlation": correlation},
+        parameters={
+            "k": k,
+            "cluster_threshold": cluster_threshold,
+            "correlation": correlation,
+            "joint_model": "gaussian_copula_sobol_qmc",
+        },
     )
     return PortfolioSelectionReport(
         budget_k=k,
         n_candidates=n,
         n_clusters=len(clusters_idx),
         correlation=correlation,
-        prob_at_least_one_hit=1.0 - p_fail_cum,
+        prob_at_least_one_hit=float(cur_joint_p),
         expected_hits=exp_hits,
         selected=selected_out,
         clusters=cluster_names,

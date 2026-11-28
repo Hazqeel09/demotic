@@ -15,11 +15,14 @@ from .antibody import (
     annotate_antibody_chain,
 )
 from .developability import (
+    AssayRoutingReport,
     ChemicalLiability,
     DevelopabilityReport,
+    SynthesisRoute,
     compute_developability,
     compute_isoelectric_point,
     compute_net_charge,
+    route_to_assay,
 )
 from .docking import DockingDecoy, DockingRefiner, DockingResult
 from .scanning import (
@@ -38,6 +41,7 @@ __all__ = [
     "AlanineScanner",
     "AntibodyChainAnnotation",
     "AntibodyReport",
+    "AssayRoutingReport",
     "CDRRegionName",
     "CDRSelector",
     "ChemicalLiability",
@@ -53,6 +57,7 @@ __all__ = [
     "SymmetricMutateMover",
     "SymmetricScanResult",
     "SymmetrySpec",
+    "SynthesisRoute",
     "TAPFlag",
     "TAPProfile",
     "analyze_antibody_interface",
@@ -62,4 +67,5 @@ __all__ = [
     "compute_developability",
     "compute_isoelectric_point",
     "compute_net_charge",
+    "route_to_assay",
 ]

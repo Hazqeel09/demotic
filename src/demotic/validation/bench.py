@@ -9,13 +9,16 @@ Top-k enrichment, precision-at-tail, bootstrap 95% CIs, and per-decoy blind spot
 from __future__ import annotations
 
 import json
+from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
+from scipy.stats import norm
 
+from demotic.analysis.confidence import ConfidenceReport
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload, hash_pose
 from demotic.validation.certification import CertificationReport, certify
@@ -27,21 +30,67 @@ from demotic.validation.decoy_generator import (
 )
 from demotic.validation.metrics_registry import MetricSpec
 
+BenchStratum = Literal["native_vs_native", "design_vs_design", "crystal_vs_generated", "default"]
+
+
+def min_detectable_auc(
+    n_pos: int,
+    n_neg: int,
+    *,
+    alpha: float = 0.05,
+    power: float = 0.80,
+) -> float:
+    """Exact Hanley-McNeil (1982) minimum ROC-AUC distinguishable from 0.50 at ``(n_pos, n_neg)``.
+
+    Uses bisection on the Hanley-McNeil variance formula:
+    ``Var(AUC) = (A*(1-A) + (n_pos-1)*(Q1 - A^2) + (n_neg-1)*(Q2 - A^2)) / (n_pos * n_neg)``
+    with ``Q1 = A / (2 - A)`` and ``Q2 = 2*A^2 / (1 + A)``.
+    Returns ``1.0`` when sample sizes are too small to reach target power even at ``AUC -> 1.0``.
+    """
+    if n_pos < 1 or n_neg < 1:
+        return 1.0
+    z_a = float(norm.ppf(1.0 - float(alpha)))
+    z_b = float(norm.ppf(float(power)))
+    se_null = float(np.sqrt((n_pos + n_neg + 1.0) / (12.0 * n_pos * n_neg)))
+
+    def _achieves_power(auc: float) -> bool:
+        q1 = auc / (2.0 - auc)
+        q2 = (2.0 * auc * auc) / (1.0 + auc)
+        var = (
+            auc * (1.0 - auc)
+            + (n_pos - 1) * (q1 - auc * auc)
+            + (n_neg - 1) * (q2 - auc * auc)
+        ) / (n_pos * n_neg)
+        se_alt = float(np.sqrt(max(var, 1e-12)))
+        return (auc - 0.5) >= (z_a * se_null + z_b * se_alt)
+
+    if not _achieves_power(0.9999):
+        return 1.0
+    lo, hi = 0.5, 0.9999
+    for _ in range(40):
+        mid = 0.5 * (lo + hi)
+        if _achieves_power(mid):
+            hi = mid
+        else:
+            lo = mid
+    return float(hi)
+
 
 @dataclass(frozen=True)
 class BenchItem:
-    """Single labeled entry in a ``CalibrationBench``."""
+    """Single labeled entry in a ``CalibrationBench`` with difficulty stratum tagging."""
 
     item_id: str
     pose: Pose
     label: int  # 1 = positive control, 0 = negative decoy
-    kind: str  # e.g. 'native_control', 'greasy_interface', 'wet_lab_failure', 'cross_docked'
+    kind: str  # e.g. 'positive_control', 'greasy_interface', 'wet_lab_failure', 'cross_docked'
     sha256: str
+    stratum: str = "default"  # e.g. 'native_vs_native', 'design_vs_design', 'crystal_vs_generated'
 
 
 @dataclass(frozen=True)
 class BenchEvaluationReport:
-    """Standardized benchmark evaluation with early enrichment, tail precision, and bench hash."""
+    """Standardized small-sample-aware & difficulty-stratified benchmark evaluation report."""
 
     bench_name: str
     bench_sha256: str
@@ -56,13 +105,18 @@ class BenchEvaluationReport:
     precision_at_recall_80: float
     recall_at_fpr_05: float
     top_k_hits: dict[int, int] = field(default_factory=dict)
+    min_detectable_auc_80: float = 0.5
+    is_underpowered: bool = False
+    per_stratum: dict[str, dict[str, object]] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, object]:
         return {
             "bench_name": self.bench_name,
             "bench_sha256": self.bench_sha256,
             "metric_name": self.metric_name,
-            "verdict": self.certification.verdict,
+            "verdict": "underpowered" if self.is_underpowered else self.certification.verdict,
+            "is_underpowered": self.is_underpowered,
+            "min_detectable_auc_80": round(self.min_detectable_auc_80, 4),
             "average_precision": round(self.average_precision, 4),
             "roc_auc": round(self.roc_auc, 4),
             "roc_auc_ci95": [
@@ -78,6 +132,7 @@ class BenchEvaluationReport:
             "precision_at_recall_80": round(self.precision_at_recall_80, 4),
             "recall_at_fpr_05": round(self.recall_at_fpr_05, 4),
             "top_k_hits": {str(k): v for k, v in self.top_k_hits.items()},
+            "per_stratum": dict(self.per_stratum),
             "per_decoy_kind": {k: v.to_dict() for k, v in self.certification.per_decoy_kind.items()},
             "provenance": self.certification.provenance.to_dict() if self.certification.provenance else None,
         }
@@ -253,6 +308,57 @@ class CalibrationBench:
         ef1, prec_r80, hits_k = _tail_metrics(
             pos_scores, neg_scores, higher_is_better=cert.higher_is_better
         )
+        m_auc = min_detectable_auc(len(pos_scores), len(neg_scores))
+        underpowered = (
+            cert.verdict == "underpowered"
+            or len(pos_scores) < min_samples_per_class
+            or len(neg_scores) < min_samples_per_class
+            or m_auc >= 0.98
+        )
+
+        # Difficulty-stratified per-stratum evaluation (native_vs_native, design_vs_design, crystal_vs_generated)
+        strata_pos: dict[str, list[float]] = defaultdict(list)
+        strata_neg: dict[str, list[float]] = defaultdict(list)
+        for it, sc in zip(self.controls, pos_scores, strict=True):
+            strata_pos[it.stratum].append(float(sc))
+        for it, sc in zip(self.decoys, neg_scores, strict=True):
+            strata_neg[it.stratum].append(float(sc))
+
+        per_stratum: dict[str, dict[str, object]] = {}
+        for st_name in sorted(set(strata_pos.keys()) | set(strata_neg.keys())):
+            sp = np.asarray(strata_pos.get(st_name, []), dtype=np.float64)
+            sn = np.asarray(strata_neg.get(st_name, []), dtype=np.float64)
+            if len(sp) < 1 or len(sn) < 1:
+                per_stratum[st_name] = {
+                    "n_pos": len(sp),
+                    "n_neg": len(sn),
+                    "verdict": "single_class_only",
+                }
+                continue
+            scert = certify(
+                None,
+                sp,
+                sn,
+                descriptor_name=f"{m_name}[{st_name}]",
+                target_fpr=target_fpr,
+                higher_is_better=cert.higher_is_better,
+                min_samples_per_class=min_samples_per_class,
+                n_bootstrap=min(n_bootstrap, 500),
+                seed=seed,
+            )
+            st_md = min_detectable_auc(len(sp), len(sn))
+            per_stratum[st_name] = {
+                "n_pos": len(sp),
+                "n_neg": len(sn),
+                "roc_auc": round(scert.auc, 4),
+                "roc_auc_ci95": [round(scert.auc_ci95_low, 4), round(scert.auc_ci95_high, 4)],
+                "average_precision": round(scert.pr_auc, 4),
+                "min_detectable_auc_80": round(st_md, 4),
+                "verdict": "underpowered"
+                if (len(sp) < min_samples_per_class or len(sn) < min_samples_per_class or st_md >= 0.98)
+                else scert.verdict,
+            }
+
         return BenchEvaluationReport(
             bench_name=self.name,
             bench_sha256=self.bench_sha256,
@@ -267,6 +373,9 @@ class CalibrationBench:
             precision_at_recall_80=prec_r80,
             recall_at_fpr_05=cert.tpr_at_target_fpr,
             top_k_hits=hits_k,
+            min_detectable_auc_80=m_auc,
+            is_underpowered=underpowered,
+            per_stratum=per_stratum,
         )
 
     def compare(
@@ -289,10 +398,214 @@ class CalibrationBench:
             "n_controls": len(self.controls),
             "n_decoys": len(self.decoys),
             "items": [
-                {"item_id": it.item_id, "label": it.label, "kind": it.kind, "sha256": it.sha256}
+                {
+                    "item_id": it.item_id,
+                    "label": it.label,
+                    "kind": it.kind,
+                    "stratum": it.stratum,
+                    "sha256": it.sha256,
+                }
                 for it in self.items
             ],
             "provenance": self.provenance.to_dict(),
         }
         out.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         return out
+
+
+# ---------------------------------------------------------------------------
+# Target-Side Positive-Control Ceiling Probe & Target Failure Audit (P1-3)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class CeilingProbeReport:
+    """Positive-control ceiling verification before declaring a design cohort a failure."""
+
+    target_name: str
+    known_binder_name: str
+    metric_name: str
+    n_draws: int
+    control_median: float
+    control_iqr: float
+    control_std: float
+    control_ci95: tuple[float, float]
+    target_threshold: float
+    achievable_threshold: float  # realistic threshold bounded by positive-control median - 0.5*IQR
+    target_plddt_mean: float | None
+    confidence_regime: str | None
+    verdict: Literal["assay_ready", "assay_ceiling_limited", "target_backbone_unreliable"]
+    explanation: str
+    provenance: ProvenanceStamp | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "target_name": self.target_name,
+            "known_binder_name": self.known_binder_name,
+            "metric_name": self.metric_name,
+            "n_draws": self.n_draws,
+            "control_median": round(self.control_median, 4),
+            "control_iqr": round(self.control_iqr, 4),
+            "control_std": round(self.control_std, 4),
+            "control_ci95": [round(self.control_ci95[0], 4), round(self.control_ci95[1], 4)],
+            "target_threshold": round(self.target_threshold, 4),
+            "achievable_threshold": round(self.achievable_threshold, 4),
+            "target_plddt_mean": (
+                None if self.target_plddt_mean is None else round(self.target_plddt_mean, 2)
+            ),
+            "confidence_regime": self.confidence_regime,
+            "verdict": self.verdict,
+            "explanation": self.explanation,
+            "provenance": self.provenance.to_dict() if self.provenance else None,
+        }
+
+
+def ceiling_probe(
+    positive_control_scores: Sequence[float],
+    *,
+    target_threshold: float,
+    target_name: str = "target",
+    known_binder_name: str = "known_binder",
+    metric_name: str = "ipsae_min",
+    higher_is_better: bool = True,
+    target_plddt: Sequence[float] | np.ndarray | None = None,
+    confidence_report: ConfidenceReport | None = None,
+    min_target_plddt: float = 70.0,
+    seed: int = 42,
+) -> CeilingProbeReport:
+    """Verify whether a known positive-control binder actually clears ``target_threshold`` in your setup.
+
+    If a known real binder cannot clear ``target_threshold`` under your exact co-folding/scoring
+    setup, the ceiling is the **assay/predictor**, NOT the designs!
+    """
+    arr = np.asarray(positive_control_scores, dtype=np.float64)
+    if len(arr) == 0:
+        raise ValueError("ceiling_probe requires at least one positive-control score draw.")
+
+    q25, med, q75 = (float(x) for x in np.quantile(arr, [0.25, 0.5, 0.75]))
+    iqr = q75 - q25
+    std = float(np.std(arr, ddof=1)) if len(arr) > 1 else 0.0
+
+    rng = np.random.default_rng(seed)
+    if len(arr) >= 2:
+        boots = np.median(rng.choice(arr, size=(1000, len(arr)), replace=True), axis=1)
+        ci_lo, ci_hi = (float(np.quantile(boots, 0.025)), float(np.quantile(boots, 0.975)))
+    else:
+        ci_lo = ci_hi = med
+
+    plddt_mean: float | None = None
+    if target_plddt is not None and len(target_plddt) > 0:
+        plddt_arr = np.asarray(target_plddt, dtype=np.float64)
+        if float(np.max(plddt_arr)) <= 1.0:
+            plddt_arr = plddt_arr * 100.0
+        plddt_mean = float(np.mean(plddt_arr))
+
+    regime = confidence_report.regime if confidence_report is not None else None
+    sign = 1.0 if higher_is_better else -1.0
+    clears = (sign * med) >= (sign * float(target_threshold))
+    achievable = (med - 0.5 * iqr) if higher_is_better else (med + 0.5 * iqr)
+
+    if plddt_mean is not None and plddt_mean < float(min_target_plddt):
+        verdict: Literal["assay_ready", "assay_ceiling_limited", "target_backbone_unreliable"] = (
+            "target_backbone_unreliable"
+        )
+        explanation = (
+            f"Target backbone confidence is low (mean pLDDT={plddt_mean:.1f} < {min_target_plddt:.1f}); "
+            "co-folding scores on this target construct are unreliable regardless of binder quality."
+        )
+    elif not clears:
+        verdict = "assay_ceiling_limited"
+        explanation = (
+            f"Assay ceiling limited: known positive control `{known_binder_name}` achieved median "
+            f"`{metric_name}`={med:.3f} (IQR={iqr:.3f}) which FAILS requested threshold "
+            f"{target_threshold:.3f}. Lower threshold to <= {achievable:.3f} (or adjust predictor/MSA "
+            "setup) before rejecting designed cohorts."
+        )
+    else:
+        verdict = "assay_ready"
+        explanation = (
+            f"Positive control `{known_binder_name}` cleanly clears threshold ({med:.3f} vs "
+            f"{target_threshold:.3f}, sigma_w={std:.3f}); assay setup is validated for cohort triage."
+        )
+
+    prov = capture_provenance(
+        input_sha256=hash_payload([round(float(x), 5) for x in arr]),
+        parameters={"target_name": target_name, "metric_name": metric_name, "target_threshold": target_threshold},
+    )
+    return CeilingProbeReport(
+        target_name=target_name,
+        known_binder_name=known_binder_name,
+        metric_name=metric_name,
+        n_draws=len(arr),
+        control_median=med,
+        control_iqr=iqr,
+        control_std=std,
+        control_ci95=(ci_lo, ci_hi),
+        target_threshold=float(target_threshold),
+        achievable_threshold=float(achievable),
+        target_plddt_mean=plddt_mean,
+        confidence_regime=regime,
+        verdict=verdict,
+        explanation=explanation,
+        provenance=prov,
+    )
+
+
+@dataclass(frozen=True)
+class TargetAuditReport:
+    """Target-centric cohort audit exposing recurring target-side failure residues & hydrophobicity."""
+
+    target_chains: tuple[str, ...]
+    n_designs: int
+    per_residue_failure_counts: dict[str, int]
+    top_failure_residues: list[tuple[str, int, float]]  # (pdb_label, count, fraction)
+    target_hydrophobic_fraction: float
+    provenance: ProvenanceStamp | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "target_chains": list(self.target_chains),
+            "n_designs": self.n_designs,
+            "target_hydrophobic_fraction": round(self.target_hydrophobic_fraction, 4),
+            "top_failure_residues": [
+                {"residue": r, "count": c, "fraction": round(f, 4)}
+                for r, c, f in self.top_failure_residues
+            ],
+            "per_residue_failure_counts": dict(self.per_residue_failure_counts),
+            "provenance": self.provenance.to_dict() if self.provenance else None,
+        }
+
+
+def target_audit(
+    target_pose: Pose,
+    failure_residues_per_design: Sequence[Sequence[str]],
+    *,
+    target_chains: Sequence[str] | None = None,
+) -> TargetAuditReport:
+    """Aggregate target-side recurring defect residues and surface hydrophobicity across a design cohort."""
+    t_chains = tuple(target_chains) if target_chains is not None else tuple(target_pose.chains)
+    t_set = set(t_chains)
+    hydro_aas = {"A", "V", "I", "L", "M", "F", "W", "Y"}
+    t_res = [r for r in target_pose.residues if r.chain_id in t_set and r.is_polymer]
+    hydro_frac = sum(1 for r in t_res if r.aa1 in hydro_aas) / max(len(t_res), 1)
+
+    counts: Counter[str] = Counter()
+    n_designs = len(failure_residues_per_design)
+    for res_list in failure_residues_per_design:
+        for lbl in set(res_list):
+            if ":" in lbl and lbl.split(":", 1)[0] in t_set:
+                counts[lbl] += 1
+
+    top = [(r, c, c / max(n_designs, 1)) for r, c in counts.most_common(12)]
+    prov = capture_provenance(
+        input_sha256=hash_pose(target_pose),
+        parameters={"target_chains": list(t_chains), "n_designs": n_designs},
+    )
+    return TargetAuditReport(
+        target_chains=t_chains,
+        n_designs=n_designs,
+        per_residue_failure_counts=dict(counts),
+        top_failure_residues=top,
+        target_hydrophobic_fraction=float(hydro_frac),
+        provenance=prov,
+    )

@@ -465,7 +465,7 @@ class ActiveLearningAdvisor:
         higher_is_better: bool | None = None
         for did, meas in latest.items():
             rec = ledger.designs.get(did)
-            if rec is None:
+            if rec is None or not meas.is_binding_informative:
                 continue
             train_pairs.append((rec, meas.value, meas.censoring))
             if higher_is_better is None:

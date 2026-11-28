@@ -21,11 +21,20 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
+from demotic.core.provenance import (
+    ProvenanceStamp,
+    capture_provenance,
+    get_git_state,
+    hash_payload,
+)
 
 
 class ImmutableStageError(RuntimeError):
     """Raised when attempting to modify or overwrite a committed stage or batch tag."""
+
+
+class StageIntegrityError(RuntimeError):
+    """Raised when a cached stage artifact fails SHA-256 output integrity verification."""
 
 
 @dataclass(frozen=True)
@@ -39,11 +48,13 @@ class StageRecord:
     elapsed_s: float
     timestamp_utc: str
     from_cache: bool = False
+    dependency_hash: str = ""
 
     def to_dict(self) -> dict[str, object]:
         return {
             "name": self.name,
             "inputs_hash": self.inputs_hash,
+            "dependency_hash": self.dependency_hash or self.inputs_hash,
             "output_hash": self.output_hash,
             "output_path": self.output_path,
             "elapsed_s": round(self.elapsed_s, 4),
@@ -122,11 +133,15 @@ class StagePipeline:
         *,
         inputs: Any = None,
         inputs_hash: str | None = None,
+        params: Mapping[str, object] | None = None,
+        track_code_version: bool = False,
+        verify_output_integrity: bool = True,
     ) -> tuple[Any, StageRecord]:
         """Idempotently execute ``stage_name`` and persist its JSON-serializable output atomically.
 
-        - If ``stage_name`` already completed with matching ``inputs_hash``, loads and returns
-          the cached result without re-running ``fn``.
+        - Computes a composite ``dependency_hash`` over ``(inputs_hash, params, code_version)``.
+        - Verifies the cached output file's SHA-256 against stored ``output_hash`` on every cache hit
+          (raising ``StageIntegrityError`` on disk tampering or corruption).
         - If the batch tag is already committed and the stage needs to execute or overwrite,
           raises ``ImmutableStageError``.
         """
@@ -135,15 +150,33 @@ class StagePipeline:
             raise ValueError(f"Invalid stage name {stage_name!r}.")
 
         in_hash = inputs_hash if inputs_hash is not None else hash_payload(inputs)
+        dep_payload: dict[str, object] = {
+            "inputs_hash": in_hash,
+            "params": dict(params) if params else {},
+        }
+        if track_code_version:
+            git_commit, _branch, _dirty, _files = get_git_state()
+            dep_payload["git_commit"] = git_commit
+        dep_hash = hash_payload(dep_payload) if (params or track_code_version) else in_hash
+
         existing = self._manifest["stages"].get(clean_name)
         out_path = self.tag_dir / f"stage_{clean_name}.json"
 
         if existing is not None:
-            if existing["inputs_hash"] == in_hash and out_path.is_file():
+            stored_dep = existing.get("dependency_hash", existing["inputs_hash"])
+            if stored_dep == dep_hash and out_path.is_file():
                 cached = json.loads(out_path.read_text(encoding="utf-8"))
+                if verify_output_integrity:
+                    actual_hash = hash_payload(cached)
+                    if actual_hash != existing["output_hash"]:
+                        raise StageIntegrityError(
+                            f"Cached output for stage {clean_name!r} failed SHA-256 integrity check "
+                            f"(expected {existing['output_hash']}, got {actual_hash})."
+                        )
                 rec = StageRecord(
                     name=clean_name,
                     inputs_hash=in_hash,
+                    dependency_hash=dep_hash,
                     output_hash=existing["output_hash"],
                     output_path=str(out_path),
                     elapsed_s=float(existing["elapsed_s"]),
@@ -170,6 +203,7 @@ class StagePipeline:
         rec = StageRecord(
             name=clean_name,
             inputs_hash=in_hash,
+            dependency_hash=dep_hash,
             output_hash=out_hash,
             output_path=str(out_path),
             elapsed_s=elapsed,
