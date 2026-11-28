@@ -406,3 +406,146 @@ def dock(
         f"dG_sep={best.dG_separated:.2f} REU | Sc={best.sc_value:.4f} | "
         f"iRMSD={best.irmsd_to_ref:.2f} A | DockQ={best.dockq_to_ref:.3f}"
     )
+
+
+@app.command()
+def diagnose(
+    structure: Annotated[Path, typer.Argument(help="Input PDB/mmCIF structure.")],
+    partners: Annotated[str | None, typer.Option("-i", "--interface", help="Optional interface spec, e.g. 'E_I'.")] = None,
+    designable: Annotated[str | None, typer.Option("--designable", help="Comma-separated editable chain IDs.")] = None,
+    prepare_ligands: Annotated[bool, typer.Option("--ligand")] = False,
+    chains: Annotated[str | None, typer.Option("--chains")] = None,
+    device: Annotated[str, typer.Option("--device")] = "auto",
+    markdown_out: Annotated[Path | None, typer.Option("--markdown", help="Write Markdown diagnostic report.")] = None,
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Glass-Box DesignDoctor: explain what works, root-cause every defect, and prioritize fixes."""
+    pose = dm.Pose.from_file(
+        structure,
+        chains=_parse_chains(chains),
+        device=device,
+        prepare_ligands=prepare_ligands,
+    )
+    doctor = dm.DesignDoctor(
+        interface=partners,
+        designable_chains=_parse_chains(designable),
+        pack_separated=False,
+    )
+    rep = doctor.diagnose(pose)
+    if markdown_out is not None:
+        markdown_out.parent.mkdir(parents=True, exist_ok=True)
+        markdown_out.write_text(rep.to_markdown(), encoding="utf-8")
+    if json_out:
+        typer.echo(json.dumps(rep.to_dict(), indent=2))
+        return
+    typer.echo(rep.to_markdown())
+
+
+@app.command()
+def diff(
+    before_path: Annotated[Path, typer.Argument(help="Reference / before PDB/mmCIF.")],
+    after_path: Annotated[Path, typer.Argument(help="Modified / after PDB/mmCIF.")],
+    chains: Annotated[str | None, typer.Option("--chains")] = None,
+    device: Annotated[str, typer.Option("--device")] = "auto",
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Explain exactly why energy, H-bonds, clashes, and residue contributions changed between two structures."""
+    ch = _parse_chains(chains)
+    p0 = dm.Pose.from_file(before_path, chains=ch, device=device)
+    p1 = dm.Pose.from_file(after_path, chains=ch, device=device)
+    rep = dm.explain_diff(p0, p1)
+    if json_out:
+        typer.echo(json.dumps(rep.to_dict(), indent=2))
+        return
+    typer.echo(rep.to_markdown())
+
+
+@app.command()
+def repair(
+    structure: Annotated[Path, typer.Argument(help="Input PDB/mmCIF structure.")],
+    output: Annotated[Path, typer.Option("-o", "--output", help="Output repaired structure.")],
+    partners: Annotated[str | None, typer.Option("-i", "--interface")] = None,
+    designable: Annotated[str | None, typer.Option("--designable")] = None,
+    max_sites: Annotated[int, typer.Option("--max-sites")] = 4,
+    max_mutations: Annotated[int, typer.Option("--max-mutations")] = 2,
+    relax: Annotated[bool, typer.Option("--relax")] = False,
+    chains: Annotated[str | None, typer.Option("--chains")] = None,
+    device: Annotated[str, typer.Option("--device")] = "auto",
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Physics-guided GPU DesignRepairer: diagnose bottlenecks, test targeted mutations, apply verified fixes."""
+    pose = dm.Pose.from_file(structure, chains=_parse_chains(chains), device=device)
+    rep = dm.DesignRepairer(
+        interface=partners,
+        designable_chains=_parse_chains(designable),
+        max_sites=max_sites,
+        max_mutations_to_apply=max_mutations,
+        relax_after=relax,
+    ).repair(pose)
+    rep.repaired_pose.save(output)
+    if json_out:
+        typer.echo(json.dumps(rep.to_dict(), indent=2))
+        return
+    console.print(
+        f"[bold green]Repaired -> {output}[/bold green] | "
+        f"tested={len(rep.tested_candidates)} applied={len(rep.applied_repairs)} | "
+        f"dE={rep.delta_total_score:+.2f} REU | "
+        f"gates fail: {rep.before_diagnosis.n_fail} -> {rep.after_diagnosis.n_fail}"
+    )
+
+
+@app.command()
+def campaign(
+    structures: Annotated[list[Path], typer.Argument(help="Two or more candidate PDB/mmCIF files.")],
+    partners: Annotated[str | None, typer.Option("-i", "--interface")] = None,
+    chains: Annotated[str | None, typer.Option("--chains")] = None,
+    device: Annotated[str, typer.Option("--device")] = "auto",
+    markdown_out: Annotated[Path | None, typer.Option("--markdown")] = None,
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Open-Box CampaignAnalyzer: NSGA-II Pareto front + failure-mode bottleneck & recurring defect attribution."""
+    ch = _parse_chains(chains)
+    poses = [dm.Pose.from_file(p, chains=ch, device=device) for p in structures]
+    rep = dm.CampaignAnalyzer(interface=partners).analyze_poses(poses)
+    if markdown_out is not None:
+        markdown_out.parent.mkdir(parents=True, exist_ok=True)
+        markdown_out.write_text(rep.to_markdown(), encoding="utf-8")
+    if json_out:
+        typer.echo(json.dumps(rep.to_dict(), indent=2))
+        return
+    typer.echo(rep.to_markdown())
+
+
+@app.command()
+def mcp(
+    device: Annotated[str, typer.Option("--device", help="Default compute device: auto, cuda, or cpu.")] = "auto",
+) -> None:
+    """Start Demotic's zero-dependency JSON-RPC 2.0 Model Context Protocol (MCP) server over stdio."""
+    ws = dm.AgentWorkspace(default_device=device)
+    server = dm.DemoticMCPServer(dm.AgentToolbox(ws))
+    server.serve_stdio()
+
+
+@app.command("tools-schema")
+def tools_schema(
+    provider: Annotated[
+        str,
+        typer.Option("--provider", "-p", help="Target schema format: mcp, openai, anthropic, or gemini."),
+    ] = "mcp",
+) -> None:
+    """Export Demotic's strict Pydantic agent tool schemas for MCP, OpenAI, Anthropic, or Gemini."""
+    tb = dm.AgentToolbox()
+    key = provider.lower().strip()
+    if key == "mcp":
+        payload = tb.mcp_tools()
+    elif key == "openai":
+        payload = tb.openai_tools()
+    elif key == "anthropic":
+        payload = tb.anthropic_tools()
+    elif key == "gemini":
+        payload = tb.gemini_tools()
+    else:
+        raise typer.BadParameter(
+            f"Unknown provider {provider!r}; expected one of: mcp, openai, anthropic, gemini."
+        )
+    typer.echo(json.dumps(payload, indent=2))

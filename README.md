@@ -6,21 +6,23 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](pyproject.toml)
-[![Version 0.2.0](https://img.shields.io/badge/version-0.2.0-brightgreen.svg)](pyproject.toml)
+[![Version 0.3.0](https://img.shields.io/badge/version-0.3.0-brightgreen.svg)](pyproject.toml)
 
 ---
 
 ## Why Demotic?
 
-Legacy PyRosetta is locked behind restrictive non-commercial licensing, single-structure CPU execution, non-differentiable C++ bindings, and brittle XML scripting — and it lacks molecular dynamics, AlphaFold3/Boltz-2 confidence scoring, biologics developability, and native PyTorch autograd. Fragmented "PyRosetta-free" glue scripts rely on subprocess hacks and hardcoded placeholders (`0.70` for Shape Complementarity, missing `packstat` and `delta_unsat_hbonds`).
+Legacy PyRosetta is locked behind restrictive non-commercial licensing, single-structure CPU execution, non-differentiable C++ bindings, and opaque black-box scores — and it lacks molecular dynamics, AlphaFold3/Boltz-2 confidence scoring, biologics developability, causal diagnostics, and native AI-agent integration. Fragmented "PyRosetta-free" glue scripts rely on subprocess hacks and hardcoded placeholders (`0.70` for Shape Complementarity, missing `packstat` and `delta_unsat_hbonds`).
 
-**Demotic** unifies top permissive open-source physics engines and a spatial-hash-accelerated C++17+OpenMP geometry engine behind one clean, composable, PyTorch-native Python API & CLI — **100% MIT licensed and commercial-ready**:
+**Demotic** unifies top permissive open-source physics engines, a spatial-hash-accelerated C++17+OpenMP geometry engine, a **Glass-Box diagnostic & closed-loop repair engine**, and an **agentic-ready MCP server + multi-LLM toolbox** behind one clean, composable, PyTorch-native Python API & CLI — **100% MIT licensed and commercial-ready**:
 
-| Capability | Legacy PyRosetta | Fragmented OSS Scripts | **Demotic v0.2.0** |
+| Capability | Legacy PyRosetta | Fragmented OSS Scripts | **Demotic v0.3.0** |
 | :--- | :--- | :--- | :--- |
 | **License** | Non-commercial / paid commercial | Mixed / ad-hoc | **100% OSI Permissive (MIT)** |
 | **Physics Engines** | Single engine (Rosetta C++ CPU) | Single engine or subprocess hacks | **Dual-Physics Core**: GPU Rosetta `beta2016` / `RosettaGenFF` (`tmol`) **+** GPU AMBER `ff14SB` + `GBn2` (`OpenMM`) |
 | **Differentiability** | None | Low-level tensors only | **First-class PyTorch Autograd** through atomic coordinates + differentiable restraints (`L-BFGS`/`Adam` or ML loops) |
+| **Glass-Box Diagnostics & Repair** | Black-box scalar scores | None | **`DesignDoctor`**, **`explain_diff`**, **`DesignRepairer`**, **`CampaignAnalyzer`** (literature-cited gates, protected binding anchors, exact residue/atom/term root causes, closed-loop GPU repair, exact **NSGA-II Pareto** + sole-blocker cohort attribution) |
+| **Agentic & MCP Native** | Not supported | Fragile shell wrappers | **Stateful `AgentWorkspace`** (SHA-256 provenance DAG), **16-tool `AgentToolbox`** (strict Pydantic schemas for **OpenAI / Anthropic / Gemini / MCP** with actionable `recovery_hint`), zero-dependency JSON-RPC 2.0 **`demotic mcp`** server, `AGENTS.md` & `SKILL.md` |
 | **Protein–Protein Interfaces** | CPU-only, restricted | Placeholders for SC / packstat / BUNS | **Zero-placeholder `InterfaceAnalyzer`**: symmetric bound/unbound packing, FreeSASA `dSASA`, **exact C++17+OpenMP Connolly `sc_value`**, multi-probe **`packstat`**, H-bonds, salt bridges, exact **`delta_unsat_hbonds`**, optional **OpenMM MM-GBSA** |
 | **Protein–Ligand & Drug Design** | Complex `.params` setup | Separate tools | **Native `LigandInterfaceAnalyzer`**: automatic RosettaGenFF (`prepare_ligands=True`), **PLIP** non-covalent profiler (H-bonds, hydrophobic, $\pi$-stacking, cation-$\pi$, halogen bonds), **RDKit** QED/Ro5/cLogP, **ligand strain energy**, ligand efficiency, Connolly $S_c$ |
 | **AF3 / Boltz-2 Confidence** | Not supported | Standalone scripts | **Built-in `compute_interface_confidence`**: exact **Dunbrack (2025/2026 v4) `ipSAE`**, **`pDockQ`**, **`pDockQ2`**, **`LIS`/`cLIS`/`iLIS`** directly from Boltz-2 `.npz` or AF3/AF2 `.json` |
@@ -69,6 +71,33 @@ md_rep = dm.DynamicsRunner(n_steps=2000, interface="E_I").run(relaxed)
 # 9. Exact Dunbrack ipSAE v4 + pDockQ2 + LIS from Boltz-2 / AF3 PAE
 pae, plddt = dm.load_confidence_arrays("pae_model_0.npz")
 conf = dm.compute_interface_confidence(relaxed, pae, plddt, "E_I")
+
+# 10. Glass-Box Diagnostics, Causal Diff, Automated Repair & NSGA-II Campaign Ranking
+diag = dm.DesignDoctor(interface="E_I", designable_chains=["I"]).diagnose(pose)
+print(diag.to_markdown())                                  # What works, protected anchors, root-cause defects
+repair = dm.DesignRepairer(interface="E_I", designable_chains=["I"]).repair(pose)
+diff = dm.explain_diff(pose, repair.repaired_pose)         # Exact term/residue/clash/H-bond causal delta
+campaign = dm.CampaignAnalyzer(interface="E_I").analyze_poses([pose, relaxed, repair.repaired_pose])
+```
+
+### Agentic & MCP Integration
+
+Demotic is built from the ground up for autonomous AI scientists and coding agents (Claude Desktop, Claude Code, Cursor, Antigravity, OpenAI/Anthropic/Gemini SDKs):
+
+- **MCP Server (`demotic mcp`)**: Zero-dependency JSON-RPC 2.0 stdio server exposing 16 validated tools and two workspace resources (`demotic://workspace/poses`, `demotic://workspace/ledger`).
+- **Stateful Handle Workspace + SHA-256 Provenance DAG**: Keeps multi-megabyte PDB coordinates out of LLM context windows while tracking every parent→child transformation.
+- **Multi-Provider Schemas**: Export strict Pydantic schemas via `AgentToolbox().openai_tools()`, `.anthropic_tools()`, `.gemini_tools()`, `.mcp_tools()`, or `demotic tools-schema --provider openai`.
+- **Agent Docs**: Includes [AGENTS.md](AGENTS.md) and [skills/demotic/SKILL.md](skills/demotic/SKILL.md).
+
+```json
+{
+  "mcpServers": {
+    "demotic": {
+      "command": "demotic",
+      "args": ["mcp"]
+    }
+  }
+}
 ```
 
 ### CLI Commands
@@ -86,6 +115,12 @@ demotic dynamics 1BRS.pdb --chains A,D -i A_D         # GPU OpenMM MD + ensemble
 demotic dock 1BRS.pdb --chains A,D -i A_D --decoys 8  # Local GPU rigid-body docking refinement
 demotic validate 1UBQ.pdb                             # MolProbity clashscore + Ramachandran + SS
 demotic dockq model.pdb native.pdb -i E_I             # Exact DockQ v2 (fnat, iRMSD, LRMSD, CAPRI)
+demotic diagnose 2PTC.pdb -i E_I --designable I       # Glass-Box DesignDoctor (strengths, anchors, defects)
+demotic diff before.pdb after.pdb                     # Causal energy/residue/clash/H-bond diff
+demotic repair 2PTC.pdb -i E_I --designable I -o fixed.pdb  # Closed-loop GPU bottleneck repair
+demotic campaign d1.pdb d2.pdb d3.pdb -i E_I          # NSGA-II Pareto front + sole-blocker bottlenecks
+demotic mcp                                           # Start JSON-RPC 2.0 MCP server over stdio
+demotic tools-schema --provider openai                # Export OpenAI / Anthropic / Gemini / MCP schemas
 ```
 
 ---
@@ -131,7 +166,8 @@ Reproducible via `uv run python benchmarks/benchmark_demotic.py` on experimental
 - **Layer 2**: `demotic.scoring` (`ScoreFunction` `beta2016` + single-pass pair decomposition + PyTorch autograd, differentiable `Restraint`s, `OpenMMScoreFunction` AMBER ff14SB/GBn2 with automatic platform kernel probing).
 - **Layer 3–4**: `demotic.selectors` (boolean algebra `&`, `|`, `~`, `-`), `demotic.movers` (`PackRotamers`, `MutateResidue`, `FastRelax`, `OpenMMRelax`, `DifferentiableOptimize`, `MonteCarlo`, `Align`, `SequenceMover` `>>`).
 - **Layer 5**: `demotic.analysis` (`InterfaceAnalyzer`, `surface`, `interactions`, `metrics` [clashscore/Ramachandran/RMSD/TM-score/lDDT/DockQ v2], `confidence` [Dunbrack ipSAE v4/pDockQ/pDockQ2/LIS]).
-- **Layer 6–7**: `demotic.ligand` (`LigandInterfaceAnalyzer`, PLIP profiler, RDKit properties), `demotic.dynamics` (`DynamicsRunner` GPU OpenMM MD + ensemble MM-GBSA), `demotic.design` (`AlanineScanner`, `SiteSaturationScanner`, `developability` 3D SAP, `SymmetrySpec` & symmetric design, `DockingRefiner`), and `demotic.cli`.
+- **Layer 6**: `demotic.ligand` (`LigandInterfaceAnalyzer`, PLIP profiler, RDKit properties), `demotic.dynamics` (`DynamicsRunner` GPU OpenMM MD + ensemble MM-GBSA), `demotic.design` (`AlanineScanner`, `SiteSaturationScanner`, `developability` 3D SAP, `SymmetrySpec` & symmetric design, `DockingRefiner`), `demotic.diagnostics` (`DesignDoctor`, `explain_diff`, `DesignRepairer`, `CampaignAnalyzer`).
+- **Layer 7**: `demotic.agent` (`AgentWorkspace`, `AgentToolbox`, `DemoticMCPServer`), `demotic.cli`, and `demotic.__init__`.
 
 ---
 
@@ -144,7 +180,7 @@ We welcome contributors in computational structural biology, biophysics, drug di
 .venv/bin/pytest -v
 ```
 
-Every PR must maintain zero placeholders, research-backed methods validated against experimental crystal structures, strict acyclic layering, and comprehensive edge-case tests (**67/67 passing**).
+Every PR must maintain zero placeholders, research-backed methods validated against experimental crystal structures, strict acyclic layering, and comprehensive edge-case tests.
 
 ---
 
