@@ -243,6 +243,18 @@ def plan_funnel(
             )
         )
 
+    # Winner's curse audit: warn if funnel terminates on `any_max` (max-of-k) without confirmation
+    last_stat = stats[-1]
+    if last_stat.acceptance == "any_max" and last_stat.total_draws > 1:
+        infl = expected_max_inflation(sw, k=last_stat.total_draws, n_candidates=max(1, int(n_candidates)))
+        warnings.append(
+            f"Winner's curse warning: final rung `{last_stat.rung_name}` uses `acceptance='any_max'` "
+            f"over k={last_stat.total_draws} draw(s) without a downstream `mean`/`lcb` confirmation rung "
+            f"(expected within-design max inflation=+{infl.expected_within_design_inflation:.3f}, "
+            f"cohort top-1 inflation=+{infl.expected_cohort_max_inflation:.3f}). "
+            "Add a confirmation rung (`acceptance='lcb'` or `'mean'`, total_draws>=3) or call `screen_and_confirm`."
+        )
+
     prov = capture_provenance(
         input_sha256=hash_payload([(r.name, r.total_draws, r.threshold) for r in rungs]),
         parameters={"true_positive_mean": true_positive_mean, "sigma_w": sigma_w},
@@ -481,3 +493,434 @@ class SuccessiveHalvingFunnel:
             compute_savings_factor=savings,
             provenance=prov,
         )
+
+
+# ---------------------------------------------------------------------------
+# Selection-on-Noise / Winner's Curse Guard (Order Statistics + Confirmation)
+# ---------------------------------------------------------------------------
+
+ConfirmationStatus = Literal[
+    "confirmed",
+    "provisional_needs_confirmation",
+    "rejected_regression_to_mean",
+    "rejected",
+]
+
+
+@dataclass(frozen=True)
+class MaxInflationReport:
+    """Exact normal order-statistic Winner's Curse inflation for max-of-k & top-1-of-N selection."""
+
+    sigma_w: float
+    k_draws: int
+    n_candidates: int
+    expected_within_design_inflation: float  # sigma_w * E[max(Z_1..Z_k)]
+    expected_cohort_max_inflation: float  # sigma_w * E[max(Z_1..Z_{k*N})]
+    p90_within_design_inflation: float
+    p95_within_design_inflation: float
+    p95_cohort_max_inflation: float
+    shrinkage_reliability: float | None  # sigma_b^2 / (sigma_b^2 + sigma_w^2 / k) when sigma_between given
+    recommended_min_confirm_draws: int
+    explanation: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "sigma_w": round(self.sigma_w, 5),
+            "k_draws": self.k_draws,
+            "n_candidates": self.n_candidates,
+            "expected_within_design_inflation": round(self.expected_within_design_inflation, 5),
+            "expected_cohort_max_inflation": round(self.expected_cohort_max_inflation, 5),
+            "p90_within_design_inflation": round(self.p90_within_design_inflation, 5),
+            "p95_within_design_inflation": round(self.p95_within_design_inflation, 5),
+            "p95_cohort_max_inflation": round(self.p95_cohort_max_inflation, 5),
+            "shrinkage_reliability": (
+                None if self.shrinkage_reliability is None else round(self.shrinkage_reliability, 4)
+            ),
+            "recommended_min_confirm_draws": self.recommended_min_confirm_draws,
+            "explanation": self.explanation,
+        }
+
+
+def _exact_expected_standard_normal_max(m: int) -> float:
+    """Exact E[max(Z_1, ..., Z_m)] for i.i.d. Z_i ~ N(0, 1) via order-statistic integration."""
+    if m <= 1:
+        return 0.0
+    if m == 2:
+        return 1.0 / math.sqrt(math.pi)
+    if m == 3:
+        return 3.0 / (2.0 * math.sqrt(math.pi))
+    # Change of variables u = Phi(z) in (0, 1):
+    #   E[max Z_i] = int_0^1 m * u^(m-1) * Phi^{-1}(u) du
+    # Splitting near 1 via t = 1 - u avoids loss of precision for large m.
+    # For m <= 5000, integrating over z with log-space CDF is smooth and exact to <1e-8.
+    mf = float(m)
+
+    def _integrand(z: float) -> float:
+        log_cdf = float(norm.logcdf(z))
+        log_pdf = float(norm.logpdf(z))
+        # m * z * exp(log_pdf + (m - 1) * log_cdf)
+        expo = log_pdf + (mf - 1.0) * log_cdf
+        if expo < -700.0:
+            return 0.0
+        return mf * z * math.exp(expo)
+
+    # Peak of m * phi(z) * Phi(z)^(m-1) is near Phi^{-1}(1 - 1/m)
+    z_mode = float(norm.ppf(1.0 - 1.0 / max(mf, 2.0)))
+    lo = min(-8.0, z_mode - 8.0)
+    hi = max(8.0, z_mode + 8.0)
+    val, _ = quad(_integrand, lo, hi, points=[z_mode], epsabs=1e-9, epsrel=1e-7, limit=120)
+    return max(0.0, float(val))
+
+
+def expected_max_inflation(
+    sigma_w: float,
+    k: int = 1,
+    *,
+    n_candidates: int = 1,
+    sigma_between: float | None = None,
+) -> MaxInflationReport:
+    """Compute exact Winner's Curse expected overshoot of max-of-k (and cohort top-1) noisy draws.
+
+    Quantifies how much selecting the best draw out of ``k`` stochastic replicates (or top-1 across
+    ``n_candidates`` designs) inflates the observed score purely from measurement/folding noise
+    ``sigma_w`` — preventing false celebration of single-draw flukes (e.g., 0.738 draw 1 whose true
+    mean is 0.569).
+    """
+    sw = float(sigma_w)
+    if not math.isfinite(sw) or sw < 0.0:
+        raise ValueError(f"sigma_w must be finite and >= 0, got {sigma_w}.")
+    k_int = int(k)
+    n_int = int(n_candidates)
+    if k_int < 1:
+        raise ValueError(f"k must be >= 1, got {k}.")
+    if n_int < 1:
+        raise ValueError(f"n_candidates must be >= 1, got {n_candidates}.")
+
+    e_within = sw * _exact_expected_standard_normal_max(k_int)
+    m_tot = k_int * n_int
+    e_cohort = sw * _exact_expected_standard_normal_max(m_tot)
+
+    p90_w = sw * float(norm.ppf(0.90 ** (1.0 / k_int))) if k_int >= 1 else 0.0
+    p95_w = sw * float(norm.ppf(0.95 ** (1.0 / k_int))) if k_int >= 1 else 0.0
+    p95_c = sw * float(norm.ppf(0.95 ** (1.0 / m_tot))) if m_tot >= 1 else 0.0
+
+    rel: float | None = None
+    if sigma_between is not None:
+        sb = float(sigma_between)
+        if not math.isfinite(sb) or sb < 0.0:
+            raise ValueError(f"sigma_between must be finite and >= 0, got {sigma_between}.")
+        denom = sb * sb + (sw * sw) / float(k_int)
+        rel = (sb * sb / denom) if denom > 0.0 else 1.0
+
+    # Recommend enough confirmation draws to push SE = sigma_w / sqrt(n) <= 0.5 * sigma_w (min 3; more if noisy)
+    rec_draws = max(3, min(10, int(math.ceil((sw / max(0.03, 0.45 * sw)) ** 2)))) if sw > 0.0 else 3
+
+    expl = (
+        f"With within-design noise sigma_w={sw:.4f}, taking the best of k={k_int} draw(s) inflates "
+        f"the observed score by +{e_within:.4f} on average (95th pct: +{p95_w:.4f}); across a cohort "
+        f"of N={n_int} candidate(s) ({m_tot} total draws), the top single draw overshoots its true "
+        f"mean by +{e_cohort:.4f} on average (95th pct: +{p95_c:.4f}). Confirm with >= {rec_draws} "
+        "independent draws and evaluate via Student-t LCB/mean before accepting."
+    )
+    return MaxInflationReport(
+        sigma_w=sw,
+        k_draws=k_int,
+        n_candidates=n_int,
+        expected_within_design_inflation=e_within,
+        expected_cohort_max_inflation=e_cohort,
+        p90_within_design_inflation=p90_w,
+        p95_within_design_inflation=p95_w,
+        p95_cohort_max_inflation=p95_c,
+        shrinkage_reliability=rel,
+        recommended_min_confirm_draws=rec_draws,
+        explanation=expl,
+    )
+
+
+@dataclass(frozen=True)
+class CandidateConfirmation:
+    """Winner's-curse-audited confirmation verdict for a single candidate design."""
+
+    candidate_id: str
+    status: ConfirmationStatus
+    n_draws: int
+    initial_draw: float | None
+    mean_score: float | None
+    std_score: float | None
+    lcb_score: float | None
+    regression_delta: float | None  # confirm_mean - initial_draw (oriented: negative = regressed toward mean)
+    draws: tuple[float, ...]
+    reason: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "candidate_id": self.candidate_id,
+            "status": self.status,
+            "n_draws": self.n_draws,
+            "initial_draw": None if self.initial_draw is None else round(self.initial_draw, 4),
+            "mean_score": None if self.mean_score is None else round(self.mean_score, 4),
+            "std_score": None if self.std_score is None else round(self.std_score, 4),
+            "lcb_score": None if self.lcb_score is None else round(self.lcb_score, 4),
+            "regression_delta": None if self.regression_delta is None else round(self.regression_delta, 4),
+            "draws": [round(x, 4) for x in self.draws],
+            "reason": self.reason,
+        }
+
+
+@dataclass(frozen=True)
+class ScreenAndConfirmReport:
+    """Two-stage selection-on-noise guarded cohort screening and confirmation report."""
+
+    target_threshold: float
+    screening_threshold: float
+    sigma_w: float
+    min_confirm_draws: int
+    higher_is_better: bool
+    alpha: float
+    inflation: MaxInflationReport
+    confirmed: tuple[str, ...]
+    provisional: tuple[str, ...]
+    rejected_regression_to_mean: tuple[str, ...]
+    rejected: tuple[str, ...]
+    candidates: tuple[CandidateConfirmation, ...]
+    warnings: tuple[str, ...]
+    summary: str
+    provenance: ProvenanceStamp | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "target_threshold": round(self.target_threshold, 4),
+            "screening_threshold": round(self.screening_threshold, 4),
+            "sigma_w": round(self.sigma_w, 5),
+            "min_confirm_draws": self.min_confirm_draws,
+            "higher_is_better": self.higher_is_better,
+            "alpha": self.alpha,
+            "inflation": self.inflation.to_dict(),
+            "confirmed": list(self.confirmed),
+            "provisional": list(self.provisional),
+            "rejected_regression_to_mean": list(self.rejected_regression_to_mean),
+            "rejected": list(self.rejected),
+            "candidates": [c.to_dict() for c in self.candidates],
+            "warnings": list(self.warnings),
+            "summary": self.summary,
+            "provenance": self.provenance.to_dict() if self.provenance else None,
+        }
+
+
+def screen_and_confirm(
+    cohort: Mapping[str, float | Sequence[float]],
+    *,
+    sigma_w: float,
+    target_threshold: float,
+    draw_fn: Callable[[str, int], float] | None = None,
+    min_confirm_draws: int = 3,
+    higher_is_better: bool = True,
+    alpha: float = 0.05,
+    screen_z_margin: float = 1.645,
+    require_lcb_pass: bool = True,
+    base_seed: int = 42,
+) -> ScreenAndConfirmReport:
+    """Screen a cohort with a hard Winner's Curse guard, refusing to confirm under-drawn passes.
+
+    Epistemic Contract
+    ------------------
+    1. **NEVER confirms a single-draw pass**: Any candidate with fewer than ``min_confirm_draws``
+       (default ``3``) finite draws cannot be classified ``"confirmed"`` regardless of how high its
+       initial draw was — it is placed in ``"provisional_needs_confirmation"`` with explicit
+       expected Winner's Curse inflation.
+    2. **Automatic Confirmation**: If ``draw_fn(candidate_id, seed)`` is provided, every candidate
+       clearing the noise-tolerant screening gate (``target - screen_z_margin * sigma_w``) is
+       automatically topped up to ``min_confirm_draws`` independent draws.
+    3. **Regression-to-the-Mean Diagnosis**: Candidates whose initial draw cleared
+       ``target_threshold`` (a Winner's Curse fluke, e.g. ``0.738``) but whose confirmed multi-draw
+       mean regresses below ``target_threshold`` (e.g. ``0.569``) are explicitly labeled
+       ``"rejected_regression_to_mean"``.
+    """
+    if not cohort:
+        raise ValueError("screen_and_confirm requires at least one candidate in `cohort`.")
+    sw = float(sigma_w)
+    if not math.isfinite(sw) or sw < 0.0:
+        raise ValueError(f"sigma_w must be finite and >= 0, got {sigma_w}.")
+    if not math.isfinite(float(target_threshold)):
+        raise ValueError(f"target_threshold must be finite, got {target_threshold}.")
+    min_d = int(min_confirm_draws)
+    if min_d < 2:
+        raise ValueError(f"min_confirm_draws must be >= 2 to prevent single-draw confirmation; got {min_d}.")
+    if not (0.0 < float(alpha) < 0.5):
+        raise ValueError(f"alpha must be in (0, 0.5), got {alpha}.")
+
+    sign = 1.0 if higher_is_better else -1.0
+    tgt = float(target_threshold)
+    scr_thr = (tgt - float(screen_z_margin) * sw) if higher_is_better else (tgt + float(screen_z_margin) * sw)
+
+    # Normalize input draws per candidate
+    parsed: dict[str, list[float]] = {}
+    max_init_k = 1
+    for cid, raw in cohort.items():
+        if isinstance(raw, (int, float, np.floating, np.integer)):
+            vals = [float(raw)]
+        else:
+            vals = [float(x) for x in raw]
+        finite_vals = [x for x in vals if math.isfinite(x)]
+        parsed[str(cid)] = finite_vals
+        max_init_k = max(max_init_k, len(finite_vals))
+
+    infl = expected_max_inflation(sw, k=max_init_k, n_candidates=len(parsed))
+
+    confirmed_ids: list[str] = []
+    provisional_ids: list[str] = []
+    regressed_ids: list[str] = []
+    rejected_ids: list[str] = []
+    details: list[CandidateConfirmation] = []
+    warnings: list[str] = []
+
+    for c_idx, (cid, init_draws) in enumerate(parsed.items()):
+        if not init_draws:
+            rejected_ids.append(cid)
+            details.append(
+                CandidateConfirmation(
+                    candidate_id=cid,
+                    status="rejected",
+                    n_draws=0,
+                    initial_draw=None,
+                    mean_score=None,
+                    std_score=None,
+                    lcb_score=None,
+                    regression_delta=None,
+                    draws=(),
+                    reason="No finite draws available.",
+                )
+            )
+            continue
+
+        init_best = float(np.max(init_draws)) if higher_is_better else float(np.min(init_draws))
+        init_passed_screen = (sign * init_best) >= (sign * scr_thr)
+        init_passed_target = (sign * init_best) >= (sign * tgt)
+
+        all_draws = list(init_draws)
+        if draw_fn is not None and init_passed_screen and len(all_draws) < min_d:
+            needed = min_d - len(all_draws)
+            for j in range(needed):
+                seed_val = int(base_seed) + c_idx * 1009 + (len(all_draws) + j) * 37
+                nv = float(draw_fn(cid, seed_val))
+                if math.isfinite(nv):
+                    all_draws.append(nv)
+
+        n_d = len(all_draws)
+        mean_v = float(np.mean(all_draws))
+        std_v = float(np.std(all_draws, ddof=1)) if n_d >= 2 else 0.0
+        lcb_v = (
+            lower_confidence_bound(
+                all_draws,
+                alpha=float(alpha),
+                higher_is_better=higher_is_better,
+                method="t",
+            ).bound
+            if n_d >= 2
+            else None
+        )
+        reg_delta = sign * (mean_v - init_best)
+
+        if n_d < min_d:
+            if init_passed_screen:
+                status: ConfirmationStatus = "provisional_needs_confirmation"
+                provisional_ids.append(cid)
+                reason = (
+                    f"REFUSED single/under-drawn confirmation ({n_d} < {min_d} draws; observed={init_best:.4f}). "
+                    f"Cohort Winner's Curse expected inflation is +{infl.expected_cohort_max_inflation:.4f}; "
+                    f"collect {min_d - n_d} more independent draw(s)."
+                )
+            else:
+                status = "rejected"
+                rejected_ids.append(cid)
+                reason = (
+                    f"Failed noise-tolerant screening gate ({init_best:.4f} vs screen={scr_thr:.4f})."
+                )
+        else:
+            mean_passes = (sign * mean_v) >= (sign * tgt)
+            lcb_passes = lcb_v is not None and (sign * lcb_v) >= (sign * tgt)
+            if (require_lcb_pass and lcb_passes) or (not require_lcb_pass and mean_passes):
+                status = "confirmed"
+                confirmed_ids.append(cid)
+                reason = (
+                    f"Confirmed across {n_d} draws (mean={mean_v:.4f}, "
+                    f"LCB={lcb_v:.4f} clears target={tgt:.4f})."
+                )
+            elif mean_passes and not lcb_passes:
+                status = "provisional_needs_confirmation"
+                provisional_ids.append(cid)
+                reason = (
+                    f"Mean ({mean_v:.4f}) clears target ({tgt:.4f}), but Student-t LCB ({lcb_v:.4f}) "
+                    f"does not yet clear target at alpha={alpha}; collect more draws to narrow CI."
+                )
+            elif init_passed_target and not mean_passes:
+                status = "rejected_regression_to_mean"
+                regressed_ids.append(cid)
+                reason = (
+                    f"Winner's Curse regression to the mean: initial draw ({init_best:.4f}) cleared "
+                    f"target ({tgt:.4f}), but {n_d}-draw mean regressed to {mean_v:.4f} "
+                    f"(delta={mean_v - init_best:+.4f})."
+                )
+            else:
+                status = "rejected"
+                rejected_ids.append(cid)
+                reason = f"Failed target threshold across {n_d} draws (mean={mean_v:.4f} vs target={tgt:.4f})."
+
+        details.append(
+            CandidateConfirmation(
+                candidate_id=cid,
+                status=status,
+                n_draws=n_d,
+                initial_draw=init_best,
+                mean_score=mean_v,
+                std_score=std_v,
+                lcb_score=lcb_v,
+                regression_delta=reg_delta,
+                draws=tuple(all_draws),
+                reason=reason,
+            )
+        )
+
+    if provisional_ids and draw_fn is None:
+        warnings.append(
+            f"{len(provisional_ids)} candidate(s) cleared the screening gate with < {min_d} draws and "
+            "were held as `provisional_needs_confirmation` (Winner's Curse guard: never treat 1-draw "
+            "passes as confirmed!)."
+        )
+    if regressed_ids:
+        warnings.append(
+            f"{len(regressed_ids)} candidate(s) exhibited Winner's Curse regression to the mean "
+            f"({regressed_ids[:5]}): initial draw passed {tgt:.3f} but multi-draw mean failed."
+        )
+
+    summary = (
+        f"Screened {len(parsed)} candidate(s) against target={tgt:.3f} (sigma_w={sw:.4f}, "
+        f"min_confirm_draws={min_d}): {len(confirmed_ids)} confirmed, {len(provisional_ids)} provisional, "
+        f"{len(regressed_ids)} regressed-to-mean, {len(rejected_ids)} rejected."
+    )
+    prov = capture_provenance(
+        input_sha256=hash_payload(sorted(parsed.keys())),
+        parameters={
+            "sigma_w": sw,
+            "target_threshold": tgt,
+            "min_confirm_draws": min_d,
+            "alpha": alpha,
+        },
+    )
+    return ScreenAndConfirmReport(
+        target_threshold=tgt,
+        screening_threshold=scr_thr,
+        sigma_w=sw,
+        min_confirm_draws=min_d,
+        higher_is_better=higher_is_better,
+        alpha=float(alpha),
+        inflation=infl,
+        confirmed=tuple(confirmed_ids),
+        provisional=tuple(provisional_ids),
+        rejected_regression_to_mean=tuple(regressed_ids),
+        rejected=tuple(rejected_ids),
+        candidates=tuple(details),
+        warnings=tuple(warnings),
+        summary=summary,
+        provenance=prov,
+    )

@@ -15,6 +15,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, ValidationError
 
 from demotic.agent.workspace import AgentWorkspace
+from demotic.analysis.epitope import analyze_epitope_usage
 from demotic.analysis.interactions import find_disulfides
 from demotic.analysis.interface import InterfaceAnalyzer, interface_score_ensemble
 from demotic.analysis.metrics import compute_clashscore
@@ -51,8 +52,15 @@ from demotic.landscape.multistate import analyze_ph_switch
 from demotic.ligand.analyzer import LigandInterfaceAnalyzer
 from demotic.movers.packing import MutateResidueMover
 from demotic.movers.relax import FastRelaxMover, OpenMMRelaxMover
-from demotic.pipeline.funnel import AcceptanceMode, FunnelRung, plan_funnel
+from demotic.pipeline.funnel import (
+    AcceptanceMode,
+    FunnelRung,
+    expected_max_inflation,
+    plan_funnel,
+    screen_and_confirm,
+)
 from demotic.planning.policy import MetricRule, SelectionPolicy, VetoRule, accept_improvement
+from demotic.planning.spec_audit import audit_design_spec
 from demotic.planning.voi import (
     ActionSpec,
     CandidateBelief,
@@ -418,7 +426,8 @@ class GuidedTriageInput(BaseModel):
     alphafold_dir: str | None = Field(default=None, description="Optional AlphaFold output directory to load automatically.")
     pose_id: str | None = Field(default=None, description="Existing workspace pose_id (or friendly name when loading from path).")
     interface: str | None = Field(default=None, description="Optional interface spec like 'E_I' or 'HL_A' (auto-inferred on 2-chain complexes if omitted!).")
-    target_epitope: list[str] | None = Field(default=None, description="Optional target epitope labels (e.g. ['C:45', 'C:48-52']).")
+    target_epitope: list[str] | None = Field(default=None, description="Optional required target epitope labels (e.g. ['C:45', 'C:48-52']).")
+    forbidden_patches: list[str] | None = Field(default=None, description="Optional forbidden target patch labels; triggers automatic pre-flight `audit_design_spec` contradiction check!")
     prepare_ligands: bool = Field(default=False, description="Parameterize small-molecule ligands with RosettaGenFF when loading mmCIF.")
     ph: float = Field(default=7.4, ge=1.0, le=13.0, description="Operating pH.")
 
@@ -456,6 +465,39 @@ class InverseFoldInput(BaseModel):
 
 class DiscoverPredictorsInput(BaseModel):
     pass
+
+
+class AuditDesignSpecInput(BaseModel):
+    pose_id: str = Field(description="Target structure pose handle in workspace.")
+    required_epitope: list[str] = Field(default_factory=list, description="Target residues binder MUST contact (e.g. ['A:45-52', 'A:78']).")
+    forbidden_patches: list[str] = Field(default_factory=list, description="Target residues binder MUST NOT contact (e.g. off-target/homolog/active site).")
+    min_sep_A: float = Field(default=10.0, ge=0.0, le=50.0, description="Minimum 3D heavy-atom steric separation (A) between required and forbidden residues.")
+    min_required_rsa: float = Field(default=0.15, ge=0.0, le=1.0, description="Minimum FreeSASA relative solvent accessibility for required residues.")
+    max_paratope_span_A: float = Field(default=32.0, gt=0.0, le=200.0, description="Max single-binder 3D epitope diameter (A).")
+    strict: bool = Field(default=False, description="If True, any critical conflict marks satisfiable=False even if a reconciled subset remains.")
+
+
+class ScreenAndConfirmInput(BaseModel):
+    cohort_scores: dict[str, float | list[float]] = Field(description="Mapping candidate_id -> initial single draw OR list of stochastic draws.")
+    sigma_w: float = Field(ge=0.0, description="Within-design stochastic draw standard deviation (e.g. from check_reproducibility).")
+    target_threshold: float = Field(description="True-mean target score cutoff that designs must genuinely clear.")
+    min_confirm_draws: int = Field(default=3, ge=2, le=50, description="Minimum draws required before ANY candidate may be marked confirmed (refuses 1-draw confirmation!).")
+    higher_is_better: bool = Field(default=True, description="Score orientation.")
+    alpha: float = Field(default=0.05, gt=0.0, lt=0.5, description="One-sided alpha for Student-t lower confidence bound confirmation.")
+    screen_z_margin: float = Field(default=1.645, ge=0.0, description="Noise-tolerant screening margin multiplier.")
+
+
+class AnalyzeEpitopeUsageInput(BaseModel):
+    pose_ids: list[str] = Field(min_length=2, description="Workspace pose handles for the cohort of binder-target complexes.")
+    labels: dict[str, bool | int | float] = Field(description="Mapping pose_id -> binary hit (True/False or 1/0) or continuous score (e.g. ipSAE).")
+    interface: str = Field(description="Interface specification, e.g. 'E_I' or 'A_B'.")
+    target_chains: list[str] | None = Field(default=None, description="Optional explicit target chain IDs.")
+    good_threshold: float | None = Field(default=None, description="Cutoff separating good vs bad when continuous labels are provided.")
+    higher_is_better: bool = Field(default=True, description="Orientation for continuous labels.")
+    contact_cutoff_A: float = Field(default=4.5, gt=1.0, le=15.0, description="Heavy-atom contact distance cutoff (A).")
+    patch_cluster_cutoff_A: float = Field(default=8.0, gt=1.0, le=30.0, description="3D spatial patch clustering cutoff (A).")
+    required_epitope: list[str] | None = Field(default=None, description="Optional required epitope to cross-check against good designs.")
+    forbidden_patches: list[str] | None = Field(default=None, description="Optional forbidden patch to cross-check against good designs.")
 
 
 # ---------------------------------------------------------------------------
@@ -887,6 +929,24 @@ class AgentToolbox:
             "Inspect available local structure prediction engines (Protenix, Boltz, ESMFold, Chai) for monomer collapse checks and cross-family echo-chamber verification.",
             DiscoverPredictorsInput,
             self._handle_discover_predictors,
+        )
+        self._register(
+            "audit_design_spec",
+            "Pre-flight 3D physical & logical satisfiability audit: detects required/forbidden overlaps, steric footprint collisions (< min_sep_A), FreeSASA buried residues, paratope span overflow, and N-glycan sequon shielding BEFORE spending GPU compute.",
+            AuditDesignSpecInput,
+            self._handle_audit_design_spec,
+        )
+        self._register(
+            "screen_and_confirm",
+            "Winner's-curse-guarded cohort screener: computes exact normal order-statistic max-of-k inflation, REFUSES to mark 1-draw passes as confirmed, and diagnoses regression-to-the-mean illusions via Student-t LCB.",
+            ScreenAndConfirmInput,
+            self._handle_screen_and_confirm,
+        )
+        self._register(
+            "analyze_epitope_usage",
+            "Cohort-level 3D epitope contact & spatial patch enrichment audit (Fisher's exact + BH FDR + patch AUC) revealing where working vs failing designs bind and whether a separable epitope exists.",
+            AnalyzeEpitopeUsageInput,
+            self._handle_analyze_epitope_usage,
         )
 
     def _handle_load_pose(self, inp: LoadPoseInput) -> ToolResponse:
@@ -2054,7 +2114,27 @@ class AgentToolbox:
             if "analyze_antibody" not in next_tools:
                 next_tools.append("analyze_antibody")
 
-        guardrails = (
+        # 3b. Optional pre-flight 3D spec audit if required/forbidden patches were supplied
+        spec_audit_dict: dict[str, object] | None = None
+        extra_guardrails: list[str] = []
+        if inp.target_epitope or inp.forbidden_patches:
+            s_rep = audit_design_spec(
+                pose,
+                required_epitope=inp.target_epitope or (),
+                forbidden_patches=inp.forbidden_patches or (),
+            )
+            spec_audit_dict = s_rep.to_dict()
+            if not s_rep.satisfiable:
+                extra_guardrails.append(
+                    f"CRITICAL SPEC CONTRADICTION: {s_rep.summary} Resolve conflicts BEFORE launching generation!"
+                )
+            elif s_rep.dropped_required:
+                extra_guardrails.append(
+                    f"Use `reconciled_required` ({list(s_rep.reconciled_required[:8])}) — "
+                    f"dropped {len(s_rep.dropped_required)} conflicting/buried site(s)."
+                )
+
+        guardrails = tuple(extra_guardrails) + (
             f"DO NOT MUTATE these protected anchors / disulfides / ligands: {do_not_mutate[:12]}.",
             "NEVER advance a modified pose without checking `explain_diff` and `accept_improvement` (Goodhart guard).",
             "In-silico metrics are uncalibrated rankings unless certified via `dbtl_advise` against wet-lab assays.",
@@ -2078,6 +2158,7 @@ class AgentToolbox:
                 "failure_bucket": bucket.to_dict(),  # type: ignore[attr-defined]
                 "do_not_mutate": do_not_mutate,
                 "recommended_action_plan": action_plan,
+                "spec_audit": spec_audit_dict,
                 "assay_routing": routing.to_dict(),
                 "diagnosis": diag.to_dict(),
             },
@@ -2207,4 +2288,84 @@ class AgentToolbox:
             summary=f"Structure predictors probed ({len(avail)}): available locally={ready}.",
             data={k: v.to_dict() for k, v in avail.items()},
             next_suggested_tools=("guided_triage", "load_pose"),
+        )
+
+    def _handle_audit_design_spec(self, inp: AuditDesignSpecInput) -> ToolResponse:
+        pose = self.workspace.get(inp.pose_id)
+        rep = audit_design_spec(
+            pose,
+            required_epitope=inp.required_epitope,
+            forbidden_patches=inp.forbidden_patches,
+            min_sep_A=inp.min_sep_A,
+            min_required_rsa=inp.min_required_rsa,
+            max_paratope_span_A=inp.max_paratope_span_A,
+            strict=inp.strict,
+        )
+        guards: tuple[str, ...] = (
+            (
+                "HALT: Specification is physically UNSATISFIABLE — resolve conflicts before spending GPU compute.",
+            )
+            if not rep.satisfiable
+            else (
+                "Pass `reconciled_required` (not raw conflicting patches) to downstream steering/design.",
+            )
+        )
+        return ToolResponse(
+            ok=True,
+            tool="audit_design_spec",
+            pose_id=inp.pose_id,
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("guided_triage", "steer_pose", "plan_funnel"),
+            guardrails=guards,
+        )
+
+    def _handle_screen_and_confirm(self, inp: ScreenAndConfirmInput) -> ToolResponse:
+        rep = screen_and_confirm(
+            inp.cohort_scores,
+            sigma_w=inp.sigma_w,
+            target_threshold=inp.target_threshold,
+            min_confirm_draws=inp.min_confirm_draws,
+            higher_is_better=inp.higher_is_better,
+            alpha=inp.alpha,
+            screen_z_margin=inp.screen_z_margin,
+        )
+        infl = expected_max_inflation(inp.sigma_w, k=1, n_candidates=len(inp.cohort_scores))
+        return ToolResponse(
+            ok=True,
+            tool="screen_and_confirm",
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("plan_funnel", "score_interface_ensemble", "select_hit_portfolio"),
+            guardrails=(
+                "NEVER promote `provisional_needs_confirmation` candidates without collecting "
+                f">= {inp.min_confirm_draws} independent draws (cohort 1-draw Winner's Curse inflation = "
+                f"+{infl.expected_cohort_max_inflation:.4f}).",
+            ),
+        )
+
+    def _handle_analyze_epitope_usage(self, inp: AnalyzeEpitopeUsageInput) -> ToolResponse:
+        pose_map = {pid: self.workspace.get(pid) for pid in inp.pose_ids}
+        rep = analyze_epitope_usage(
+            pose_map,
+            inp.labels,
+            inp.interface,
+            target_chains=inp.target_chains,
+            good_threshold=inp.good_threshold,
+            higher_is_better=inp.higher_is_better,
+            contact_cutoff_A=inp.contact_cutoff_A,
+            patch_cluster_cutoff_A=inp.patch_cluster_cutoff_A,
+            required_epitope=inp.required_epitope,
+            forbidden_patches=inp.forbidden_patches,
+        )
+        guards = tuple(rep.constraint_contradictions) or (
+            "If `no_separable_epitope`, focus on backbone/sequence/packing quality rather than epitope steering.",
+        )
+        return ToolResponse(
+            ok=True,
+            tool="analyze_epitope_usage",
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("audit_design_spec", "inverse_fold", "campaign_rank"),
+            guardrails=guards,
         )

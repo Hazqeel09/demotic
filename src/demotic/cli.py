@@ -774,3 +774,35 @@ def route_assay(
         f"[bold cyan]Assay Routing ({rep.modality}, {rep.total_length} aa):[/bold cyan] "
         f"primary={rep.primary_route} | cost={rep.cost_class} | turnaround={rep.turnaround_class}"
     )
+
+
+@app.command("audit-spec")
+def audit_spec(
+    structure: Annotated[Path, typer.Argument(help="Target antigen/receptor PDB or mmCIF structure.")],
+    required: Annotated[str, typer.Option("--required", help="Comma-separated required epitope labels (e.g. 'E:40-45,E:57').")] = "",
+    forbidden: Annotated[str, typer.Option("--forbidden", help="Comma-separated forbidden patch labels.")] = "",
+    min_sep: Annotated[float, typer.Option("--min-sep", help="Minimum 3D heavy-atom separation (A).")] = 10.0,
+    strict: Annotated[bool, typer.Option("--strict")] = False,
+    device: Annotated[str, typer.Option("--device")] = "auto",
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Pre-flight 3D physical & logical design spec satisfiability audit (prevents wasted GPU runs)."""
+    pose = dm.Pose.from_file(structure, device=device)
+    req_list = [s.strip() for s in required.split(",") if s.strip()]
+    forb_list = [s.strip() for s in forbidden.split(",") if s.strip()]
+    rep = dm.audit_design_spec(
+        pose,
+        required_epitope=req_list,
+        forbidden_patches=forb_list,
+        min_sep_A=min_sep,
+        strict=strict,
+    )
+    if json_out:
+        typer.echo(_dump_json(rep.to_dict()))
+        return
+    console.print(
+        f"[bold cyan]Pre-Flight Spec Audit ({rep.target_name}):[/bold cyan] "
+        f"satisfiable={rep.satisfiable} | verdict={rep.verdict} | "
+        f"required={len(rep.required_resolved)} -> reconciled={len(rep.reconciled_required)} | "
+        f"conflicts={len(rep.conflicts)}"
+    )

@@ -63,7 +63,7 @@ def test_workspace_handle_allocation_and_provenance_dag(tmp_path: Path) -> None:
 def test_toolbox_schema_exporters_all_providers() -> None:
     tb = dm.AgentToolbox()
     names = tb.tool_names
-    assert len(names) == 43
+    assert len(names) == 46
     assert {
         "load_pose",
         "diagnose_pose",
@@ -97,6 +97,9 @@ def test_toolbox_schema_exporters_all_providers() -> None:
         "self_similarity_screen",
         "inverse_fold",
         "discover_predictors",
+        "audit_design_spec",
+        "screen_and_confirm",
+        "analyze_epitope_usage",
     }.issubset(set(names))
 
     mcp = tb.mcp_tools()

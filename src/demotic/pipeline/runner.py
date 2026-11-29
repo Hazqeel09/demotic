@@ -19,10 +19,11 @@ import contextlib
 import json
 import multiprocessing as mp
 import os
+import threading
 import time
 import traceback
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -235,6 +236,7 @@ class BatchRunner:
         strict_clean_git: bool = False,
         hash_fn: Callable[[Any], str] | None = None,
         parameters: Mapping[str, object] | None = None,
+        max_workers: int = 1,
     ) -> None:
         if isolation not in {"inprocess", "thread", "process"}:
             raise ValueError(
@@ -242,6 +244,8 @@ class BatchRunner:
             )
         if timeout_s is not None and timeout_s <= 0:
             raise ValueError(f"timeout_s must be > 0, got {timeout_s}.")
+        if int(max_workers) < 1:
+            raise ValueError(f"max_workers must be >= 1, got {max_workers}.")
         self.fn = fn
         self.checkpoint_path = Path(checkpoint_path) if checkpoint_path is not None else None
         self.timeout_s = timeout_s
@@ -250,6 +254,8 @@ class BatchRunner:
         self.strict_clean_git = strict_clean_git
         self.hash_fn = hash_fn or _default_item_hash
         self.parameters = dict(parameters) if parameters else {}
+        self.max_workers = int(max_workers)
+        self._io_lock = threading.Lock()
 
     def _load_checkpoint(self) -> dict[str, BatchItemRecord]:
         if self.checkpoint_path is None or not self.checkpoint_path.exists():
@@ -284,11 +290,12 @@ class BatchRunner:
     def _append_jsonl(self, payload: Mapping[str, object]) -> None:
         if self.checkpoint_path is None:
             return
-        self.checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
-        with self.checkpoint_path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(payload, default=str) + "\n")
-            fh.flush()
-            os.fsync(fh.fileno())
+        with self._io_lock:
+            self.checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+            with self.checkpoint_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(payload, default=str) + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
 
     def _run_one(
         self,
@@ -415,32 +422,49 @@ class BatchRunner:
         records: dict[str, BatchItemRecord] = {}
         n_resumed = 0
         total = len(ordered)
-        proc_worker = _PersistentProcessWorker(self.fn) if self.isolation == "process" else None
-
-        try:
-            for idx, (iid, item) in enumerate(ordered, start=1):
-                inp_hash = self.hash_fn(item)
-                prev = existing.get(iid)
-                can_reuse = (
-                    prev is not None
-                    and prev.input_sha256 == inp_hash
-                    and (prev.status == "ok" or not self.retry_failed)
-                )
-                if can_reuse and prev is not None:
-                    records[iid] = prev
-                    n_resumed += 1
-                    if on_item_done is not None:
-                        on_item_done(prev, idx, total)
-                    continue
-
-                rec = self._run_one(iid, item, inp_hash, proc_worker=proc_worker)
-                records[iid] = rec
-                self._append_jsonl(rec.to_dict())
+        pending: list[tuple[int, str, Any, str]] = []
+        for idx, (iid, item) in enumerate(ordered, start=1):
+            inp_hash = self.hash_fn(item)
+            prev = existing.get(iid)
+            can_reuse = (
+                prev is not None
+                and prev.input_sha256 == inp_hash
+                and (prev.status == "ok" or not self.retry_failed)
+            )
+            if can_reuse and prev is not None:
+                records[iid] = prev
+                n_resumed += 1
                 if on_item_done is not None:
-                    on_item_done(rec, idx, total)
-        finally:
-            if proc_worker is not None:
-                proc_worker.close()
+                    on_item_done(prev, idx, total)
+            else:
+                pending.append((idx, iid, item, inp_hash))
+
+        if self.isolation == "thread" and self.max_workers > 1 and pending:
+            done_count = n_resumed
+            with ThreadPoolExecutor(max_workers=self.max_workers) as pool:
+                fut_map = {
+                    pool.submit(self._run_one, iid, item, inp_hash, None): (iid, inp_hash)
+                    for _, iid, item, inp_hash in pending
+                }
+                for fut in as_completed(fut_map):
+                    rec = fut.result()
+                    records[rec.item_id] = rec
+                    self._append_jsonl(rec.to_dict())
+                    done_count += 1
+                    if on_item_done is not None:
+                        on_item_done(rec, done_count, total)
+        else:
+            proc_worker = _PersistentProcessWorker(self.fn) if (self.isolation == "process" and pending) else None
+            try:
+                for idx, iid, item, inp_hash in pending:
+                    rec = self._run_one(iid, item, inp_hash, proc_worker=proc_worker)
+                    records[iid] = rec
+                    self._append_jsonl(rec.to_dict())
+                    if on_item_done is not None:
+                        on_item_done(rec, idx, total)
+            finally:
+                if proc_worker is not None:
+                    proc_worker.close()
 
         n_ok = sum(1 for r in records.values() if r.status == "ok")
         n_err = sum(1 for r in records.values() if r.status == "error")

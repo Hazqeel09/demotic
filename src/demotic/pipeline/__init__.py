@@ -1,5 +1,17 @@
 """Resumable, checkpointed, fault-isolated batch execution pipelines for Demotic."""
 
+from .campaign import (
+    CampaignRunner,
+    CampaignRunReport,
+    CampaignStage,
+    CampaignStageTelemetry,
+    MemorySnapshot,
+    ResourceBudget,
+    ResourceLimitExceededError,
+    StageMode,
+    UnsatisfiableDesignSpecError,
+    get_memory_snapshot,
+)
 from .codesign import (
     CandidateGenerator,
     CoDesignCampaign,
@@ -10,13 +22,19 @@ from .codesign import (
 )
 from .funnel import (
     AcceptanceMode,
+    CandidateConfirmation,
+    ConfirmationStatus,
     FunnelPlanReport,
     FunnelResult,
     FunnelRung,
+    MaxInflationReport,
     RungPlanStats,
     RungSummary,
+    ScreenAndConfirmReport,
     SuccessiveHalvingFunnel,
+    expected_max_inflation,
     plan_funnel,
+    screen_and_confirm,
 )
 from .runner import BatchItemRecord, BatchRunner, BatchRunResult, IsolationMode, ItemStatus
 from .stages import ImmutableStageError, StageIntegrityError, StagePipeline, StageRecord
@@ -26,9 +44,15 @@ __all__ = [
     "BatchItemRecord",
     "BatchRunResult",
     "BatchRunner",
+    "CampaignRunReport",
+    "CampaignRunner",
+    "CampaignStage",
+    "CampaignStageTelemetry",
+    "CandidateConfirmation",
     "CandidateGenerator",
     "CoDesignCampaign",
     "CoDesignRoundReport",
+    "ConfirmationStatus",
     "DesignProposal",
     "DirectoryProposalAdapter",
     "FunnelPlanReport",
@@ -37,12 +61,22 @@ __all__ = [
     "ImmutableStageError",
     "IsolationMode",
     "ItemStatus",
+    "MaxInflationReport",
+    "MemorySnapshot",
     "PhysicsMutagenesisGenerator",
+    "ResourceBudget",
+    "ResourceLimitExceededError",
     "RungPlanStats",
     "RungSummary",
+    "ScreenAndConfirmReport",
     "StageIntegrityError",
+    "StageMode",
     "StagePipeline",
     "StageRecord",
     "SuccessiveHalvingFunnel",
+    "UnsatisfiableDesignSpecError",
+    "expected_max_inflation",
+    "get_memory_snapshot",
     "plan_funnel",
+    "screen_and_confirm",
 ]

@@ -1,20 +1,19 @@
 ---
 name: demotic
-description: Run GPU-native, Glass-Box protein & ligand modeling, interface analysis, mutational scanning, biologics developability, explicit-solvent OpenMM MD, fixed-backbone inverse folding, multi-family structure prediction verification, and Pareto DBTL campaign optimization with Demotic (43 MCP tools).
+description: Run GPU-native, Glass-Box protein & ligand modeling, pre-flight spec auditing, Winner's Curse guarded screening, epitope usage analysis, explicit-solvent OpenMM MD, fixed-backbone inverse folding, multi-family structure prediction verification, and Pareto DBTL campaign optimization with Demotic (46 MCP tools).
 ---
 
 # Demotic Scientific Agent Skill
 
-Use **Demotic** (`demotic==0.10.0`) whenever a task involves macromolecular structure scoring, relaxation, protein–protein or protein–ligand interface evaluation, hotspot discovery, developability/aggregation/cross-reactivity auditing, explicit-solvent MD stability, fixed-backbone inverse folding, cross-family structure verification, or closed-loop molecule optimization.
+Use **Demotic** (`demotic==0.10.0`) whenever a task involves macromolecular structure scoring, relaxation, protein–protein or protein–ligand interface evaluation, hotspot discovery, pre-flight design spec auditing, Winner's Curse confirmation screening, epitope usage/separability analysis, developability/aggregation/cross-reactivity auditing, explicit-solvent MD stability, fixed-backbone inverse folding, cross-family structure verification, or closed-loop molecule optimization.
 
-## Standard Glass-Box Workflow (43 Typed Tools)
+## Standard Glass-Box Workflow (46 Typed Tools)
 
-Always diagnose *before* mutating or relaxing so you preserve binding anchors, disulfide bonds, and ligands, and fix true root causes:
+Always audit specs and diagnose *before* spending GPU hours or mutating/relaxing so you catch impossible constraints early, preserve binding anchors, disulfide bonds, and ligands, and fix true root causes:
 
-1. **Load & Triage (`load_pose` + `guided_triage`)**:
-   - Protein–protein / monomer / antibody: `load_pose(path="complex.pdb")` (or `boltz_dir="..."` / `alphafold_dir="..."` for zero-glue PAE/pLDDT loading).
-   - Protein–ligand: `load_pose(path="complex.cif", prepare_ligands=True)`.
-   - **Start with `guided_triage(pose_id=...)`**: automatically detects modality (antibody/VHH, ligand, protein–protein, monomer), runs unified `DesignDoctor`, lists **DO-NOT-MUTATE** protected anchors / disulfides / ligands, routes to the recommended wet-lab assay, and outputs an exact next-step plan with `guardrails`.
+1. **Pre-Flight Spec Audit & Guided Triage (`audit_design_spec` + `guided_triage`)**:
+   - Before generating candidates against required/forbidden patches, run `audit_design_spec(pose_id=..., required_epitope=..., forbidden_patches=...)` to catch 3D steric collisions (`< 10 A`), buried required residues (FreeSASA RSA), paratope span overflow, and N-glycan sequon shielding BEFORE spending GPU hours.
+   - Or start directly with `guided_triage(path=..., target_epitope=..., forbidden_patches=...)`: loads structure, runs pre-flight spec audit, detects modality, runs unified `DesignDoctor`, lists **DO-NOT-MUTATE** anchors / disulfides / ligands, routes to wet-lab assay, and outputs an exact next-step plan with `guardrails`.
 2. **Deep Audit & Safety Checks**:
    - `diagnose_pose`, `analyze_antibody` (IMGT CDR/FR, Germinal CDR helix-collapse guard, Raybould TAP 5-metric developability, epitope targeting), `analyze_stability`, `analyze_solvation` (bridging vs. frustrated interfacial waters), `check_specificity`, `analyze_ph_switch` (Wyman-linkage pH selectivity).
    - Biologics & clinical safety: `developability`, `aggregation_propensity` (AGGRESCAN `a4v` + CamSol intrinsic solubility + gatekeeper rescue mutations + 3D Chennamsetty SAP), `self_similarity_screen` (proteome cross-reactivity / immunogenicity k-mer + BLOSUM62 Smith-Waterman screen), and `route_assay`.

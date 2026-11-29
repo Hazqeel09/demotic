@@ -351,9 +351,9 @@ class TestNoiseAwareFunnelCeilingMutantPanelAndRouting:
         r_fv = dm.route_to_assay(dm.Pose.from_file(VFB, chains=["A", "B"], device="cpu"))
         assert r_fv.modality == "paired_antibody_fv_igg" and r_fv.primary_route == "mammalian_cho_hek"
 
-        # 4. Verify all 4 new v0.9.0 MCP/Agent tools (32 total)
+        # 4. Verify all 4 v0.9.0 MCP/Agent tools are present in the toolbox
         tb = dm.AgentToolbox(dm.AgentWorkspace(default_device="cpu"))
-        assert len(tb.tool_names) == 32
+        assert len(tb.tool_names) >= 32
         assert tb.call("load_pose", {"path": str(UBQ), "pose_id": "ubq"}).ok
         assert tb.call("route_to_assay", {"pose_id": "ubq"}).ok
         assert tb.call(
@@ -363,7 +363,7 @@ class TestNoiseAwareFunnelCeilingMutantPanelAndRouting:
                     {"candidate_id": "c1", "mean_utility": 0.70, "std_utility": 0.12},
                     {"candidate_id": "c2", "mean_utility": 0.68, "std_utility": 0.15},
                 ],
-                "actions": [{"action_id": "m2", "action_kind": "compute_md", "candidate_id": "c2", "cost_usd": 4.0}],
+                "actions": [{"action_id": "m2", "action_kind": "md_relax", "candidate_id": "c2", "cost_usd": 4.0}],
             },
         ).ok
         assert tb.call(

@@ -469,3 +469,265 @@ class TestV010NewCapabilitiesAndFoolproofAgent:
                 "sigma_w": 0.08,
             },
         ).ok is True
+
+
+# ---------------------------------------------------------------------------
+# 4. Co-Pilot Process Intelligence (Spec Audit, Winner's Curse, Epitope Usage, CampaignRunner)
+# ---------------------------------------------------------------------------
+
+
+class TestCoPilotProcessIntelligence:
+    def test_audit_design_spec_catches_contradictions_steric_buried_span_and_bounds(self) -> None:
+        ptc = dm.Pose.from_file(PTC, device="cpu")
+        ubq = dm.Pose.from_file(UBQ, device="cpu")
+
+        # 1. Direct overlap contradiction -> UNSATISFIABLE!
+        rep_overlap = dm.audit_design_spec(
+            ptc,
+            required_epitope=["E:40", "E:41"],
+            forbidden_patches=["E:40", "E:41"],
+        )
+        assert rep_overlap.satisfiable is False
+        assert rep_overlap.verdict == "unsatisfiable"
+        assert any(c.kind == "direct_overlap" for c in rep_overlap.conflicts)
+
+        # 2. Steric footprint collision (< 10 A) on real 2PTC residues -> auto-reconciles or drops
+        # Find one required residue close (< 10 A) to E:40 and one far (> 20 A) from E:40
+        e_res = [r for r in ptc.residues if r.chain_id == "E" and r.is_polymer]
+        c_arr = ptc.to_atom_array()
+        e40_pts = c_arr.coord[(c_arr.chain_id == "E") & (c_arr.res_id == 40)]
+        far_lbl = None
+        for r in reversed(e_res):
+            r_pts = c_arr.coord[(c_arr.chain_id == "E") & (c_arr.res_id == r.res_id)]
+            if len(r_pts) > 0 and float(np.min(np.linalg.norm(r_pts[:, None, :] - e40_pts[None, :, :], axis=-1))) > 22.0:
+                far_lbl = r.pdb_label
+                break
+        assert far_lbl is not None
+        rep_steric = dm.audit_design_spec(
+            ptc,
+            required_epitope=["E:41", far_lbl],
+            forbidden_patches=["E:40"],
+            min_sep_A=10.0,
+        )
+        assert any(c.kind == "steric_footprint_collision" for c in rep_steric.conflicts)
+        assert "E:41" in rep_steric.dropped_required
+        assert far_lbl in rep_steric.reconciled_required
+        assert rep_steric.verdict == "satisfiable_after_reconciliation"
+
+        # 3. Buried core residue on 1UBQ (ILE3 / VAL17 / ILE30) flagged as buried_required_residue
+        sasa = dm.compute_sasa(ubq).per_residue
+        buried_idx = int(np.argmin(sasa))
+        buried_lbl = ubq.residues[buried_idx].pdb_label
+        rep_buried = dm.audit_design_spec(ubq, required_epitope=[buried_lbl], min_required_rsa=0.15)
+        assert any(c.kind == "buried_required_residue" for c in rep_buried.conflicts)
+
+        # 4. Contradictory scalar BehavioralRequirement bounds -> UNSATISFIABLE!
+        rep_bounds = dm.audit_design_spec(
+            ubq,
+            requirements=[
+                dm.BehavioralRequirement("r_lo", "high ipsae", "ipsae", ">=", 0.80, "unitless"),
+                dm.BehavioralRequirement("r_hi", "low ipsae", "ipsae", "<=", 0.60, "unitless"),
+            ],
+        )
+        assert rep_bounds.satisfiable is False
+        assert any(c.kind == "objective_bound_contradiction" for c in rep_bounds.conflicts)
+
+    def test_winners_curse_exact_inflation_and_screen_and_confirm_regression_guard(self) -> None:
+        # 1. Exact analytical order statistics: E[max(Z_1, Z_2)] = 1/sqrt(pi), E[max(Z_1..Z_3)] = 3/(2*sqrt(pi))
+        inf2 = dm.expected_max_inflation(1.0, k=2, n_candidates=1)
+        inf3 = dm.expected_max_inflation(1.0, k=3, n_candidates=1)
+        assert inf2.expected_within_design_inflation == pytest.approx(1.0 / math.sqrt(math.pi), abs=1e-6)
+        assert inf3.expected_within_design_inflation == pytest.approx(3.0 / (2.0 * math.sqrt(math.pi)), abs=1e-6)
+
+        inf_cohort = dm.expected_max_inflation(0.063, k=1, n_candidates=50, sigma_between=0.05)
+        assert inf_cohort.expected_cohort_max_inflation > 0.12
+        assert inf_cohort.shrinkage_reliability is not None and 0.0 < inf_cohort.shrinkage_reliability < 1.0
+
+        # 2. Hard Winner's Curse guard: single-draw 0.738 pass MUST NOT be marked confirmed!
+        sc_single = dm.screen_and_confirm(
+            {"fluke": 0.738, "weak": 0.30},
+            sigma_w=0.063,
+            target_threshold=0.65,
+            min_confirm_draws=3,
+        )
+        assert sc_single.confirmed == ()
+        assert sc_single.provisional == ("fluke",)
+        assert sc_single.rejected == ("weak",)
+
+        # 3. With confirmation draw_fn: 0.738 -> [0.55, 0.56, 0.58] diagnosed as regression_to_mean,
+        #    while genuine 0.75 binder is confirmed!
+        confirm_map = {
+            "fluke": [0.55, 0.56, 0.58],
+            "real_hit": [0.74, 0.76, 0.75],
+            "weak": [0.30, 0.31, 0.29],
+        }
+        call_counts = {"fluke": 0, "real_hit": 0, "weak": 0}
+
+        def _confirm_draw(cid: str, seed: int) -> float:
+            idx = call_counts[cid]
+            call_counts[cid] += 1
+            return confirm_map[cid][idx % len(confirm_map[cid])]
+
+        sc_conf = dm.screen_and_confirm(
+            {"fluke": 0.738, "real_hit": 0.75, "weak": 0.30},
+            sigma_w=0.063,
+            target_threshold=0.65,
+            draw_fn=_confirm_draw,
+            min_confirm_draws=4,
+        )
+        assert sc_conf.confirmed == ("real_hit",)
+        assert sc_conf.rejected_regression_to_mean == ("fluke",)
+        assert sc_conf.rejected == ("weak",)
+        assert call_counts["weak"] == 0  # never wasted confirmation draws on clearly weak candidate!
+
+        # 4. plan_funnel ending on any_max(total_draws=3) emits explicit Winner's Curse warning
+        p_wc = dm.plan_funnel(
+            [dm.FunnelRung("r1_max", total_draws=3, threshold=0.65, acceptance="any_max")],
+            true_positive_mean=0.70,
+            sigma_w=0.063,
+            n_candidates=100,
+        )
+        assert any("winner's curse" in w.lower() for w in p_wc.warnings)
+
+    def test_analyze_epitope_usage_separable_vs_shared_and_constraint_contradiction(self) -> None:
+        ptc = dm.Pose.from_file(PTC, device="cpu")
+
+        # Build a shifted decoy where chain I contacts a completely different patch on chain E
+        arr = ptc.to_atom_array()
+        e_mask = arr.chain_id == "E"
+        i_mask = arr.chain_id == "I"
+        e_center = np.mean(arr.coord[e_mask], axis=0)
+        i_center = np.mean(arr.coord[i_mask], axis=0)
+        # Reflect chain I across E's center so it binds the opposite face of trypsin!
+        arr_opp = arr.copy()
+        delta = e_center - i_center
+        arr_opp.coord[i_mask] = arr_opp.coord[i_mask] + 1.8 * delta
+        ptc_opp = dm.Pose.from_atom_array(arr_opp, name="ptc_opp", device="cpu")
+
+        # 1. Separable cohort: 5 native good designs vs 5 opposite-face bad designs
+        poses_sep = {f"good_{k}": ptc for k in range(5)} | {f"bad_{k}": ptc_opp for k in range(5)}
+        labels_sep = {f"good_{k}": True for k in range(5)} | {f"bad_{k}": False for k in range(5)}
+        ep_sep = dm.analyze_epitope_usage(poses_sep, labels_sep, interface="E_I", target_chains=["E"])
+        assert ep_sep.separable_epitope_exists is True
+        assert ep_sep.verdict == "discriminative_epitope_found"
+        assert ep_sep.best_patch_auc >= 0.90
+        assert len(ep_sep.patches) >= 1
+        assert len(ep_sep.top_good_residues) >= 1
+
+        # Cross-check constraint contradiction: forbid a residue contacted by all good designs!
+        forb_res = ep_sep.top_good_residues[0]
+        ep_contra = dm.analyze_epitope_usage(
+            poses_sep, labels_sep, interface="E_I", target_chains=["E"], forbidden_patches=[forb_res]
+        )
+        assert len(ep_contra.constraint_contradictions) >= 1
+
+        # 2. Non-separable cohort: good and bad designs bind the exact same epitope
+        poses_same = {f"d{k}": ptc for k in range(8)}
+        labels_same = {f"d{k}": (k < 4) for k in range(8)}
+        ep_same = dm.analyze_epitope_usage(poses_same, labels_same, interface="E_I", target_chains=["E"])
+        assert ep_same.separable_epitope_exists is False
+        assert ep_same.verdict == "no_separable_epitope"
+        assert ep_same.best_patch_auc == pytest.approx(0.5, abs=1e-6)
+
+    def test_campaign_runner_preflight_abort_memory_guard_and_resumable_map_stages(self, tmp_path: Path) -> None:
+        ptc = dm.Pose.from_file(PTC, device="cpu")
+
+        # 1. Pre-flight spec audit aborts BEFORE Stage 0 executes!
+        stage_called = {"count": 0}
+
+        def _should_never_run(x: object) -> dict[str, object]:
+            stage_called["count"] += 1
+            return {"ran": True}
+
+        bad_camp = dm.CampaignRunner(
+            tmp_path / "abort_run",
+            "impossible_spec",
+            stages=[dm.CampaignStage("gen", _should_never_run, mode="stage")],
+            target_pose=ptc,
+            required_epitope=["E:40"],
+            forbidden_patches=["E:40"],
+        )
+        with pytest.raises(dm.UnsatisfiableDesignSpecError):
+            bad_camp.run()
+        assert stage_called["count"] == 0
+
+        # 2. ResourceBudget enforces live process RSS ceiling
+        tiny_camp = dm.CampaignRunner(
+            tmp_path / "ram_guard",
+            "tiny_ram",
+            stages=[dm.CampaignStage("s1", lambda x: {"ok": True})],
+            budget=dm.ResourceBudget(max_workers=1, max_ram_gb=1e-6),
+        )
+        with pytest.raises(dm.ResourceLimitExceededError):
+            tiny_camp.run()
+
+        # 3. Full 3-stage campaign (stage -> threaded map with max_workers=2 -> stage) + full cache resume!
+        exec_counts = {"gen": 0, "score": 0, "rank": 0}
+
+        def _gen(n: int) -> dict[str, int]:
+            exec_counts["gen"] += 1
+            return {f"c{i}": i + 1 for i in range(int(n))}
+
+        def _score(val: int) -> float:
+            exec_counts["score"] += 1
+            return float(val) * 0.25
+
+        def _rank(scores: dict[str, float]) -> list[str]:
+            exec_counts["rank"] += 1
+            return sorted(scores.keys(), key=lambda k: scores[k], reverse=True)
+
+        stages = [
+            dm.CampaignStage("generate", _gen, mode="stage"),
+            dm.CampaignStage("score", _score, mode="map"),
+            dm.CampaignStage("rank", _rank, mode="stage"),
+        ]
+        budget = dm.ResourceBudget(max_workers=2, isolation="thread", min_free_ram_gb=0.05)
+        camp = dm.CampaignRunner(
+            tmp_path / "live_run",
+            "copilot_demo",
+            stages=stages,
+            budget=budget,
+            resume=True,
+        )
+        rep1 = camp.run(initial_inputs=4)
+        assert rep1.final_output == ["c3", "c2", "c1", "c0"]
+        assert exec_counts == {"gen": 1, "score": 4, "rank": 1}
+        assert Path(rep1.manifest_path).is_file()
+
+        # Re-run with resume=True: ZERO recomputation across all 3 stages!
+        rep2 = camp.run(initial_inputs=4)
+        assert rep2.resumed is True
+        assert rep2.final_output == ["c3", "c2", "c1", "c0"]
+        assert exec_counts == {"gen": 1, "score": 4, "rank": 1}
+        assert all(s.from_cache is True for s in rep2.stages)
+
+        # 4. Verify all 3 new Co-Pilot MCP tools & guided_triage automatic contradiction guardrail
+        tb = dm.AgentToolbox(dm.AgentWorkspace(default_device="cpu"))
+        assert tb.call("load_pose", {"path": str(PTC), "pose_id": "ptc"}).ok is True
+        r_spec = tb.call(
+            "audit_design_spec",
+            {"pose_id": "ptc", "required_epitope": ["E:40"], "forbidden_patches": ["E:40"]},
+        )
+        assert r_spec.ok is True and r_spec.data["satisfiable"] is False
+        assert any("UNSATISFIABLE" in g for g in r_spec.guardrails)
+
+        r_gt = tb.call(
+            "guided_triage",
+            {"pose_id": "ptc", "target_epitope": ["E:40"], "forbidden_patches": ["E:40"]},
+        )
+        assert r_gt.ok is True and r_gt.data["spec_audit"]["satisfiable"] is False
+        assert any("CRITICAL SPEC CONTRADICTION" in g for g in r_gt.guardrails)
+
+        r_sc = tb.call(
+            "screen_and_confirm",
+            {"cohort_scores": {"c1": 0.738, "c2": 0.30}, "sigma_w": 0.063, "target_threshold": 0.65},
+        )
+        assert r_sc.ok is True and r_sc.data["confirmed"] == [] and r_sc.data["provisional"] == ["c1"]
+
+        tb.workspace.register(ptc, pose_id="p_g1", operation="test")
+        tb.workspace.register(ptc, pose_id="p_g2", operation="test")
+        r_ep = tb.call(
+            "analyze_epitope_usage",
+            {"pose_ids": ["p_g1", "p_g2"], "labels": {"p_g1": True, "p_g2": False}, "interface": "E_I"},
+        )
+        assert r_ep.ok is True and r_ep.data["n_designs"] == 2
