@@ -4,8 +4,10 @@ from .active_learning import (
     AcquisitionKind,
     ActiveLearningAdvisor,
     ActiveLearningReport,
+    DOptimalBatchReport,
     GaussianProcessSurrogate,
     NextRoundProposal,
+    select_d_optimal_batch,
 )
 from .correction import (
     BoundedPhysicsCorrection,
@@ -59,6 +61,7 @@ __all__ = [
     "CorrectionFitReport",
     "CrossConditionPoolingError",
     "DBTLLedger",
+    "DOptimalBatchReport",
     "DesignRecord",
     "DesignRuleUpdate",
     "FailureHypothesis",
@@ -83,5 +86,6 @@ __all__ = [
     "StudyIntegrityError",
     "import_experimental_csv",
     "preview_experimental_csv",
+    "select_d_optimal_batch",
     "update_hypotheses",
 ]

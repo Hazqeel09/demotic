@@ -29,6 +29,7 @@ from demotic.analysis.metrics import compute_tm_score
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
 from demotic.diagnostics.campaign import _sequence_identity
+from demotic.theorems import TheoremCertificate, certify_portfolio_correlation
 
 
 def _nearest_spd_correlation(corr: np.ndarray, eps: float = 1e-6) -> np.ndarray:
@@ -175,6 +176,7 @@ class PortfolioSelectionReport:
     joint_model: str = "gaussian_copula_sobol_qmc"
     evidence_kind: str = "model_joint_copula_estimate"
     provenance: ProvenanceStamp | None = None
+    correlation_certificate: TheoremCertificate | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -188,6 +190,11 @@ class PortfolioSelectionReport:
             "expected_hits": round(self.expected_hits, 4),
             "selected": [s.to_dict() for s in self.selected],
             "clusters": {str(cid): members for cid, members in self.clusters.items()},
+            "correlation_certificate": (
+                self.correlation_certificate.to_dict()
+                if self.correlation_certificate is not None
+                else None
+            ),
             "provenance": self.provenance.to_dict() if self.provenance else None,
         }
 
@@ -357,6 +364,43 @@ def select_hit_portfolio(
 
     exp_hits = float(sum(probs[i] for i in selected_idx))
     cluster_names = {cid: [names[i] for i in idxs] for cid, idxs in clusters_idx.items()}
+
+    # Attach Lean-4 exchangeable correlated-portfolio saturation bound (PortfolioBounds.lean)
+    # Convert latent Gaussian-copula correlation rho_Z to exact binary-hit Pearson correlation:
+    # rho_H = (Phi_2(t, t; rho_Z) - p^2) / (p * (1 - p)), where t = Phi^{-1}(p).
+    corr_cert: TheoremCertificate | None = None
+    if len(selected_idx) >= 2:
+        mean_p = float(np.mean([probs[i] for i in selected_idx]))
+        sub_sim = sim[np.ix_(selected_idx, selected_idx)]
+        off_m = ~np.eye(len(selected_idx), dtype=bool)
+        eff_rho_z = float(np.clip(correlation * float(np.mean(sub_sim[off_m])), 0.0, 1.0))
+        if 1e-6 < mean_p < 1.0 - 1e-6:
+            if eff_rho_z <= 1e-12:
+                eff_rho_h = 0.0
+            elif eff_rho_z >= 1.0 - 1e-12:
+                eff_rho_h = 1.0
+            else:
+                from scipy.stats import multivariate_normal
+
+                t_thr = float(norm.ppf(mean_p))
+                p_both = float(
+                    multivariate_normal.cdf(
+                        [t_thr, t_thr],
+                        mean=[0.0, 0.0],
+                        cov=[[1.0, eff_rho_z], [eff_rho_z, 1.0]],
+                    )
+                )
+                eff_rho_h = float(np.clip((p_both - mean_p * mean_p) / (mean_p * (1.0 - mean_p)), 0.0, 1.0))
+            corr_cert = certify_portfolio_correlation(
+                p_hit=round(mean_p, 6),
+                correlation_rho=round(eff_rho_h, 6),
+                k=len(selected_idx),
+            )
+    elif len(selected_idx) == 1:
+        p0 = float(probs[selected_idx[0]])
+        if 1e-6 < p0 < 1.0 - 1e-6:
+            corr_cert = certify_portfolio_correlation(p_hit=round(p0, 6), correlation_rho=0.0, k=1)
+
     prov = capture_provenance(
         input_sha256=hash_payload({"names": names, "probs": probs.round(4).tolist()}),
         parameters={
@@ -376,4 +420,5 @@ def select_hit_portfolio(
         selected=selected_out,
         clusters=cluster_names,
         provenance=prov,
+        correlation_certificate=corr_cert,
     )

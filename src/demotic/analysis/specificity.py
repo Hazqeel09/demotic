@@ -15,6 +15,7 @@ from typing import Any, Literal
 import numpy as np
 
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
+from demotic.theorems import TheoremCertificate, certify_selectivity_barrier
 
 SpecificityVerdict = Literal["specific", "marginal", "promiscuous_or_off_target"]
 
@@ -37,6 +38,7 @@ class SpecificityMarginReport:
     explanation: str
     off_target_scores: dict[str, float] = field(default_factory=dict)
     provenance: ProvenanceStamp | None = None
+    selectivity_certificate: TheoremCertificate | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -57,6 +59,11 @@ class SpecificityMarginReport:
             "verdict": self.verdict,
             "explanation": self.explanation,
             "off_target_scores": {k: round(v, 4) for k, v in self.off_target_scores.items()},
+            "selectivity_certificate": (
+                self.selectivity_certificate.to_dict()
+                if self.selectivity_certificate is not None
+                else None
+            ),
             "provenance": self.provenance.to_dict() if self.provenance else None,
         }
 
@@ -76,6 +83,8 @@ class SpecificityMarginReport:
         ]
         if self.z_margin is not None:
             lines.append(f"- **Noise-Normalized Margin (`Z_spec`):** `{self.z_margin:+.2f}`")
+        if self.selectivity_certificate is not None:
+            lines.append(f"- **Hopfield Selectivity Certificate:** {self.selectivity_certificate.to_markdown()}")
         if self.provenance is not None:
             lines.extend(["", f"*Provenance: `{self.provenance.short_line()}`*"])
         return "\n".join(lines)
@@ -106,6 +115,10 @@ def compute_specificity_margin(
     scorer_noise_std: float | None = None,
     n_bootstrap: int = 2000,
     seed: int = 42,
+    single_site_kd_ratio: float | None = None,
+    current_valency: int = 1,
+    theta_on: float = 0.90,
+    theta_off: float = 0.01,
 ) -> SpecificityMarginReport:
     """Compute oriented specificity margin ``Delta_spec`` between on-target and off-target complexes.
 
@@ -184,6 +197,15 @@ def compute_specificity_margin(
             f"(Delta_spec={delta_spec:+.3f} vs `{worst_name}`)."
         )
 
+    sel_cert: TheoremCertificate | None = None
+    if single_site_kd_ratio is not None:
+        sel_cert = certify_selectivity_barrier(
+            single_site_kd_ratio=single_site_kd_ratio,
+            theta_on=theta_on,
+            theta_off=theta_off,
+            current_valency=current_valency,
+        )
+
     prov = capture_provenance(
         input_sha256=hash_payload({"target": t_med, "off_targets": off_meds}),
         parameters={
@@ -208,4 +230,5 @@ def compute_specificity_margin(
         explanation=explanation,
         off_target_scores=off_meds,
         provenance=prov,
+        selectivity_certificate=sel_cert,
     )

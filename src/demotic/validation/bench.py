@@ -21,6 +21,11 @@ from scipy.stats import norm
 from demotic.analysis.confidence import ConfidenceReport
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload, hash_pose
+from demotic.theorems import (
+    TheoremCertificate,
+    certify_sample_complexity,
+    certify_separability_ceiling,
+)
 from demotic.validation.certification import CertificationReport, certify
 from demotic.validation.decoy_generator import (
     DEFAULT_DECOY_KINDS,
@@ -163,6 +168,7 @@ class BenchPowerReport:
     can_certify: bool
     refusal_reasons: tuple[str, ...]
     summary: str
+    certification_certificate: TheoremCertificate | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -184,6 +190,11 @@ class BenchPowerReport:
             "can_certify": self.can_certify,
             "refusal_reasons": list(self.refusal_reasons),
             "summary": self.summary,
+            "certification_certificate": (
+                self.certification_certificate.to_dict()
+                if self.certification_certificate is not None
+                else None
+            ),
         }
 
     def to_markdown(self) -> str:
@@ -258,6 +269,7 @@ class BenchEvaluationReport:
     n_unique_labs: int = 0
     lineage_warnings: tuple[str, ...] = ()
     power_report: BenchPowerReport | None = None
+    separability_certificate: TheoremCertificate | None = None
 
     @property
     def verdict(self) -> Literal["certified", "rejected", "underpowered"]:
@@ -280,6 +292,11 @@ class BenchEvaluationReport:
             "is_underpowered": self.is_underpowered,
             "min_detectable_auc_80": round(self.min_detectable_auc_80, 4),
             "power_report": self.power_report.to_dict() if self.power_report is not None else None,
+            "separability_certificate": (
+                self.separability_certificate.to_dict()
+                if self.separability_certificate is not None
+                else None
+            ),
             "average_precision": round(self.average_precision, 4),
             "roc_auc": round(self.roc_auc, 4),
             "roc_auc_ci95": [
@@ -538,6 +555,15 @@ class CalibrationBench:
                 f"min detectable AUC={m_auc:.3f}; need >= {req_n} per class for AUC={target_auc:.2f})."
             )
 
+        cert_thm: TheoremCertificate | None = None
+        if 0.0 < float(alpha) < 0.5:
+            cert_n_neg = eff_n_neg if enforce_parent_power else n_neg
+            cert_thm = certify_sample_complexity(
+                alpha=float(alpha),
+                delta=0.05,
+                n_observed_negatives=cert_n_neg if cert_n_neg >= 1 else None,
+            )
+
         return BenchPowerReport(
             bench_name=self.name,
             n_controls=n_pos,
@@ -557,6 +583,7 @@ class CalibrationBench:
             can_certify=can_cert,
             refusal_reasons=tuple(refusals),
             summary=summary,
+            certification_certificate=cert_thm,
         )
 
     def evaluate(
@@ -569,6 +596,7 @@ class CalibrationBench:
         min_samples_per_class: int = 5,
         max_detectable_auc: float = 0.92,
         min_unique_parents: int | None = None,
+        expected_tv_distance: float = 0.50,
         n_bootstrap: int = 1000,
         seed: int = 42,
     ) -> BenchEvaluationReport:
@@ -690,6 +718,17 @@ class CalibrationBench:
                 f"({sorted(families)}); generalization across unrelated protein families is not established."
             )
 
+        sep_cert: TheoremCertificate | None = None
+        n_tot_items = len(self.controls) + len(self.decoys)
+        if len(self.controls) >= 1 and len(self.decoys) >= 1 and 0.0 <= float(expected_tv_distance) <= 1.0:
+            pi_obs = len(self.controls) / float(n_tot_items)
+            if 0.0 < pi_obs < 1.0 and np.isfinite(cert.auc):
+                sep_cert = certify_separability_ceiling(
+                    pi=pi_obs,
+                    tv_distance=float(expected_tv_distance),
+                    observed_roc_auc=float(np.clip(cert.auc, 0.0, 1.0)),
+                )
+
         return BenchEvaluationReport(
             bench_name=self.name,
             bench_sha256=self.bench_sha256,
@@ -713,6 +752,7 @@ class CalibrationBench:
             n_unique_labs=len(labs),
             lineage_warnings=tuple(lin_warns),
             power_report=pwr,
+            separability_certificate=sep_cert,
         )
 
     def group_split(

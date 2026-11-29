@@ -16,6 +16,11 @@ from .policy import (
     VetoRule,
     accept_improvement,
 )
+from .proof_audit import (
+    ProofBlocker,
+    ProofCarryingAuditReport,
+    proof_carrying_audit,
+)
 from .requirements import (
     BehavioralRequirement,
     CandidateRequirementEval,
@@ -23,9 +28,12 @@ from .requirements import (
     compile_requirements,
 )
 from .spec_audit import (
+    BinderGlycanClashReport,
     ConflictKind,
     ConflictSeverity,
     DesignSpecAuditReport,
+    GlycanConeSite,
+    GlycanShieldReport,
     RepairedDesignSpec,
     SpecChange,
     SpecChangeKind,
@@ -33,6 +41,8 @@ from .spec_audit import (
     SpecRepairReport,
     SpecVerdict,
     audit_design_spec,
+    check_binder_glycan_clash,
+    compute_glycan_cone_mask,
     repair_design_spec,
 )
 from .voi import (
@@ -52,6 +62,7 @@ __all__ = [
     "ActionKind",
     "ActionSpec",
     "BehavioralRequirement",
+    "BinderGlycanClashReport",
     "CampaignAction",
     "CampaignDecisionOption",
     "CampaignDecisionReport",
@@ -65,8 +76,12 @@ __all__ = [
     "DecisionPlanReport",
     "DesignSpecAuditReport",
     "FragilityReport",
+    "GlycanConeSite",
+    "GlycanShieldReport",
     "MetricRule",
     "PlannedAction",
+    "ProofBlocker",
+    "ProofCarryingAuditReport",
     "RepairedDesignSpec",
     "RequirementPlanReport",
     "SelectionPolicy",
@@ -78,10 +93,13 @@ __all__ = [
     "VetoRule",
     "accept_improvement",
     "audit_design_spec",
+    "check_binder_glycan_clash",
     "check_ranking_fragility",
     "compile_requirements",
+    "compute_glycan_cone_mask",
     "next_action",
     "plan_next_action",
+    "proof_carrying_audit",
     "recommend_campaign_action",
     "repair_design_spec",
 ]

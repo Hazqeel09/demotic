@@ -17,7 +17,7 @@ descriptors + optional sequence similarity kernels:
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -28,6 +28,7 @@ from scipy.stats import norm, spearmanr
 
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
 from demotic.dbtl.ledger import CensoringKind, DBTLLedger, DesignRecord
+from demotic.theorems import TheoremCertificate, certify_d_optimal_batch
 
 AcquisitionKind = Literal["ei", "ucb", "pi", "ts"]
 
@@ -718,3 +719,148 @@ class ActiveLearningAdvisor:
             proposals=proposals,
             provenance=prov,
         )
+
+
+@dataclass(frozen=True)
+class DOptimalBatchReport:
+    """Kiefer-Wolfowitz D-optimal experimental batch selection report for DBTL."""
+
+    n_candidates: int
+    batch_k: int
+    feature_names: tuple[str, ...]
+    selected_design_ids: tuple[str, ...]
+    optimal_weights: dict[str, float]
+    duality_gap: float
+    effective_independent_batch_size: float | None
+    certificate: TheoremCertificate
+    summary: str
+    provenance: ProvenanceStamp | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "n_candidates": self.n_candidates,
+            "batch_k": self.batch_k,
+            "feature_names": list(self.feature_names),
+            "selected_design_ids": list(self.selected_design_ids),
+            "optimal_weights": {k: round(v, 6) for k, v in self.optimal_weights.items()},
+            "duality_gap": self.duality_gap,
+            "effective_independent_batch_size": (
+                None
+                if self.effective_independent_batch_size is None
+                else round(self.effective_independent_batch_size, 4)
+            ),
+            "certificate": self.certificate.to_dict(),
+            "summary": self.summary,
+            "provenance": self.provenance.to_dict() if self.provenance else None,
+        }
+
+
+def select_d_optimal_batch(
+    candidates: Sequence[DesignRecord] | Mapping[str, Sequence[float]],
+    *,
+    feature_names: Sequence[str] | None = None,
+    batch_k: int = 8,
+    include_intercept: bool = True,
+    standardize: bool = True,
+    batch_correlation_rho: float | None = None,
+    snr_s: float = 4.0,
+) -> DOptimalBatchReport:
+    """Select an information-maximizing wet-lab batch with exact Kiefer-Wolfowitz duality certificate.
+
+    Backed by ``Formal/Stats/ExperimentalDesign.lean`` (``certify_d_optimal_batch``): computes
+    Titterington-Fedorov D-optimal experimental design weights maximizing ``log det M(w)`` and
+    certifies near-optimality via the exact Kiefer-Wolfowitz duality gap ``max_x q(x) - d``.
+    """
+    if isinstance(batch_k, bool) or int(batch_k) < 1:
+        raise ValueError(f"batch_k must be an int >= 1, got {batch_k!r}.")
+
+    if isinstance(candidates, Mapping):
+        if not candidates:
+            raise ValueError("select_d_optimal_batch requires at least one candidate.")
+        design_ids = [str(k) for k in candidates]
+        X = np.asarray([list(v) for v in candidates.values()], dtype=np.float64)
+        if X.ndim != 2 or X.shape[1] == 0:
+            raise ValueError(f"Candidate feature vectors must form a 2D matrix, got shape {X.shape}.")
+        if feature_names is not None:
+            f_names = tuple(str(f) for f in feature_names)
+            if len(f_names) != X.shape[1]:
+                raise ValueError(
+                    f"feature_names length ({len(f_names)}) does not match feature vector width ({X.shape[1]})."
+                )
+        else:
+            f_names = tuple(f"f{i}" for i in range(X.shape[1]))
+    else:
+        recs = list(candidates)
+        if not recs:
+            raise ValueError("select_d_optimal_batch requires at least one DesignRecord.")
+        design_ids = [r.design_id for r in recs]
+        if feature_names is not None:
+            f_names = tuple(str(f) for f in feature_names)
+        else:
+            common = set(recs[0].features.keys())
+            for r in recs[1:]:
+                common &= set(r.features.keys())
+            f_names = tuple(sorted(common))
+        if not f_names:
+            raise ValueError("No shared numeric features across candidate DesignRecords.")
+        X = np.asarray([[float(r.features[f]) for f in f_names] for r in recs], dtype=np.float64)
+
+    if not np.all(np.isfinite(X)):
+        raise ValueError("Candidate feature matrix must contain only finite numbers.")
+
+    # Drop zero-variance (constant) feature columns before augmenting with intercept to avoid rank deficiency
+    col_std = np.std(X, axis=0) if len(X) >= 2 else np.ones(X.shape[1], dtype=np.float64)
+    active_cols = [i for i in range(X.shape[1]) if float(col_std[i]) > 1e-9]
+    if not active_cols:
+        raise ValueError("All candidate feature columns have zero variance; cannot run D-optimal design.")
+    X_work = X[:, active_cols].copy()
+    f_names = tuple(f_names[i] for i in active_cols)
+
+    if standardize and len(X_work) >= 2:
+        mu = np.mean(X_work, axis=0)
+        sd = np.std(X_work, axis=0)
+        X_work = (X_work - mu) / sd
+
+    if include_intercept:
+        X_aug = np.hstack([np.ones((len(X_work), 1), dtype=np.float64), X_work])
+    else:
+        X_aug = X_work
+
+    eff_k = min(int(batch_k), len(design_ids))
+    cert = certify_d_optimal_batch(
+        X_aug.tolist(),
+        batch_k=eff_k,
+        batch_correlation_rho=batch_correlation_rho,
+        snr_s=snr_s,
+    )
+    opt_w = cert.metrics["optimal_weights"]
+    sel_idx = cert.metrics["selected_indices"]
+    assert isinstance(opt_w, list) and isinstance(sel_idx, list)
+    selected_ids = tuple(design_ids[int(i)] for i in sel_idx[:eff_k])
+    weight_map = {design_ids[i]: float(opt_w[i]) for i in range(len(design_ids))}
+    gap = float(cert.metrics["kiefer_wolfowitz_duality_gap"])  # type: ignore[arg-type]
+    eff_b = cert.metrics.get("effective_independent_batch_size")
+    eff_b_f = float(eff_b) if eff_b is not None else None  # type: ignore[arg-type]
+
+    summary = (
+        f"Selected {len(selected_ids)}/{len(design_ids)} D-optimal DBTL candidate(s) "
+        f"(Kiefer-Wolfowitz duality gap={gap:.2e}"
+        + (f", effective independent batch size={eff_b_f:.2f}" if eff_b_f is not None else "")
+        + ")."
+    )
+    prov = capture_provenance(
+        input_sha256=hash_payload({"design_ids": design_ids, "features": list(f_names)}),
+        parameters={"batch_k": eff_k, "include_intercept": include_intercept, "duality_gap": gap},
+    )
+    return DOptimalBatchReport(
+        n_candidates=len(design_ids),
+        batch_k=eff_k,
+        feature_names=f_names,
+        selected_design_ids=selected_ids,
+        optimal_weights=weight_map,
+        duality_gap=gap,
+        effective_independent_batch_size=eff_b_f,
+        certificate=cert,
+        summary=summary,
+        provenance=prov,
+    )

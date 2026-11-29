@@ -42,4 +42,5 @@ jobs:
             tests/test_v010_symphony_and_hardening.py \
             tests/test_v010_university_validation.py \
             tests/test_v010_orchestration.py \
+            tests/test_v010_proof_carrying_moonshot.py \
             tests/test_agent.py

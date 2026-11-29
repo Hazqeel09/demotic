@@ -10,13 +10,14 @@ verified improving repairs.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import math
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_pose
 from demotic.design.scanning import MutationScanResult, _run_batched_mutations
-from demotic.diagnostics.diagnosis import DesignDoctor, DiagnosticReport
+from demotic.diagnostics.diagnosis import DesignDoctor, DiagnosticReport, GeometrySource
 from demotic.movers.packing import MutateResidueMover, _resolve_residue_index, _to_aa3
 from demotic.movers.relax import FastRelaxMover
 from demotic.scoring.score_function import ScoreFunction
@@ -58,6 +59,10 @@ class RepairReport:
     rollback_reason: str | None = None
     epistasis_delta: float | None = None
     provenance: ProvenanceStamp | None = None
+    goodhart_rollback: bool = False
+    verify_score_before: float | None = None
+    verify_score_after: float | None = None
+    geometry_source: GeometrySource = "raw"
 
     @property
     def delta_total_score(self) -> float:
@@ -82,7 +87,15 @@ class RepairReport:
             "relaxed": self.relaxed,
             "joint_verified": self.joint_verified,
             "rolled_back": self.rolled_back,
+            "goodhart_rollback": self.goodhart_rollback,
             "rollback_reason": self.rollback_reason,
+            "verify_score_before": (
+                None if self.verify_score_before is None else round(self.verify_score_before, 4)
+            ),
+            "verify_score_after": (
+                None if self.verify_score_after is None else round(self.verify_score_after, 4)
+            ),
+            "geometry_source": self.geometry_source,
             "epistasis_delta": (
                 None if self.epistasis_delta is None else round(self.epistasis_delta, 4)
             ),
@@ -122,7 +135,16 @@ class DesignRepairer:
         ligand_resname: str | None = None,
         ph: float = 7.4,
         seed: int = 42,
+        verify_fn: Callable[[Pose], float] | None = None,
+        verify_higher_is_better: bool = True,
+        max_verify_drop: float = 0.05,
+        geometry_source: GeometrySource = "raw",
+        relax_before_repair: bool = False,
     ) -> None:
+        if isinstance(max_verify_drop, bool) or not math.isfinite(float(max_verify_drop)) or float(max_verify_drop) < 0.0:
+            raise ValueError(f"max_verify_drop must be finite and >= 0 (not bool), got {max_verify_drop!r}.")
+        if geometry_source not in ("raw", "relaxed"):
+            raise ValueError(f"geometry_source must be 'raw' or 'relaxed', got {geometry_source!r}.")
         self.interface = interface
         self.designable_chains = list(designable_chains) if designable_chains is not None else None
         self.max_sites = max(1, int(max_sites))
@@ -135,10 +157,43 @@ class DesignRepairer:
         self.ligand_resname = ligand_resname
         self.ph = float(ph)
         self.seed = int(seed)
+        self.verify_fn = verify_fn
+        self.verify_higher_is_better = bool(verify_higher_is_better)
+        self.max_verify_drop = float(max_verify_drop)
+        self.geometry_source: GeometrySource = geometry_source
+        self.relax_before_repair = bool(relax_before_repair)
 
-    def repair(self, pose: Pose) -> RepairReport:
-        """Diagnose defects, test targeted candidate mutations on GPU, and apply verified fixes."""
+    def repair(
+        self,
+        pose: Pose,
+        *,
+        verify_fn: Callable[[Pose], float] | None = None,
+        verify_higher_is_better: bool | None = None,
+        max_verify_drop: float | None = None,
+    ) -> RepairReport:
+        """Diagnose defects, test targeted candidate mutations on GPU, and apply verified fixes.
+
+        When ``verify_fn`` (e.g., an orthogonal co-fold ``ipSAE`` or independent oracle) is
+        supplied, any energy-improving repair that degrades ``verify_fn`` beyond
+        ``max_verify_drop`` is automatically rejected and rolled back (anti-Goodhart guard).
+        """
+        eff_verify = verify_fn if verify_fn is not None else self.verify_fn
+        eff_higher = (
+            self.verify_higher_is_better
+            if verify_higher_is_better is None
+            else bool(verify_higher_is_better)
+        )
+        eff_max_drop = self.max_verify_drop if max_verify_drop is None else float(max_verify_drop)
+        if isinstance(max_verify_drop, bool) or not math.isfinite(eff_max_drop) or eff_max_drop < 0.0:
+            raise ValueError(f"max_verify_drop must be finite and >= 0 (not bool), got {max_verify_drop!r}.")
+
         sfxn = self.scorefxn or ScoreFunction.beta2016(device=pose.device, param_db=pose.param_db)
+        eff_geo: GeometrySource = self.geometry_source
+        work_pose = pose
+        if self.relax_before_repair:
+            work_pose = FastRelaxMover(sfxn, num_repeats=1, constrain_ca=True).apply(pose.clone())
+            eff_geo = "relaxed"
+
         doctor = DesignDoctor(
             interface=self.interface,
             designable_chains=self.designable_chains,
@@ -148,8 +203,14 @@ class DesignRepairer:
             n_pack_replicates=self.n_replicates,
             ph=self.ph,
             seed=self.seed,
+            geometry_source=eff_geo,
         )
-        before = doctor.diagnose(pose)
+        before = doctor.diagnose(work_pose)
+        v_before: float | None = None
+        if eff_verify is not None:
+            v_before = float(eff_verify(work_pose))
+            if not math.isfinite(v_before):
+                raise ValueError(f"verify_fn(pose) returned non-finite score {v_before!r}.")
 
         # Collect mutation targets from prioritized recommendations (strictly protecting anchors,
         # small-molecule ligands, and structural disulfide cysteines!)
@@ -157,10 +218,10 @@ class DesignRepairer:
 
         protected = set(before.protected_anchors)
         disulfide_idx: set[int] = set()
-        for ds in find_disulfides(pose):
+        for ds in find_disulfides(work_pose):
             disulfide_idx.add(ds.res_i)
             disulfide_idx.add(ds.res_j)
-        lig_mask = pose.ligand_mask
+        lig_mask = work_pose.ligand_mask
         designable_set = set(self.designable_chains) if self.designable_chains is not None else None
 
         requests: list[tuple[int, str]] = []
@@ -178,17 +239,17 @@ class DesignRepairer:
                     if designable_set is not None and lbl.split(":", 1)[0] not in designable_set:
                         continue
                     try:
-                        r_idx = _resolve_residue_index(pose, lbl)
+                        r_idx = _resolve_residue_index(work_pose, lbl)
                     except KeyError:
                         continue
-                    if lig_mask[r_idx] or r_idx in disulfide_idx or not pose.residues[r_idx].is_polymer:
+                    if lig_mask[r_idx] or r_idx in disulfide_idx or not work_pose.residues[r_idx].is_polymer:
                         continue
                     if r_idx not in selected_sites:
                         if len(selected_sites) >= self.max_sites:
                             continue
                         selected_sites.append(r_idx)
                         reason_by_site[r_idx] = rec.reason
-                    wt_aa = pose.residues[r_idx].aa1
+                    wt_aa = work_pose.residues[r_idx].aa1
                     for aa in rec.candidate_aas:
                         if aa == wt_aa:
                             continue
@@ -202,7 +263,7 @@ class DesignRepairer:
         tested: list[MutationScanResult] = []
         if requests:
             tested = _run_batched_mutations(
-                pose,
+                work_pose,
                 requests,
                 mode=scan_mode,
                 interface=self.interface,
@@ -226,7 +287,7 @@ class DesignRepairer:
         def _apply_subset(
             subset: Sequence[MutationScanResult],
         ) -> tuple[Pose, list[AppliedRepair], bool, DiagnosticReport, Pose]:
-            cur = pose.clone()
+            cur = work_pose.clone()
             app: list[AppliedRepair] = []
             for idx, cand in enumerate(subset):
                 cur = MutateResidueMover(
@@ -251,14 +312,19 @@ class DesignRepairer:
             if self.relax_after or (not app and before.clash_report.clashscore > 10.0):
                 cur = FastRelaxMover(sfxn, num_repeats=1, constrain_ca=True).apply(cur)
                 did_rel = True
-            aft = before if (not app and not did_rel) else doctor.diagnose(cur)
+            aft_geo: GeometrySource = "relaxed" if did_rel else eff_geo
+            aft = before if (not app and not did_rel) else doctor.diagnose(cur, geometry_source=aft_geo)
             return cur, app, did_rel, aft, pre_relax_pose
 
-        def _check_acceptable(aft: DiagnosticReport) -> tuple[bool, str | None]:
+        def _check_acceptable(
+            cand_pose: Pose, aft: DiagnosticReport
+        ) -> tuple[bool, str | None, bool, float | None]:
             if aft.n_fail > before.n_fail:
                 return (
                     False,
                     f"Combined repair increased failed gates ({before.n_fail} -> {aft.n_fail}).",
+                    False,
+                    None,
                 )
             d_tot = aft.score_breakdown.total - before.score_breakdown.total
             if before.interface_report is not None and aft.interface_report is not None:
@@ -267,14 +333,17 @@ class DesignRepairer:
                     return (
                         False,
                         f"Combined repair degraded interface dG_separated by {d_dg:+.2f} REU (> +0.50 REU).",
+                        False,
+                        None,
                     )
                 if d_tot > 15.0:
                     return (
                         False,
                         f"Combined repair severely destabilized monomer/complex total energy by {d_tot:+.2f} REU (> +15.0 REU).",
+                        False,
+                        None,
                     )
             else:
-                # Even when resolving a chemical liability, refuse severe energetic destabilization (> +5.0 REU)
                 liab_improved = (
                     aft.developability_report.n_exposed_high_risk_liabilities
                     < before.developability_report.n_exposed_high_risk_liabilities
@@ -284,21 +353,53 @@ class DesignRepairer:
                     return (
                         False,
                         f"Combined repair degraded total energy by {d_tot:+.2f} REU (> +{max_dtot:.2f} REU).",
+                        False,
+                        None,
                     )
-            return True, None
+            v_after_cand: float | None = None
+            if eff_verify is not None and v_before is not None:
+                v_after_cand = float(eff_verify(cand_pose))
+                if not math.isfinite(v_after_cand):
+                    return (
+                        False,
+                        f"Anti-Goodhart verifier returned non-finite score {v_after_cand!r}.",
+                        True,
+                        v_after_cand,
+                    )
+                drop = (v_before - v_after_cand) if eff_higher else (v_after_cand - v_before)
+                if drop > eff_max_drop:
+                    return (
+                        False,
+                        (
+                            f"Anti-Goodhart rollback: orthogonal verify_fn regressed "
+                            f"({v_before:.4f} -> {v_after_cand:.4f}, degradation={drop:.4f} > "
+                            f"max_verify_drop={eff_max_drop:.4f}) despite energy improvement."
+                        ),
+                        True,
+                        v_after_cand,
+                    )
+            return True, None, False, v_after_cand
 
         current, applied, did_relax, after, pre_relax_pose = _apply_subset(chosen)
-        ok, fail_reason = _check_acceptable(after) if (applied or did_relax) else (True, None)
+        if applied or did_relax:
+            ok, fail_reason, goodhart_hit, v_after = _check_acceptable(current, after)
+        else:
+            ok, fail_reason, goodhart_hit, v_after = True, None, False, v_before
 
         rolled_back = False
+        goodhart_rollback = False
         rollback_reason: str | None = None
         joint_verified = bool(ok)
         if not ok:
+            goodhart_rollback = bool(goodhart_hit)
             recovered = False
+            any_single_goodhart = False
             if len(chosen) > 1:
                 for single in chosen:
                     cand_pose, cand_app, cand_rel, cand_after, cand_pre = _apply_subset([single])
-                    s_ok, _ = _check_acceptable(cand_after)
+                    s_ok, _s_reason, s_gh, s_v = _check_acceptable(cand_pose, cand_after)
+                    if s_gh:
+                        any_single_goodhart = True
                     if s_ok:
                         current, applied, did_relax, after, pre_relax_pose = (
                             cand_pose,
@@ -307,6 +408,7 @@ class DesignRepairer:
                             cand_after,
                             cand_pre,
                         )
+                        v_after = s_v
                         rolled_back = True
                         joint_verified = True
                         rollback_reason = (
@@ -316,14 +418,17 @@ class DesignRepairer:
                         recovered = True
                         break
             if not recovered:
-                current = pose.clone()
+                current = work_pose.clone()
                 pre_relax_pose = current
                 applied = []
-                did_relax = False
+                did_relax = bool(self.relax_before_repair)
                 after = before
+                v_after = v_before
                 rolled_back = True
+                goodhart_rollback = bool(goodhart_hit or any_single_goodhart)
                 joint_verified = False
-                rollback_reason = f"Rolled back to original pose: {fail_reason}"
+                base_desc = "pre-relaxed baseline pose" if self.relax_before_repair else "original pose"
+                rollback_reason = f"Rolled back mutations to {base_desc}: {fail_reason}"
 
         # Compute apples-to-apples epistasis_delta strictly AFTER rollback and on the SAME pre-relax
         # scoring protocol used for single-point scans (so unbound repacking/FastRelax never pollute it!).
@@ -333,12 +438,12 @@ class DesignRepairer:
             if self.interface is not None:
                 from demotic.core.utils import parse_interface_spec
 
-                pa, pb = parse_interface_spec(pose, self.interface)
+                pa, pb = parse_interface_spec(work_pose, self.interface)
                 set_a, set_b = set(pa), set(pb)
-                res_a = [r.index for r in pose.residues if r.chain_id in set_a]
-                res_b = [r.index for r in pose.residues if r.chain_id in set_b]
+                res_a = [r.index for r in work_pose.residues if r.chain_id in set_a]
+                res_b = [r.index for r in work_pose.residues if r.chain_id in set_b]
                 # Same rigid cross-interface binding energy metric as _run_batched_mutations(mode='binding')
-                e_before = float(sfxn.score_interface_cross(pose, res_a, res_b)) if hasattr(sfxn, "score_interface_cross") else float(
+                e_before = float(sfxn.score_interface_cross(work_pose, res_a, res_b)) if hasattr(sfxn, "score_interface_cross") else float(
                     before.interface_report.dG_cross if before.interface_report is not None else before.score_breakdown.total
                 )
                 pre_diag = doctor.diagnose(pre_relax_pose) if did_relax else after
@@ -347,9 +452,10 @@ class DesignRepairer:
                 )
                 joint_delta = e_after - e_before
             else:
-                joint_delta = float(sfxn.score(pre_relax_pose) - sfxn.score(pose))
+                joint_delta = float(sfxn.score(pre_relax_pose) - sfxn.score(work_pose))
             epistasis_delta = float(joint_delta - additive_sum)
 
+        final_geo: GeometrySource = "relaxed" if did_relax else eff_geo
         prov = capture_provenance(
             input_sha256=hash_pose(pose),
             parameters={
@@ -357,7 +463,9 @@ class DesignRepairer:
                 "max_sites": self.max_sites,
                 "max_mutations_to_apply": self.max_mutations_to_apply,
                 "rolled_back": rolled_back,
+                "goodhart_rollback": goodhart_rollback,
                 "joint_verified": joint_verified,
+                "geometry_source": final_geo,
             },
         )
         return RepairReport(
@@ -372,4 +480,8 @@ class DesignRepairer:
             rollback_reason=rollback_reason,
             epistasis_delta=epistasis_delta,
             provenance=prov,
+            goodhart_rollback=goodhart_rollback,
+            verify_score_before=v_before,
+            verify_score_after=v_after,
+            geometry_source=final_geo,
         )

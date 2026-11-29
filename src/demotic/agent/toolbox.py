@@ -71,7 +71,13 @@ from demotic.pipeline.funnel import (
 from demotic.pipeline.repro import verify_reproduction_package
 from demotic.planning.decision import CampaignDecisionState, recommend_campaign_action
 from demotic.planning.policy import MetricRule, SelectionPolicy, VetoRule, accept_improvement
-from demotic.planning.spec_audit import audit_design_spec, repair_design_spec
+from demotic.planning.proof_audit import proof_carrying_audit
+from demotic.planning.spec_audit import (
+    audit_design_spec,
+    check_binder_glycan_clash,
+    compute_glycan_cone_mask,
+    repair_design_spec,
+)
 from demotic.planning.voi import (
     ActionSpec,
     CandidateBelief,
@@ -83,6 +89,12 @@ from demotic.scoring.mlip import AnalyticalNonbondedBackend, MLIPScoreFunction
 from demotic.scoring.openmm_scoring import OpenMMScoreFunction
 from demotic.scoring.score_function import ScoreFunction
 from demotic.steer.steering import PhysicsSteeringGuide, SteeringWeights
+from demotic.theorems import (
+    certify_distribution_shift,
+    certify_fwer_draws,
+    certify_goodhart_risk,
+    certify_selectivity_barrier,
+)
 from demotic.validation.bench import BenchItem, CalibrationBench
 from demotic.validation.certification import certify
 from demotic.validation.decoy_generator import DecoyKind, make_decoys
@@ -483,7 +495,8 @@ class DiscoverPredictorsInput(BaseModel):
 class AuditDesignSpecInput(BaseModel):
     pose_id: str = Field(description="Target structure pose handle in workspace.")
     required_epitope: list[str] = Field(default_factory=list, description="Target residues binder MUST contact (e.g. ['A:45-52', 'A:78']).")
-    forbidden_patches: list[str] = Field(default_factory=list, description="Target residues binder MUST NOT contact (e.g. off-target/homolog/active site).")
+    forbidden_patches: list[str] = Field(default_factory=list, description="Soft forbidden target residues binder should avoid.")
+    hard_forbidden: list[str] = Field(default_factory=list, description="Hard-forbidden residues (covalent glycans/catalytic sites; strict precedence over required).")
     min_sep_A: float = Field(default=10.0, ge=0.0, le=50.0, description="Minimum 3D heavy-atom steric separation (A) between required and forbidden residues.")
     min_required_rsa: float = Field(default=0.15, ge=0.0, le=1.0, description="Minimum FreeSASA relative solvent accessibility for required residues.")
     max_paratope_span_A: float = Field(default=32.0, gt=0.0, le=200.0, description="Max single-binder 3D epitope diameter (A).")
@@ -559,12 +572,13 @@ class VerifyReproductionPackageInput(BaseModel):
 class RepairDesignSpecInput(BaseModel):
     pose_id: str = Field(description="Target antigen/receptor pose handle.")
     required_epitope: list[str] = Field(default_factory=list, description="Required target epitope residue labels/ranges (e.g. ['E:40-45', 'E:57']).")
-    forbidden_patches: list[str] = Field(default_factory=list, description="Forbidden target patch labels/ranges to avoid.")
+    forbidden_patches: list[str] = Field(default_factory=list, description="Soft forbidden target patch labels/ranges to avoid.")
+    hard_forbidden: list[str] = Field(default_factory=list, description="Hard-forbidden residues (covalent glycans/catalytic sites) with strict precedence hard_forbidden > required > soft_forbidden.")
     min_sep_A: float = Field(default=10.0, gt=0.0, le=50.0, description="Minimum 3D heavy-atom separation between required & forbidden residues (A).")
     max_paratope_span_A: float = Field(default=32.0, gt=5.0, le=100.0, description="Maximum binder paratope diameter (A).")
     min_rsa: float = Field(default=0.15, ge=0.0, le=1.0, description="Minimum Tien-2013 relative solvent accessibility.")
     suggest_surface_substitutes: bool = Field(default=True, description="Replace buried required residues with nearest exposed non-colliding surface neighbors.")
-    avoid_glycan_masked: bool = Field(default=False, description="Drop required residues within 8 A of exposed N-glycosylation sequons.")
+    avoid_glycan_masked: bool = Field(default=False, description="Drop required residues masked by exposed N-glycosylation cones.")
     yaml_output_path: str | None = Field(default=None, description="Optional file path to save the repaired spec YAML.")
 
 
@@ -611,6 +625,83 @@ class ExportCampaignDossierInput(BaseModel):
     top_k: int = Field(default=10, ge=1, le=100, description="Max shortlist candidates to feature.")
     remaining_budget_usd: float = Field(default=1000.0, ge=0.0, description="Remaining budget for strategic next-action section.")
     title: str | None = Field(default=None, description="Optional custom dossier title.")
+
+
+class ProofCarryingAuditInput(BaseModel):
+    pose_id: str | None = Field(default=None, description="Optional target pose handle for glycan-cone & spherical-separation certification.")
+    complex_pose_id: str | None = Field(default=None, description="Optional complex pose handle for binder-vs-glycan-cone clash verification.")
+    target_chains: list[str] | None = Field(default=None, description="Target chain IDs.")
+    binder_chains: list[str] | None = Field(default=None, description="Binder chain IDs (required when complex_pose_id is set).")
+    required_epitope: list[str] = Field(default_factory=list, description="Required epitope residue labels/ranges.")
+    forbidden_patches: list[str] = Field(default_factory=list, description="Soft forbidden patch labels/ranges.")
+    hard_forbidden: list[str] = Field(default_factory=list, description="Hard-forbidden residues (strict precedence over required).")
+    auto_shield_glycans: bool = Field(default=True, description="Auto-promote directional GlycoSHIELD masked residues to hard_forbidden.")
+    explicit_glycan_sites: list[str] = Field(default_factory=list, description="Optional explicit glycosylated residue labels.")
+    n_observed_negatives: int | None = Field(default=None, ge=1, description="Observed calibration negatives for n*=59 / BH=100 sample-complexity audit.")
+    n_designs: int | None = Field(default=None, ge=1, description="Cohort size N for simultaneous-FWER draw audit.")
+    sigma_w: float | None = Field(default=None, gt=0.0, description="Per-draw measurement noise std.")
+    threshold_margin: float | None = Field(default=None, gt=0.0, description="Distance between candidate mean and threshold.")
+    observed_draws: int | None = Field(default=None, ge=1, description="Observed independent confirmation draws per design.")
+    prevalence_pi: float | None = Field(default=None, gt=0.0, lt=1.0, description="Positive class prevalence pi for separability ceiling.")
+    tv_distance: float | None = Field(default=None, ge=0.0, le=1.0, description="True total-variation separation TV(P, Q).")
+    observed_roc_auc: float | None = Field(default=None, ge=0.0, le=1.0, description="Observed ROC-AUC for synthetic-decoy optimism check.")
+    p_hit: float | None = Field(default=None, gt=0.0, lt=1.0, description="Marginal per-design hit probability for portfolio saturation bound.")
+    portfolio_correlation_rho: float | None = Field(default=None, ge=0.0, le=1.0, description="Pairwise failure correlation rho in [0, 1].")
+    portfolio_k: int | None = Field(default=None, ge=1, description="Wet-lab synthesis budget k.")
+    target_hit_prob: float | None = Field(default=None, gt=0.0, lt=1.0, description="Target P(>= 1 hit) for portfolio impossibility check.")
+    proxy_error_std: float | None = Field(default=None, ge=0.0, description="Proxy-vs-true error std for Goodhart drift ceiling.")
+    selection_fraction: float | None = Field(default=None, gt=0.0, lt=1.0, description="Top-alpha selection fraction (e.g. 0.01 for top 1%).")
+    n_proxies: int = Field(default=1, ge=1, description="Number of averaged proxy scores.")
+    proxy_correlation: float = Field(default=0.0, ge=-1.0, le=1.0, description="Pairwise error correlation among proxy scores.")
+    max_tolerable_drift: float | None = Field(default=None, gt=0.0, description="Optional max tolerable Goodhart drift.")
+    single_site_kd_ratio: float | None = Field(default=None, gt=1.0, description="Single-site K_D(off)/K_D(on) ratio for Hopfield valency barrier.")
+    theta_on: float = Field(default=0.90, gt=0.0, lt=1.0, description="Required on-target occupancy.")
+    theta_off: float = Field(default=0.01, gt=0.0, lt=1.0, description="Maximum tolerated off-target occupancy.")
+    current_valency: int = Field(default=1, ge=1, description="Current binder valency n.")
+    nonequilibrium_affinity_kbt: float | None = Field(default=None, ge=0.0, description="Optional driving chemical affinity F (in k_B T).")
+    geometry_source: Literal["raw", "relaxed"] | None = Field(default=None, description="Coordinate state ('raw' vs 'relaxed') for unrelaxed-clash guardrail.")
+    raw_clashscore: float | None = Field(default=None, ge=0.0, description="Observed clashscore on raw coordinates.")
+    raw_dg_separated: float | None = Field(default=None, description="Observed dG_separated on raw coordinates.")
+
+
+class CheckGlycanShieldInput(BaseModel):
+    pose_id: str = Field(description="Target or complex pose handle in workspace.")
+    target_chains: list[str] | None = Field(default=None, description="Target chain IDs (default: all chains).")
+    binder_chains: list[str] | None = Field(default=None, description="Optional binder chain IDs to check 3D binder penetration into target glycan cones.")
+    explicit_sites: list[str] = Field(default_factory=list, description="Optional explicit glycosylated residue labels (e.g. ['A:120']).")
+    core_radius_A: float = Field(default=10.0, gt=0.0, le=30.0, description="Proximal glycan core sphere radius around Asn ND2 (A).")
+    cone_length_A: float = Field(default=16.0, gt=0.0, le=40.0, description="Outward glycan cone length along CG->ND2 (A).")
+    cone_half_angle_deg: float = Field(default=55.0, gt=1.0, lt=89.0, description="Forward glycan cone half-angle (degrees).")
+
+
+class CertifyFwerDrawsInput(BaseModel):
+    n_designs: int = Field(ge=1, description="Number of candidates N screened simultaneously.")
+    sigma: float = Field(gt=0.0, description="Within-design per-draw noise standard deviation.")
+    margin: float = Field(gt=0.0, description="Distance |mean - threshold| to certify.")
+    delta: float = Field(default=0.05, gt=0.0, lt=0.5, description="Target simultaneous family-wise error rate delta.")
+    observed_draws: int | None = Field(default=None, ge=1, description="Optional observed draws per design to certify or refuse.")
+
+
+class CertifySelectivityBarrierInput(BaseModel):
+    single_site_kd_ratio: float = Field(gt=1.0, description="Single-site affinity selectivity ratio K_D(off) / K_D(on) > 1.")
+    theta_on: float = Field(default=0.90, gt=0.0, lt=1.0, description="Required on-target occupancy.")
+    theta_off: float = Field(default=0.01, gt=0.0, lt=1.0, description="Maximum tolerated off-target occupancy.")
+    current_valency: int = Field(default=1, ge=1, description="Current binder valency n (1 = monovalent).")
+    nonequilibrium_affinity_kbt: float | None = Field(default=None, ge=0.0, description="Optional driving chemical affinity F (in k_B T) for kinetic proofreading ceiling.")
+
+
+class CertifyGoodhartAndShiftInput(BaseModel):
+    proxy_error_std: float = Field(ge=0.0, description="Proxy-vs-true error standard deviation sigma_eps.")
+    selection_fraction: float | None = Field(default=None, gt=0.0, lt=1.0, description="Top-alpha selection fraction (e.g. 0.01 for top 1%).")
+    p_base: list[float] | None = Field(default=None, description="Optional discrete baseline distribution p.")
+    q_selected: list[float] | None = Field(default=None, description="Optional discrete selected distribution q.")
+    n_proxies: int = Field(default=1, ge=1, description="Number of averaged proxies k.")
+    proxy_correlation: float = Field(default=0.0, ge=-1.0, le=1.0, description="Pairwise proxy error correlation rho.")
+    max_tolerable_drift: float | None = Field(default=None, gt=0.0, description="Optional max tolerable Goodhart drift.")
+    p_source: list[float] | None = Field(default=None, description="Optional source-domain distribution P for covariate-shift ESS/anchoring.")
+    q_target: list[float] | None = Field(default=None, description="Optional target-domain distribution Q.")
+    n_source_samples: int = Field(default=100, ge=1, description="Source sample count n for optimal clipped IW M*(n).")
+    anchor_lambda: float | None = Field(default=None, gt=0.0, lt=1.0, description="Optional target-domain anchor mixture fraction lambda.")
 
 
 # ---------------------------------------------------------------------------
@@ -1114,6 +1205,36 @@ class AgentToolbox:
             "Export a unified, self-contained HTML + Markdown + JSON campaign review dossier composing canonical cohort results, failure attribution, cohort reconciliation, and strategic next-action.",
             ExportCampaignDossierInput,
             self._handle_export_campaign_dossier,
+        )
+        self._register(
+            "proof_carrying_audit",
+            "Unified Proof-Carrying Design Autopilot: evaluates all applicable Lean-4 / Mathlib theorem certificates (spherical separation, sample complexity, simultaneous FWER draws, portfolio saturation, Goodhart drift, Hopfield selectivity barrier) + GlycoSHIELD cone mask + coordinate hygiene in one call, returning a hard verdict, ranked blockers, and foolproof next_tool_call.",
+            ProofCarryingAuditInput,
+            self._handle_proof_carrying_audit,
+        )
+        self._register(
+            "check_glycan_shield",
+            "Compute directional GlycoSHIELD N-glycan occlusion cones (10 A core + 16 A forward cone at +/-55 deg along Asn CG->ND2) and optionally check whether a docked/co-folded binder penetrates target glycan volume.",
+            CheckGlycanShieldInput,
+            self._handle_check_glycan_shield,
+        )
+        self._register(
+            "certify_fwer_draws",
+            "Lean-4 machine-checked simultaneous-FWER draw bound (Formal/Stats/ThresholdScreening.lean): computes exact per-arm lower and sufficient draw counts across N designs and certifies or refuses observed draw budgets.",
+            CertifyFwerDrawsInput,
+            self._handle_certify_fwer_draws,
+        )
+        self._register(
+            "certify_selectivity_barrier",
+            "Lean-4 machine-checked Hopfield equilibrium valency barrier & kinetic proofreading ceiling (Formal/Biophysics/HopfieldBarrier.lean): computes exact minimal valency n_min for target selectivity (theta_on, theta_off) and flags monovalent impossibility.",
+            CertifySelectivityBarrierInput,
+            self._handle_certify_selectivity_barrier,
+        )
+        self._register(
+            "certify_goodhart_and_shift",
+            "Lean-4 machine-checked Goodhart drift / echo-chamber variance floor (GoodhartBounds.lean) and optional covariate-shift ESS / active target-anchoring certificate (DistributionShift.lean).",
+            CertifyGoodhartAndShiftInput,
+            self._handle_certify_goodhart_and_shift,
         )
 
     def _handle_load_pose(self, inp: LoadPoseInput) -> ToolResponse:
@@ -2463,6 +2584,7 @@ class AgentToolbox:
             pose,
             required_epitope=inp.required_epitope,
             forbidden_patches=inp.forbidden_patches,
+            hard_forbidden=inp.hard_forbidden,
             min_sep_A=inp.min_sep_A,
             min_required_rsa=inp.min_required_rsa,
             max_paratope_span_A=inp.max_paratope_span_A,
@@ -2659,6 +2781,7 @@ class AgentToolbox:
             pose,
             required_epitope=inp.required_epitope,
             forbidden_patches=inp.forbidden_patches,
+            hard_forbidden=inp.hard_forbidden,
             min_sep_A=inp.min_sep_A,
             max_paratope_span_A=inp.max_paratope_span_A,
             min_rsa=inp.min_rsa,
@@ -2805,4 +2928,163 @@ class AgentToolbox:
             ),
             data=rep.to_dict(),
             next_suggested_tools=("recommend_campaign_action", "verify_reproduction_package"),
+        )
+
+    def _handle_proof_carrying_audit(self, inp: ProofCarryingAuditInput) -> ToolResponse:
+        t_pose = self.workspace.get(inp.pose_id) if inp.pose_id else None
+        c_pose = self.workspace.get(inp.complex_pose_id) if inp.complex_pose_id else None
+        rep = proof_carrying_audit(
+            target_pose=t_pose,
+            complex_pose=c_pose,
+            target_chains=inp.target_chains,
+            binder_chains=inp.binder_chains,
+            required_epitope=inp.required_epitope,
+            forbidden_patches=inp.forbidden_patches,
+            hard_forbidden=inp.hard_forbidden,
+            auto_shield_glycans=inp.auto_shield_glycans,
+            explicit_glycan_sites=inp.explicit_glycan_sites,
+            n_observed_negatives=inp.n_observed_negatives,
+            n_designs=inp.n_designs,
+            sigma_w=inp.sigma_w,
+            threshold_margin=inp.threshold_margin,
+            observed_draws=inp.observed_draws,
+            prevalence_pi=inp.prevalence_pi,
+            tv_distance=inp.tv_distance,
+            observed_roc_auc=inp.observed_roc_auc,
+            p_hit=inp.p_hit,
+            portfolio_correlation_rho=inp.portfolio_correlation_rho,
+            portfolio_k=inp.portfolio_k,
+            target_hit_prob=inp.target_hit_prob,
+            proxy_error_std=inp.proxy_error_std,
+            selection_fraction=inp.selection_fraction,
+            n_proxies=inp.n_proxies,
+            proxy_correlation=inp.proxy_correlation,
+            max_tolerable_drift=inp.max_tolerable_drift,
+            single_site_kd_ratio=inp.single_site_kd_ratio,
+            theta_on=inp.theta_on,
+            theta_off=inp.theta_off,
+            current_valency=inp.current_valency,
+            nonequilibrium_affinity_kbt=inp.nonequilibrium_affinity_kbt,
+            geometry_source=inp.geometry_source,
+            raw_clashscore=inp.raw_clashscore,
+            raw_dg_separated=inp.raw_dg_separated,
+        )
+        next_t = str(rep.next_tool_call.get("tool", "guided_triage"))
+        return ToolResponse(
+            ok=True,
+            tool="proof_carrying_audit",
+            pose_id=inp.pose_id or inp.complex_pose_id,
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=(next_t, "recommend_campaign_action"),
+            guardrails=tuple(b.message for b in rep.blockers[:4]),
+        )
+
+    def _handle_check_glycan_shield(self, inp: CheckGlycanShieldInput) -> ToolResponse:
+        pose = self.workspace.get(inp.pose_id)
+        # Derive unbound target chains BEFORE computing glycan_shield so binder chains never occlude target SASA
+        # or leak into masked_target_residues!
+        eff_t = inp.target_chains or (
+            [c for c in pose.chains if c not in set(inp.binder_chains)] if inp.binder_chains else None
+        )
+        shield = compute_glycan_cone_mask(
+            pose,
+            target_chains=eff_t,
+            explicit_sites=inp.explicit_sites,
+            core_radius_A=inp.core_radius_A,
+            cone_length_A=inp.cone_length_A,
+            cone_half_angle_deg=inp.cone_half_angle_deg,
+        )
+        data: dict[str, Any] = {"glycan_shield": shield.to_dict()}
+        summary = shield.summary
+        guards: list[str] = []
+        if inp.binder_chains:
+            clash = check_binder_glycan_clash(
+                pose,
+                target_chains=eff_t or [],
+                binder_chains=inp.binder_chains,
+                explicit_sites=inp.explicit_sites,
+                core_radius_A=inp.core_radius_A,
+                cone_length_A=inp.cone_length_A,
+                cone_half_angle_deg=inp.cone_half_angle_deg,
+            )
+            data["binder_glycan_clash"] = clash.to_dict()
+            summary = f"{shield.summary} | {clash.summary}"
+            if clash.verdict == "clashing":
+                guards.append(clash.summary)
+        return ToolResponse(
+            ok=True,
+            tool="check_glycan_shield",
+            pose_id=inp.pose_id,
+            summary=summary,
+            data=data,
+            next_suggested_tools=("repair_design_spec", "proof_carrying_audit"),
+            guardrails=tuple(guards),
+        )
+
+    def _handle_certify_fwer_draws(self, inp: CertifyFwerDrawsInput) -> ToolResponse:
+        cert = certify_fwer_draws(
+            n_designs=inp.n_designs,
+            sigma=inp.sigma,
+            margin=inp.margin,
+            delta=inp.delta,
+            observed_draws=inp.observed_draws,
+        )
+        return ToolResponse(
+            ok=True,
+            tool="certify_fwer_draws",
+            summary=cert.summary,
+            data=cert.to_dict(),
+            next_suggested_tools=("screen_and_confirm", "plan_funnel"),
+            guardrails=(cert.actionable_fix,) if cert.verdict != "certified" else (),
+        )
+
+    def _handle_certify_selectivity_barrier(self, inp: CertifySelectivityBarrierInput) -> ToolResponse:
+        cert = certify_selectivity_barrier(
+            single_site_kd_ratio=inp.single_site_kd_ratio,
+            theta_on=inp.theta_on,
+            theta_off=inp.theta_off,
+            current_valency=inp.current_valency,
+            nonequilibrium_affinity_kbt=inp.nonequilibrium_affinity_kbt,
+        )
+        return ToolResponse(
+            ok=True,
+            tool="certify_selectivity_barrier",
+            summary=cert.summary,
+            data=cert.to_dict(),
+            next_suggested_tools=("specificity_margin", "proof_carrying_audit"),
+            guardrails=(cert.actionable_fix,) if cert.verdict != "certified" else (),
+        )
+
+    def _handle_certify_goodhart_and_shift(self, inp: CertifyGoodhartAndShiftInput) -> ToolResponse:
+        gh_cert = certify_goodhart_risk(
+            proxy_error_std=inp.proxy_error_std,
+            p_base=inp.p_base,
+            q_selected=inp.q_selected,
+            selection_fraction=inp.selection_fraction,
+            n_proxies=inp.n_proxies,
+            proxy_correlation=inp.proxy_correlation,
+            max_tolerable_drift=inp.max_tolerable_drift,
+        )
+        data: dict[str, Any] = {"goodhart_certificate": gh_cert.to_dict()}
+        summary = gh_cert.summary
+        guards: list[str] = [gh_cert.actionable_fix] if gh_cert.verdict != "certified" else []
+        if inp.p_source is not None and inp.q_target is not None:
+            sh_cert = certify_distribution_shift(
+                p_source=inp.p_source,
+                q_target=inp.q_target,
+                n_source_samples=inp.n_source_samples,
+                anchor_lambda=inp.anchor_lambda,
+            )
+            data["distribution_shift_certificate"] = sh_cert.to_dict()
+            summary = f"{gh_cert.summary} | {sh_cert.summary}"
+            if sh_cert.verdict != "certified":
+                guards.append(sh_cert.actionable_fix)
+        return ToolResponse(
+            ok=True,
+            tool="certify_goodhart_and_shift",
+            summary=summary,
+            data=data,
+            next_suggested_tools=("check_ranking_fragility", "proof_carrying_audit"),
+            guardrails=tuple(guards),
         )

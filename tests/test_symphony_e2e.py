@@ -40,6 +40,7 @@ def test_strict_acyclic_layered_dag_and_report_harmony() -> None:
         "types": 0,
         "core": 1,
         "native": 1,
+        "theorems": 1,
         "scoring": 2,
         "selectors": 3,
         "movers": 4,

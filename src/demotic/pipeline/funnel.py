@@ -691,6 +691,7 @@ class ScreenAndConfirmReport:
     warnings: tuple[str, ...]
     summary: str
     provenance: ProvenanceStamp | None = None
+    fwer_certificate: object | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -708,6 +709,11 @@ class ScreenAndConfirmReport:
             "candidates": [c.to_dict() for c in self.candidates],
             "warnings": list(self.warnings),
             "summary": self.summary,
+            "fwer_certificate": (
+                self.fwer_certificate.to_dict()
+                if self.fwer_certificate is not None and hasattr(self.fwer_certificate, "to_dict")
+                else None
+            ),
             "provenance": self.provenance.to_dict() if self.provenance else None,
         }
 
@@ -723,6 +729,7 @@ def screen_and_confirm(
     alpha: float = 0.05,
     screen_z_margin: float = 1.645,
     require_lcb_pass: bool = True,
+    fwer_margin: float | None = None,
     base_seed: int = 42,
 ) -> ScreenAndConfirmReport:
     """Screen a cohort with a hard Winner's Curse guard, refusing to confirm under-drawn passes.
@@ -909,6 +916,41 @@ def screen_and_confirm(
             f"({regressed_ids[:5]}): initial draw passed {tgt:.3f} but multi-draw mean failed."
         )
 
+    # Attach Lean-4 simultaneous-FWER draw-sufficiency certificate (Formal/Stats/ThresholdScreening.lean)
+    # Simultaneous FWER across N designs is governed by the HARDEST (smallest-margin, fewest-draw) candidate!
+    fwer_cert = None
+    if fwer_margin is not None and (
+        isinstance(fwer_margin, bool) or not math.isfinite(float(fwer_margin)) or float(fwer_margin) <= 0.0
+    ):
+        raise ValueError(f"fwer_margin must be finite and > 0, got {fwer_margin!r}.")
+    if sw > 0.0:
+        from demotic.theorems import certify_fwer_draws
+
+        active_cands = [
+            c for c in details if c.mean_score is not None and c.n_draws > 0
+        ]
+        surviving_cands = [
+            c for c in active_cands if c.status in ("confirmed", "provisional_needs_confirmation")
+        ]
+        eval_pool = surviving_cands if surviving_cands else active_cands
+        if fwer_margin is not None:
+            eff_margin = float(fwer_margin)
+        else:
+            margins = [
+                abs(c.mean_score - tgt)
+                for c in eval_pool
+                if c.mean_score is not None and abs(c.mean_score - tgt) > 1e-6
+            ]
+            eff_margin = min(margins) if margins else max(0.5 * sw, 1e-3)
+        obs_d = min((c.n_draws for c in eval_pool), default=1)
+        fwer_cert = certify_fwer_draws(
+            n_designs=len(parsed),
+            sigma=sw,
+            margin=eff_margin,
+            delta=float(alpha),
+            observed_draws=obs_d,
+        )
+
     summary = (
         f"Screened {len(parsed)} candidate(s) against target={tgt:.3f} (sigma_w={sw:.4f}, "
         f"min_confirm_draws={min_d}): {len(confirmed_ids)} confirmed, {len(provisional_ids)} provisional, "
@@ -939,4 +981,5 @@ def screen_and_confirm(
         warnings=tuple(warnings),
         summary=summary,
         provenance=prov,
+        fwer_certificate=fwer_cert,
     )

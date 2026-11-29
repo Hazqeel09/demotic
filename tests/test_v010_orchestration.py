@@ -602,9 +602,9 @@ class TestDossierExporterAndFiveNewMCPTools:
         assert "orchestrated_camp" in html_txt and "cohort_1::lead_01" in html_txt
         assert dos.cohort_reconciliation is not None
 
-        # Verify all 5 new MCP tools via AgentToolbox (55 total!)
+        # Verify all 5 new MCP tools via AgentToolbox (60 total!)
         tb = dm.AgentToolbox(dm.AgentWorkspace(default_device="cpu"))
-        assert len(tb.tool_names) == 55
+        assert len(tb.tool_names) == 60
         assert tb.call("load_pose", {"path": str(PTC), "pose_id": "ptc"}).ok is True
 
         r1 = tb.call(

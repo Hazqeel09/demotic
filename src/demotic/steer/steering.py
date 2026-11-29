@@ -32,6 +32,7 @@ from scipy.spatial import cKDTree
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_pose
 from demotic.core.utils import parse_epitope_spec, parse_interface_spec
+from demotic.theorems import TheoremCertificate, certify_smc_steering
 from demotic.types import DeviceLike, resolve_device
 
 _VDW_BY_EL: dict[str, float] = {
@@ -241,6 +242,7 @@ class SteeringStepReport:
     fk_log_weight: np.ndarray  # Feynman-Kac / SMC log potential = -beta * total_loss, shape (B,)
     grad_norm: np.ndarray  # per-batch L2 gradient norm before clipping, shape (B,)
     coords_grad: torch.Tensor  # clipped dL/d(coords), shape matching input coords
+    smc_certificate: TheoremCertificate | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -250,6 +252,9 @@ class SteeringStepReport:
             },
             "fk_log_weight": [round(float(v), 5) for v in self.fk_log_weight],
             "grad_norm": [round(float(v), 5) for v in self.grad_norm],
+            "smc_certificate": (
+                self.smc_certificate.to_dict() if self.smc_certificate is not None else None
+            ),
         }
 
 
@@ -497,12 +502,21 @@ class PhysicsSteeringGuide:
         fk_np = -float(beta) * total_np
         out_grad = grad_clipped.squeeze(0) if was_unbatched else grad_clipped
 
+        smc_cert: TheoremCertificate | None = None
+        if len(fk_np) >= 2 and np.all(np.isfinite(fk_np)):
+            smc_cert = certify_smc_steering(
+                fk_np.tolist(),
+                energies_for_annealing=total_np.tolist() if np.all(np.isfinite(total_np)) else None,
+                target_beta=max(0.0, float(beta)),
+            )
+
         return SteeringStepReport(
             total_loss=total_np,
             term_losses=terms_np,
             fk_log_weight=fk_np,
             grad_norm=g_norms.detach().cpu().numpy().astype(np.float64),
             coords_grad=out_grad.detach().to(in_device),
+            smc_certificate=smc_cert,
         )
 
     def steer_pose(

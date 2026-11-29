@@ -780,7 +780,8 @@ def route_assay(
 def audit_spec(
     structure: Annotated[Path, typer.Argument(help="Target antigen/receptor PDB or mmCIF structure.")],
     required: Annotated[str, typer.Option("--required", help="Comma-separated required epitope labels (e.g. 'E:40-45,E:57').")] = "",
-    forbidden: Annotated[str, typer.Option("--forbidden", help="Comma-separated forbidden patch labels.")] = "",
+    forbidden: Annotated[str, typer.Option("--forbidden", help="Comma-separated soft forbidden patch labels.")] = "",
+    hard_forbidden: Annotated[str, typer.Option("--hard-forbidden", help="Comma-separated hard-forbidden labels (glycans/catalytic sites; strict precedence over required).")] = "",
     min_sep: Annotated[float, typer.Option("--min-sep", help="Minimum 3D heavy-atom separation (A).")] = 10.0,
     strict: Annotated[bool, typer.Option("--strict")] = False,
     device: Annotated[str, typer.Option("--device")] = "auto",
@@ -790,10 +791,12 @@ def audit_spec(
     pose = dm.Pose.from_file(structure, device=device)
     req_list = [s.strip() for s in required.split(",") if s.strip()]
     forb_list = [s.strip() for s in forbidden.split(",") if s.strip()]
+    hard_list = [s.strip() for s in hard_forbidden.split(",") if s.strip()]
     rep = dm.audit_design_spec(
         pose,
         required_epitope=req_list,
         forbidden_patches=forb_list,
+        hard_forbidden=hard_list,
         min_sep_A=min_sep,
         strict=strict,
     )
@@ -871,7 +874,8 @@ def verify_repro(
 def repair_spec(
     structure: Annotated[Path, typer.Argument(help="Target antigen/receptor PDB or mmCIF structure.")],
     required: Annotated[str, typer.Option("--required", help="Comma-separated required epitope labels.")] = "",
-    forbidden: Annotated[str, typer.Option("--forbidden", help="Comma-separated forbidden patch labels.")] = "",
+    forbidden: Annotated[str, typer.Option("--forbidden", help="Comma-separated soft forbidden patch labels.")] = "",
+    hard_forbidden: Annotated[str, typer.Option("--hard-forbidden", help="Comma-separated hard-forbidden labels (strict precedence over required).")] = "",
     min_sep: Annotated[float, typer.Option("--min-sep", help="Minimum 3D heavy-atom separation (A).")] = 10.0,
     max_span: Annotated[float, typer.Option("--max-span", help="Maximum paratope diameter (A).")] = 32.0,
     out_yaml: Annotated[Path | None, typer.Option("-o", "--out-yaml", help="Optional path to write repaired YAML.")] = None,
@@ -882,10 +886,12 @@ def repair_spec(
     pose = dm.Pose.from_file(structure, device=device)
     req_list = [s.strip() for s in required.split(",") if s.strip()]
     forb_list = [s.strip() for s in forbidden.split(",") if s.strip()]
+    hard_list = [s.strip() for s in hard_forbidden.split(",") if s.strip()]
     rep = dm.repair_design_spec(
         pose,
         required_epitope=req_list,
         forbidden_patches=forb_list,
+        hard_forbidden=hard_list,
         min_sep_A=min_sep,
         max_paratope_span_A=max_span,
     )
@@ -940,3 +946,99 @@ def export_dossier_cmd(
         f"[bold green]Exported Campaign Review Dossier:[/bold green] {rep.html_path} "
         f"(decision={rep.decision.action.upper()}, {rep.n_passing}/{rep.n_designs} passing)"
     )
+
+
+@app.command("glycan-shield")
+def glycan_shield_cmd(
+    structure: Annotated[Path, typer.Argument(help="Target or complex PDB/mmCIF structure.")],
+    target_chains: Annotated[str, typer.Option("--target-chains", help="Comma-separated target chain IDs (default: all).")] = "",
+    binder_chains: Annotated[str, typer.Option("--binder-chains", help="Optional comma-separated binder chain IDs for clash check.")] = "",
+    explicit_sites: Annotated[str, typer.Option("--sites", help="Optional explicit glycosylated residue labels.")] = "",
+    core_radius: Annotated[float, typer.Option("--core-radius", help="Core sphere radius around Asn ND2 (A).")] = 10.0,
+    cone_length: Annotated[float, typer.Option("--cone-length", help="Forward cone length along CG->ND2 (A).")] = 16.0,
+    half_angle: Annotated[float, typer.Option("--half-angle", help="Forward cone half-angle (deg).")] = 55.0,
+    device: Annotated[str, typer.Option("--device")] = "cpu",
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Compute directional GlycoSHIELD N-glycan occlusion cones and optional binder clash report."""
+    pose = dm.Pose.from_file(structure, device=device)
+    t_list = [s.strip() for s in target_chains.split(",") if s.strip()] or None
+    b_list = [s.strip() for s in binder_chains.split(",") if s.strip()] or None
+    s_list = [s.strip() for s in explicit_sites.split(",") if s.strip()]
+    # Derive unbound target chains BEFORE computing glycan_shield so binder chains never occlude target SASA
+    # or leak into masked_target_residues!
+    eff_t = t_list or ([c for c in pose.chains if c not in set(b_list)] if b_list else None)
+    shield = dm.compute_glycan_cone_mask(
+        pose,
+        target_chains=eff_t,
+        explicit_sites=s_list,
+        core_radius_A=core_radius,
+        cone_length_A=cone_length,
+        cone_half_angle_deg=half_angle,
+    )
+    payload: dict[str, object] = {"glycan_shield": shield.to_dict()}
+    clash = None
+    if b_list:
+        clash = dm.check_binder_glycan_clash(
+            pose,
+            target_chains=eff_t or [],
+            binder_chains=b_list,
+            explicit_sites=s_list,
+            core_radius_A=core_radius,
+            cone_length_A=cone_length,
+            cone_half_angle_deg=half_angle,
+        )
+        payload["binder_glycan_clash"] = clash.to_dict()
+    if json_out:
+        typer.echo(_dump_json(payload))
+        return
+    console.print(shield.to_markdown())
+    if clash is not None:
+        console.print(f"[bold yellow]Binder Glycan Clash ({clash.verdict.upper()}):[/bold yellow] {clash.summary}")
+
+
+@app.command("proof-audit")
+def proof_audit_cmd(
+    structure: Annotated[Path | None, typer.Option("--structure", help="Optional target PDB/mmCIF structure.")] = None,
+    required: Annotated[str, typer.Option("--required", help="Comma-separated required epitope labels.")] = "",
+    forbidden: Annotated[str, typer.Option("--forbidden", help="Comma-separated soft forbidden labels.")] = "",
+    hard_forbidden: Annotated[str, typer.Option("--hard-forbidden", help="Comma-separated hard-forbidden labels.")] = "",
+    n_designs: Annotated[int | None, typer.Option("--n-designs", help="Cohort size N for FWER draw audit.")] = None,
+    sigma_w: Annotated[float | None, typer.Option("--sigma-w", help="Within-design measurement noise std.")] = None,
+    margin: Annotated[float | None, typer.Option("--margin", help="Distance |mean - threshold|.")] = None,
+    observed_draws: Annotated[int | None, typer.Option("--observed-draws", help="Observed confirmation draws per design.")] = None,
+    p_hit: Annotated[float | None, typer.Option("--p-hit", help="Marginal per-design hit probability.")] = None,
+    rho: Annotated[float | None, typer.Option("--rho", help="Pairwise portfolio failure correlation.")] = None,
+    portfolio_k: Annotated[int | None, typer.Option("--portfolio-k", help="Synthesis budget k.")] = None,
+    target_hit_prob: Annotated[float | None, typer.Option("--target-hit-prob", help="Target P(>=1 hit).")] = None,
+    kd_ratio: Annotated[float | None, typer.Option("--kd-ratio", help="Single-site K_D(off)/K_D(on) ratio.")] = None,
+    valency: Annotated[int, typer.Option("--valency", help="Current binder valency n.")] = 1,
+    proxy_std: Annotated[float | None, typer.Option("--proxy-std", help="Proxy error std for Goodhart risk.")] = None,
+    select_frac: Annotated[float | None, typer.Option("--select-frac", help="Top-alpha selection fraction.")] = None,
+    device: Annotated[str, typer.Option("--device")] = "cpu",
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Run Demotic's Proof-Carrying Design Audit (Lean-4 theorem certificates + GlycoSHIELD + blockers)."""
+    pose = dm.Pose.from_file(structure, device=device) if structure is not None else None
+    rep = dm.proof_carrying_audit(
+        target_pose=pose,
+        required_epitope=[s.strip() for s in required.split(",") if s.strip()],
+        forbidden_patches=[s.strip() for s in forbidden.split(",") if s.strip()],
+        hard_forbidden=[s.strip() for s in hard_forbidden.split(",") if s.strip()],
+        n_designs=n_designs,
+        sigma_w=sigma_w,
+        threshold_margin=margin,
+        observed_draws=observed_draws,
+        p_hit=p_hit,
+        portfolio_correlation_rho=rho,
+        portfolio_k=portfolio_k,
+        target_hit_prob=target_hit_prob,
+        single_site_kd_ratio=kd_ratio,
+        current_valency=valency,
+        proxy_error_std=proxy_std,
+        selection_fraction=select_frac,
+    )
+    if json_out:
+        typer.echo(_dump_json(rep.to_dict()))
+        return
+    console.print(rep.to_markdown())

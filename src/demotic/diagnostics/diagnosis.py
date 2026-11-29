@@ -43,6 +43,7 @@ from demotic.selectors.selectors import ChainSelector, InterfaceSelector
 
 GateStatus = Literal["pass", "warn", "fail"]
 Severity = Literal["critical", "high", "medium", "low"]
+GeometrySource = Literal["raw", "relaxed"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,6 +180,8 @@ class DiagnosticReport:
     stability_report: MonomerStabilityReport | None = None
     evidence_claims: tuple[EvidenceClaim, ...] = ()
     provenance: ProvenanceStamp | None = None
+    geometry_source: GeometrySource = "raw"
+    warnings: tuple[str, ...] = ()
 
     def failure_bucket(self, **kwargs: object) -> object:
         """Classify this ``DiagnosticReport`` into a canonical biophysical failure bucket."""
@@ -190,6 +193,8 @@ class DiagnosticReport:
         return {
             "pose_name": self.pose_name,
             "overall_status": self.overall_status,
+            "geometry_source": self.geometry_source,
+            "warnings": list(self.warnings),
             "summary": {"pass": self.n_pass, "warn": self.n_warn, "fail": self.n_fail},
             "protected_anchors": self.protected_anchors,
             "gates": [g.to_dict() for g in self.gates],
@@ -214,13 +219,22 @@ class DiagnosticReport:
             f"# Demotic Glass-Box Diagnostic Report: `{self.pose_name}`",
             "",
             f"**Overall Verdict:** `{self.overall_status.upper()}` "
-            f"({self.n_pass} pass, {self.n_warn} warn, {self.n_fail} fail)",
+            f"({self.n_pass} pass, {self.n_warn} warn, {self.n_fail} fail) | "
+            f"**Geometry:** `{self.geometry_source}`",
             "",
-            "## 1. Biophysical Quality Gates",
-            "",
-            "| Gate | Category | Value | Threshold | Status | Basis |",
-            "| :--- | :--- | ---: | :--- | :--- | :--- |",
         ]
+        if self.warnings:
+            for w in self.warnings:
+                lines.append(f"> **WARNING:** {w}")
+            lines.append("")
+        lines.extend(
+            [
+                "## 1. Biophysical Quality Gates",
+                "",
+                "| Gate | Category | Value | Threshold | Status | Basis |",
+                "| :--- | :--- | ---: | :--- | :--- | :--- |",
+            ]
+        )
         for g in self.gates:
             lines.append(
                 f"| `{g.name}` | {g.category} | {g.value:.3f} | {g.threshold_desc} | "
@@ -311,6 +325,8 @@ class DesignDoctor:
         check_solvation: bool = False,
         check_antibody: bool = False,
         check_stability: bool = False,
+        geometry_source: GeometrySource = "raw",
+        relax_before_analysis: bool = False,
     ) -> None:
         self.interface = interface
         self.designable_chains = list(designable_chains) if designable_chains is not None else None
@@ -323,6 +339,10 @@ class DesignDoctor:
         self.check_solvation = bool(check_solvation)
         self.check_antibody = bool(check_antibody)
         self.check_stability = bool(check_stability)
+        if geometry_source not in ("raw", "relaxed"):
+            raise ValueError(f"geometry_source must be 'raw' or 'relaxed', got {geometry_source!r}.")
+        self.geometry_source: GeometrySource = geometry_source
+        self.relax_before_analysis = bool(relax_before_analysis)
 
     def diagnose(
         self,
@@ -330,8 +350,12 @@ class DesignDoctor:
         *,
         pae: np.ndarray | None = None,
         plddt: np.ndarray | None = None,
+        geometry_source: GeometrySource | None = None,
+        relax_before_analysis: bool | None = None,
     ) -> DiagnosticReport:
         """Execute full open-box diagnostic audit on a ``Pose`` or ``PredictedComplex``."""
+        if geometry_source is not None and geometry_source not in ("raw", "relaxed"):
+            raise ValueError(f"geometry_source must be 'raw' or 'relaxed', got {geometry_source!r}.")
         if isinstance(pose, PredictedComplex):
             if pae is None:
                 pae = pose.pae
@@ -339,6 +363,13 @@ class DesignDoctor:
                 plddt = pose.plddt
             pose = pose.pose
         sfxn = self.scorefxn or ScoreFunction.beta2016(device=pose.device, param_db=pose.param_db)
+        eff_relax = self.relax_before_analysis if relax_before_analysis is None else bool(relax_before_analysis)
+        eff_geo: GeometrySource = geometry_source if geometry_source is not None else self.geometry_source
+        if eff_relax:
+            from demotic.movers.relax import FastRelaxMover
+
+            pose = FastRelaxMover(sfxn, num_repeats=1, constrain_ca=True).apply(pose.clone())
+            eff_geo = "relaxed"
         residues = pose.residues
         n_res = pose.n_residues
 
@@ -1123,6 +1154,19 @@ class DesignDoctor:
         n_fail = sum(1 for g in gates if g.status == "fail")
         overall: GateStatus = "fail" if n_fail > 0 else ("warn" if n_warn > 0 else "pass")
 
+        diag_warnings: list[str] = []
+        if eff_geo == "raw" and (
+            clash_rep.clashscore > 15.0 or (iface_rep is not None and iface_rep.dG_separated > 0.0)
+        ):
+            dg_txt = f", dG_separated={iface_rep.dG_separated:+.2f} REU" if iface_rep is not None else ""
+            diag_warnings.append(
+                f"UNRELAXED COORDINATES GUARDRAIL: Pose evaluated with geometry_source='raw' "
+                f"(clashscore={clash_rep.clashscore:.1f}{dg_txt}). Raw co-fold coordinates frequently "
+                "carry artifactual side-chain steric overlaps that vanish under constrained relaxation; "
+                "re-evaluate with `relax_before_analysis=True` (or `FastRelaxMover(constrain_ca=True)`) "
+                "before rejecting this design."
+            )
+
         return DiagnosticReport(
             pose_name=pose.name,
             overall_status=overall,
@@ -1155,7 +1199,10 @@ class DesignDoctor:
                     "check_solvation": self.check_solvation,
                     "check_antibody": self.check_antibody,
                     "check_stability": self.check_stability,
+                    "geometry_source": eff_geo,
                     "seed": self.seed,
                 },
             ),
+            geometry_source=eff_geo,
+            warnings=tuple(diag_warnings),
         )

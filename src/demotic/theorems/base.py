@@ -1,0 +1,266 @@
+"""Core types, exact rational arithmetic, and Lean 4.34.1 / Mathlib provenance registry for ``demotic.theorems``.
+
+Every certificate produced by ``demotic.theorems`` is **self-contained** (zero external runtime
+dependency beyond Python stdlib + NumPy) and maps 1-to-1 to a complete, kernel-checked Lean 4 /
+Mathlib theorem family (zero non-standard axioms). Where exact rational boundaries matter
+(e.g., ``(1 - alpha)^n <= delta``, spherical dispersion, Pearson chi-squared, Kish ESS,
+exchangeable portfolio bounds, Hopfield valency), exact ``fractions.Fraction`` arithmetic is
+used so floating-point rounding can never flip a boundary verdict.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from fractions import Fraction
+from typing import Literal
+
+import numpy as np
+
+TheoremVerdict = Literal["certified", "warning", "refused", "impossible"]
+
+RationalLike = Fraction | int | float | str | np.integer | np.floating
+
+
+def check_int(
+    name: str,
+    value: int,
+    *,
+    low: int | None = None,
+    high: int | None = None,
+) -> int:
+    """Validate an integer parameter strictly (rejects bool, np.bool_, float, and non-ints)."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)):
+        raise ValueError(f"{name} must be an integer (not bool/float), got {value!r}.")
+    iv = int(value)
+    if low is not None and iv < low:
+        raise ValueError(f"{name} must be >= {low}, got {iv}.")
+    if high is not None and iv > high:
+        raise ValueError(f"{name} must be <= {high}, got {iv}.")
+    return iv
+
+
+def to_fraction(name: str, value: RationalLike) -> Fraction:
+    """Convert a finite numeric or rational value strictly to ``fractions.Fraction`` (rejects bool/NaN/Inf)."""
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError(f"{name} must not be a boolean, got {value!r}.")
+    if isinstance(value, Fraction):
+        return value
+    if isinstance(value, (int, np.integer)):
+        return Fraction(int(value))
+    if isinstance(value, (float, np.floating)):
+        fv = float(value)
+        if not math.isfinite(fv):
+            raise ValueError(f"{name} must be finite, got {value!r}.")
+        return Fraction(str(fv))
+    if isinstance(value, str):
+        s = value.strip()
+        if not s:
+            raise ValueError(f"{name} must be non-empty.")
+        try:
+            return Fraction(s)
+        except (ValueError, ZeroDivisionError) as exc:
+            raise ValueError(f"{name} is not a valid finite rational: {value!r}.") from exc
+    raise TypeError(f"{name} must be rational-convertible, got {type(value).__name__}.")
+
+
+def check_unit_open(name: str, value: RationalLike) -> Fraction:
+    frac = to_fraction(name, value)
+    if not (Fraction(0) < frac < Fraction(1)):
+        raise ValueError(f"{name} must lie strictly in (0, 1), got {value!r}.")
+    return frac
+
+
+def check_unit_closed(name: str, value: RationalLike) -> Fraction:
+    frac = to_fraction(name, value)
+    if not (Fraction(0) <= frac <= Fraction(1)):
+        raise ValueError(f"{name} must lie in [0, 1], got {value!r}.")
+    return frac
+
+
+def check_finite_float(name: str, value: float, *, low: float | None = None, high: float | None = None, strict_low: bool = False, strict_high: bool = False) -> float:
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError(f"{name} must not be a boolean, got {value!r}.")
+    fv = float(value)
+    if not math.isfinite(fv):
+        raise ValueError(f"{name} must be finite, got {value!r}.")
+    if low is not None and ((fv <= low) if strict_low else (fv < low)):
+        op = ">" if strict_low else ">="
+        raise ValueError(f"{name} must be {op} {low}, got {fv}.")
+    if high is not None and ((fv >= high) if strict_high else (fv > high)):
+        op = "<" if strict_high else "<="
+        raise ValueError(f"{name} must be {op} {high}, got {fv}.")
+    return fv
+
+
+def exact_clopper_pearson_upper(k: int, n: int, delta: float = 0.05) -> float:
+    """Exact one-sided ``(1 - delta)`` Clopper-Pearson upper bound for ``k`` events in ``n`` trials."""
+    ki = check_int("k", k, low=0)
+    ni = check_int("n", n, low=1)
+    if ki > ni:
+        raise ValueError(f"k must lie in [0, n], got k={ki}, n={ni}.")
+    d = check_finite_float("delta", delta, low=0.0, high=1.0, strict_low=True, strict_high=True)
+    if ki == 0:
+        return -math.expm1(math.log(d) / ni)
+    if ki == ni:
+        return 1.0
+
+    def _binom_cdf(p: float) -> float:
+        if p >= 1.0:
+            return 0.0
+        total = 0.0
+        log_p = math.log(p)
+        log_1mp = math.log1p(-p)
+        for j in range(ki + 1):
+            log_comb = math.lgamma(ni + 1) - math.lgamma(j + 1) - math.lgamma(ni - j + 1)
+            total += math.exp(log_comb + j * log_p + (ni - j) * log_1mp)
+        return total
+
+    lo, hi = ki / ni, 1.0
+    for _ in range(80):
+        if hi - lo <= 1e-15:
+            break
+        mid = 0.5 * (lo + hi)
+        if mid >= 1.0 - 1e-15:
+            return 1.0
+        if _binom_cdf(mid) > d:
+            lo = mid
+        else:
+            hi = mid
+    return float(hi)
+
+
+@dataclass(frozen=True)
+class LeanTheoremRef:
+    """Provenance pointer to the kernel-checked Lean 4 / Mathlib theorem backing a Demotic bound."""
+
+    theorem_id: str
+    lean_module: str
+    title: str
+    domain: Literal["statistics", "geometry", "biophysics", "physics"]
+
+    def to_dict(self) -> dict[str, str]:
+        return {
+            "theorem_id": self.theorem_id,
+            "lean_module": self.lean_module,
+            "title": self.title,
+            "domain": self.domain,
+        }
+
+
+THEOREM_REGISTRY: dict[str, LeanTheoremRef] = {
+    "certification_samples": LeanTheoremRef(
+        theorem_id="certification_samples",
+        lean_module="Formal/Stats/Certification.lean",
+        title="Exact sample requirements for certifying a bounded violation rate",
+        domain="statistics",
+    ),
+    "cohort_classification_cost": LeanTheoremRef(
+        theorem_id="cohort_classification_cost",
+        lean_module="Formal/Stats/ThresholdScreening.lean",
+        title="Measurement complexity of adaptive and simultaneous-FWER threshold screening",
+        domain="statistics",
+    ),
+    "separability_ceiling": LeanTheoremRef(
+        theorem_id="separability_ceiling",
+        lean_module="Formal/Stats/RankingEnvelopes.lean",
+        title="Sharp ROC-AUC, PR-AUC, EF, and BEDROC envelopes under total variation overlap",
+        domain="statistics",
+    ),
+    "correlated_portfolio_bounds": LeanTheoremRef(
+        theorem_id="correlated_portfolio_bounds",
+        lean_module="Formal/Stats/PortfolioBounds.lean",
+        title="Sharp correlated portfolio hit-probability bounds and submodular certificates",
+        domain="statistics",
+    ),
+    "variational_goodhart_bounds": LeanTheoremRef(
+        theorem_id="variational_goodhart_bounds",
+        lean_module="Formal/Stats/GoodhartBounds.lean",
+        title="Variational Goodhart theory, heavy-tail Renyi/chi-squared rescue, and Gibbs phase transitions",
+        domain="statistics",
+    ),
+    "active_design_optimality": LeanTheoremRef(
+        theorem_id="active_design_optimality",
+        lean_module="Formal/Stats/ExperimentalDesign.lean",
+        title="Information-geometric active experimental design, Kiefer-Wolfowitz duality, and batch correlation loss",
+        domain="statistics",
+    ),
+    "distribution_shift_barriers": LeanTheoremRef(
+        theorem_id="distribution_shift_barriers",
+        lean_module="Formal/Stats/DistributionShift.lean",
+        title="Non-asymptotic distribution-shift risk envelopes, active target-domain anchoring, and multi-target conflict",
+        domain="statistics",
+    ),
+    "spherical_epitope_separation": LeanTheoremRef(
+        theorem_id="spherical_epitope_separation",
+        lean_module="Formal/Geometry/SphericalSeparation.lean",
+        title="Spherical separation obstructions and bipartite reconciliation duality",
+        domain="geometry",
+    ),
+    "equilibrium_hopfield_barrier": LeanTheoremRef(
+        theorem_id="equilibrium_hopfield_barrier",
+        lean_module="Formal/Biophysics/HopfieldBarrier.lean",
+        title="Multi-species equilibrium Hopfield barriers and therapeutic-window limits",
+        domain="biophysics",
+    ),
+    "kinetic_proofreading_barriers": LeanTheoremRef(
+        theorem_id="kinetic_proofreading_barriers",
+        lean_module="Formal/Biophysics/KineticProofreading.lean",
+        title="Exact kinetic proofreading error-dissipation and multi-stage yield-error barriers",
+        domain="biophysics",
+    ),
+    "nonequilibrium_nonlinear_response": LeanTheoremRef(
+        theorem_id="nonequilibrium_nonlinear_response",
+        lean_module="Formal/Biophysics/NonequilibriumResponse.lean",
+        title="Sharp nonlinear thermodynamic response bounds for nonequilibrium Markov networks",
+        domain="biophysics",
+    ),
+    "jarzynski_fep_barriers": LeanTheoremRef(
+        theorem_id="jarzynski_fep_barriers",
+        lean_module="Formal/Physics/JarzynskiBounds.lean",
+        title="Exact non-asymptotic free-energy perturbation, Bennett acceptance ratio, and Jarzynski bias barriers",
+        domain="physics",
+    ),
+    "feynman_kac_smc_barriers": LeanTheoremRef(
+        theorem_id="feynman_kac_smc_barriers",
+        lean_module="Formal/Physics/FeynmanKacSMC.lean",
+        title="Feynman-Kac and Sequential Monte Carlo steering, importance-sampling collapse, and optimal annealing barriers",
+        domain="physics",
+    ),
+}
+
+
+@dataclass(frozen=True)
+class TheoremCertificate:
+    """Machine-checkable proof-carrying certificate attached to Demotic reports and decisions."""
+
+    theorem_id: str
+    lean_module: str
+    verdict: TheoremVerdict
+    headline_metric: str
+    bound_value: float
+    exact_rational: str | None
+    summary: str
+    actionable_fix: str
+    assumptions: tuple[str, ...] = ()
+    metrics: dict[str, object] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "theorem_id": self.theorem_id,
+            "lean_module": self.lean_module,
+            "verdict": self.verdict,
+            "headline_metric": self.headline_metric,
+            "bound_value": round(float(self.bound_value), 6) if math.isfinite(float(self.bound_value)) else None,
+            "exact_rational": self.exact_rational,
+            "summary": self.summary,
+            "actionable_fix": self.actionable_fix,
+            "assumptions": list(self.assumptions),
+            "metrics": dict(self.metrics),
+        }
+
+    def to_markdown(self) -> str:
+        return (
+            f"**[{self.verdict.upper()}] `{self.theorem_id}`** (`{self.lean_module}`): "
+            f"{self.summary} — *Action:* {self.actionable_fix}"
+        )
