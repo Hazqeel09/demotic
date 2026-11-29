@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 import numpy as np
+from scipy.stats import f as f_dist
 
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
 from demotic.core.utils import wilson_ci95 as _wilson_ci95
@@ -28,6 +29,9 @@ from demotic.theorems import TheoremCertificate, certify_reliability_and_evalue
 
 ReproducibilityVerdict = Literal["deterministic", "stochastic_reliable", "stochastic_noisy"]
 FloorDirection = Literal[">=", "<="]
+KooLiTier = Literal["poor", "moderate", "good", "excellent"]
+VarianceOwner = Literal["sampling_dominated", "mixed", "seed_dominated", "insufficient_groups"]
+SamplingRecommendation = Literal["add_samples_per_seed", "add_seeds", "add_both", "insufficient_data"]
 
 
 def _flatten_numeric_output(out: Any, prefix: str = "") -> dict[str, float]:
@@ -786,3 +790,575 @@ class AnytimeSequentialMonitor:
             certificate=cert,
             summary=summary,
         )
+
+
+# ---------------------------------------------------------------------------
+# Data-Driven One-Way Random-Effects ICC(1) & Nested Seed-vs-Sample Variance Decomposition
+# ---------------------------------------------------------------------------
+
+
+def _classify_koo_li(icc: float) -> KooLiTier:
+    """Koo & Li (2016) ICC reliability grading (<0.50 poor, 0.50-0.75 moderate, 0.75-0.90 good, >=0.90 excellent)."""
+    if icc >= 0.90:
+        return "excellent"
+    if icc >= 0.75:
+        return "good"
+    if icc >= 0.50:
+        return "moderate"
+    return "poor"
+
+
+def _classify_variance_owner(icc: float) -> tuple[VarianceOwner, SamplingRecommendation]:
+    if icc >= 0.50:
+        return "seed_dominated", "add_seeds"
+    if icc < 0.25:
+        return "sampling_dominated", "add_samples_per_seed"
+    return "mixed", "add_both"
+
+
+def _validate_finite_floats(values: Sequence[float], label: str) -> list[float]:
+    out: list[float] = []
+    for v in values:
+        if isinstance(v, (bool, np.bool_)):
+            raise TypeError(f"{label} must contain numeric values, not bool ({v!r}).")
+        fv = float(v)
+        if not math.isfinite(fv):
+            raise ValueError(f"{label} must contain only finite numbers; got {v!r}.")
+        out.append(fv)
+    return out
+
+
+@dataclass(frozen=True)
+class OneWayVarianceReport:
+    """Exact unbalanced one-way random-effects ICC(1) & Searle F-CI report (Shrout-Fleiss 1979; Bliese 2000)."""
+
+    n_groups: int
+    n_total: int
+    k0: float
+    ms_between: float
+    ms_within: float
+    var_between: float
+    var_within: float
+    between_std: float
+    within_std: float
+    icc1: float
+    icc1_raw: float
+    icc1_ci_low: float
+    icc1_ci_high: float
+    alpha: float
+    koo_li_tier: KooLiTier
+    variance_owner: VarianceOwner
+    recommended_action: SamplingRecommendation
+    recommended_draws_for_target_reliability: int | None
+    reliability_certificate: TheoremCertificate | None
+    interpretation: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "n_groups": self.n_groups,
+            "n_total": self.n_total,
+            "k0": round(self.k0, 4),
+            "ms_between": round(self.ms_between, 8),
+            "ms_within": round(self.ms_within, 8),
+            "var_between": round(self.var_between, 8),
+            "var_within": round(self.var_within, 8),
+            "between_std": round(self.between_std, 6),
+            "within_std": round(self.within_std, 6),
+            "icc1": round(self.icc1, 4),
+            "icc1_raw": round(self.icc1_raw, 4),
+            "icc1_ci_low": round(self.icc1_ci_low, 4),
+            "icc1_ci_high": round(self.icc1_ci_high, 4),
+            "alpha": self.alpha,
+            "koo_li_tier": self.koo_li_tier,
+            "variance_owner": self.variance_owner,
+            "recommended_action": self.recommended_action,
+            "recommended_draws_for_target_reliability": self.recommended_draws_for_target_reliability,
+            "reliability_certificate": (
+                self.reliability_certificate.to_dict() if self.reliability_certificate is not None else None
+            ),
+            "interpretation": self.interpretation,
+        }
+
+
+def compute_variance_components(
+    groups: Sequence[Sequence[float]],
+    *,
+    alpha: float = 0.05,
+    target_reliability: float = 0.90,
+    include_certificate: bool = True,
+) -> OneWayVarianceReport:
+    """Compute exact unbalanced one-way random-effects ICC(1) with Searle F-CI and Lean-4 certificate.
+
+    Implements Shrout & Fleiss (1979) ICC(1,1) with Bliese (2000) harmonic group-size correction
+    ``k0 = (N - sum(n_i^2) / N) / (G - 1)`` for unequal sample counts across groups (seeds or
+    designs), plus exact Searle (1971) / McGraw & Wong (1996) F-distribution confidence intervals
+    and Koo & Li (2016) reliability grading.
+
+    When groups are independent seeds for a single design:
+      - ``ICC(1) < 0.25`` -> ``sampling_dominated``: add samples per seed (not more seeds).
+      - ``ICC(1) >= 0.50`` -> ``seed_dominated``: runs land in distinct basins; add independent seeds.
+    When groups are distinct designs in a cohort:
+      - ``icc1`` is the cohort ``single_draw_icc`` and ``within_std`` is ``sigma_w`` directly
+        feeding ``optimize_draw_schedule`` and Lean-4 ``certify_reliability_and_evalue``.
+    """
+    if not (0.0 < float(alpha) < 0.5):
+        raise ValueError(f"alpha must lie in (0, 0.5), got {alpha}.")
+    if not (0.0 < float(target_reliability) < 1.0):
+        raise ValueError(f"target_reliability must lie in (0, 1), got {target_reliability}.")
+
+    clean = [_validate_finite_floats(g, f"groups[{i}]") for i, g in enumerate(groups) if len(g) > 0]
+    n_groups = len(clean)
+    n_total = sum(len(g) for g in clean)
+    if n_groups < 2:
+        raise ValueError(f"compute_variance_components requires >= 2 non-empty groups; got {n_groups}.")
+    if n_total - n_groups < 1:
+        raise ValueError(
+            "compute_variance_components requires at least one group with >= 2 samples "
+            f"(got {n_total} total samples across {n_groups} groups)."
+        )
+
+    all_vals = [v for g in clean for v in g]
+    grand = float(np.mean(all_vals))
+    group_means = [float(np.mean(g)) for g in clean]
+    ss_between = float(sum(len(g) * (m - grand) ** 2 for g, m in zip(clean, group_means, strict=True)))
+    ss_within = float(
+        sum(sum((v - m) ** 2 for v in g) for g, m in zip(clean, group_means, strict=True))
+    )
+    df_b = n_groups - 1
+    df_w = n_total - n_groups
+    ms_between = ss_between / df_b
+    ms_within = ss_within / df_w
+
+    k0 = float((n_total - sum(len(g) ** 2 for g in clean) / n_total) / df_b)
+    denom = ms_between + (k0 - 1.0) * ms_within
+    if denom <= 1e-18:
+        raw_icc = 1.0 if ms_within <= 1e-18 and ms_between > 0.0 else 0.0
+    else:
+        raw_icc = float(np.clip((ms_between - ms_within) / denom, -1.0, 1.0))
+    icc1 = max(0.0, raw_icc)
+
+    var_within = max(0.0, ms_within)
+    var_between = max(0.0, (ms_between - ms_within) / k0) if k0 > 0.0 else 0.0
+
+    # Exact Searle (1971) / McGraw & Wong (1996) F-distribution (1 - alpha) CI
+    if ms_within <= 1e-18:
+        ci_low, ci_high = (1.0, 1.0) if ms_between > 1e-18 else (0.0, 0.0)
+    else:
+        f_obs = ms_between / ms_within
+        f_upper_crit = float(f_dist.ppf(1.0 - float(alpha) / 2.0, df_b, df_w))
+        f_lower_crit = float(f_dist.ppf(1.0 - float(alpha) / 2.0, df_w, df_b))
+        f_l = f_obs / max(f_upper_crit, 1e-18)
+        f_u = f_obs * f_lower_crit
+        ci_low = float(np.clip((f_l - 1.0) / (f_l + k0 - 1.0), -1.0, 1.0))
+        ci_high = float(np.clip((f_u - 1.0) / (f_u + k0 - 1.0), -1.0, 1.0))
+
+    tier = _classify_koo_li(icc1)
+    owner, rec_action = _classify_variance_owner(icc1)
+    rec_k = spearman_brown_draws_needed(icc1, target_reliability=float(target_reliability))
+    cert = (
+        certify_reliability_and_evalue(
+            single_draw_icc=icc1,
+            target_reliability=float(target_reliability),
+            alpha=float(alpha),
+        )
+        if include_certificate
+        else None
+    )
+
+    if owner == "seed_dominated":
+        interp = (
+            f"Seed/group identity dominates variance (ICC(1)={icc1:.3f}, 95% CI [{ci_low:.2f}, {ci_high:.2f}], "
+            f"Koo-Li={tier}): runs land in distinct basins — add independent seeds rather than samples per seed."
+        )
+    elif owner == "sampling_dominated":
+        interp = (
+            f"Within-group sampling dominates variance (ICC(1)={icc1:.3f}, 95% CI [{ci_low:.2f}, {ci_high:.2f}], "
+            f"sigma_within={math.sqrt(var_within):.4f}, Koo-Li={tier}): add samples per seed rather than more seeds."
+        )
+    else:
+        interp = (
+            f"Comparable between-group and within-group variance (ICC(1)={icc1:.3f}, "
+            f"95% CI [{ci_low:.2f}, {ci_high:.2f}], Koo-Li={tier}): scale both seeds and samples per seed."
+        )
+
+    return OneWayVarianceReport(
+        n_groups=n_groups,
+        n_total=n_total,
+        k0=k0,
+        ms_between=ms_between,
+        ms_within=ms_within,
+        var_between=var_between,
+        var_within=var_within,
+        between_std=math.sqrt(var_between),
+        within_std=math.sqrt(var_within),
+        icc1=icc1,
+        icc1_raw=raw_icc,
+        icc1_ci_low=ci_low,
+        icc1_ci_high=ci_high,
+        alpha=float(alpha),
+        koo_li_tier=tier,
+        variance_owner=owner,
+        recommended_action=rec_action,
+        recommended_draws_for_target_reliability=rec_k,
+        reliability_certificate=cert,
+        interpretation=interp,
+    )
+
+
+@dataclass(frozen=True)
+class DesignVarianceSummary:
+    """Per-design distribution summary, convergence rate, and between-vs-within-seed ICC(1)."""
+
+    design_id: str
+    n_samples: int
+    n_seeds: int
+    median: float
+    q1: float
+    q3: float
+    iqr: float
+    min_val: float
+    max_val: float
+    within_seed_std: float
+    between_seed_std: float
+    seed_icc1: float | None
+    seed_icc1_raw: float | None
+    seed_icc1_ci_low: float | None
+    seed_icc1_ci_high: float | None
+    variance_owner: VarianceOwner
+    convergence_rate: float | None = None
+    convergence_ci95: tuple[float, float] | None = None
+    secondary_medians: dict[str, float] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "design_id": self.design_id,
+            "n_samples": self.n_samples,
+            "n_seeds": self.n_seeds,
+            "median": round(self.median, 4),
+            "q1": round(self.q1, 4),
+            "q3": round(self.q3, 4),
+            "iqr": round(self.iqr, 4),
+            "min": round(self.min_val, 4),
+            "max": round(self.max_val, 4),
+            "within_seed_std": round(self.within_seed_std, 5),
+            "between_seed_std": round(self.between_seed_std, 5),
+            "seed_icc1": None if self.seed_icc1 is None else round(self.seed_icc1, 4),
+            "seed_icc1_raw": None if self.seed_icc1_raw is None else round(self.seed_icc1_raw, 4),
+            "seed_icc1_ci_low": None if self.seed_icc1_ci_low is None else round(self.seed_icc1_ci_low, 4),
+            "seed_icc1_ci_high": None if self.seed_icc1_ci_high is None else round(self.seed_icc1_ci_high, 4),
+            "variance_owner": self.variance_owner,
+            "convergence_rate": None if self.convergence_rate is None else round(self.convergence_rate, 4),
+            "convergence_ci95": (
+                None
+                if self.convergence_ci95 is None
+                else [round(self.convergence_ci95[0], 4), round(self.convergence_ci95[1], 4)]
+            ),
+            "secondary_medians": {k: round(v, 4) for k, v in self.secondary_medians.items()},
+        }
+
+
+@dataclass(frozen=True)
+class EnsembleVarianceReport:
+    """Cohort-wide seed-vs-sample AND between-design ICC(1) variance report with Lean-4 certification."""
+
+    n_designs: int
+    n_samples_total: int
+    mean_within_seed_std: float
+    mean_between_seed_std: float
+    mean_seed_icc1: float | None
+    n_designs_seed_dominated: int
+    n_designs_sampling_dominated: int
+    n_designs_with_multiple_seeds: int
+    sampling_recommendation: SamplingRecommendation
+    seed_vs_sample_interpretation: str
+    cohort_variance: OneWayVarianceReport | None
+    cohort_single_draw_icc: float | None
+    cohort_within_std: float | None
+    recommended_draws_for_target_reliability: int | None
+    reliability_certificate: TheoremCertificate | None
+    designs: tuple[DesignVarianceSummary, ...]
+    summary: str
+    provenance: ProvenanceStamp | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "n_designs": self.n_designs,
+            "n_samples_total": self.n_samples_total,
+            "variance_split": {
+                "mean_within_seed_std": round(self.mean_within_seed_std, 5),
+                "mean_between_seed_std": round(self.mean_between_seed_std, 5),
+                "mean_seed_icc1": None if self.mean_seed_icc1 is None else round(self.mean_seed_icc1, 4),
+                "n_designs_seed_dominated": self.n_designs_seed_dominated,
+                "n_designs_sampling_dominated": self.n_designs_sampling_dominated,
+                "n_designs_with_multiple_seeds": self.n_designs_with_multiple_seeds,
+                "sampling_recommendation": self.sampling_recommendation,
+                "interpretation": self.seed_vs_sample_interpretation,
+            },
+            "cohort_single_draw_icc": (
+                None if self.cohort_single_draw_icc is None else round(self.cohort_single_draw_icc, 4)
+            ),
+            "cohort_within_std": (
+                None if self.cohort_within_std is None else round(self.cohort_within_std, 5)
+            ),
+            "recommended_draws_for_target_reliability": self.recommended_draws_for_target_reliability,
+            "cohort_variance": self.cohort_variance.to_dict() if self.cohort_variance is not None else None,
+            "reliability_certificate": (
+                self.reliability_certificate.to_dict() if self.reliability_certificate is not None else None
+            ),
+            "designs": [d.to_dict() for d in self.designs],
+            "summary": self.summary,
+            "provenance": self.provenance.to_dict() if self.provenance else None,
+        }
+
+    def to_markdown(self) -> str:
+        lines = [
+            "# Demotic Ensemble ICC & Variance Decomposition Report",
+            "",
+            f"- **Cohort:** {self.n_designs} design(s), {self.n_samples_total} total draw(s)",
+            f"- **Seed-vs-sample recommendation:** `{self.sampling_recommendation}` — {self.seed_vs_sample_interpretation}",
+        ]
+        if self.cohort_single_draw_icc is not None:
+            lines.append(
+                f"- **Between-design cohort `single_draw_icc`:** `{self.cohort_single_draw_icc:.4f}` "
+                f"(`sigma_w = {self.cohort_within_std:.4f}`, Spearman-Brown `k*` = "
+                f"`{self.recommended_draws_for_target_reliability}`)"
+            )
+        lines.extend([
+            "",
+            "| Design | N | Seeds | Median | IQR | Within-Seed SD | Seed ICC(1) | Owner |",
+            "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |",
+        ])
+        for d in self.designs[:25]:
+            icc_s = "n/a" if d.seed_icc1 is None else f"{d.seed_icc1:.3f}"
+            lines.append(
+                f"| `{d.design_id}` | {d.n_samples} | {d.n_seeds} | {d.median:.3f} | "
+                f"{d.iqr:.3f} | {d.within_seed_std:.4f} | {icc_s} | `{d.variance_owner}` |"
+            )
+        return "\n".join(lines)
+
+
+def analyze_ensemble_variance(
+    cohort: Mapping[str, Mapping[int | str, Sequence[float]] | Sequence[float]],
+    *,
+    primary_floor: float | None = None,
+    secondary_draws: Mapping[str, Mapping[str, Sequence[float]]] | None = None,
+    secondary_floors: Mapping[str, float] | None = None,
+    higher_is_better: bool = True,
+    alpha: float = 0.05,
+    target_reliability: float = 0.90,
+) -> EnsembleVarianceReport:
+    """Decompose multi-seed / multi-draw cohort variance into seed ICC(1) AND cohort ``single_draw_icc``.
+
+    Accepts either:
+      1. **Nested seed mapping** ``{design_id: {seed_id: [sample_1, sample_2, ...]}}`` — computes
+         per-design between-seed vs within-seed ICC(1) (answering *"add seeds or add samples per seed?"*)
+         AND pools all draws per design to compute cohort-level between-design vs within-design
+         ``single_draw_icc`` + Lean-4 ``reliability_certificate``.
+      2. **Flat draw mapping** ``{design_id: [draw_1, draw_2, ...]}`` — computes cohort-level
+         between-design vs within-design ``single_draw_icc``, ``cohort_within_std`` (``sigma_w``),
+         and Lean-4 ``reliability_certificate`` directly.
+
+    Optionally accepts ``primary_floor`` and aligned ``secondary_draws`` / ``secondary_floors``
+    (e.g. ``primary_floor=0.60`` for ipSAE and ``secondary_floors={"epitope_recall": 0.50}``) to
+    compute exact per-design joint convergence rates with Wilson 95% confidence intervals.
+    """
+    if not cohort:
+        raise ValueError("analyze_ensemble_variance requires at least one design in `cohort`.")
+
+    design_summaries: list[DesignVarianceSummary] = []
+    pooled_groups_by_design: list[list[float]] = []
+
+    for did_raw, entry in cohort.items():
+        did = str(did_raw)
+        if isinstance(entry, Mapping):
+            by_seed: dict[str, list[float]] = {}
+            for sid, vals in entry.items():
+                parsed = _validate_finite_floats(vals, f"cohort[{did!r}][{sid!r}]")
+                if parsed:
+                    by_seed[str(sid)] = parsed
+            all_vals = [v for vals in by_seed.values() for v in vals]
+            n_seeds = len(by_seed)
+            seed_groups = list(by_seed.values())
+        else:
+            all_vals = _validate_finite_floats(entry, f"cohort[{did!r}]")
+            n_seeds = 1 if all_vals else 0
+            seed_groups = [all_vals] if all_vals else []
+
+        if not all_vals:
+            raise ValueError(f"Design {did!r} has zero draws.")
+
+        pooled_groups_by_design.append(all_vals)
+        arr = np.asarray(all_vals, dtype=np.float64)
+        med = float(np.median(arr))
+        q1 = float(np.quantile(arr, 0.25)) if arr.size >= 2 else float(arr[0])
+        q3 = float(np.quantile(arr, 0.75)) if arr.size >= 2 else float(arr[0])
+        iqr = q3 - q1
+
+        within_sds = [float(np.std(g, ddof=0)) for g in seed_groups if len(g) > 1]
+        seed_means = [float(np.mean(g)) for g in seed_groups]
+        within_sd = float(np.mean(within_sds)) if within_sds else 0.0
+        between_sd = float(np.std(seed_means, ddof=0)) if len(seed_means) > 1 else 0.0
+
+        if len(seed_groups) >= 2 and sum(len(g) for g in seed_groups) > len(seed_groups):
+            vc = compute_variance_components(
+                seed_groups, alpha=alpha, target_reliability=target_reliability, include_certificate=False
+            )
+            s_icc1: float | None = vc.icc1
+            s_icc1_raw: float | None = vc.icc1_raw
+            s_ci_lo: float | None = vc.icc1_ci_low
+            s_ci_hi: float | None = vc.icc1_ci_high
+            owner: VarianceOwner = vc.variance_owner
+        else:
+            s_icc1 = None
+            s_icc1_raw = None
+            s_ci_lo = None
+            s_ci_hi = None
+            owner = "insufficient_groups"
+
+        # Optional joint floor convergence rate (e.g. ipSAE >= 0.60 AND epitope_recall >= 0.50)
+        sec_meds: dict[str, float] = {}
+        conv_rate: float | None = None
+        conv_ci: tuple[float, float] | None = None
+        design_sec = secondary_draws.get(did, {}) if secondary_draws else {}
+        sec_parsed: dict[str, list[float]] = {}
+        for mname, svals in design_sec.items():
+            pv = _validate_finite_floats(svals, f"secondary_draws[{did!r}][{mname!r}]")
+            if len(pv) != len(all_vals):
+                raise ValueError(
+                    f"secondary_draws[{did!r}][{mname!r}] length {len(pv)} != primary draws length {len(all_vals)}."
+                )
+            sec_parsed[str(mname)] = pv
+            sec_meds[str(mname)] = float(np.median(pv))
+
+        if primary_floor is not None or secondary_floors:
+            n_hits = 0
+            for idx_s, x in enumerate(all_vals):
+                ok = True
+                if primary_floor is not None:
+                    ok = ok and ((x >= float(primary_floor)) if higher_is_better else (x <= float(primary_floor)))
+                if secondary_floors:
+                    for mname, flr in secondary_floors.items():
+                        if mname not in sec_parsed:
+                            raise KeyError(
+                                f"secondary_floors requires metric {mname!r}, missing for design {did!r}."
+                            )
+                        ok = ok and (sec_parsed[mname][idx_s] >= float(flr))
+                if ok:
+                    n_hits += 1
+            conv_rate = n_hits / len(all_vals)
+            conv_ci = _wilson_ci95(n_hits, len(all_vals))
+
+        design_summaries.append(
+            DesignVarianceSummary(
+                design_id=did,
+                n_samples=len(all_vals),
+                n_seeds=n_seeds,
+                median=med,
+                q1=q1,
+                q3=q3,
+                iqr=iqr,
+                min_val=float(np.min(arr)),
+                max_val=float(np.max(arr)),
+                within_seed_std=within_sd,
+                between_seed_std=between_sd,
+                seed_icc1=s_icc1,
+                seed_icc1_raw=s_icc1_raw,
+                seed_icc1_ci_low=s_ci_lo,
+                seed_icc1_ci_high=s_ci_hi,
+                variance_owner=owner,
+                convergence_rate=conv_rate,
+                convergence_ci95=conv_ci,
+                secondary_medians=sec_meds,
+            )
+        )
+
+    # Sort best-first by convergence_rate (when present) then median
+    sign = -1.0 if higher_is_better else 1.0
+    design_summaries.sort(
+        key=lambda d: (
+            -(d.convergence_rate if d.convergence_rate is not None else -1.0),
+            sign * d.median,
+            d.design_id,
+        )
+    )
+
+    within_all = [d.within_seed_std for d in design_summaries]
+    between_all = [d.between_seed_std for d in design_summaries]
+    seed_iccs = [d.seed_icc1 for d in design_summaries if d.seed_icc1 is not None]
+    mean_seed_icc = float(np.mean(seed_iccs)) if seed_iccs else None
+    n_seed_dom = sum(1 for v in seed_iccs if v >= 0.50)
+    n_samp_dom = sum(1 for v in seed_iccs if v < 0.25)
+
+    if mean_seed_icc is None:
+        samp_rec: SamplingRecommendation = "insufficient_data"
+        seed_interp = (
+            "Insufficient multi-seed structure: pass nested {design_id: {seed_id: [samples...]}} "
+            "with >=2 seeds and >=2 samples per seed to separate seed-basin vs sampler variance."
+        )
+    else:
+        _, samp_rec = _classify_variance_owner(mean_seed_icc)
+        if mean_seed_icc >= 0.50:
+            seed_interp = (
+                f"Seed identity explains the spread (mean seed ICC(1)={mean_seed_icc:.3f}; "
+                f"{n_seed_dom}/{len(seed_iccs)} seed-dominated): runs land in distinct basins, "
+                "so add independent seeds rather than samples per seed."
+            )
+        elif mean_seed_icc < 0.25:
+            seed_interp = (
+                f"Within-seed sampling explains the spread (mean seed ICC(1)={mean_seed_icc:.3f}; "
+                f"{n_samp_dom}/{len(seed_iccs)} sampling-dominated): add samples per seed rather than more seeds."
+            )
+        else:
+            seed_interp = (
+                f"Comparable between-seed and within-seed contributions (mean seed ICC(1)={mean_seed_icc:.3f}): "
+                "increase both independent seeds and samples per seed."
+            )
+
+    # Cohort-level between-design vs within-design ICC(1,1) -> feeds optimize_draw_schedule & Lean-4 theorem!
+    cohort_vc: OneWayVarianceReport | None = None
+    if len(pooled_groups_by_design) >= 2 and sum(len(g) for g in pooled_groups_by_design) > len(pooled_groups_by_design):
+        cohort_vc = compute_variance_components(
+            pooled_groups_by_design,
+            alpha=alpha,
+            target_reliability=target_reliability,
+            include_certificate=True,
+        )
+
+    c_icc = cohort_vc.icc1 if cohort_vc is not None else None
+    c_sw = cohort_vc.within_std if cohort_vc is not None else (float(np.mean(within_all)) if within_all else None)
+    rec_k = cohort_vc.recommended_draws_for_target_reliability if cohort_vc is not None else None
+    rel_cert = cohort_vc.reliability_certificate if cohort_vc is not None else None
+
+    n_tot_samples = sum(d.n_samples for d in design_summaries)
+    summary_parts = [f"Ensemble ICC audit across {len(design_summaries)} design(s) ({n_tot_samples} draws):"]
+    if mean_seed_icc is not None:
+        summary_parts.append(f"mean seed ICC(1)={mean_seed_icc:.3f} -> {samp_rec};")
+    if c_icc is not None and c_sw is not None:
+        summary_parts.append(
+            f"cohort between-design single_draw_icc={c_icc:.3f} (sigma_w={c_sw:.4f}, k*={rec_k} for R>={target_reliability:.2f})."
+        )
+    summary = " ".join(summary_parts)
+
+    return EnsembleVarianceReport(
+        n_designs=len(design_summaries),
+        n_samples_total=n_tot_samples,
+        mean_within_seed_std=float(np.mean(within_all)) if within_all else 0.0,
+        mean_between_seed_std=float(np.mean(between_all)) if between_all else 0.0,
+        mean_seed_icc1=mean_seed_icc,
+        n_designs_seed_dominated=n_seed_dom,
+        n_designs_sampling_dominated=n_samp_dom,
+        n_designs_with_multiple_seeds=len(seed_iccs),
+        sampling_recommendation=samp_rec,
+        seed_vs_sample_interpretation=seed_interp,
+        cohort_variance=cohort_vc,
+        cohort_single_draw_icc=c_icc,
+        cohort_within_std=c_sw,
+        recommended_draws_for_target_reliability=rec_k,
+        reliability_certificate=rel_cert,
+        designs=tuple(design_summaries),
+        summary=summary,
+        provenance=capture_provenance(
+            input_sha256=hash_payload({d.design_id: d.n_samples for d in design_summaries}),
+            parameters={"n_designs": len(design_summaries), "target_reliability": target_reliability},
+        ),
+    )

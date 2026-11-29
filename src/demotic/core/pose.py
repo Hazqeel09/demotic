@@ -162,6 +162,37 @@ class Pose:
         )
 
     @classmethod
+    def from_chai(
+        cls,
+        structure_or_dir: str | Path,
+        *,
+        pae_path: str | Path | None = None,
+        plddt_path: str | Path | None = None,
+        scores_npz: str | Path | None = None,
+        model_index: int = 0,
+        chains: Sequence[str] | None = None,
+        prepare_ligands: bool = False,
+        extract_bfactor_plddt: bool = True,
+        device: DeviceLike = "auto",
+        name: str | None = None,
+    ) -> Any:
+        """Load a Chai-1 output directory or file bundle (with PAE/pLDDT & CIF B-factor fallback)."""
+        from demotic.core.adapters import load_chai_complex
+
+        return load_chai_complex(
+            structure_or_dir,
+            pae_path=pae_path,
+            plddt_path=plddt_path,
+            scores_npz=scores_npz,
+            model_index=model_index,
+            chains=chains,
+            prepare_ligands=prepare_ligands,
+            extract_bfactor_plddt=extract_bfactor_plddt,
+            device=device,
+            name=name,
+        )
+
+    @classmethod
     def from_boltz(
         cls,
         structure_or_dir: str | Path,

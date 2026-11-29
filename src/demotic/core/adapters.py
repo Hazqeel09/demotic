@@ -21,7 +21,7 @@ from demotic.types import DeviceLike
 if TYPE_CHECKING:
     from demotic.core.pose import Pose
 
-PredictionSource = Literal["boltz", "alphafold", "generic"]
+PredictionSource = Literal["boltz", "alphafold", "chai", "generic"]
 
 
 @dataclass(frozen=True)
@@ -400,5 +400,265 @@ def load_alphafold_complex(
         iptm=iptm,
         ptm=ptm,
         confidence_score=conf_score,
+        metadata=meta,
+    )
+
+
+def _extract_array_from_npy_or_npz(
+    path: Path,
+    keys: Sequence[str],
+    *,
+    kind: str,
+) -> np.ndarray:
+    """Load an array from either ``.npy`` or ``.npz`` (selecting first matching key)."""
+    if path.suffix.lower() == ".npy":
+        return np.asarray(np.load(path, allow_pickle=False), dtype=np.float64)
+    with np.load(path, allow_pickle=False) as z:
+        for key in keys:
+            if key in z:
+                return np.asarray(z[key], dtype=np.float64)
+        raise ValueError(f"No {kind} array found in {path} (available keys: {list(z.keys())}).")
+
+
+def _extract_bfactor_plddt_from_structure(struct_path: Path, full_pose: Pose) -> np.ndarray | None:
+    """Extract per-residue pLDDT from Chai-1 / AF mmCIF/PDB B-factors when no separate pLDDT file exists."""
+    from demotic.core.io import load_atom_array
+
+    arr = load_atom_array(
+        struct_path,
+        remove_hydrogens=True,
+        remove_waters=True,
+        remove_heterogens=False,
+    )
+    if "b_factor" not in arr.get_annotation_categories():
+        return None
+    bf = np.asarray(arr.b_factor, dtype=np.float64)
+    if bf.size == 0 or not bool(np.any(np.isfinite(bf))):
+        return None
+    # Reject all-zero or out-of-range crystallographic B-factors (> 100.5)
+    finite_bf = bf[np.isfinite(bf)]
+    if float(np.max(finite_bf)) <= 0.0 or float(np.max(finite_bf)) > 100.5 or float(np.min(finite_bf)) < 0.0:
+        return None
+
+    res_lookup = {(r.chain_id, r.res_id, r.ins_code): r.index for r in full_pose.residues}
+    sums = np.zeros(full_pose.n_residues, dtype=np.float64)
+    counts = np.zeros(full_pose.n_residues, dtype=np.int64)
+    for val, ch, rnum, ic in zip(bf, arr.chain_id, arr.res_id, arr.ins_code, strict=True):
+        if not np.isfinite(val):
+            continue
+        idx = res_lookup.get((str(ch).strip() or "A", int(rnum), str(ic).strip()))
+        if idx is not None:
+            sums[idx] += float(val)
+            counts[idx] += 1
+    if not bool(np.all(counts > 0)):
+        return None
+    per_res = sums / counts
+    return _normalize_plddt(per_res)
+
+
+def load_chai_complex(
+    structure_or_dir: str | Path,
+    *,
+    pae_path: str | Path | None = None,
+    plddt_path: str | Path | None = None,
+    scores_npz: str | Path | None = None,
+    model_index: int = 0,
+    chains: Sequence[str] | None = None,
+    prepare_ligands: bool = False,
+    extract_bfactor_plddt: bool = True,
+    device: DeviceLike = "auto",
+    name: str | None = None,
+) -> PredictedComplex:
+    """Load a Chai-1 output directory or file bundle into a residue-aligned ``PredictedComplex``.
+
+    Handles BOTH standard ``chai-lab fold`` CLI directories (``pred.model_idx_{i}.cif`` +
+    ``scores.model_idx_{i}.npz``) AND Python-API outputs with full PAE/pLDDT saved alongside
+    (``pae.model_idx_{i}.npz`` / ``.npy`` and ``plddt.model_idx_{i}.npz`` / ``.npy``). When no
+    explicit pLDDT array file is present and ``extract_bfactor_plddt=True``, automatically reads
+    per-residue pLDDT from the Chai-1 mmCIF B-factor column.
+    """
+    from demotic.core.pose import Pose
+
+    target = Path(structure_or_dir)
+    if not target.exists():
+        raise FileNotFoundError(f"Chai path does not exist: {target}")
+
+    if target.is_dir():
+        struct_path = _find_first(
+            target,
+            (
+                f"pred.model_idx_{model_index}.cif",
+                f"*model_idx_{model_index}.cif",
+                f"*model_{model_index}.cif",
+                "*.cif",
+                "*.pdb",
+            ),
+        )
+        if struct_path is None:
+            raise FileNotFoundError(f"No .cif or .pdb structure found in Chai directory: {target}")
+        if scores_npz is None:
+            scores_npz = _find_first(
+                target,
+                (f"scores.model_idx_{model_index}.npz", f"scores*model_idx_{model_index}*.npz", "scores*.npz"),
+            )
+        if pae_path is None:
+            pae_path = _find_first(
+                target,
+                (
+                    f"pae.model_idx_{model_index}.npz",
+                    f"pae*model_idx_{model_index}*.npz",
+                    f"pae.model_idx_{model_index}.npy",
+                    f"pae*model_idx_{model_index}*.npy",
+                    "pae*.npz",
+                    "pae*.npy",
+                ),
+            )
+        if plddt_path is None:
+            plddt_path = _find_first(
+                target,
+                (
+                    f"plddt.model_idx_{model_index}.npz",
+                    f"plddt*model_idx_{model_index}*.npz",
+                    f"plddt.model_idx_{model_index}.npy",
+                    f"plddt*model_idx_{model_index}*.npy",
+                    "plddt*.npz",
+                    "plddt*.npy",
+                ),
+            )
+    else:
+        struct_path = target
+        parent = target.parent
+        if scores_npz is None:
+            scores_npz = _find_first(parent, (f"scores.model_idx_{model_index}.npz", "scores*.npz"))
+        if pae_path is None:
+            pae_path = _find_first(
+                parent,
+                (
+                    f"pae.model_idx_{model_index}.npz",
+                    f"pae.model_idx_{model_index}.npy",
+                    f"pae_{target.stem}.npz",
+                    f"pae_{target.stem}.npy",
+                ),
+            )
+        if plddt_path is None:
+            plddt_path = _find_first(
+                parent,
+                (
+                    f"plddt.model_idx_{model_index}.npz",
+                    f"plddt.model_idx_{model_index}.npy",
+                    f"plddt_{target.stem}.npz",
+                    f"plddt_{target.stem}.npy",
+                ),
+            )
+
+    full_pose = Pose.from_file(
+        struct_path,
+        chains=None,
+        prepare_ligands=prepare_ligands,
+        device=device,
+        name=name or struct_path.stem,
+    )
+
+    pae: np.ndarray | None = None
+    plddt: np.ndarray | None = None
+    iptm: float | None = None
+    ptm: float | None = None
+    conf_score: float | None = None
+    pair_iptm: dict[str, float] = {}
+    meta: dict[str, object] = {"structure_path": str(struct_path), "model_index": int(model_index)}
+
+    if scores_npz is not None:
+        spath = Path(scores_npz)
+        if not spath.is_file():
+            raise FileNotFoundError(f"Chai scores file not found: {spath}")
+        with np.load(spath, allow_pickle=False) as sdata:
+            if "pae" in sdata and pae is None:
+                mat = np.asarray(sdata["pae"], dtype=np.float64)
+                if mat.ndim == 3:
+                    mat = mat[0]
+                if mat.ndim == 2:
+                    pae = mat
+            if "plddt" in sdata and plddt is None:
+                p_arr = np.asarray(sdata["plddt"], dtype=np.float64)
+                if p_arr.ndim == 3:
+                    p_arr = np.nanmean(p_arr[0], axis=-1)
+                elif p_arr.ndim == 2:
+                    p_arr = p_arr[0] if p_arr.shape[0] == 1 else np.nanmean(p_arr, axis=-1)
+                plddt = _normalize_plddt(p_arr)
+            if "ptm" in sdata:
+                v = np.asarray(sdata["ptm"], dtype=np.float64).reshape(-1)
+                if v.size > 0 and np.isfinite(v[0]):
+                    ptm = float(v[0])
+            if "iptm" in sdata:
+                v = np.asarray(sdata["iptm"], dtype=np.float64).reshape(-1)
+                if v.size > 0 and np.isfinite(v[0]):
+                    iptm = float(v[0])
+            if "aggregate_score" in sdata:
+                v = np.asarray(sdata["aggregate_score"], dtype=np.float64).reshape(-1)
+                if v.size > 0 and np.isfinite(v[0]):
+                    conf_score = float(v[0])
+            if "per_chain_pair_iptm" in sdata:
+                pmat = np.asarray(sdata["per_chain_pair_iptm"], dtype=np.float64)
+                if pmat.ndim == 3:
+                    pmat = pmat[0]
+                if pmat.ndim == 2 and pmat.shape[0] == len(full_pose.chains):
+                    for i, ca in enumerate(full_pose.chains):
+                        for j, cb in enumerate(full_pose.chains):
+                            if i != j and np.isfinite(pmat[i, j]):
+                                pair_iptm[f"{ca}_{cb}"] = float(pmat[i, j])
+        meta["scores_npz"] = str(spath)
+
+    if pae_path is not None:
+        ppath = Path(pae_path)
+        if not ppath.is_file():
+            raise FileNotFoundError(f"Chai PAE file not found: {ppath}")
+        mat = _extract_array_from_npy_or_npz(ppath, ("pae", "predicted_aligned_error", "arr_0"), kind="PAE")
+        if mat.ndim == 3:
+            mat = mat[0]
+        pae = mat
+        meta["pae_path"] = str(ppath)
+
+    if plddt_path is not None:
+        lpath = Path(plddt_path)
+        if not lpath.is_file():
+            raise FileNotFoundError(f"Chai pLDDT file not found: {lpath}")
+        p_arr = _extract_array_from_npy_or_npz(lpath, ("plddt", "pLDDT", "atom_plddts", "arr_0"), kind="pLDDT")
+        if p_arr.ndim == 3:
+            p_arr = np.nanmean(p_arr[0], axis=-1)
+        elif p_arr.ndim == 2:
+            p_arr = p_arr[0] if p_arr.shape[0] == 1 else np.nanmean(p_arr, axis=-1)
+        plddt = _normalize_plddt(p_arr)
+        meta["plddt_path"] = str(lpath)
+    elif plddt is None and extract_bfactor_plddt:
+        bf_plddt = _extract_bfactor_plddt_from_structure(struct_path, full_pose)
+        if bf_plddt is not None:
+            plddt = bf_plddt
+            meta["plddt_source"] = "cif_b_factor"
+
+    if chains is not None:
+        keep_chains = set(chains)
+        keep_idx = [r.index for r in full_pose.residues if r.chain_id in keep_chains]
+        pose = full_pose.extract_chains(list(chains), name=name or struct_path.stem)
+        if pae is not None and pae.ndim == 2 and pae.shape[0] == full_pose.n_residues:
+            pae = pae[np.ix_(keep_idx, keep_idx)]
+        if plddt is not None:
+            if len(plddt) == full_pose.n_residues:
+                plddt = plddt[keep_idx]
+            else:
+                full_plddt = _reduce_atom_plddt_to_residue(full_pose, _normalize_plddt(plddt))
+                plddt = full_plddt[keep_idx]
+    else:
+        pose = full_pose
+
+    pae, plddt = _validate_alignment(pose, pae, plddt)
+    return PredictedComplex(
+        pose=pose,
+        pae=pae,
+        plddt=plddt,
+        source="chai",
+        iptm=iptm,
+        ptm=ptm,
+        confidence_score=conf_score,
+        chain_pair_iptm=pair_iptm,
         metadata=meta,
     )

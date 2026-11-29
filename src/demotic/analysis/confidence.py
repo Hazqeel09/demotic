@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -472,3 +474,82 @@ def load_confidence_arrays(
             plddt = np.asarray(pdata["plddt"], dtype=np.float64)
 
     return pae, plddt
+
+
+def compute_interface_confidence_batch(
+    items: Sequence[PredictedComplex | tuple[Pose, np.ndarray, np.ndarray | None]],
+    interface: str | tuple[Sequence[str], Sequence[str]],
+    *,
+    max_workers: int | None = None,
+    pae_cutoff: float = 10.0,
+    contact_cutoff: float = 8.0,
+    lis_pae_cutoff: float = 12.0,
+    nucleic_acid: bool = False,
+) -> list[ConfidenceReport]:
+    """Compute exact interface confidence reports across a batch of complexes with optional thread parallelism.
+
+    Accepts a sequence of ``PredictedComplex`` instances or ``(pose, pae, plddt)`` tuples (where
+    ``plddt`` may be ``None``). NumPy/SciPy operations release the GIL, giving near-linear multi-core
+    speedup across large structure-prediction ensembles with zero pickling overhead and outputs
+    bit-identical to sequential ``compute_interface_confidence`` calls.
+
+    Parameters
+    ----------
+    items : Sequence[PredictedComplex | tuple[Pose, np.ndarray, np.ndarray | None]]
+        Complexes to score in order.
+    interface : str | tuple[Sequence[str], Sequence[str]]
+        Interface split specification, e.g. ``"A_B"`` or ``(["A"], ["B"])``.
+    max_workers : int | None
+        Maximum worker threads. Defaults to ``min(4, cpu_count, len(items))`` to avoid oversubscribing
+        shared hosts; pass ``1`` for strictly sequential execution.
+    """
+    if max_workers is not None and max_workers < 1:
+        raise ValueError(f"max_workers must be >= 1 or None; got {max_workers}.")
+    if not items:
+        return []
+
+    def _eval_one(
+        idx_and_item: tuple[int, PredictedComplex | tuple[Pose, np.ndarray, np.ndarray | None]],
+    ) -> ConfidenceReport:
+        idx, item = idx_and_item
+        if isinstance(item, PredictedComplex):
+            return compute_interface_confidence(
+                item,
+                interface=interface,
+                pae_cutoff=pae_cutoff,
+                contact_cutoff=contact_cutoff,
+                lis_pae_cutoff=lis_pae_cutoff,
+                nucleic_acid=nucleic_acid,
+            )
+        if isinstance(item, tuple) and len(item) == 3:
+            pose_obj, pae_arr, plddt_arr = item
+            if not isinstance(pose_obj, Pose):
+                raise TypeError(
+                    f"items[{idx}][0] must be a Pose when passing a 3-tuple; got {type(pose_obj).__name__}."
+                )
+            return compute_interface_confidence(
+                pose_obj,
+                pae_arr,
+                plddt_arr,
+                interface=interface,
+                pae_cutoff=pae_cutoff,
+                contact_cutoff=contact_cutoff,
+                lis_pae_cutoff=lis_pae_cutoff,
+                nucleic_acid=nucleic_acid,
+            )
+        raise TypeError(
+            f"items[{idx}] must be PredictedComplex or (Pose, pae, plddt) 3-tuple; got {type(item).__name__}."
+        )
+
+    n_items = len(items)
+    if max_workers is None:
+        workers = min(4, max(1, os.cpu_count() or 1), n_items)
+    else:
+        workers = min(int(max_workers), n_items)
+
+    indexed = list(enumerate(items))
+    if workers <= 1 or n_items <= 1:
+        return [_eval_one(pair) for pair in indexed]
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return list(pool.map(_eval_one, indexed))

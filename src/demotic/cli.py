@@ -1095,3 +1095,175 @@ def reconcile_chains_cmd(
         typer.echo(_dump_json(rep.to_dict()))
         return
     console.print(f"[bold green]Chain Reconciliation:[/bold green] {rep.summary}")
+
+
+@app.command("discover-epitopes")
+def discover_epitopes_cmd(
+    structure: Annotated[Path, typer.Argument(help="Target antigen/receptor PDB or mmCIF structure.")],
+    target_chains: Annotated[str, typer.Option("--target-chains", help="Optional comma-separated target chain IDs.")] = "",
+    hard_forbidden: Annotated[str, typer.Option("--hard-forbidden", help="Comma-separated hard-forbidden residue labels/ranges.")] = "",
+    explicit_sites: Annotated[str, typer.Option("--glycan-sites", help="Optional explicit N-glycan labels.")] = "",
+    patch_size: Annotated[int, typer.Option("--patch-size", help="Residues per discovered patch.")] = 8,
+    max_span: Annotated[float, typer.Option("--max-span", help="Max paratope CA-CA diameter (A).")] = 26.0,
+    top_k: Annotated[int, typer.Option("--top-k", help="Number of top epitopes to discover.")] = 3,
+    device: Annotated[str, typer.Option("--device")] = "cpu",
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Auto-discover exposed, glycan-free, 6 A reachable, hotspot-enriched target epitopes."""
+    pose = dm.Pose.from_file(structure, device=device)
+    rep = dm.discover_designable_epitopes(
+        pose,
+        target_chains=[s.strip() for s in target_chains.split(",") if s.strip()] or None,
+        hard_forbidden=[s.strip() for s in hard_forbidden.split(",") if s.strip()],
+        explicit_glycan_sites=[s.strip() for s in explicit_sites.split(",") if s.strip()],
+        patch_size=patch_size,
+        max_paratope_span_A=max_span,
+        top_k=top_k,
+    )
+    if json_out:
+        typer.echo(_dump_json(rep.to_dict()))
+        return
+    console.print(f"[bold cyan]Discovered Epitopes:[/bold cyan] {rep.summary}")
+    for ep in rep.epitopes:
+        console.print(
+            f"  #{ep.rank} score={ep.patch_score:.3f} span={ep.span_A:.1f} A "
+            f"reach={ep.reachable_fraction:.2f} | {', '.join(ep.residues)}"
+        )
+
+
+@app.command("plan-campaign")
+def plan_campaign_cmd(
+    structure: Annotated[Path, typer.Argument(help="Target antigen/receptor PDB or mmCIF structure.")],
+    required: Annotated[str, typer.Option("--required", help="Optional comma-separated required epitope labels (auto-discovered if omitted).")] = "",
+    forbidden: Annotated[str, typer.Option("--forbidden", help="Optional soft forbidden labels.")] = "",
+    hard_forbidden: Annotated[str, typer.Option("--hard-forbidden", help="Optional hard-forbidden labels.")] = "",
+    n_designs: Annotated[int, typer.Option("--n-designs", help="Number of designs N.")] = 48,
+    sigma_w: Annotated[float, typer.Option("--sigma-w", help="Within-design noise std.")] = 0.063,
+    threshold: Annotated[float, typer.Option("--threshold", help="Selection pass threshold.")] = 0.70,
+    margin: Annotated[float, typer.Option("--margin", help="True-positive margin.")] = 0.03,
+    modality: Annotated[str, typer.Option("--modality", help="miniprotein or vhh_nanobody.")] = "miniprotein",
+    single_draw_icc: Annotated[float | None, typer.Option("--icc", help="Optional single-draw ICC(1,1).")] = None,
+    device: Annotated[str, typer.Option("--device")] = "cpu",
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Compile a complete designability-certified, compute-priced binder campaign plan BEFORE GPU."""
+    if modality not in {"miniprotein", "vhh_nanobody"}:
+        raise typer.BadParameter(f"Unknown modality {modality!r}; expected 'miniprotein' or 'vhh_nanobody'.")
+    pose = dm.Pose.from_file(structure, device=device)
+    plan = dm.compile_campaign_plan(
+        pose,
+        required_epitope=[s.strip() for s in required.split(",") if s.strip()],
+        forbidden_patches=[s.strip() for s in forbidden.split(",") if s.strip()],
+        hard_forbidden=[s.strip() for s in hard_forbidden.split(",") if s.strip()],
+        n_designs=n_designs,
+        sigma_w=sigma_w,
+        threshold=threshold,
+        margin=margin,
+        single_draw_icc=single_draw_icc,
+        modality=modality,  # type: ignore[arg-type]
+    )
+    if json_out:
+        typer.echo(_dump_json(plan.to_dict()))
+        return
+    console.print(plan.to_markdown())
+
+
+@app.command("site-clearance")
+def site_clearance_cmd(
+    structure: Annotated[Path, typer.Argument(help="Complex PDB or mmCIF structure.")],
+    target_chains: Annotated[str, typer.Option("--target-chains", help="Comma-separated target chain IDs.")],
+    binder_chains: Annotated[str, typer.Option("--binder-chains", help="Comma-separated binder chain IDs.")],
+    site: Annotated[str, typer.Option("--site", help="Optional comma-separated target site residue specs.")] = "",
+    forbidden: Annotated[str, typer.Option("--forbidden", help="Optional comma-separated forbidden residue specs.")] = "",
+    geometry_source: Annotated[str, typer.Option("--geometry-source", help="raw, relaxed, or crystal.")] = "raw",
+    device: Annotated[str, typer.Option("--device")] = "cpu",
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Audit element-aware Bondi VDW steric clearance & forbidden-patch contacts on a complex."""
+    if geometry_source not in {"raw", "relaxed", "crystal"}:
+        raise typer.BadParameter(f"Unknown geometry_source {geometry_source!r}; expected raw, relaxed, or crystal.")
+    pose = dm.Pose.from_file(structure, device=device)
+    rep = dm.check_site_steric_clearance(
+        pose,
+        target_chains=[s.strip() for s in target_chains.split(",") if s.strip()],
+        binder_chains=[s.strip() for s in binder_chains.split(",") if s.strip()],
+        site_residues=[s.strip() for s in site.split(",") if s.strip()],
+        forbidden_residues=[s.strip() for s in forbidden.split(",") if s.strip()],
+        geometry_source=geometry_source,  # type: ignore[arg-type]
+    )
+    if json_out:
+        typer.echo(_dump_json(rep.to_dict()))
+        return
+    console.print(rep.to_markdown())
+
+
+@app.command("icc-variance")
+def icc_variance_cmd(
+    cohort_json: Annotated[Path, typer.Argument(help="JSON mapping design_id -> {seed_id: [draws...]} or design_id -> [draws...].")],
+    primary_floor: Annotated[float | None, typer.Option("--floor", help="Optional primary pass floor for convergence rate.")] = None,
+    target_reliability: Annotated[float, typer.Option("--target-reliability", help="Target Spearman-Brown reliability.")] = 0.90,
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Decompose between-seed vs within-seed ICC(1) and cohort single_draw_icc with Searle F-CI & Lean-4 certificate."""
+    data = json.loads(cohort_json.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise typer.BadParameter("cohort_json must contain a top-level JSON object.")
+    rep = dm.analyze_ensemble_variance(
+        data,
+        primary_floor=primary_floor,
+        target_reliability=target_reliability,
+    )
+    if json_out:
+        typer.echo(_dump_json(rep.to_dict()))
+        return
+    console.print(rep.to_markdown())
+
+
+@app.command("confirm-subset")
+def confirm_subset_cmd(
+    candidates_json: Annotated[Path, typer.Argument(help="JSON list of Stage-1 candidate dicts.")],
+    threshold: Annotated[float, typer.Option("--threshold", help="Target pass threshold.")] = 0.70,
+    sigma_w: Annotated[float | None, typer.Option("--sigma-w", help="Within-design noise std (auto-estimated if omitted).")] = None,
+    total_draws: Annotated[int, typer.Option("--total-draws", help="Target cumulative draws per selected candidate.")] = 8,
+    mode: Annotated[str, typer.Option("--mode", help="provisional_and_borderline, top_k, or explicit_subset.")] = "provisional_and_borderline",
+    include_ids: Annotated[str, typer.Option("--include", help="Comma-separated candidate IDs to include explicitly.")] = "",
+    exclude_ids: Annotated[str, typer.Option("--exclude", help="Comma-separated candidate IDs to exclude.")] = "",
+    max_candidates: Annotated[int | None, typer.Option("--max-candidates")] = None,
+    max_per_target: Annotated[int | None, typer.Option("--max-per-target")] = None,
+    manifest_out: Annotated[Path | None, typer.Option("-o", "--manifest-out", help="Optional path to write Stage-2 JSON manifest.")] = None,
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Select a chosen/provisional Stage-2 confirmation subset, allocate disjoint seeds, and emit a portable manifest."""
+    if mode not in {"provisional_and_borderline", "top_k", "explicit_subset"}:
+        raise typer.BadParameter(f"Unknown mode {mode!r}; expected provisional_and_borderline, top_k, or explicit_subset.")
+    raw_list = json.loads(candidates_json.read_text(encoding="utf-8"))
+    if not isinstance(raw_list, list):
+        raise typer.BadParameter("candidates_json must contain a JSON list of candidate objects.")
+    specs = [
+        dm.SubsetCandidateSpec(
+            candidate_id=str(item["candidate_id"]),
+            chains={str(k): str(v) for k, v in item["chains"].items()},
+            interface=str(item["interface"]),
+            stage1_draws=tuple(float(x) for x in item.get("stage1_draws", [])),
+            stage1_seeds=tuple(int(s) for s in item.get("stage1_seeds", [])),
+            target_id=item.get("target_id"),
+        )
+        for item in raw_list
+    ]
+    plan = dm.select_confirmation_subset(
+        specs,
+        target_threshold=threshold,
+        sigma_w=sigma_w,
+        stage2_total_draws=total_draws,
+        selection_mode=mode,  # type: ignore[arg-type]
+        include_ids=[s.strip() for s in include_ids.split(",") if s.strip()],
+        exclude_ids=[s.strip() for s in exclude_ids.split(",") if s.strip()],
+        max_candidates=max_candidates,
+        max_per_target=max_per_target,
+    )
+    if manifest_out is not None:
+        plan.write_manifest(manifest_out)
+    if json_out:
+        typer.echo(_dump_json(plan.to_dict()))
+        return
+    console.print(plan.to_markdown())

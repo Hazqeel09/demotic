@@ -13,11 +13,28 @@ from scipy.spatial import cKDTree
 
 from demotic.analysis.interface import _parse_interface_spec
 from demotic.core.pose import Pose
+from demotic.core.utils import parse_epitope_spec
 from demotic.movers.geometry import kabsch_transform
 from demotic.native import assign_molprobity_radii, compute_native_clashscore
 from demotic.selectors.selectors import ChainSelector, ResidueSelector
 
 CapriClass = Literal["Incorrect", "Acceptable", "Medium", "High"]
+SiteClearanceVerdict = Literal["clear", "clash", "physically_impossible"]
+GeometrySource = Literal["raw", "relaxed", "crystal"]
+
+# Bondi (1964) / MolProbity heavy-atom van der Waals radii (Angstroms)
+BONDI_VDW_RADII_A: dict[str, float] = {
+    "C": 1.70,
+    "N": 1.55,
+    "O": 1.52,
+    "S": 1.80,
+    "P": 1.80,
+    "F": 1.47,
+    "CL": 1.75,
+    "BR": 1.85,
+    "I": 1.98,
+    "SE": 1.90,
+}
 
 
 @dataclass(frozen=True)
@@ -731,4 +748,380 @@ def validate_structure(pose: Pose) -> QualityReport:
         helix_pct=ss["helix_pct"],
         sheet_pct=ss["sheet_pct"],
         coil_pct=ss["coil_pct"],
+    )
+
+
+@dataclass(frozen=True)
+class SiteStericClearanceReport:
+    """Element-aware Bondi (1964) / MolProbity site steric clearance & forbidden-contact report.
+
+    Distinguishes physically valid polar H-bonds (e.g. O...N at 2.80 A, interpenetration 0.27 A <= 0.40 A)
+    from genuine hydrophobic/steric clashes (e.g. C...C at 2.90 A, interpenetration 0.50 A > 0.40 A)
+    and non-bonded nuclear overlaps (< 2.20 A, ``physically_impossible``), while optionally auditing
+    heavy-atom contacts against protected/forbidden target patches.
+    """
+
+    target_chains: tuple[str, ...]
+    binder_chains: tuple[str, ...]
+    site_residues: tuple[str, ...]
+    forbidden_residues: tuple[str, ...]
+    geometry_source: GeometrySource
+    vdw_tolerance_A: float
+    hard_overlap_A: float
+    contact_cutoff_A: float
+    min_distance_A: float
+    max_interpenetration_A: float
+    n_vdw_clashes: int
+    n_hard_overlaps: int
+    clash: bool
+    physically_impossible: bool
+    n_forbidden_contacts: int
+    n_contacted_forbidden_residues: int
+    contacted_forbidden_residues: tuple[str, ...]
+    min_forbidden_distance_A: float | None
+    worst_clashes: tuple[tuple[str, str, float, float], ...]  # (target_atom, binder_atom, dist_A, interpen_A)
+    verdict: SiteClearanceVerdict
+    warnings: tuple[str, ...]
+    summary: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "target_chains": list(self.target_chains),
+            "binder_chains": list(self.binder_chains),
+            "site_residues": list(self.site_residues),
+            "forbidden_residues": list(self.forbidden_residues),
+            "geometry_source": self.geometry_source,
+            "vdw_tolerance_A": round(self.vdw_tolerance_A, 4),
+            "hard_overlap_A": round(self.hard_overlap_A, 4),
+            "contact_cutoff_A": round(self.contact_cutoff_A, 4),
+            "min_distance_A": round(self.min_distance_A, 4) if np.isfinite(self.min_distance_A) else None,
+            "max_interpenetration_A": round(self.max_interpenetration_A, 4),
+            "n_vdw_clashes": self.n_vdw_clashes,
+            "n_hard_overlaps": self.n_hard_overlaps,
+            "clash": self.clash,
+            "physically_impossible": self.physically_impossible,
+            "n_forbidden_contacts": self.n_forbidden_contacts,
+            "n_contacted_forbidden_residues": self.n_contacted_forbidden_residues,
+            "contacted_forbidden_residues": list(self.contacted_forbidden_residues),
+            "min_forbidden_distance_A": (
+                round(self.min_forbidden_distance_A, 4)
+                if self.min_forbidden_distance_A is not None
+                else None
+            ),
+            "worst_clashes": [
+                {
+                    "target_atom": ta,
+                    "binder_atom": ba,
+                    "distance_A": round(d, 4),
+                    "interpenetration_A": round(ov, 4),
+                }
+                for ta, ba, d, ov in self.worst_clashes
+            ],
+            "verdict": self.verdict,
+            "warnings": list(self.warnings),
+            "summary": self.summary,
+        }
+
+    def to_markdown(self) -> str:
+        lines = [
+            f"### Site Steric Clearance — `{self.verdict.upper()}`",
+            "",
+            self.summary,
+            "",
+            f"- **Target chains:** {', '.join(self.target_chains)} | **Binder chains:** {', '.join(self.binder_chains)}",
+            f"- **Min site heavy-atom distance:** {self.min_distance_A:.3f} A | "
+            f"**Max VDW interpenetration:** {self.max_interpenetration_A:.3f} A "
+            f"(tolerance {self.vdw_tolerance_A:.2f} A, hard floor {self.hard_overlap_A:.2f} A)",
+            f"- **VDW clashes:** {self.n_vdw_clashes} | **Hard overlaps (<{self.hard_overlap_A:.2f} A):** {self.n_hard_overlaps}",
+        ]
+        if self.forbidden_residues:
+            lines.append(
+                f"- **Forbidden-patch contacts (<{self.contact_cutoff_A:.2f} A):** "
+                f"{self.n_forbidden_contacts} atom pairs across "
+                f"{self.n_contacted_forbidden_residues}/{len(self.forbidden_residues)} residue(s) "
+                + (
+                    f"({', '.join(self.contacted_forbidden_residues[:10])})"
+                    if self.contacted_forbidden_residues
+                    else "(none)"
+                )
+            )
+        if self.warnings:
+            lines.append("")
+            for w in self.warnings:
+                lines.append(f"- **Warning:** {w}")
+        return "\n".join(lines)
+
+
+def check_site_steric_clearance(
+    complex_pose: Pose,
+    target_chains: Sequence[str] | str,
+    binder_chains: Sequence[str] | str,
+    *,
+    site_residues: Sequence[str] = (),
+    forbidden_residues: Sequence[str] = (),
+    vdw_tolerance_A: float = 0.40,
+    hard_overlap_A: float = 2.20,
+    contact_cutoff_A: float = 4.50,
+    geometry_source: GeometrySource = "raw",
+    max_report_pairs: int = 20,
+) -> SiteStericClearanceReport:
+    """Audit element-aware Bondi (1964) VDW steric clearance & forbidden-patch contacts on a complex.
+
+    Evaluates heavy-atom interpenetration ``(r_vdw(a) + r_vdw(b) - d)`` between the binder chains
+    and the specified target site (or full target chains when ``site_residues`` is empty):
+
+    - ``interpenetration > vdw_tolerance_A`` (default ``0.40 A``) flags a steric VDW ``clash``
+      while keeping genuine polar H-bonds (e.g. O...N at 2.80 A -> interpenetration 0.27 A) clear.
+    - ``d < hard_overlap_A`` (default ``2.20 A``) flags ``physically_impossible`` nuclear overlap.
+    - When ``forbidden_residues`` is provided, also reports all heavy-atom contacts within
+      ``contact_cutoff_A`` (default ``4.50 A``) against those forbidden/protected residues.
+
+    Parameters
+    ----------
+    complex_pose : Pose
+        Predicted or experimental complex containing both target and binder chains.
+    target_chains, binder_chains : Sequence[str] | str
+        Disjoint chain IDs present in ``complex_pose``.
+    site_residues : Sequence[str]
+        Optional epitope/site residue specs (e.g. ``["A:45", "A:48-55"]``). Defaults to all
+        residues in ``target_chains``.
+    forbidden_residues : Sequence[str]
+        Optional off-target/catalytic/glycan-anchor/autoimmune residue specs to check for
+        heavy-atom contacts within ``contact_cutoff_A``.
+    vdw_tolerance_A : float
+        Allowed Bondi VDW interpenetration (A) before flagging a clash (MolProbity standard 0.40 A).
+    hard_overlap_A : float
+        Hard heavy-atom distance floor (A) below which geometry is physically impossible (2.20 A).
+    contact_cutoff_A : float
+        Heavy-atom distance cutoff (A) for forbidden-residue contact auditing (4.50 A).
+    geometry_source : {"raw", "relaxed", "crystal"}
+        Provenance of coordinates; ``"raw"`` attaches a guardrail warning that minor VDW overlaps
+        on unrelaxed predictions should be verified after ``FastRelax``/``OpenMMRelax``.
+    """
+    if vdw_tolerance_A < 0.0 or not np.isfinite(vdw_tolerance_A):
+        raise ValueError(f"vdw_tolerance_A must be finite and >= 0; got {vdw_tolerance_A}.")
+    if hard_overlap_A <= 0.0 or not np.isfinite(hard_overlap_A):
+        raise ValueError(f"hard_overlap_A must be finite and > 0; got {hard_overlap_A}.")
+    if contact_cutoff_A <= 0.0 or not np.isfinite(contact_cutoff_A):
+        raise ValueError(f"contact_cutoff_A must be finite and > 0; got {contact_cutoff_A}.")
+    if geometry_source not in {"raw", "relaxed", "crystal"}:
+        raise ValueError(
+            f"geometry_source must be 'raw', 'relaxed', or 'crystal'; got {geometry_source!r}."
+        )
+    if max_report_pairs < 1:
+        raise ValueError(f"max_report_pairs must be >= 1; got {max_report_pairs}.")
+
+    t_chains = (
+        (target_chains.strip(),)
+        if isinstance(target_chains, str)
+        else tuple(dict.fromkeys(str(c).strip() for c in target_chains if str(c).strip()))
+    )
+    b_chains = (
+        (binder_chains.strip(),)
+        if isinstance(binder_chains, str)
+        else tuple(dict.fromkeys(str(c).strip() for c in binder_chains if str(c).strip()))
+    )
+    if not t_chains or not b_chains:
+        raise ValueError(f"target_chains and binder_chains must be non-empty; got {t_chains} vs {b_chains}.")
+    overlap_chains = set(t_chains) & set(b_chains)
+    if overlap_chains:
+        raise ValueError(f"target_chains and binder_chains must be disjoint; overlap: {sorted(overlap_chains)}.")
+    present = set(complex_pose.chains)
+    missing = (set(t_chains) | set(b_chains)) - present
+    if missing:
+        raise ValueError(
+            f"Chain(s) {sorted(missing)} not found in Pose {complex_pose.name!r} (available: {complex_pose.chains})."
+        )
+
+    residues = complex_pose.residues
+    res_lookup = {(r.chain_id, r.res_id, r.ins_code): r.index for r in residues}
+
+    if site_residues:
+        site_mask = parse_epitope_spec(complex_pose, site_residues)
+        # Ensure selected site residues belong to target_chains
+        target_chain_set = set(t_chains)
+        bad_site = [
+            residues[i].pdb_label
+            for i in np.flatnonzero(site_mask)
+            if residues[i].chain_id not in target_chain_set
+        ]
+        if bad_site:
+            raise ValueError(
+                f"site_residues {bad_site[:5]} do not belong to target_chains {list(t_chains)}."
+            )
+    else:
+        site_mask = ChainSelector(t_chains).apply(complex_pose)
+
+    if forbidden_residues:
+        forb_mask = parse_epitope_spec(complex_pose, forbidden_residues)
+    else:
+        forb_mask = np.zeros(len(residues), dtype=bool)
+
+    binder_mask = ChainSelector(b_chains).apply(complex_pose)
+
+    arr = complex_pose.to_atom_array()
+    is_heavy = ~np.isin(np.char.upper(np.char.strip(arr.element.astype(str))), ["H", "D"])
+
+    def _collect_heavy_atoms(
+        res_mask: np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray, list[str], list[str]]:
+        coords_list: list[np.ndarray] = []
+        radii_list: list[float] = []
+        atom_descs: list[str] = []
+        res_labels: list[str] = []
+        for idx_atom in np.flatnonzero(is_heavy):
+            ch = str(arr.chain_id[idx_atom]).strip() or "A"
+            rnum = int(arr.res_id[idx_atom])
+            ic = str(arr.ins_code[idx_atom]).strip()
+            ridx = res_lookup.get((ch, rnum, ic))
+            if ridx is None or not res_mask[ridx]:
+                continue
+            elem = str(arr.element[idx_atom]).strip().upper()
+            r_vdw = BONDI_VDW_RADII_A.get(elem, 1.70)
+            coords_list.append(arr.coord[idx_atom].astype(np.float64))
+            radii_list.append(r_vdw)
+            lbl = residues[ridx].pdb_label
+            res_labels.append(lbl)
+            atom_descs.append(
+                f"{lbl}:{str(arr.res_name[idx_atom]).strip()}:{str(arr.atom_name[idx_atom]).strip()}"
+            )
+        if not coords_list:
+            return np.zeros((0, 3), dtype=np.float64), np.zeros(0, dtype=np.float64), [], []
+        return (
+            np.asarray(coords_list, dtype=np.float64),
+            np.asarray(radii_list, dtype=np.float64),
+            atom_descs,
+            res_labels,
+        )
+
+    site_xyz, site_r, site_desc, _ = _collect_heavy_atoms(site_mask)
+    bind_xyz, bind_r, bind_desc, _ = _collect_heavy_atoms(binder_mask)
+    if len(site_xyz) == 0:
+        raise ValueError("Selected target site contains zero heavy atoms.")
+    if len(bind_xyz) == 0:
+        raise ValueError(f"Binder chains {list(b_chains)} contain zero heavy atoms.")
+
+    tree_bind = cKDTree(bind_xyz)
+
+    # Exact minimum heavy-atom distance between site and binder
+    nn_dists, nn_idx = tree_bind.query(site_xyz, k=1)
+    min_dist = float(np.min(nn_dists))
+
+    # Candidate pairs for VDW overlap check: max possible sum of radii is 2 * max(BONDI_VDW_RADII_A) = 3.96 A
+    max_search_r = max(float(np.max(site_r) + np.max(bind_r)), hard_overlap_A) + 0.05
+    tree_site = cKDTree(site_xyz)
+    pair_lists = tree_site.query_ball_tree(tree_bind, r=max_search_r)
+
+    max_interpen = 0.0
+    n_vdw_clashes = 0
+    n_hard_overlaps = 0
+    clash_records: list[tuple[str, str, float, float]] = []
+
+    for i_s, b_indices in enumerate(pair_lists):
+        if not b_indices:
+            continue
+        p_s = site_xyz[i_s]
+        r_s = float(site_r[i_s])
+        for i_b in b_indices:
+            d = float(np.linalg.norm(p_s - bind_xyz[i_b]))
+            interpen = (r_s + float(bind_r[i_b])) - d
+            if interpen > max_interpen:
+                max_interpen = interpen
+            is_hard = d < hard_overlap_A
+            is_vdw = interpen > vdw_tolerance_A
+            if is_hard:
+                n_hard_overlaps += 1
+            if is_vdw:
+                n_vdw_clashes += 1
+            if is_hard or is_vdw:
+                clash_records.append((site_desc[i_s], bind_desc[i_b], d, interpen))
+
+    # Also compute max_interpenetration even when no pair is within max_search_r? It is <= 0.0 -> clamped to 0.0
+    clash_records.sort(key=lambda rec: (-rec[3], rec[2]))
+    worst_clashes = tuple(clash_records[:max_report_pairs])
+
+    phys_impossible = n_hard_overlaps > 0
+    has_clash = phys_impossible or (n_vdw_clashes > 0)
+    if phys_impossible:
+        verdict: SiteClearanceVerdict = "physically_impossible"
+    elif has_clash:
+        verdict = "clash"
+    else:
+        verdict = "clear"
+
+    # Optional forbidden-residue contact audit
+    n_forb_contacts = 0
+    contacted_forb_set: set[str] = set()
+    min_forb_dist: float | None = None
+    forb_labels = tuple(residues[i].pdb_label for i in np.flatnonzero(forb_mask))
+    if forb_labels:
+        forb_xyz, _, _, forb_res_labels = _collect_heavy_atoms(forb_mask)
+        if len(forb_xyz) > 0:
+            forb_nn, _ = tree_bind.query(forb_xyz, k=1)
+            min_forb_dist = float(np.min(forb_nn))
+            tree_forb = cKDTree(forb_xyz)
+            forb_pairs = tree_forb.query_ball_tree(tree_bind, r=contact_cutoff_A)
+            for i_f, b_indices in enumerate(forb_pairs):
+                if b_indices:
+                    n_forb_contacts += len(b_indices)
+                    contacted_forb_set.add(forb_res_labels[i_f])
+
+    contacted_forb = tuple(sorted(contacted_forb_set))
+
+    warnings_list: list[str] = []
+    if geometry_source == "raw" and verdict == "clash":
+        warnings_list.append(
+            "Evaluated on raw unrelaxed coordinates: minor side-chain VDW overlaps (0.40-0.65 A) "
+            "from diffusion/folding predictors often resolve cleanly under FastRelax/OpenMMRelax. "
+            "Relax before hard-rejecting unless physically_impossible (<2.20 A) is triggered."
+        )
+    elif geometry_source == "raw" and verdict == "physically_impossible":
+        warnings_list.append(
+            f"Hard nuclear overlap (<{hard_overlap_A:.2f} A; min_distance={min_dist:.3f} A) on raw "
+            "coordinates indicates severe backbone/sidechain interpenetration that routine relaxation "
+            "is unlikely to repair without distorting the complex."
+        )
+    if contacted_forb:
+        warnings_list.append(
+            f"Binder contacts {len(contacted_forb)} forbidden residue(s) within {contact_cutoff_A:.2f} A "
+            f"({n_forb_contacts} heavy-atom pairs; min_dist={min_forb_dist:.2f} A): "
+            f"{', '.join(contacted_forb[:8])}."
+        )
+
+    site_labels = tuple(residues[i].pdb_label for i in np.flatnonzero(site_mask))
+    summary = (
+        f"Site steric clearance is {verdict.upper()} ({geometry_source} geometry): "
+        f"min_dist={min_dist:.3f} A, max_VDW_interpen={max_interpen:.3f} A, "
+        f"vdw_clashes={n_vdw_clashes}, hard_overlaps={n_hard_overlaps}"
+        + (
+            f", forbidden_contacts={n_forb_contacts} ({len(contacted_forb)}/{len(forb_labels)} residues)"
+            if forb_labels
+            else ""
+        )
+        + "."
+    )
+
+    return SiteStericClearanceReport(
+        target_chains=t_chains,
+        binder_chains=b_chains,
+        site_residues=site_labels,
+        forbidden_residues=forb_labels,
+        geometry_source=geometry_source,
+        vdw_tolerance_A=float(vdw_tolerance_A),
+        hard_overlap_A=float(hard_overlap_A),
+        contact_cutoff_A=float(contact_cutoff_A),
+        min_distance_A=min_dist,
+        max_interpenetration_A=float(max_interpen),
+        n_vdw_clashes=n_vdw_clashes,
+        n_hard_overlaps=n_hard_overlaps,
+        clash=has_clash,
+        physically_impossible=phys_impossible,
+        n_forbidden_contacts=n_forb_contacts,
+        n_contacted_forbidden_residues=len(contacted_forb),
+        contacted_forbidden_residues=contacted_forb,
+        min_forbidden_distance_A=min_forb_dist,
+        worst_clashes=worst_clashes,
+        verdict=verdict,
+        warnings=tuple(warnings_list),
+        summary=summary,
     )

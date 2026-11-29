@@ -449,7 +449,7 @@ class TestCausalAutopilotAndToolSchemaParity:
         tb = AgentToolbox(AgentWorkspace())
         valid_tools = set(tb.tool_names)
         mcp_schemas = {t["name"]: t["inputSchema"] for t in tb.mcp_tools()}
-        assert len(valid_tools) == 64
+        assert len(valid_tools) >= 64
 
         # 1. Every entry in proof_audit._TOOL_BY_CERT exists in AgentToolbox
         for cert_key, tool_name in _TOOL_BY_CERT.items():

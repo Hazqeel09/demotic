@@ -1,6 +1,11 @@
 """Core macromolecular representations and structure I/O."""
 
-from .adapters import PredictedComplex, load_alphafold_complex, load_boltz_complex
+from .adapters import (
+    PredictedComplex,
+    load_alphafold_complex,
+    load_boltz_complex,
+    load_chai_complex,
+)
 from .batch import PoseBatch
 from .evidence import (
     ClaimStatus,
@@ -92,6 +97,7 @@ __all__ = [
     "load_atom_array",
     "load_atom_array_from_string",
     "load_boltz_complex",
+    "load_chai_complex",
     "parse_epitope_spec",
     "parse_interface_spec",
     "prepare_structure",

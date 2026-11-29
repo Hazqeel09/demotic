@@ -3,6 +3,34 @@
 All notable changes to **Demotic** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [0.12.0] - 2026-11-29
+
+### Added
+- **Designability-First Pre-Flight Campaign Compiler (`demotic.planning.campaign_planner`)**:
+  - `discover_designable_epitopes`: automatically discovers top-$k$ exposed (FreeSASA Tien-2013 RSA), directional GlycoSHIELD-free, 6 A Fibonacci-sphere reachable, Bogan-Thorn/Cao hotspot-enriched contiguous surface patches within `max_paratope_span_A`, pre-verified with `audit_design_spec` and Lean-4 `certify_spherical_separation` (`demotic discover-epitopes`).
+  - `assess_target_designability` & `rank_target_portfolio`: gates targets (`eligible` / `rescuable` / `blocked`) BEFORE spending GPU hours, automatically rescuing blanket-glycan spec collapses and falling back to discovered epitopes.
+  - `optimize_draw_schedule`: exact SNR-regime compute planner comparing uniform schedules against multi-rung successive halving (`mean` and noise-aware `any_max`) via non-central-$t$/Beta recall (`plan_funnel`), Lean-4 `certify_fwer_draws`, `certify_reliability_and_evalue` (Spearman-Brown ICC), and `certify_goodhart_risk` — exposing the low-SNR phase transition where aggressive rung-1 halving wipes out true positives (`1/3/9` -> ~45% recall) while uniform schedules preserve >=95% recall.
+  - `compile_campaign_plan`: one-call pre-flight compiler emitting `launch_approved`, attractor-safe binder lengths (`50..64` aa miniprotein or `112..130` aa VHH, avoiding the 73–76 aa ubiquitin generative attractor), ready-to-run YAML, and explicit `do_not_do` vetoes (`demotic plan-campaign`).
+- **Volumetric-vs-Contact Glycan Separation & Automatic Spec Rescue (`demotic.planning.proof_audit`, `demotic.planning.spec_audit`)**:
+  - Added `glycan_constraint_mode: Literal["volumetric_reachability", "contact_prohibition"] = "volumetric_reachability"` to `proof_carrying_audit`, eliminating the double-inflation bug where promoting a 16 A directional glycan cone mask into per-residue `hard_forbidden` added a second 10 A `min_sep_A` halo (26 A total) and collapsed reachable glycoprotein epitopes to empty.
+  - Added `rescue_design_spec` (`SpecRescueReport`) to detect and rescue existing specs collapsed by blanket directional glycan masks in `forbidden_patches`.
+- **Element-Aware Site Steric Clearance & Batched/Parallel Interface Confidence (`demotic.analysis.metrics`, `demotic.analysis.confidence`)**:
+  - Added `check_site_steric_clearance` (`SiteStericClearanceReport`, `BONDI_VDW_RADII_A`, `demotic site-clearance`) using exact Bondi (1964) / MolProbity heavy-atom VDW radii (keeping real polar H-bonds like O...N at 2.8 A clear while flagging C...C clashes at 2.9 A and `<2.20 A` nuclear overlaps as `physically_impossible`), plus optional forbidden-patch contact auditing (`<4.50 A`) and raw-coordinate guardrails.
+  - Added native thread-parallel `compute_interface_confidence_batch` over `PredictedComplex` or `(Pose, pae, plddt)` ensembles with bit-identical outputs and shared-host-friendly default worker capping.
+- **Data-Driven ICC(1) & Nested Seed-vs-Sample Variance Decomposition (`demotic.validation.reproducibility`)**:
+  - Added `compute_variance_components` (`OneWayVarianceReport`) implementing exact Shrout & Fleiss (1979) / Bliese (2000) unbalanced $k_0$ one-way random-effects ICC(1), exact Searle (1971) / McGraw-Wong (1996) F-distribution 95% CIs, Koo & Li (2016) reliability tiers, and direct `"add_samples_per_seed"` vs `"add_seeds"` variance-owner attribution.
+  - Added `analyze_ensemble_variance` (`EnsembleVarianceReport`, `demotic icc-variance`) accepting nested `{design_id: {seed_id: [draws...]}}` or flat `{design_id: [draws...]}` cohorts to compute per-design seed ICC(1), joint floor convergence rates with Wilson 95% CIs, cohort between-design `single_draw_icc` + $\hat{\sigma}_w$, and an automatically attached Lean-4 `reliability_certificate` (`certify_reliability_and_evalue`).
+- **Two-Stage Confirmation Subset Selection, Manifest Export & Subset Co-Folding (`demotic.predict.workflows`)**:
+  - Added `select_confirmation_subset` (`SubsetCandidateSpec`, `SubsetConfirmationPlan`, `demotic confirm-subset`) supporting `"provisional_and_borderline"`, `"top_k"`, and `"explicit_subset"` (`include_ids`/`exclude_ids`/`max_per_target`/`max_candidates`) with disjoint Stage-2 seed allocation, compute-savings accounting, and atomic portable JSON manifests (`write_manifest`) directly consumable by external folding pipelines (Boltz-2, Chai-1, Protenix, `prep-ortho`).
+  - Added `run_two_stage_confirmation` (`TwoStageConfirmationReport`) executing resumable Stage-2 co-folding ONLY on the chosen subset via any `StructurePredictor` backend, parallel `compute_interface_confidence_batch` scoring, Stage-1+2 draw merging with Winner's-Curse regression-to-the-mean diagnosis, and live subset ICC + Lean-4 reliability certification.
+- **Full Chai-1 PAE/pLDDT Folding & Native Adapter (`demotic.core.adapters.load_chai_complex`, `Pose.from_chai`, `demotic.predict.backends.ChaiBackend`)**:
+  - Added `load_chai_complex` / `Pose.from_chai` (plus `DirectoryPredictorBackend(..., source_format="chai")` and `load_pose(chai_dir=...)`) with automatic discovery of `pred.model_idx_{i}.cif`, `scores.model_idx_{i}.npz`, companion `pae`/`plddt` `.npz`/`.npy` files, AND automatic mmCIF B-factor pLDDT extraction fallback when no separate pLDDT array was written.
+  - Upgraded `ChaiBackend` to default to `use_python_api=True` (invoking `chai_lab.chai1.run_inference` in-env or in a separate Chai venv via `python_executable=...`), forwarding `seed` and persisting full `pae.model_idx_{i}.npz` & `plddt.model_idx_{i}.npz` (plus static `ChaiBackend.save_candidates_confidence` helper) so Chai-1 outputs feed directly into exact Dunbrack ipSAE v4, pDockQ2, LIS, and `cross_family_verify`.
+- **70 Strictly Typed MCP Tools (`demotic.agent.toolbox`)**: Added `discover_epitopes`, `plan_design_campaign`, `optimize_draw_schedule`, `check_site_clearance`, `analyze_icc_variance`, and `plan_confirmation_subset`, plus exposed `glycan_constraint_mode` on `proof_carrying_audit`.
+
+### Fixed
+- Synchronized package version metadata to `0.12.0` across `pyproject.toml`, `src/demotic/__init__.py`, `CITATION.cff`, `README.md`, and `AGENTS.md` (eliminating stale `0.10.0` version drift).
+
 ## [0.11.0] - 2026-11-29
 
 ### Added

@@ -29,6 +29,13 @@ _GIT_CACHE: dict[str, Any] | None = None
 
 
 def _package_version(name: str, fallback: str = "unknown") -> str:
+    if name == "demotic":
+        import sys
+
+        mod = sys.modules.get("demotic")
+        ver = getattr(mod, "__version__", None) if mod is not None else None
+        if isinstance(ver, str) and ver.strip():
+            return ver.strip()
     try:
         return version(name)
     except PackageNotFoundError:
@@ -222,7 +229,7 @@ def capture_provenance(
         resolved_dev = "cuda" if torch.cuda.is_available() else "cpu"
 
     return ProvenanceStamp(
-        demotic_version=_package_version("demotic", fallback="0.10.0"),
+        demotic_version=_package_version("demotic", fallback="0.12.0"),
         git_commit=git["commit"],
         git_short_commit=git["short_commit"],
         git_branch=git["branch"],

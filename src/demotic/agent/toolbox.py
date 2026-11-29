@@ -18,7 +18,7 @@ from demotic.agent.workspace import AgentWorkspace
 from demotic.analysis.epitope import analyze_epitope_usage
 from demotic.analysis.interactions import find_disulfides
 from demotic.analysis.interface import InterfaceAnalyzer, interface_score_ensemble
-from demotic.analysis.metrics import compute_clashscore
+from demotic.analysis.metrics import check_site_steric_clearance, compute_clashscore
 from demotic.analysis.solvation import analyze_interface_solvation
 from demotic.analysis.specificity import compute_specificity_margin
 from demotic.analysis.stability import analyze_bound_vs_unbound, analyze_monomer_stability
@@ -69,6 +69,11 @@ from demotic.pipeline.funnel import (
     screen_and_confirm,
 )
 from demotic.pipeline.repro import verify_reproduction_package
+from demotic.planning.campaign_planner import (
+    compile_campaign_plan,
+    discover_designable_epitopes,
+    optimize_draw_schedule,
+)
 from demotic.planning.decision import CampaignDecisionState, recommend_campaign_action
 from demotic.planning.policy import MetricRule, SelectionPolicy, VetoRule, accept_improvement
 from demotic.planning.proof_audit import proof_carrying_audit
@@ -88,6 +93,7 @@ from demotic.planning.voi import (
     plan_next_action,
 )
 from demotic.predict.backends import discover_predictors
+from demotic.predict.workflows import SubsetCandidateSpec, select_confirmation_subset
 from demotic.scoring.mlip import AnalyticalNonbondedBackend, MLIPScoreFunction
 from demotic.scoring.openmm_scoring import OpenMMScoreFunction
 from demotic.scoring.score_function import ScoreFunction
@@ -105,7 +111,10 @@ from demotic.validation.bench import BenchItem, CalibrationBench
 from demotic.validation.certification import certify
 from demotic.validation.decoy_generator import DecoyKind, make_decoys
 from demotic.validation.reference import run_reference_validation_suite
-from demotic.validation.reproducibility import AnytimeSequentialMonitor
+from demotic.validation.reproducibility import (
+    AnytimeSequentialMonitor,
+    analyze_ensemble_variance,
+)
 
 # ---------------------------------------------------------------------------
 # Strict Pydantic Input Schemas (used for validation + LLM JSON schema export)
@@ -116,6 +125,7 @@ class LoadPoseInput(BaseModel):
     sequence: str | None = Field(default=None, description="1-letter amino acid sequence (use '/' for multiple chains) to build an idealized extended pose.")
     boltz_dir: str | None = Field(default=None, description="Path to a Boltz-1/2/Gen output directory (auto-loads structure + PAE + pLDDT).")
     alphafold_dir: str | None = Field(default=None, description="Path to an AlphaFold2/3/ColabFold output directory (auto-loads structure + PAE + pLDDT).")
+    chai_dir: str | None = Field(default=None, description="Path to a Chai-1 output directory (auto-loads structure + PAE + pLDDT / CIF B-factor fallback).")
     pose_id: str | None = Field(default=None, description="Optional friendly handle name.")
     chains: list[str] | None = Field(default=None, description="Optional chain ID whitelist.")
     prepare_ligands: bool = Field(default=False, description="Parameterize small-molecule ligands with RosettaGenFF (recommended for mmCIF complexes).")
@@ -643,7 +653,15 @@ class ProofCarryingAuditInput(BaseModel):
     required_epitope: list[str] = Field(default_factory=list, description="Required epitope residue labels/ranges.")
     forbidden_patches: list[str] = Field(default_factory=list, description="Soft forbidden patch labels/ranges.")
     hard_forbidden: list[str] = Field(default_factory=list, description="Hard-forbidden residues (strict precedence over required).")
-    auto_shield_glycans: bool = Field(default=True, description="Auto-promote directional GlycoSHIELD masked residues to hard_forbidden.")
+    auto_shield_glycans: bool = Field(default=True, description="Auto-compute directional GlycoSHIELD cones and reachability.")
+    glycan_constraint_mode: Literal["volumetric_reachability", "contact_prohibition"] = Field(
+        default="volumetric_reachability",
+        description=(
+            "How glycan cones are enforced: 'volumetric_reachability' (recommended default; checks 6 A "
+            "Fibonacci-sphere reachability + post-fold binder-vs-cone clash without double-inflating "
+            "the 16 A cone by a second 10 A min_sep_A halo) or 'contact_prohibition' (legacy blanket hard_forbidden)."
+        ),
+    )
     explicit_glycan_sites: list[str] = Field(default_factory=list, description="Optional explicit glycosylated residue labels.")
     n_observed_negatives: int | None = Field(default=None, ge=1, description="Observed calibration negatives for n*=59 / BH=100 sample-complexity audit.")
     n_designs: int | None = Field(default=None, ge=1, description="Cohort size N for simultaneous-FWER draw audit.")
@@ -762,6 +780,116 @@ class CertifyEpistasisAndResistanceInput(BaseModel):
     n_drugs: int | None = Field(default=None, ge=1, description="Number of orthogonal drugs/binders in cocktail.")
     mutation_rate: float | None = Field(default=None, gt=0.0, lt=1.0, description="Per-target escape mutation probability mu.")
     cross_resistance_rho: float | None = Field(default=None, gt=0.0, le=1.0, description="Cross-resistance probability rho.")
+
+
+class DiscoverEpitopesInput(BaseModel):
+    pose_id: str = Field(description="Target antigen/receptor pose handle in workspace.")
+    target_chains: list[str] | None = Field(default=None, description="Optional target chain IDs (default: all chains).")
+    hard_forbidden: list[str] = Field(default_factory=list, description="Hard-forbidden residue labels/ranges (catalytic/autoimmune/off-target).")
+    explicit_glycan_sites: list[str] = Field(default_factory=list, description="Optional explicit N-glycan residue labels.")
+    min_rsa: float = Field(default=0.25, ge=0.0, le=1.0, description="Minimum relative solvent accessibility (Tien-2013 RSA).")
+    min_sep_A: float = Field(default=10.0, gt=0.0, le=30.0, description="Minimum 3D heavy-atom separation from hard_forbidden (A).")
+    patch_size: int = Field(default=8, ge=3, le=30, description="Number of target residues per discovered epitope patch.")
+    max_paratope_span_A: float = Field(default=26.0, gt=5.0, le=60.0, description="Maximum CA-CA diameter of each patch (A).")
+    top_k: int = Field(default=3, ge=1, le=10, description="Number of non-overlapping top-ranked epitopes to return.")
+    n_directions: int = Field(default=32, ge=8, le=256, description="Fibonacci-sphere directions per residue for 6 A reachability.")
+
+
+class PlanDesignCampaignInput(BaseModel):
+    pose_id: str = Field(description="Target antigen/receptor pose handle in workspace.")
+    target_id: str | None = Field(default=None, description="Optional human-readable target name.")
+    required_epitope: list[str] = Field(default_factory=list, description="Optional required epitope labels/ranges (auto-discovered if omitted).")
+    forbidden_patches: list[str] = Field(default_factory=list, description="Optional soft forbidden patch labels/ranges.")
+    hard_forbidden: list[str] = Field(default_factory=list, description="Optional hard-forbidden residue labels/ranges.")
+    explicit_glycan_sites: list[str] = Field(default_factory=list, description="Optional explicit N-glycan residue labels.")
+    target_chains: list[str] | None = Field(default=None, description="Optional target chain IDs.")
+    n_designs: int = Field(default=48, ge=1, description="Number of candidate designs N to screen.")
+    sigma_w: float = Field(default=0.063, gt=0.0, description="Within-design measurement noise std.")
+    threshold: float = Field(default=0.70, description="Selection pass threshold.")
+    margin: float = Field(default=0.03, gt=0.0, description="Target margin above/below threshold.")
+    delta: float = Field(default=0.05, gt=0.0, lt=0.5, description="Simultaneous FWER level delta.")
+    target_recall: float = Field(default=0.95, gt=0.0, lt=1.0, description="Minimum true-positive recall across schedule.")
+    single_draw_icc: float | None = Field(default=None, ge=-1.0, le=1.0, description="Optional single-draw ICC(1,1) reliability.")
+    modality: Literal["miniprotein", "vhh_nanobody"] = Field(
+        default="miniprotein",
+        description="Binder modality ('miniprotein' -> 50..64 aa or 'vhh_nanobody' -> 112..130 aa, both avoiding 73..76 aa ubiquitin attractor).",
+    )
+    cost_per_eval_usd: float | None = Field(default=None, ge=0.0, description="Optional USD cost per structure-prediction evaluation.")
+
+
+class OptimizeDrawScheduleInput(BaseModel):
+    n_designs: int = Field(ge=1, description="Number of candidate designs N to screen.")
+    sigma_w: float = Field(gt=0.0, description="Within-design per-draw noise std.")
+    threshold: float = Field(description="Selection pass threshold.")
+    margin: float = Field(gt=0.0, description="True-positive margin above/below threshold.")
+    delta: float = Field(default=0.05, gt=0.0, lt=0.5, description="Simultaneous FWER level delta.")
+    target_recall: float = Field(default=0.95, gt=0.0, lt=1.0, description="Minimum true-positive recall.")
+    single_draw_icc: float | None = Field(default=None, ge=-1.0, le=1.0, description="Optional single-draw ICC(1,1) for Spearman-Brown replicate floor.")
+    target_reliability: float = Field(default=0.90, gt=0.0, lt=1.0, description="Target Spearman-Brown reliability.")
+    higher_is_better: bool = Field(default=True, description="True if higher score is better (e.g. ipSAE/ipTM).")
+    cost_per_eval_usd: float | None = Field(default=None, ge=0.0, description="Optional USD cost per evaluation.")
+    selection_fraction: float = Field(default=0.05, gt=0.0, lt=1.0, description="Top-alpha selection fraction for Goodhart drift check.")
+
+
+class CheckSiteClearanceInput(BaseModel):
+    pose_id: str = Field(description="Complex pose handle in workspace.")
+    target_chains: list[str] = Field(min_length=1, description="Target chain IDs.")
+    binder_chains: list[str] = Field(min_length=1, description="Binder chain IDs.")
+    site_residues: list[str] = Field(default_factory=list, description="Optional target site/epitope residue labels/ranges (default: all target chains).")
+    forbidden_residues: list[str] = Field(default_factory=list, description="Optional forbidden/protected residue labels/ranges to check for heavy-atom contacts.")
+    vdw_tolerance_A: float = Field(default=0.40, ge=0.0, le=2.0, description="Allowed Bondi VDW interpenetration (A; MolProbity 0.40 A keeps H-bonds clear).")
+    hard_overlap_A: float = Field(default=2.20, gt=0.1, le=4.0, description="Hard heavy-atom distance floor (A) for physically_impossible overlaps.")
+    contact_cutoff_A: float = Field(default=4.50, gt=0.5, le=12.0, description="Heavy-atom contact cutoff (A) for forbidden_residues.")
+    geometry_source: Literal["raw", "relaxed", "crystal"] = Field(
+        default="raw",
+        description="Coordinate provenance ('raw', 'relaxed', or 'crystal') for raw-geometry clash guardrails.",
+    )
+
+
+class AnalyzeIccVarianceInput(BaseModel):
+    cohort: dict[str, dict[str, list[float]] | list[float]] = Field(
+        description=(
+            "Either nested {design_id: {seed_id: [draws...]}} (for between-seed vs within-seed ICC(1) "
+            "AND cohort single_draw_icc) or flat {design_id: [draws...]} (for between-design cohort ICC)."
+        )
+    )
+    primary_floor: float | None = Field(default=None, description="Optional primary metric pass floor for convergence rate.")
+    secondary_draws: dict[str, dict[str, list[float]]] | None = Field(
+        default=None, description="Optional aligned secondary metric draws per design (e.g. epitope_recall)."
+    )
+    secondary_floors: dict[str, float] | None = Field(
+        default=None, description="Optional minimum pass floors for secondary_draws metrics."
+    )
+    higher_is_better: bool = Field(default=True, description="True if higher primary metric is better.")
+    alpha: float = Field(default=0.05, gt=0.0, lt=0.5, description="Confidence interval alpha (default 0.05 -> 95% CI).")
+    target_reliability: float = Field(default=0.90, gt=0.0, lt=1.0, description="Target Spearman-Brown reliability.")
+
+
+class SubsetCandidateInput(BaseModel):
+    candidate_id: str = Field(description="Unique candidate design identifier.")
+    chains: dict[str, str] = Field(description="Chain ID -> amino-acid sequence map for co-folding.")
+    interface: str = Field(description="Interface split spec (e.g. 'A_B').")
+    stage1_draws: list[float] = Field(default_factory=list, description="Stage-1 score draws already collected.")
+    stage1_seeds: list[int] = Field(default_factory=list, description="Stage-1 random seeds already used.")
+    target_id: str | None = Field(default=None, description="Optional target identifier for per-target stratification.")
+
+
+class PlanConfirmationSubsetInput(BaseModel):
+    candidates: list[SubsetCandidateInput] = Field(min_length=1, description="Stage-1 candidate pool.")
+    target_threshold: float = Field(description="Target pass threshold (e.g. 0.70 ipSAE).")
+    sigma_w: float | None = Field(default=None, ge=0.0, description="Within-design noise std (auto-estimated from Stage-1 draws if omitted).")
+    stage2_total_draws: int = Field(default=8, ge=2, description="Target cumulative draws per selected candidate.")
+    selection_mode: Literal["provisional_and_borderline", "top_k", "explicit_subset"] = Field(
+        default="provisional_and_borderline",
+        description="Selection strategy: Winner's-Curse provisional/borderline, top_k, or explicit_subset.",
+    )
+    include_ids: list[str] = Field(default_factory=list, description="Explicit candidate IDs to fold (required for explicit_subset).")
+    exclude_ids: list[str] = Field(default_factory=list, description="Candidate IDs to exclude from Stage-2 folding.")
+    max_candidates: int | None = Field(default=None, ge=1, description="Optional global cap on selected candidates.")
+    max_per_target: int | None = Field(default=None, ge=1, description="Optional per-target cap on selected candidates.")
+    top_k: int | None = Field(default=None, ge=1, description="Number of top candidates for selection_mode='top_k'.")
+    higher_is_better: bool = Field(default=True, description="True if higher score is better.")
+    manifest_output_path: str | None = Field(default=None, description="Optional path to write portable Stage-2 JSON manifest.")
 
 
 # ---------------------------------------------------------------------------
@@ -1320,12 +1448,48 @@ class AgentToolbox:
             CertifyEpistasisAndResistanceInput,
             self._handle_certify_epistasis_and_resistance,
         )
+        self._register(
+            "discover_epitopes",
+            "Designability-first automatic epitope discovery: finds top-k exposed (Tien-2013 RSA), GlycoSHIELD-free, 6 A Fibonacci-sphere reachable, hotspot-enriched contiguous surface patches pre-certified with audit_design_spec and Lean-4 spherical separation.",
+            DiscoverEpitopesInput,
+            self._handle_discover_epitopes,
+        )
+        self._register(
+            "plan_design_campaign",
+            "One-call Designability-First Campaign Compiler: gates target designability (auto-rescuing blanket-glycan specs or auto-discovering epitopes), picks attractor-safe binder lengths (avoiding 73-76 aa ubiquitin), selects the cheapest certified draw schedule, and emits ready-to-run YAML + DO-NOT-DO vetoes BEFORE spending GPU.",
+            PlanDesignCampaignInput,
+            self._handle_plan_design_campaign,
+        )
+        self._register(
+            "optimize_draw_schedule",
+            "Exact SNR-regime draw-schedule optimizer: compares uniform vs staged successive halving (mean & noise-aware any_max) via non-central-t/Beta recall, Lean-4 FWER draws, Spearman-Brown ICC reliability, and Goodhart drift — preventing low-SNR rung-1 false-negative collapse.",
+            OptimizeDrawScheduleInput,
+            self._handle_optimize_draw_schedule,
+        )
+        self._register(
+            "check_site_clearance",
+            "Element-aware Bondi (1964) / MolProbity VDW steric clearance & forbidden-patch contact audit: cleanly separates valid polar H-bonds (O...N 2.8 A = clear) from hydrophobic clashes (C...C 2.9 A = clash) and nuclear overlaps (<2.2 A = physically_impossible).",
+            CheckSiteClearanceInput,
+            self._handle_check_site_clearance,
+        )
+        self._register(
+            "analyze_icc_variance",
+            "Unbalanced Shrout-Fleiss/Bliese ICC(1) & Searle F-CI variance decomposition: separates between-seed vs within-seed noise (telling you whether to add samples per seed or independent seeds) AND computes cohort between-design single_draw_icc + Lean-4 reliability certificate.",
+            AnalyzeIccVarianceInput,
+            self._handle_analyze_icc_variance,
+        )
+        self._register(
+            "plan_confirmation_subset",
+            "Two-stage confirmation subset planner & manifest exporter: selects the exact chosen/provisional/top-k subset of candidates for Stage-2 co-folding, allocates disjoint seeds, quantifies compute saved vs full cohort, and optionally writes a portable JSON manifest for external runners (Boltz-2/Chai-1/Protenix/prep-ortho).",
+            PlanConfirmationSubsetInput,
+            self._handle_plan_confirmation_subset,
+        )
 
     def _handle_load_pose(self, inp: LoadPoseInput) -> ToolResponse:
-        sources = [bool(inp.path), bool(inp.sequence), bool(inp.boltz_dir), bool(inp.alphafold_dir)]
+        sources = [bool(inp.path), bool(inp.sequence), bool(inp.boltz_dir), bool(inp.alphafold_dir), bool(inp.chai_dir)]
         if sum(sources) != 1:
             raise ValueError(
-                "Provide exactly one of `path`, `sequence`, `boltz_dir`, or `alphafold_dir`."
+                "Provide exactly one of `path`, `sequence`, `boltz_dir`, `alphafold_dir`, or `chai_dir`."
             )
         dev = inp.device or self.workspace.default_device
         prep_info: dict[str, object] | None = None
@@ -1351,6 +1515,17 @@ class AgentToolbox:
             pose = loaded_obj.pose
             op = "load_alphafold"
             params = {"alphafold_dir": inp.alphafold_dir, "chains": inp.chains}
+        elif inp.chai_dir:
+            loaded_obj = Pose.from_chai(
+                inp.chai_dir,
+                chains=inp.chains,
+                prepare_ligands=inp.prepare_ligands,
+                device=dev,
+                name=inp.pose_id,
+            )
+            pose = loaded_obj.pose
+            op = "load_chai"
+            params = {"chai_dir": inp.chai_dir, "chains": inp.chains}
         elif inp.path:
             if inp.fix_structure and inp.prepare_ligands:
                 raise ValueError(
@@ -3027,6 +3202,7 @@ class AgentToolbox:
             forbidden_patches=inp.forbidden_patches,
             hard_forbidden=inp.hard_forbidden,
             auto_shield_glycans=inp.auto_shield_glycans,
+            glycan_constraint_mode=inp.glycan_constraint_mode,
             explicit_glycan_sites=inp.explicit_glycan_sites,
             n_observed_negatives=inp.n_observed_negatives,
             n_designs=inp.n_designs,
@@ -3324,4 +3500,188 @@ class AgentToolbox:
             data=data,
             next_suggested_tools=("proof_carrying_audit", "repair_pose"),
             guardrails=tuple(guards),
+        )
+
+    def _handle_discover_epitopes(self, inp: DiscoverEpitopesInput) -> ToolResponse:
+        pose = self.workspace.get(inp.pose_id)
+        rep = discover_designable_epitopes(
+            pose,
+            target_chains=inp.target_chains,
+            hard_forbidden=inp.hard_forbidden,
+            explicit_glycan_sites=inp.explicit_glycan_sites,
+            min_rsa=inp.min_rsa,
+            min_sep_A=inp.min_sep_A,
+            patch_size=inp.patch_size,
+            max_paratope_span_A=inp.max_paratope_span_A,
+            top_k=inp.top_k,
+            n_directions=inp.n_directions,
+        )
+        guards: tuple[str, ...] = (
+            ("No reachable, glycan-free surface epitopes satisfied all constraints on this target.",)
+            if not rep.epitopes
+            else ()
+        )
+        return ToolResponse(
+            ok=True,
+            tool="discover_epitopes",
+            pose_id=inp.pose_id,
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("plan_design_campaign", "proof_carrying_audit"),
+            guardrails=guards,
+        )
+
+    def _handle_plan_design_campaign(self, inp: PlanDesignCampaignInput) -> ToolResponse:
+        pose = self.workspace.get(inp.pose_id)
+        plan = compile_campaign_plan(
+            pose,
+            target_id=inp.target_id,
+            required_epitope=inp.required_epitope,
+            forbidden_patches=inp.forbidden_patches,
+            hard_forbidden=inp.hard_forbidden,
+            explicit_glycan_sites=inp.explicit_glycan_sites,
+            target_chains=inp.target_chains,
+            n_designs=inp.n_designs,
+            sigma_w=inp.sigma_w,
+            threshold=inp.threshold,
+            margin=inp.margin,
+            delta=inp.delta,
+            target_recall=inp.target_recall,
+            single_draw_icc=inp.single_draw_icc,
+            modality=inp.modality,
+            cost_per_eval_usd=inp.cost_per_eval_usd,
+        )
+        guards = tuple(f"DO NOT: {v}" for v in plan.do_not_do[:4])
+        return ToolResponse(
+            ok=True,
+            tool="plan_design_campaign",
+            pose_id=inp.pose_id,
+            summary=plan.summary,
+            data=plan.to_dict(),
+            next_suggested_tools=("proof_carrying_audit", "optimize_draw_schedule"),
+            guardrails=guards,
+        )
+
+    def _handle_optimize_draw_schedule(self, inp: OptimizeDrawScheduleInput) -> ToolResponse:
+        rep = optimize_draw_schedule(
+            n_designs=inp.n_designs,
+            sigma_w=inp.sigma_w,
+            threshold=inp.threshold,
+            margin=inp.margin,
+            delta=inp.delta,
+            target_recall=inp.target_recall,
+            single_draw_icc=inp.single_draw_icc,
+            target_reliability=inp.target_reliability,
+            higher_is_better=inp.higher_is_better,
+            cost_per_eval_usd=inp.cost_per_eval_usd,
+            selection_fraction=inp.selection_fraction,
+        )
+        guards: list[str] = []
+        if rep.snr < 0.75:
+            guards.append(
+                f"Low-SNR regime (SNR={rep.snr:.2f}): avoid 1-draw rung-1 aggressive halving "
+                "which wipes out true positives; use the recommended schedule."
+            )
+        return ToolResponse(
+            ok=True,
+            tool="optimize_draw_schedule",
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("screen_and_confirm", "certify_fwer_draws"),
+            guardrails=tuple(guards),
+        )
+
+    def _handle_check_site_clearance(self, inp: CheckSiteClearanceInput) -> ToolResponse:
+        pose = self.workspace.get(inp.pose_id)
+        rep = check_site_steric_clearance(
+            pose,
+            target_chains=inp.target_chains,
+            binder_chains=inp.binder_chains,
+            site_residues=inp.site_residues,
+            forbidden_residues=inp.forbidden_residues,
+            vdw_tolerance_A=inp.vdw_tolerance_A,
+            hard_overlap_A=inp.hard_overlap_A,
+            contact_cutoff_A=inp.contact_cutoff_A,
+            geometry_source=inp.geometry_source,
+        )
+        return ToolResponse(
+            ok=True,
+            tool="check_site_clearance",
+            pose_id=inp.pose_id,
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("relax_pose", "check_glycan_shield"),
+            guardrails=rep.warnings,
+        )
+
+    def _handle_analyze_icc_variance(self, inp: AnalyzeIccVarianceInput) -> ToolResponse:
+        rep = analyze_ensemble_variance(
+            inp.cohort,
+            primary_floor=inp.primary_floor,
+            secondary_draws=inp.secondary_draws,
+            secondary_floors=inp.secondary_floors,
+            higher_is_better=inp.higher_is_better,
+            alpha=inp.alpha,
+            target_reliability=inp.target_reliability,
+        )
+        guards: list[str] = []
+        if rep.sampling_recommendation == "add_samples_per_seed":
+            guards.append(
+                f"Sampling-dominated noise (mean seed ICC(1)={rep.mean_seed_icc1:.3f}): "
+                "add diffusion samples per seed rather than wasting compute on extra seeds."
+            )
+        elif rep.sampling_recommendation == "add_seeds":
+            guards.append(
+                f"Seed-dominated basin switching (mean seed ICC(1)={rep.mean_seed_icc1:.3f}): "
+                "add independent random seeds rather than extra samples inside one seed."
+            )
+        return ToolResponse(
+            ok=True,
+            tool="analyze_icc_variance",
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("optimize_draw_schedule", "plan_confirmation_subset"),
+            guardrails=tuple(guards),
+        )
+
+    def _handle_plan_confirmation_subset(self, inp: PlanConfirmationSubsetInput) -> ToolResponse:
+        specs = [
+            SubsetCandidateSpec(
+                candidate_id=c.candidate_id,
+                chains=dict(c.chains),
+                interface=c.interface,
+                stage1_draws=tuple(float(x) for x in c.stage1_draws),
+                stage1_seeds=tuple(int(s) for s in c.stage1_seeds),
+                target_id=c.target_id,
+            )
+            for c in inp.candidates
+        ]
+        plan = select_confirmation_subset(
+            specs,
+            target_threshold=inp.target_threshold,
+            sigma_w=inp.sigma_w,
+            stage2_total_draws=inp.stage2_total_draws,
+            selection_mode=inp.selection_mode,
+            include_ids=inp.include_ids,
+            exclude_ids=inp.exclude_ids,
+            max_candidates=inp.max_candidates,
+            max_per_target=inp.max_per_target,
+            top_k=inp.top_k,
+            higher_is_better=inp.higher_is_better,
+        )
+        data = plan.to_dict()
+        if inp.manifest_output_path:
+            out_p = plan.write_manifest(inp.manifest_output_path)
+            data["manifest_path"] = str(out_p)
+        return ToolResponse(
+            ok=True,
+            tool="plan_confirmation_subset",
+            summary=plan.summary,
+            data=data,
+            next_suggested_tools=("screen_and_confirm", "analyze_icc_variance"),
+            guardrails=(
+                ("Zero candidates selected for Stage-2 folding under current gate/constraints.",)
+                if plan.n_selected == 0
+                else ()
+            ),
         )

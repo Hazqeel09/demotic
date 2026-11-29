@@ -5,6 +5,7 @@ from .confidence import (
     ConfidenceReport,
     classify_confidence_regime,
     compute_interface_confidence,
+    compute_interface_confidence_batch,
     load_confidence_arrays,
 )
 from .epitope import (
@@ -37,10 +38,15 @@ from .interface import (
     interface_score_ensemble,
 )
 from .metrics import (
+    BONDI_VDW_RADII_A,
     ClashReport,
     DockQReport,
+    GeometrySource,
     QualityReport,
     RamachandranReport,
+    SiteClearanceVerdict,
+    SiteStericClearanceReport,
+    check_site_steric_clearance,
     compute_clashscore,
     compute_dockq,
     compute_lddt,
@@ -81,6 +87,7 @@ from .surface import (
 )
 
 __all__ = [
+    "BONDI_VDW_RADII_A",
     "DEFAULT_INTERFACE_FLOORS",
     "BoundVsUnboundReport",
     "BuriedUnsatResult",
@@ -94,6 +101,7 @@ __all__ = [
     "EpitopePatchUsage",
     "EpitopeSeparabilityVerdict",
     "EpitopeUsageReport",
+    "GeometrySource",
     "HydrogenBond",
     "InterfaceAnalyzer",
     "InterfaceEnsembleMetric",
@@ -110,6 +118,8 @@ __all__ = [
     "ResidueRole",
     "SaltBridge",
     "SasaResult",
+    "SiteClearanceVerdict",
+    "SiteStericClearanceReport",
     "SolvationReport",
     "SpecificityMarginReport",
     "SpecificityVerdict",
@@ -119,10 +129,12 @@ __all__ = [
     "analyze_interface_solvation",
     "analyze_monomer_stability",
     "buns_batch",
+    "check_site_steric_clearance",
     "classify_confidence_regime",
     "compute_clashscore",
     "compute_dockq",
     "compute_interface_confidence",
+    "compute_interface_confidence_batch",
     "compute_lddt",
     "compute_packstat",
     "compute_per_residue_secondary_structure",

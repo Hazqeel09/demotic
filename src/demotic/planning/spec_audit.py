@@ -2364,3 +2364,164 @@ def reconcile_chain_residue_numbering(
         unmapped_labels=tuple(unmapped),
         summary=summary,
     )
+
+
+# ---------------------------------------------------------------------------
+# 10. Volumetric-vs-Contact Spec Rescue (Separating Glycan Cones from Footprints)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SpecRescueReport:
+    """Result of separating volumetric glycan masks from per-residue contact prohibitions."""
+
+    target_name: str
+    rescued: bool
+    blanket_glycan_mask_detected: bool
+    dropped_blanket_forbidden: tuple[str, ...]
+    before_audit: DesignSpecAuditReport
+    after_audit: DesignSpecAuditReport
+    reachability: EpitopeReachabilityReport | None
+    reconciled_required: tuple[str, ...]
+    retained_forbidden: tuple[str, ...]
+    retained_hard_forbidden: tuple[str, ...]
+    summary: str
+    provenance: ProvenanceStamp | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "target_name": self.target_name,
+            "rescued": self.rescued,
+            "blanket_glycan_mask_detected": self.blanket_glycan_mask_detected,
+            "dropped_blanket_forbidden": list(self.dropped_blanket_forbidden),
+            "before_verdict": self.before_audit.verdict,
+            "after_verdict": self.after_audit.verdict,
+            "reconciled_required": list(self.reconciled_required),
+            "retained_forbidden": list(self.retained_forbidden),
+            "retained_hard_forbidden": list(self.retained_hard_forbidden),
+            "reachability": self.reachability.to_dict() if self.reachability is not None else None,
+            "summary": self.summary,
+            "provenance": self.provenance.to_dict() if self.provenance is not None else None,
+        }
+
+
+def rescue_design_spec(
+    target_pose: Pose,
+    required_epitope: str | Sequence[str],
+    forbidden_patches: str | Sequence[str] = (),
+    *,
+    hard_forbidden: str | Sequence[str] = (),
+    explicit_glycan_sites: Sequence[str] = (),
+    min_sep_A: float = 10.0,
+    max_paratope_span_A: float = 32.0,
+    min_required_rsa: float = 0.15,
+    strict: bool = False,
+) -> SpecRescueReport:
+    """Rescue an unsatisfiable spec caused by conflating volumetric glycan cones with contact prohibitions.
+
+    Directional N-glycan exclusion cones already sweep ~16 A of 3D space. Listing every residue
+    under a glycan cone in per-residue ``forbidden_patches`` adds a second ``min_sep_A`` (10 A)
+    steric halo (~26 A total), collapsing reachable epitopes to empty. ``rescue_design_spec``:
+    1. Audits the original spec,
+    2. Identifies forbidden residues that belong to the target's directional GlycoSHIELD cone mask,
+    3. Moves those volumetric glycan constraints to pre-flight 6 A Fibonacci reachability +
+       post-fold ``check_binder_glycan_clash`` while preserving non-glycan contact prohibitions,
+    4. Re-audits satisfiability and directional reachability with full provenance.
+    """
+    req_list = [required_epitope] if isinstance(required_epitope, str) else list(required_epitope)
+    forb_list = [forbidden_patches] if isinstance(forbidden_patches, str) else list(forbidden_patches)
+    hard_list = [hard_forbidden] if isinstance(hard_forbidden, str) else list(hard_forbidden)
+
+    before = audit_design_spec(
+        target_pose,
+        required_epitope=req_list,
+        forbidden_patches=forb_list,
+        hard_forbidden=hard_list,
+        min_sep_A=min_sep_A,
+        max_paratope_span_A=max_paratope_span_A,
+        min_required_rsa=min_required_rsa,
+        strict=strict,
+    )
+    shield = compute_glycan_cone_mask(target_pose, explicit_sites=explicit_glycan_sites)
+    glycan_set = set(shield.masked_target_residues)
+
+    forb_resolved = (
+        [target_pose.residues[i].pdb_label for i in np.flatnonzero(parse_epitope_spec(target_pose, forb_list))]
+        if forb_list
+        else []
+    )
+    hard_resolved = (
+        [target_pose.residues[i].pdb_label for i in np.flatnonzero(parse_epitope_spec(target_pose, hard_list))]
+        if hard_list
+        else []
+    )
+
+    dropped_blanket = tuple(lbl for lbl in forb_resolved if lbl in glycan_set)
+    retained_forb = tuple(lbl for lbl in forb_resolved if lbl not in glycan_set)
+    blanket_detected = len(dropped_blanket) > 0
+
+    after = audit_design_spec(
+        target_pose,
+        required_epitope=req_list,
+        forbidden_patches=retained_forb,
+        hard_forbidden=hard_resolved,
+        min_sep_A=min_sep_A,
+        max_paratope_span_A=max_paratope_span_A,
+        min_required_rsa=min_required_rsa,
+        strict=strict,
+    )
+    reach: EpitopeReachabilityReport | None = None
+    if after.reconciled_required:
+        reach = check_epitope_reachability(
+            target_pose,
+            required_epitope=after.reconciled_required,
+            explicit_glycan_sites=explicit_glycan_sites,
+        )
+
+    rescued = bool(
+        after.satisfiable
+        and len(after.reconciled_required) > 0
+        and (reach is None or reach.verdict != "infeasible")
+    )
+    if rescued and blanket_detected and not before.satisfiable:
+        summary = (
+            f"RESCUED SPEC: removed {len(dropped_blanket)} volumetric glycan-cone residue(s) from "
+            f"per-residue forbidden_patches (`{before.verdict}` -> `{after.verdict}`, "
+            f"{len(after.reconciled_required)} reconciled required; enforce glycan safety via "
+            "`check_epitope_reachability` + post-fold `check_binder_glycan_clash`)."
+        )
+    elif rescued:
+        summary = (
+            f"Spec is satisfiable (`{after.verdict}`, {len(after.reconciled_required)} reconciled required"
+            + (f", reachability={reach.verdict} {reach.n_reachable}/{reach.n_required}" if reach else "")
+            + ")."
+        )
+    else:
+        summary = (
+            f"Spec could NOT be rescued (`{after.verdict}`): conflicts are genuine non-glycan geometric "
+            "or burial obstructions; run `discover_designable_epitopes` to pick a viable patch."
+        )
+
+    prov = capture_provenance(
+        input_sha256=hash_pose(target_pose),
+        parameters={
+            "rescued": rescued,
+            "n_dropped_blanket_glycan": len(dropped_blanket),
+            "before_verdict": before.verdict,
+            "after_verdict": after.verdict,
+        },
+    )
+    return SpecRescueReport(
+        target_name=target_pose.name,
+        rescued=rescued,
+        blanket_glycan_mask_detected=blanket_detected,
+        dropped_blanket_forbidden=dropped_blanket,
+        before_audit=before,
+        after_audit=after,
+        reachability=reach,
+        reconciled_required=after.reconciled_required,
+        retained_forbidden=retained_forb,
+        retained_hard_forbidden=tuple(hard_resolved),
+        summary=summary,
+        provenance=prov,
+    )

@@ -21,11 +21,12 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, runtime_checkable
 
 import numpy as np
 
@@ -33,6 +34,7 @@ from demotic.core.adapters import (
     PredictedComplex,
     load_alphafold_complex,
     load_boltz_complex,
+    load_chai_complex,
 )
 from demotic.core.pose import Pose
 from demotic.types import DeviceLike
@@ -198,18 +200,20 @@ class CallablePredictorBackend:
 
 
 class DirectoryPredictorBackend:
-    """Load cached Boltz / AlphaFold / Protenix predictions from a directory as a ``StructurePredictor``."""
+    """Load cached Boltz / AlphaFold / Protenix / Chai-1 predictions from a directory as a ``StructurePredictor``."""
 
     def __init__(
         self,
         prediction_dir: str | Path,
         *,
-        source_format: Literal["boltz", "alphafold"] = "boltz",
+        source_format: Literal["boltz", "alphafold", "chai"] = "boltz",
         family: ModelFamily = "boltz",
+        model_index: int = 0,
         name: str | None = None,
     ) -> None:
         self.prediction_dir = Path(prediction_dir)
         self.source_format = source_format
+        self.model_index = int(model_index)
         self._family: ModelFamily = family
         self._name = name or f"{family}_dir:{self.prediction_dir.name}"
 
@@ -223,8 +227,10 @@ class DirectoryPredictorBackend:
 
     def _load(self, *, name: str, device: DeviceLike) -> PredictedComplex:
         if self.source_format == "boltz":
-            return load_boltz_complex(self.prediction_dir, device=device, name=name)
-        return load_alphafold_complex(self.prediction_dir, device=device, name=name)
+            return load_boltz_complex(self.prediction_dir, model_index=self.model_index, device=device, name=name)
+        if self.source_format == "chai":
+            return load_chai_complex(self.prediction_dir, model_index=self.model_index, device=device, name=name)
+        return load_alphafold_complex(self.prediction_dir, model_index=self.model_index, device=device, name=name)
 
     def predict_monomer(
         self,
@@ -516,16 +522,40 @@ class ESMFoldBackend:
 
 
 class ChaiBackend:
-    """Native Demotic adapter for Chai-1 multi-chain co-folding (with .npz PAE/pLDDT/ipTM parsing)."""
+    """Native Demotic adapter for Chai-1 multi-chain co-folding with full PAE & pLDDT capture.
+
+    Because the standard ``chai-lab fold`` CLI omits full PAE and per-residue pLDDT matrices from
+    ``scores.model_idx_*.npz`` (preventing exact Dunbrack ipSAE v4 / pDockQ2 / LIS scoring),
+    ``ChaiBackend`` defaults to ``use_python_api=True`` which invokes ``chai_lab.chai1.run_inference``
+    (in the current Python or an external Chai venv via ``python_executable``), forwards ``seed``,
+    and saves companion ``pae.model_idx_{i}.npz`` and ``plddt.model_idx_{i}.npz`` files alongside
+    Chai-1's standard ``pred.model_idx_{i}.cif`` and ``scores.model_idx_{i}.npz``.
+    """
 
     def __init__(
         self,
         *,
         cli_path: str = "chai-lab",
+        python_executable: str | Path | None = None,
+        use_python_api: bool = True,
+        num_trunk_recycles: int = 3,
+        num_diffn_timesteps: int = 200,
+        use_esm_embeddings: bool = True,
+        use_msa_server: bool = False,
+        model_index: int = 0,
+        output_dir: str | Path | None = None,
         extra_args: tuple[str, ...] = (),
         timeout_s: float | None = None,
     ) -> None:
         self.cli_path = cli_path
+        self.python_executable = str(python_executable) if python_executable is not None else None
+        self.use_python_api = bool(use_python_api)
+        self.num_trunk_recycles = int(num_trunk_recycles)
+        self.num_diffn_timesteps = int(num_diffn_timesteps)
+        self.use_esm_embeddings = bool(use_esm_embeddings)
+        self.use_msa_server = bool(use_msa_server)
+        self.model_index = int(model_index)
+        self.output_dir = Path(output_dir) if output_dir is not None else None
         self.extra_args = extra_args
         self.timeout_s = _validate_timeout(timeout_s)
 
@@ -548,37 +578,168 @@ class ChaiBackend:
         return self.predict_complex({"A": sequence}, name=name, seed=seed, device=device)
 
     @staticmethod
+    def _to_numpy(arr: Any) -> np.ndarray | None:
+        if arr is None:
+            return None
+        if hasattr(arr, "detach"):
+            arr = arr.detach().cpu().numpy()
+        return np.asarray(arr, dtype=np.float64)
+
+    @classmethod
+    def save_candidates_confidence(cls, candidates: Any, out_dir: str | Path) -> list[Path]:
+        """Persist per-sample ``pae.model_idx_{i}.npz`` and ``plddt.model_idx_{i}.npz`` from Chai-1 ``StructureCandidates``.
+
+        Directly reusable by any caller invoking ``chai_lab.chai1.run_inference`` in-process so
+        outputs load seamlessly via ``Pose.from_chai(out_dir)`` / ``load_chai_complex(out_dir)``
+        for exact Dunbrack ipSAE v4, pDockQ2, and LIS scoring.
+        """
+        out = Path(out_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        written: list[Path] = []
+
+        pae_all = cls._to_numpy(getattr(candidates, "pae", None))
+        if pae_all is not None:
+            if pae_all.ndim == 2:
+                pae_all = pae_all[None, :, :]
+            if pae_all.ndim == 3:
+                for idx in range(pae_all.shape[0]):
+                    p = out / f"pae.model_idx_{idx}.npz"
+                    np.savez_compressed(p, pae=pae_all[idx].astype(np.float32))
+                    written.append(p)
+
+        plddt_all = cls._to_numpy(getattr(candidates, "plddt", None))
+        if plddt_all is not None:
+            if plddt_all.ndim == 1:
+                plddt_all = plddt_all[None, :]
+            if plddt_all.ndim in (2, 3):
+                for idx in range(plddt_all.shape[0]):
+                    vec = plddt_all[idx]
+                    if vec.ndim == 2:
+                        vec = np.nanmean(vec, axis=-1)
+                    p = out / f"plddt.model_idx_{idx}.npz"
+                    np.savez_compressed(p, plddt=vec.astype(np.float32))
+                    written.append(p)
+        return written
+
+    @staticmethod
+    def build_python_fold_script(
+        fasta_path: Path,
+        out_dir: Path,
+        *,
+        seed: int = 42,
+        num_trunk_recycles: int = 3,
+        num_diffn_timesteps: int = 200,
+        use_esm_embeddings: bool = True,
+        use_msa_server: bool = False,
+        device_str: str | None = None,
+    ) -> str:
+        """Build a standalone Python script that runs ``chai_lab.chai1.run_inference`` and saves PAE/pLDDT."""
+        cfg = {
+            "fasta_path": str(fasta_path),
+            "out_dir": str(out_dir),
+            "seed": int(seed),
+            "num_trunk_recycles": int(num_trunk_recycles),
+            "num_diffn_timesteps": int(num_diffn_timesteps),
+            "use_esm_embeddings": bool(use_esm_embeddings),
+            "use_msa_server": bool(use_msa_server),
+            "device": device_str,
+        }
+        return (
+            "import json\n"
+            "from pathlib import Path\n"
+            "import numpy as np\n"
+            "from chai_lab.chai1 import run_inference\n"
+            f"cfg = json.loads({json.dumps(json.dumps(cfg))})\n"
+            "out_dir = Path(cfg['out_dir'])\n"
+            "out_dir.mkdir(parents=True, exist_ok=True)\n"
+            "kwargs = dict(\n"
+            "    fasta_file=Path(cfg['fasta_path']),\n"
+            "    output_dir=out_dir,\n"
+            "    num_trunk_recycles=cfg['num_trunk_recycles'],\n"
+            "    num_diffn_timesteps=cfg['num_diffn_timesteps'],\n"
+            "    seed=cfg['seed'],\n"
+            "    use_esm_embeddings=cfg['use_esm_embeddings'],\n"
+            "    use_msa_server=cfg['use_msa_server'],\n"
+            ")\n"
+            "if cfg['device'] is not None:\n"
+            "    kwargs['device'] = cfg['device']\n"
+            "cands = run_inference(**kwargs)\n"
+            "def _np(x):\n"
+            "    if x is None:\n"
+            "        return None\n"
+            "    return np.asarray(x.detach().cpu().numpy() if hasattr(x, 'detach') else x, dtype=np.float32)\n"
+            "pae = _np(getattr(cands, 'pae', None))\n"
+            "if pae is not None:\n"
+            "    if pae.ndim == 2:\n"
+            "        pae = pae[None, :, :]\n"
+            "    for i in range(pae.shape[0]):\n"
+            "        np.savez_compressed(out_dir / f'pae.model_idx_{i}.npz', pae=pae[i])\n"
+            "plddt = _np(getattr(cands, 'plddt', None))\n"
+            "if plddt is not None:\n"
+            "    if plddt.ndim == 1:\n"
+            "        plddt = plddt[None, :]\n"
+            "    for i in range(plddt.shape[0]):\n"
+            "        v = np.nanmean(plddt[i], axis=-1) if plddt[i].ndim == 2 else plddt[i]\n"
+            "        np.savez_compressed(out_dir / f'plddt.model_idx_{i}.npz', plddt=v)\n"
+        )
+
+    @staticmethod
     def _load_chai_scores(
         out_dir: Path, *, model_idx: int | None = None
     ) -> tuple[np.ndarray | None, np.ndarray | None, float | None, float | None]:
-        """Extract PAE, pLDDT, pTM, and ipTM from Chai-1 ``scores.model_idx_*.npz`` if emitted."""
+        """Extract PAE, pLDDT, pTM, and ipTM from Chai-1 ``scores.model_idx_*.npz`` and companion ``pae/plddt`` files."""
+        idx = 0 if model_idx is None else int(model_idx)
+        pae: np.ndarray | None = None
+        plddt: np.ndarray | None = None
+        ptm: float | None = None
+        iptm: float | None = None
+
         npzs = sorted(out_dir.rglob("scores*.npz"))
-        if not npzs:
-            return None, None, None, None
-        chosen = npzs[0]
-        if model_idx is not None:
+        if npzs:
+            chosen = npzs[0]
             for p in npzs:
-                if f"model_idx_{model_idx}" in p.name:
+                if f"model_idx_{idx}" in p.name:
                     chosen = p
                     break
-        with np.load(chosen, allow_pickle=False) as data:
-            pae = np.asarray(data["pae"], dtype=np.float64) if "pae" in data else None
-            if pae is not None and pae.ndim == 3:
-                pae = pae[0]
-            plddt = np.asarray(data["plddt"], dtype=np.float64) if "plddt" in data else None
-            if plddt is not None:
-                if plddt.ndim == 3:
-                    plddt = np.nanmean(plddt[0], axis=-1)
-                elif plddt.ndim == 2:
-                    # (B, L) vs (L, A): if axis 0 == 1, unwrap batch; else average per-atom axis
-                    plddt = plddt[0] if plddt.shape[0] == 1 else np.nanmean(plddt, axis=-1)
-                finite_p = plddt[np.isfinite(plddt)]
-                if finite_p.size > 0 and float(np.max(finite_p)) <= 1.0:
-                    plddt = plddt * 100.0
-            ptm_arr = np.asarray(data["ptm"], dtype=np.float64).reshape(-1) if "ptm" in data else np.array([])
-            iptm_arr = np.asarray(data["iptm"], dtype=np.float64).reshape(-1) if "iptm" in data else np.array([])
-            ptm = float(ptm_arr[0]) if ptm_arr.size > 0 and math.isfinite(float(ptm_arr[0])) else None
-            iptm = float(iptm_arr[0]) if iptm_arr.size > 0 and math.isfinite(float(iptm_arr[0])) else None
+            with np.load(chosen, allow_pickle=False) as data:
+                if "pae" in data:
+                    pae = np.asarray(data["pae"], dtype=np.float64)
+                    if pae.ndim == 3:
+                        pae = pae[0]
+                if "plddt" in data:
+                    plddt = np.asarray(data["plddt"], dtype=np.float64)
+                    if plddt.ndim == 3:
+                        plddt = np.nanmean(plddt[0], axis=-1)
+                    elif plddt.ndim == 2:
+                        plddt = plddt[0] if plddt.shape[0] == 1 else np.nanmean(plddt, axis=-1)
+                    finite_p = plddt[np.isfinite(plddt)]
+                    if finite_p.size > 0 and float(np.max(finite_p)) <= 1.0:
+                        plddt = plddt * 100.0
+                ptm_arr = np.asarray(data["ptm"], dtype=np.float64).reshape(-1) if "ptm" in data else np.array([])
+                iptm_arr = np.asarray(data["iptm"], dtype=np.float64).reshape(-1) if "iptm" in data else np.array([])
+                ptm = float(ptm_arr[0]) if ptm_arr.size > 0 and math.isfinite(float(ptm_arr[0])) else None
+                iptm = float(iptm_arr[0]) if iptm_arr.size > 0 and math.isfinite(float(iptm_arr[0])) else None
+
+        if pae is None:
+            pae_cands = sorted(out_dir.rglob(f"pae*model_idx_{idx}*.npz")) or sorted(out_dir.rglob("pae*.npz"))
+            if pae_cands:
+                with np.load(pae_cands[0], allow_pickle=False) as z:
+                    key = "pae" if "pae" in z else next(iter(z.keys()), None)
+                    if key is not None:
+                        pae = np.asarray(z[key], dtype=np.float64)
+                        if pae.ndim == 3:
+                            pae = pae[0]
+
+        if plddt is None:
+            plddt_cands = sorted(out_dir.rglob(f"plddt*model_idx_{idx}*.npz")) or sorted(out_dir.rglob("plddt*.npz"))
+            if plddt_cands:
+                with np.load(plddt_cands[0], allow_pickle=False) as z:
+                    key = "plddt" if "plddt" in z else next(iter(z.keys()), None)
+                    if key is not None:
+                        plddt = np.asarray(z[key], dtype=np.float64).reshape(-1)
+                        finite_p = plddt[np.isfinite(plddt)]
+                        if finite_p.size > 0 and float(np.max(finite_p)) <= 1.0:
+                            plddt = plddt * 100.0
         return pae, plddt, ptm, iptm
 
     def predict_complex(
@@ -589,38 +750,82 @@ class ChaiBackend:
         seed: int = 42,
         device: DeviceLike = "auto",
     ) -> PredictedComplex:
-        if shutil.which(self.cli_path) is None:
+        safe_name = _safe_stem(name)
+        py_exec = self.python_executable or sys.executable
+        run_via_python = self.use_python_api and (
+            self.python_executable is not None or importlib.util.find_spec("chai_lab") is not None
+        )
+        if not run_via_python and shutil.which(self.cli_path) is None:
             raise RuntimeError(
-                f"Chai CLI `{self.cli_path}` not found in PATH. Install `chai_lab` or use "
+                f"Neither `chai_lab` Python API (python={py_exec}) nor Chai CLI `{self.cli_path}` is available. "
+                "Install `chai_lab`, pass `python_executable=/path/to/chai_venv/bin/python`, or use "
                 "`ProtenixBackend` / `BoltzBackend` / `CallablePredictorBackend`."
             )
-        safe_name = _safe_stem(name)
-        with tempfile.TemporaryDirectory(prefix="demotic_chai_") as tmp:
-            tdir = Path(tmp)
-            fa = tdir / f"{safe_name}.fasta"
-            out_dir = tdir / "out"
-            fa_lines = []
+
+        with contextlib.ExitStack() as stack:
+            if self.output_dir is not None:
+                out_dir = self.output_dir / f"{safe_name}_s{int(seed)}"
+                out_dir.mkdir(parents=True, exist_ok=True)
+                fa = out_dir / f"{safe_name}.fasta"
+            else:
+                tdir = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="demotic_chai_")))
+                fa = tdir / f"{safe_name}.fasta"
+                out_dir = tdir / "out"
+
+            fa_lines: list[str] = []
             for ch_id, seq in chains.items():
                 fa_lines.append(f">protein|name={ch_id}")
                 fa_lines.append(seq.strip().upper())
             fa.write_text("\n".join(fa_lines) + "\n", encoding="utf-8")
-            cmd = [self.cli_path, "fold", str(fa), str(out_dir), *self.extra_args]
-            rc, _out, err = _run_cli_with_pg_cleanup(cmd, timeout_s=self.timeout_s, label="Chai-1")
-            if rc != 0:
-                raise RuntimeError(f"Chai-1 failed (exit {rc}): {err[:400]}")
-            cifs = sorted(out_dir.rglob("*.cif"))
-            if not cifs:
-                raise RuntimeError(f"Chai-1 produced no .cif structure under {out_dir}.")
-            m_idx_match = re.search(r"model_idx_(\d+)", cifs[0].name)
-            m_idx = int(m_idx_match.group(1)) if m_idx_match else None
-            pose = Pose.from_file(cifs[0], device=device, name=name)
-            pae, plddt, ptm, iptm = self._load_chai_scores(out_dir, model_idx=m_idx)
+
+            if run_via_python:
+                dev_str = None if str(device) == "auto" else str(device)
+                script = self.build_python_fold_script(
+                    fa,
+                    out_dir,
+                    seed=seed,
+                    num_trunk_recycles=self.num_trunk_recycles,
+                    num_diffn_timesteps=self.num_diffn_timesteps,
+                    use_esm_embeddings=self.use_esm_embeddings,
+                    use_msa_server=self.use_msa_server,
+                    device_str=dev_str,
+                )
+                cmd = [py_exec, "-c", script]
+                rc, _out, err = _run_cli_with_pg_cleanup(cmd, timeout_s=self.timeout_s, label="Chai-1 (Python API)")
+                if rc != 0:
+                    raise RuntimeError(f"Chai-1 Python API failed (exit {rc}): {err[:400]}")
+                seed_forwarded = True
+                mode = "python_api"
+            else:
+                cmd = [self.cli_path, "fold", str(fa), str(out_dir), *self.extra_args]
+                rc, _out, err = _run_cli_with_pg_cleanup(cmd, timeout_s=self.timeout_s, label="Chai-1")
+                if rc != 0:
+                    raise RuntimeError(f"Chai-1 failed (exit {rc}): {err[:400]}")
+                seed_forwarded = False
+                mode = "cli"
+
+            loaded = load_chai_complex(
+                out_dir,
+                model_index=self.model_index,
+                device=device,
+                name=name,
+            )
+            meta = dict(loaded.metadata)
+            meta.update(
+                {
+                    "execution_mode": mode,
+                    "seed_requested": int(seed),
+                    "seed_forwarded": seed_forwarded,
+                }
+            )
             return PredictedComplex(
-                pose=pose,
-                pae=pae,
-                plddt=plddt,
-                ptm=ptm,
-                iptm=iptm,
+                pose=loaded.pose,
+                pae=loaded.pae,
+                plddt=loaded.plddt,
+                ptm=loaded.ptm,
+                iptm=loaded.iptm,
+                confidence_score=loaded.confidence_score,
+                chain_pair_iptm=dict(loaded.chain_pair_iptm),
                 source="chai",
-                metadata={"seed_requested": seed, "seed_forwarded": False},
+                metadata=meta,
             )

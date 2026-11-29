@@ -275,6 +275,7 @@ def proof_carrying_audit(
     forbidden_patches: Sequence[str] = (),
     hard_forbidden: Sequence[str] = (),
     auto_shield_glycans: bool = True,
+    glycan_constraint_mode: Literal["volumetric_reachability", "contact_prohibition"] = "volumetric_reachability",
     explicit_glycan_sites: Sequence[str] = (),
     min_sep_A: float = 10.0,
     max_paratope_span_A: float = 32.0,
@@ -428,6 +429,11 @@ def proof_carrying_audit(
 
     # 1. Structural GlycoSHIELD cones, Fibonacci reachability, hard_forbidden precedence & Spherical Separation
     if target_pose is not None:
+        if glycan_constraint_mode not in ("volumetric_reachability", "contact_prohibition"):
+            raise ValueError(
+                "glycan_constraint_mode must be 'volumetric_reachability' or 'contact_prohibition', "
+                f"got {glycan_constraint_mode!r}."
+            )
         glycan_shield = compute_glycan_cone_mask(
             target_pose,
             target_chains=target_chains,
@@ -435,7 +441,16 @@ def proof_carrying_audit(
             strict_asn_atoms=strict_asn_atoms,
         )
         eff_hard_forb = list(hard_forbidden)
-        if auto_shield_glycans and glycan_shield.masked_target_residues:
+        # Volumetric glycan cones restrict 3D approach volume (checked via Fibonacci reachability
+        # pre-flight & directional binder cone clash post-fold). Promoting the entire 16 A cone mask
+        # into per-residue `hard_forbidden` applies an extra `min_sep_A` footprint halo (~26 A total),
+        # collapsing genuinely reachable glycoprotein epitopes to empty! Only do that when explicitly
+        # requested via `glycan_constraint_mode="contact_prohibition"`.
+        if (
+            auto_shield_glycans
+            and glycan_constraint_mode == "contact_prohibition"
+            and glycan_shield.masked_target_residues
+        ):
             eff_hard_forb = list(dict.fromkeys([*eff_hard_forb, *glycan_shield.masked_target_residues]))
         if required_epitope or forbidden_patches or eff_hard_forb or binder_length_range is not None:
             spec_rep = audit_design_spec(
