@@ -33,6 +33,7 @@ from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
 from demotic.diagnostics.diagnosis import DesignDoctor, DiagnosticReport
 from demotic.diagnostics.failure_modes import diagnose_failure_bucket, summarize_cohort_buckets
+from demotic.theorems import TheoremCertificate, certify_pareto_and_procrustes
 
 ObjectiveDirection = Literal["min", "max"]
 VetoOp = Literal["<=", ">=", "<", ">"]
@@ -185,6 +186,7 @@ class CampaignReport:
     regional_attributions: list[RegionalAttribution] = field(default_factory=list)
     failure_bucket_summary: dict[str, object] = field(default_factory=dict)
     provenance: ProvenanceStamp | None = None
+    pareto_certificate: TheoremCertificate | None = None
 
     def to_dataframe(self) -> pd.DataFrame:
         rows = []
@@ -217,6 +219,9 @@ class CampaignReport:
             ],
             "entries": [e.to_dict() for e in self.entries],
             "metric_correlations": self.metric_correlations,
+            "pareto_certificate": (
+                self.pareto_certificate.to_dict() if self.pareto_certificate is not None else None
+            ),
             "provenance": self.provenance.to_dict() if self.provenance else None,
         }
 
@@ -1074,6 +1079,25 @@ class CampaignAnalyzer:
                     else:
                         corr_matrix[name_i][name_j] = 0.0
 
+        pareto_cert: TheoremCertificate | None = None
+        if len(obj_names) >= 2 and len(pareto_front) >= 2:
+            o0, o1 = obj_names[0], obj_names[1]
+            s0 = 1.0 if self.objectives[o0] == "min" else -1.0
+            s1 = 1.0 if self.objectives[o1] == "min" else -1.0
+            pts_2d: list[tuple[float, float]] = []
+            for e in pareto_front:
+                v0 = float(e.metrics.get(o0, 0.0)) * s0
+                v1 = float(e.metrics.get(o1, 0.0)) * s1
+                if np.isfinite(v0) and np.isfinite(v1):
+                    pts_2d.append((round(v0, 4), round(v1, 4)))
+            if len(pts_2d) >= 2:
+                ref_x = round(max(p[0] for p in pts_2d) + 1.0, 4)
+                ref_y = round(max(p[1] for p in pts_2d) + 1.0, 4)
+                pareto_cert = certify_pareto_and_procrustes(
+                    pareto_front_2d=pts_2d,
+                    reference_point_2d=(ref_x, ref_y),
+                )
+
         n_all_pass = sum(1 for r in reports if r.n_fail == 0)
         prov = capture_provenance(
             input_sha256=hash_payload([r.pose_name for r in reports]),
@@ -1095,6 +1119,7 @@ class CampaignAnalyzer:
             regional_attributions=regional_attributions,
             failure_bucket_summary=bucket_summary,
             provenance=prov,
+            pareto_certificate=pareto_cert,
         )
 
     def analyze_poses(self, poses: Sequence[Pose | PredictedComplex]) -> CampaignReport:

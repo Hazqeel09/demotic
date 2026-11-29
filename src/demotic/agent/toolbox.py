@@ -75,8 +75,11 @@ from demotic.planning.proof_audit import proof_carrying_audit
 from demotic.planning.spec_audit import (
     audit_design_spec,
     check_binder_glycan_clash,
+    check_epitope_reachability,
     compute_glycan_cone_mask,
+    reconcile_chain_residue_numbering,
     repair_design_spec,
+    sweep_glycan_cone_sensitivity,
 )
 from demotic.planning.voi import (
     ActionSpec,
@@ -91,14 +94,18 @@ from demotic.scoring.score_function import ScoreFunction
 from demotic.steer.steering import PhysicsSteeringGuide, SteeringWeights
 from demotic.theorems import (
     certify_distribution_shift,
+    certify_drug_resistance,
+    certify_epistasis,
     certify_fwer_draws,
     certify_goodhart_risk,
+    certify_reliability_and_evalue,
     certify_selectivity_barrier,
 )
 from demotic.validation.bench import BenchItem, CalibrationBench
 from demotic.validation.certification import certify
 from demotic.validation.decoy_generator import DecoyKind, make_decoys
 from demotic.validation.reference import run_reference_validation_suite
+from demotic.validation.reproducibility import AnytimeSequentialMonitor
 
 # ---------------------------------------------------------------------------
 # Strict Pydantic Input Schemas (used for validation + LLM JSON schema export)
@@ -579,6 +586,7 @@ class RepairDesignSpecInput(BaseModel):
     min_rsa: float = Field(default=0.15, ge=0.0, le=1.0, description="Minimum Tien-2013 relative solvent accessibility.")
     suggest_surface_substitutes: bool = Field(default=True, description="Replace buried required residues with nearest exposed non-colliding surface neighbors.")
     avoid_glycan_masked: bool = Field(default=False, description="Drop required residues masked by exposed N-glycosylation cones.")
+    reconcile_soft_forbidden: bool = Field(default=False, description="Enforce strict 3-tier precedence hard_forbidden > required > soft forbidden_patches (drop conflicting soft forbidden instead of required).")
     yaml_output_path: str | None = Field(default=None, description="Optional file path to save the repaired spec YAML.")
 
 
@@ -662,6 +670,17 @@ class ProofCarryingAuditInput(BaseModel):
     geometry_source: Literal["raw", "relaxed"] | None = Field(default=None, description="Coordinate state ('raw' vs 'relaxed') for unrelaxed-clash guardrail.")
     raw_clashscore: float | None = Field(default=None, ge=0.0, description="Observed clashscore on raw coordinates.")
     raw_dg_separated: float | None = Field(default=None, description="Observed dG_separated on raw coordinates.")
+    target_mean_plddt: float | None = Field(default=None, ge=0.0, le=100.0, description="Target chain mean pLDDT (0-1 or 0-100) for fold-collapse guardrail.")
+    binder_length_range: tuple[int, int] | None = Field(default=None, description="Optional (min_len, max_len) binder length window to audit against generative attractors (e.g. 73-76 aa ubiquitin).")
+    single_draw_icc: float | None = Field(default=None, ge=-1.0, le=1.0, description="Single-draw ICC(1,1) for Spearman-Brown replicate & R^2 attenuation certification.")
+    observed_replicates: int | None = Field(default=None, ge=1, description="Observed replicates per design for ICC certification.")
+    e_values: list[float] | None = Field(default=None, description="Sequential e-values for Ville anytime-valid optional stopping.")
+    epistasis_fitness_values: list[float] | None = Field(default=None, description="Combinatorial fitness vector of length 2^L for Walsh-Hadamard sign-epistasis audit.")
+    variant_scores: list[float] | None = Field(default=None, description="Per-variant/serotype potency scores for Log-Sum-Exp broad-spectrum minimax certification.")
+    min_breadth_floor: float | None = Field(default=None, description="Minimum acceptable broad-spectrum LSE potency floor.")
+    conformal_weights: list[float] | None = Field(default=None, description="Covariate-shift importance weights for Kish-ESS conformal triviality audit.")
+    consensus_member_probs: list[float] | None = Field(default=None, description="Calibrated member probabilities for Chernoff consensus disagreement audit.")
+    pareto_front_2d: list[tuple[float, float]] | None = Field(default=None, description="2D minimization Pareto front to check linear-scalarization blindness.")
 
 
 class CheckGlycanShieldInput(BaseModel):
@@ -672,6 +691,8 @@ class CheckGlycanShieldInput(BaseModel):
     core_radius_A: float = Field(default=10.0, gt=0.0, le=30.0, description="Proximal glycan core sphere radius around Asn ND2 (A).")
     cone_length_A: float = Field(default=16.0, gt=0.0, le=40.0, description="Outward glycan cone length along CG->ND2 (A).")
     cone_half_angle_deg: float = Field(default=55.0, gt=1.0, lt=89.0, description="Forward glycan cone half-angle (degrees).")
+    strict_asn_atoms: bool = Field(default=False, description="Mark glycan sites missing physical Asn CG/ND2 atoms as 'indeterminate' instead of falling back.")
+    sweep_radii_A: list[float] | None = Field(default=None, description="Optional list of core radii (e.g. [5.0, 7.0, 10.0]) for multi-radius clash sensitivity sweep (requires binder_chains).")
 
 
 class CertifyFwerDrawsInput(BaseModel):
@@ -702,6 +723,45 @@ class CertifyGoodhartAndShiftInput(BaseModel):
     q_target: list[float] | None = Field(default=None, description="Optional target-domain distribution Q.")
     n_source_samples: int = Field(default=100, ge=1, description="Source sample count n for optimal clipped IW M*(n).")
     anchor_lambda: float | None = Field(default=None, gt=0.0, lt=1.0, description="Optional target-domain anchor mixture fraction lambda.")
+
+
+class CheckEpitopeReachabilityInput(BaseModel):
+    pose_id: str = Field(description="Target antigen pose handle in workspace.")
+    required_epitope: list[str] = Field(min_length=1, description="Required epitope residue labels/ranges (e.g. ['A:20-30']).")
+    target_chains: list[str] | None = Field(default=None, description="Optional target chain IDs.")
+    explicit_glycan_sites: list[str] = Field(default_factory=list, description="Optional explicit N-glycan residue labels.")
+    contact_shell_A: float = Field(default=6.0, gt=1.0, le=20.0, description="Fibonacci-sphere approach shell radius (A).")
+    n_directions: int = Field(default=64, ge=8, le=512, description="Number of Fibonacci-sphere approach directions per residue.")
+
+
+class ReconcileChainNumberingInput(BaseModel):
+    reference_pose_id: str = Field(description="Full-length reference target pose handle (e.g. AlphaFold/UniProt numbering).")
+    query_pose_id: str = Field(description="Cropped/renumbered complex pose handle (e.g. Boltz-2 prediction).")
+    ref_chain: str | None = Field(default=None, description="Optional reference chain ID.")
+    query_chain: str | None = Field(default=None, description="Optional query chain ID.")
+    labels_to_map: list[str] = Field(default_factory=list, description="Reference residue labels to remap onto query numbering.")
+
+
+class CertifyAnytimeSequentialInput(BaseModel):
+    cohort_pass_counts: list[tuple[int, int]] | None = Field(default=None, description="Sequential [(n_pass, n_total), ...] cohort outcomes for anytime-valid binomial e-process.")
+    null_rate: float = Field(default=0.02, gt=0.0, lt=1.0, description="Null hit rate H0: p <= null_rate.")
+    alt_rate: float = Field(default=0.10, gt=0.0, lt=1.0, description="Alternative hit rate H1: p = alt_rate > null_rate.")
+    alpha: float = Field(default=0.05, gt=0.0, lt=0.5, description="Anytime-valid Type-I error level alpha (Ville threshold 1/alpha).")
+    single_draw_icc: float | None = Field(default=None, ge=-1.0, le=1.0, description="Optional single-draw ICC(1,1) for exact Spearman-Brown replicate planning.")
+    target_reliability: float = Field(default=0.90, gt=0.0, lt=1.0, description="Target Spearman-Brown reliability.")
+    observed_replicates: int | None = Field(default=None, ge=1, description="Optional observed replicate count.")
+
+
+class CertifyEpistasisAndResistanceInput(BaseModel):
+    epistasis_fitness_values: list[float] | None = Field(default=None, description="Combinatorial fitness vector of length 2^L (WT, singles, doubles...) for Walsh-Hadamard epistasis audit.")
+    max_epistatic_fraction: float = Field(default=0.25, ge=0.0, le=1.0, description="Maximum acceptable epistatic variance fraction.")
+    variant_scores: list[float] | None = Field(default=None, description="Potency/affinity scores across serotypes, isoforms, or escape mutants.")
+    minimax_beta: float = Field(default=2.0, gt=0.0, description="Inverse temperature beta for broad-spectrum LSE minimax sandwich.")
+    min_breadth_floor: float | None = Field(default=None, description="Optional minimum acceptable broad-spectrum LSE potency.")
+    n_pop: int | None = Field(default=None, ge=1, description="Optional pathogen population size for cross-resistance escape audit.")
+    n_drugs: int | None = Field(default=None, ge=1, description="Number of orthogonal drugs/binders in cocktail.")
+    mutation_rate: float | None = Field(default=None, gt=0.0, lt=1.0, description="Per-target escape mutation probability mu.")
+    cross_resistance_rho: float | None = Field(default=None, gt=0.0, le=1.0, description="Cross-resistance probability rho.")
 
 
 # ---------------------------------------------------------------------------
@@ -1235,6 +1295,30 @@ class AgentToolbox:
             "Lean-4 machine-checked Goodhart drift / echo-chamber variance floor (GoodhartBounds.lean) and optional covariate-shift ESS / active target-anchoring certificate (DistributionShift.lean).",
             CertifyGoodhartAndShiftInput,
             self._handle_certify_goodhart_and_shift,
+        )
+        self._register(
+            "check_epitope_reachability",
+            "6 A Fibonacci-sphere directional contact-shell reachability audit: verifies whether each required target residue has an open steric-free and GlycoSHIELD-free binder approach corridor BEFORE spending GPU compute.",
+            CheckEpitopeReachabilityInput,
+            self._handle_check_epitope_reachability,
+        )
+        self._register(
+            "reconcile_chain_numbering",
+            "Exact sequence-aligned chain & mature-domain residue mapping between a full-length reference target pose and a cropped/renumbered complex pose, eliminating silent residue-offset bugs.",
+            ReconcileChainNumberingInput,
+            self._handle_reconcile_chain_numbering,
+        )
+        self._register(
+            "certify_anytime_sequential",
+            "Lean-4 Ville-inequality anytime-valid sequential e-process & Spearman-Brown reliability attenuation certifier (Formal/Stats/Reliability.lean): allows unlimited peeking across iterative cohorts with exact Type-I error control.",
+            CertifyAnytimeSequentialInput,
+            self._handle_certify_anytime_sequential,
+        )
+        self._register(
+            "certify_epistasis_and_resistance",
+            "Lean-4 Walsh-Hadamard epistasis/sign-epistasis certifier (Epistasis.lean) and broad-spectrum Log-Sum-Exp / multi-drug cross-resistance escape certifier (DrugResist.lean).",
+            CertifyEpistasisAndResistanceInput,
+            self._handle_certify_epistasis_and_resistance,
         )
 
     def _handle_load_pose(self, inp: LoadPoseInput) -> ToolResponse:
@@ -2787,6 +2871,7 @@ class AgentToolbox:
             min_rsa=inp.min_rsa,
             suggest_surface_substitutes=inp.suggest_surface_substitutes,
             avoid_glycan_masked=inp.avoid_glycan_masked,
+            reconcile_soft_forbidden=inp.reconcile_soft_forbidden,
         )
         data = rep.to_dict()
         data["yaml"] = rep.spec.to_yaml()
@@ -2968,8 +3053,21 @@ class AgentToolbox:
             geometry_source=inp.geometry_source,
             raw_clashscore=inp.raw_clashscore,
             raw_dg_separated=inp.raw_dg_separated,
+            target_mean_plddt=inp.target_mean_plddt,
+            binder_length_range=inp.binder_length_range,
+            single_draw_icc=inp.single_draw_icc,
+            observed_replicates=inp.observed_replicates,
+            e_values=inp.e_values,
+            epistasis_fitness_values=inp.epistasis_fitness_values,
+            variant_scores=inp.variant_scores,
+            min_breadth_floor=inp.min_breadth_floor,
+            conformal_weights=inp.conformal_weights,
+            consensus_member_probs=inp.consensus_member_probs,
+            pareto_front_2d=inp.pareto_front_2d,
         )
         next_t = str(rep.next_tool_call.get("tool", "guided_triage"))
+        guard_list = [f"DO NOT: {v}" for v in rep.do_not_do[:3]]
+        guard_list.extend(b.message for b in rep.blockers[:3])
         return ToolResponse(
             ok=True,
             tool="proof_carrying_audit",
@@ -2977,7 +3075,7 @@ class AgentToolbox:
             summary=rep.summary,
             data=rep.to_dict(),
             next_suggested_tools=(next_t, "recommend_campaign_action"),
-            guardrails=tuple(b.message for b in rep.blockers[:4]),
+            guardrails=tuple(guard_list),
         )
 
     def _handle_check_glycan_shield(self, inp: CheckGlycanShieldInput) -> ToolResponse:
@@ -2994,6 +3092,7 @@ class AgentToolbox:
             core_radius_A=inp.core_radius_A,
             cone_length_A=inp.cone_length_A,
             cone_half_angle_deg=inp.cone_half_angle_deg,
+            strict_asn_atoms=inp.strict_asn_atoms,
         )
         data: dict[str, Any] = {"glycan_shield": shield.to_dict()}
         summary = shield.summary
@@ -3007,11 +3106,25 @@ class AgentToolbox:
                 core_radius_A=inp.core_radius_A,
                 cone_length_A=inp.cone_length_A,
                 cone_half_angle_deg=inp.cone_half_angle_deg,
+                strict_asn_atoms=inp.strict_asn_atoms,
             )
             data["binder_glycan_clash"] = clash.to_dict()
             summary = f"{shield.summary} | {clash.summary}"
             if clash.verdict == "clashing":
                 guards.append(clash.summary)
+            if inp.sweep_radii_A:
+                sens = sweep_glycan_cone_sensitivity(
+                    pose,
+                    target_chains=eff_t or [],
+                    binder_chains=inp.binder_chains,
+                    core_radii_A=inp.sweep_radii_A,
+                    cone_length_A=inp.cone_length_A,
+                    cone_half_angle_deg=inp.cone_half_angle_deg,
+                    explicit_sites=inp.explicit_sites,
+                    strict_asn_atoms=inp.strict_asn_atoms,
+                )
+                data["sensitivity_sweep"] = sens.to_dict()
+                summary = f"{summary} | {sens.summary}"
         return ToolResponse(
             ok=True,
             tool="check_glycan_shield",
@@ -3052,7 +3165,7 @@ class AgentToolbox:
             tool="certify_selectivity_barrier",
             summary=cert.summary,
             data=cert.to_dict(),
-            next_suggested_tools=("specificity_margin", "proof_carrying_audit"),
+            next_suggested_tools=("check_specificity", "proof_carrying_audit"),
             guardrails=(cert.actionable_fix,) if cert.verdict != "certified" else (),
         )
 
@@ -3086,5 +3199,129 @@ class AgentToolbox:
             summary=summary,
             data=data,
             next_suggested_tools=("check_ranking_fragility", "proof_carrying_audit"),
+            guardrails=tuple(guards),
+        )
+
+    def _handle_check_epitope_reachability(self, inp: CheckEpitopeReachabilityInput) -> ToolResponse:
+        pose = self.workspace.get(inp.pose_id)
+        rep = check_epitope_reachability(
+            pose,
+            required_epitope=inp.required_epitope,
+            target_chains=inp.target_chains,
+            explicit_glycan_sites=inp.explicit_glycan_sites,
+            contact_shell_A=inp.contact_shell_A,
+            n_directions=inp.n_directions,
+        )
+        guards: tuple[str, ...] = ()
+        if rep.verdict != "feasible":
+            guards = (
+                f"Blocked residues {list(rep.blocked_residues)} lack open glycan-free approach corridors; "
+                "run `repair_design_spec` before spending GPU compute.",
+            )
+        return ToolResponse(
+            ok=True,
+            tool="check_epitope_reachability",
+            pose_id=inp.pose_id,
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("repair_design_spec", "proof_carrying_audit"),
+            guardrails=guards,
+        )
+
+    def _handle_reconcile_chain_numbering(self, inp: ReconcileChainNumberingInput) -> ToolResponse:
+        ref_pose = self.workspace.get(inp.reference_pose_id)
+        qry_pose = self.workspace.get(inp.query_pose_id)
+        rep = reconcile_chain_residue_numbering(
+            ref_pose,
+            qry_pose,
+            ref_chain=inp.ref_chain,
+            query_chain=inp.query_chain,
+            labels_to_map=inp.labels_to_map,
+        )
+        guards: tuple[str, ...] = (
+            (f"Unmapped labels {list(rep.unmapped_labels)} are absent from the query chain.",)
+            if rep.unmapped_labels
+            else ()
+        )
+        return ToolResponse(
+            ok=True,
+            tool="reconcile_chain_numbering",
+            pose_id=inp.query_pose_id,
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("check_glycan_shield", "proof_carrying_audit"),
+            guardrails=guards,
+        )
+
+    def _handle_certify_anytime_sequential(self, inp: CertifyAnytimeSequentialInput) -> ToolResponse:
+        if inp.cohort_pass_counts is None and inp.single_draw_icc is None:
+            raise ValueError("Provide cohort_pass_counts and/or single_draw_icc.")
+        data: dict[str, Any] = {}
+        parts: list[str] = []
+        guards: list[str] = []
+        if inp.cohort_pass_counts is not None:
+            mon = AnytimeSequentialMonitor(name="agent_sequential_monitor", alpha=inp.alpha)
+            st = mon.status()
+            for n_pass, n_tot in inp.cohort_pass_counts:
+                st = mon.update_binomial_cohort(n_pass, n_tot, null_rate=inp.null_rate, alt_rate=inp.alt_rate)
+            data["anytime_status"] = st.to_dict()
+            parts.append(st.summary)
+            if not st.rejected_null:
+                guards.append(st.certificate.actionable_fix)
+        if inp.single_draw_icc is not None:
+            rel_cert = certify_reliability_and_evalue(
+                single_draw_icc=inp.single_draw_icc,
+                target_reliability=inp.target_reliability,
+                observed_replicates=inp.observed_replicates,
+                alpha=inp.alpha,
+            )
+            data["reliability_certificate"] = rel_cert.to_dict()
+            parts.append(rel_cert.summary)
+            if rel_cert.verdict != "certified":
+                guards.append(rel_cert.actionable_fix)
+        return ToolResponse(
+            ok=True,
+            tool="certify_anytime_sequential",
+            summary=" | ".join(parts),
+            data=data,
+            next_suggested_tools=("screen_and_confirm", "recommend_campaign_action"),
+            guardrails=tuple(guards),
+        )
+
+    def _handle_certify_epistasis_and_resistance(self, inp: CertifyEpistasisAndResistanceInput) -> ToolResponse:
+        if inp.epistasis_fitness_values is None and inp.variant_scores is None and inp.n_pop is None:
+            raise ValueError("Provide epistasis_fitness_values, variant_scores, and/or n_pop+n_drugs+mutation_rate.")
+        data: dict[str, Any] = {}
+        parts: list[str] = []
+        guards: list[str] = []
+        if inp.epistasis_fitness_values is not None:
+            ecert = certify_epistasis(
+                inp.epistasis_fitness_values,
+                max_epistatic_fraction=inp.max_epistatic_fraction,
+            )
+            data["epistasis_certificate"] = ecert.to_dict()
+            parts.append(ecert.summary)
+            if ecert.verdict != "certified":
+                guards.append(ecert.actionable_fix)
+        if inp.variant_scores is not None or inp.n_pop is not None:
+            rcert = certify_drug_resistance(
+                variant_scores=inp.variant_scores,
+                minimax_beta=inp.minimax_beta,
+                min_breadth_floor=inp.min_breadth_floor,
+                n_pop=inp.n_pop,
+                n_drugs=inp.n_drugs,
+                mutation_rate=inp.mutation_rate,
+                cross_resistance_rho=inp.cross_resistance_rho,
+            )
+            data["resistance_certificate"] = rcert.to_dict()
+            parts.append(rcert.summary)
+            if rcert.verdict != "certified":
+                guards.append(rcert.actionable_fix)
+        return ToolResponse(
+            ok=True,
+            tool="certify_epistasis_and_resistance",
+            summary=" | ".join(parts),
+            data=data,
+            next_suggested_tools=("proof_carrying_audit", "repair_pose"),
             guardrails=tuple(guards),
         )

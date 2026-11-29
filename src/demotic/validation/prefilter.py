@@ -23,6 +23,7 @@ import numpy as np
 from scipy.stats import beta as beta_dist
 
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
+from demotic.theorems import TheoremCertificate, certify_conformal_shift
 
 
 def _clopper_pearson_lower(k: int, n: int, alpha: float = 0.05) -> float:
@@ -90,6 +91,7 @@ class LadderCalibrationReport:
     tiers: tuple[CalibratedTier, ...]
     warnings: list[str] = field(default_factory=list)
     provenance: ProvenanceStamp | None = None
+    conformal_shift_certificate: TheoremCertificate | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -103,6 +105,11 @@ class LadderCalibrationReport:
             "projected_speedup": round(self.projected_speedup, 3),
             "tiers": [t.to_dict() for t in self.tiers],
             "warnings": list(self.warnings),
+            "conformal_shift_certificate": (
+                self.conformal_shift_certificate.to_dict()
+                if self.conformal_shift_certificate is not None
+                else None
+            ),
             "provenance": self.provenance.to_dict() if self.provenance else None,
         }
 
@@ -181,21 +188,44 @@ class PrefilterLadder:
         *,
         min_recall: float = 0.95,
         budget_allocation: Literal["equal", "front_loaded"] = "equal",
+        importance_weights: Sequence[float] | None = None,
         strict_clean_git: bool = False,
     ) -> LadderCalibrationReport:
         """Calibrate finite-sample recall-guaranteed thresholds for all tiers.
 
-        Uses exact Conformal Risk Control order statistics: for tier ``t`` with FNR budget
-        ``alpha_t`` (where ``sum_t alpha_t = 1 - min_recall``), the exact finite-sample
-        threshold is the ``k = floor((n_pos + 1) * alpha_t)``-th smallest oriented positive
-        score. When ``k == 0`` (calibration positive set is too small for the requested
-        ``alpha_t``), the tier safely defaults to ``conservative_pass_all=True`` rather than
-        overfitting a fragile cutoff.
+        Uses exact Conformal Risk Control order statistics (or Weighted Conformal Prediction
+        under covariate shift when ``importance_weights`` are supplied): for tier ``t`` with FNR
+        budget ``alpha_t`` (where ``sum_t alpha_t = 1 - min_recall``), computes the exact
+        finite-sample quantile and attaches a Lean-4 ``conformal_shift_certificate``
+        (``Formal/Stats/ConformalShift.lean``) auditing Kish ESS & trivial-set collapse.
         """
         if len(positives) == 0 or len(negatives) == 0:
             raise ValueError("calibrate() requires non-empty positives and negatives.")
         if not (0.0 < min_recall < 1.0):
             raise ValueError(f"min_recall must be in (0, 1), got {min_recall}.")
+
+        n_pos = len(positives)
+        n_neg = len(negatives)
+        w_probs: np.ndarray | None = None
+        shift_cert: TheoremCertificate | None = None
+        if importance_weights is not None:
+            if len(importance_weights) != n_pos:
+                raise ValueError(
+                    f"importance_weights length ({len(importance_weights)}) must match positives ({n_pos})."
+                )
+            w_arr = np.asarray([float(w) for w in importance_weights], dtype=np.float64)
+            if not bool(np.all(np.isfinite(w_arr))) or bool(np.any(w_arr <= 0.0)):
+                raise ValueError("importance_weights must be strictly positive and finite.")
+            w_probs = w_arr / float(np.sum(w_arr))
+            shift_cert = certify_conformal_shift(
+                [float(w) for w in w_arr],
+                alpha=1.0 - float(min_recall),
+            )
+        else:
+            shift_cert = certify_conformal_shift(
+                [1.0] * n_pos,
+                alpha=1.0 - float(min_recall),
+            )
 
         n_tiers = len(self.tiers)
         alpha_total = 1.0 - float(min_recall)
@@ -209,13 +239,13 @@ class PrefilterLadder:
         else:
             raise ValueError(f"Unknown budget_allocation {budget_allocation!r}.")
 
-        n_pos = len(positives)
-        n_neg = len(negatives)
         pos_alive = np.ones(n_pos, dtype=bool)
         neg_alive = np.ones(n_neg, dtype=bool)
 
         cal_tiers: list[CalibratedTier] = []
         warnings: list[str] = []
+        if shift_cert is not None and shift_cert.verdict in ("impossible", "refused"):
+            warnings.append(f"Conformal shift alert ({shift_cert.verdict}): {shift_cert.summary}")
         tier_costs_ms: list[float] = []
         tier_neg_surv_rates: list[float] = []
 
@@ -223,29 +253,57 @@ class PrefilterLadder:
             t0 = time.perf_counter()
             pos_raw = np.array([float(tier.scorer(x)) for x in positives], dtype=np.float64)
             neg_raw = np.array([float(tier.scorer(x)) for x in negatives], dtype=np.float64)
+            if not bool(np.all(np.isfinite(pos_raw))) or not bool(np.all(np.isfinite(neg_raw))):
+                raise ValueError(f"Tier {tier.name!r} produced non-finite (NaN/Inf) scores during calibration.")
             dt_ms = (time.perf_counter() - t0) * 1000.0 / max(n_pos + n_neg, 1)
             cost_ms = float(tier.cost_hint_ms) if tier.cost_hint_ms is not None else dt_ms
             tier_costs_ms.append(max(cost_ms, 1e-4))
 
             pos_ori = pos_raw if tier.higher_is_better else -pos_raw
-            sorted_pos_ori = np.sort(pos_ori)
-
-            # Exact finite-sample Conformal Risk Control order statistic k = floor((n_pos + 1) * alpha_t)
-            k = int(math.floor((n_pos + 1) * alpha_t + 1e-12))
-            if k <= 0:
-                conservative = True
-                raw_thr = float("-inf") if tier.higher_is_better else float("inf")
-                warnings.append(
-                    f"Tier `{tier.name}`: n_positives={n_pos} is too small for finite-sample "
-                    f"FNR budget alpha={alpha_t:.4f} (need >= {int(math.ceil(1.0 / alpha_t)) - 1} positives). "
-                    "Set to conservative pass-all to preserve the conformal recall guarantee."
-                )
+            if w_probs is not None:
+                # Exact weighted conformal (1 - alpha_t)-coverage cutoff on nonconformity scores (-pos_ori):
+                # include finite-sample test-point weight w_max conservatively -> pass-all if p_max > alpha_t
+                order = np.argsort(pos_ori)
+                p_max = float(np.max(w_probs))
+                if p_max > alpha_t:
+                    conservative = True
+                    raw_thr = float("-inf") if tier.higher_is_better else float("inf")
+                    warnings.append(
+                        f"Tier `{tier.name}`: max importance weight p_max={p_max:.4f} > alpha={alpha_t:.4f} "
+                        "(WCP triviality barrier); set to conservative pass-all."
+                    )
+                else:
+                    conservative = False
+                    # Find highest oriented cutoff such that weighted mass strictly below cutoff <= alpha_t - p_max
+                    budget = max(0.0, alpha_t - p_max)
+                    cum = 0.0
+                    idx_sel = 0
+                    for pos_k, orig_i in enumerate(order):
+                        if cum + float(w_probs[orig_i]) <= budget + 1e-12:
+                            cum += float(w_probs[orig_i])
+                            idx_sel = min(pos_k + 1, n_pos - 1)
+                        else:
+                            break
+                    ori_thr = float(pos_ori[order[idx_sel]])
+                    raw_thr = ori_thr if tier.higher_is_better else -ori_thr
             else:
-                conservative = False
-                # k is 1-based index into sorted_pos_ori: at most (k-1) positives strictly below threshold
-                idx = min(k - 1, n_pos - 1)
-                ori_thr = float(sorted_pos_ori[idx])
-                raw_thr = ori_thr if tier.higher_is_better else -ori_thr
+                sorted_pos_ori = np.sort(pos_ori)
+                # Exact finite-sample Conformal Risk Control order statistic k = floor((n_pos + 1) * alpha_t)
+                k = int(math.floor((n_pos + 1) * alpha_t + 1e-12))
+                if k <= 0:
+                    conservative = True
+                    raw_thr = float("-inf") if tier.higher_is_better else float("inf")
+                    warnings.append(
+                        f"Tier `{tier.name}`: n_positives={n_pos} is too small for finite-sample "
+                        f"FNR budget alpha={alpha_t:.4f} (need >= {int(math.ceil(1.0 / alpha_t)) - 1} positives). "
+                        "Set to conservative pass-all to preserve the conformal recall guarantee."
+                    )
+                else:
+                    conservative = False
+                    # k is 1-based index into sorted_pos_ori: at most (k-1) positives strictly below threshold
+                    idx = min(k - 1, n_pos - 1)
+                    ori_thr = float(sorted_pos_ori[idx])
+                    raw_thr = ori_thr if tier.higher_is_better else -ori_thr
 
             if conservative:
                 p_pass = np.ones(n_pos, dtype=bool)
@@ -309,6 +367,7 @@ class PrefilterLadder:
             tiers=tuple(cal_tiers),
             warnings=warnings,
             provenance=prov,
+            conformal_shift_certificate=shift_cert,
         )
         self.calibration = report
         return report

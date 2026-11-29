@@ -24,6 +24,7 @@ import numpy as np
 
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
 from demotic.core.utils import wilson_ci95 as _wilson_ci95
+from demotic.theorems import TheoremCertificate, certify_reliability_and_evalue
 
 ReproducibilityVerdict = Literal["deterministic", "stochastic_reliable", "stochastic_noisy"]
 FloorDirection = Literal[">=", "<="]
@@ -165,6 +166,7 @@ class DeterminismReport:
     variance_decomposition: dict[str, VarianceDecomposition] = field(default_factory=dict)
     summary: str = ""
     provenance: ProvenanceStamp | None = None
+    reliability_certificate: TheoremCertificate | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -186,6 +188,9 @@ class DeterminismReport:
             "summary": self.summary,
             "per_metric": {k: v.to_dict() for k, v in self.per_metric.items()},
             "variance_decomposition": {k: v.to_dict() for k, v in self.variance_decomposition.items()},
+            "reliability_certificate": (
+                self.reliability_certificate.to_dict() if self.reliability_certificate is not None else None
+            ),
             "provenance": self.provenance.to_dict() if self.provenance else None,
         }
 
@@ -388,6 +393,14 @@ def check_reproducibility(
         strict_clean_git=strict_clean_git,
     )
 
+    rel_cert: TheoremCertificate | None = None
+    if min_icc is not None:
+        rel_cert = certify_reliability_and_evalue(
+            single_draw_icc=float(min_icc),
+            target_reliability=0.90,
+            observed_replicates=n_repeats,
+        )
+
     return DeterminismReport(
         fn_name=name,
         n_inputs=len(inputs),
@@ -408,6 +421,7 @@ def check_reproducibility(
         variance_decomposition=var_decomp,
         summary=summary,
         provenance=prov,
+        reliability_certificate=rel_cert,
     )
 
 
@@ -619,3 +633,156 @@ def score_ensemble(
         floors=active_floors,
         provenance=prov,
     )
+
+
+# ---------------------------------------------------------------------------
+# Anytime-Valid Sequential E-Process Monitor (Ville's Inequality, Reliability.lean)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class AnytimeSequentialStatus:
+    """Snapshot of an anytime-valid e-process safe under arbitrary sequential peeking."""
+
+    monitor_name: str
+    alpha: float
+    ville_threshold: float
+    n_steps: int
+    current_e_process: float
+    max_e_process: float
+    anytime_p_value: float
+    rejected_null: bool
+    step_e_values: tuple[float, ...]
+    certificate: TheoremCertificate
+    summary: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "monitor_name": self.monitor_name,
+            "alpha": self.alpha,
+            "ville_threshold": round(self.ville_threshold, 4),
+            "n_steps": self.n_steps,
+            "current_e_process": round(self.current_e_process, 6),
+            "max_e_process": round(self.max_e_process, 6),
+            "anytime_p_value": round(self.anytime_p_value, 6),
+            "rejected_null": self.rejected_null,
+            "step_e_values": [round(e, 6) for e in self.step_e_values],
+            "certificate": self.certificate.to_dict(),
+            "summary": self.summary,
+        }
+
+
+class AnytimeSequentialMonitor:
+    """Stateful anytime-valid e-process for sequential campaign monitoring without peeking inflation.
+
+    Backed by ``Formal/Stats/Reliability.lean`` (Ville's maximal inequality):
+    for any sequence of conditional e-values ``E_t >= 0`` with ``E_{H0}[E_t | F_{t-1}] <= 1``,
+    the multiplicative wealth process ``M_t = prod_{s<=t} E_s`` satisfies
+    ``P_{H0}(exists t >= 1: M_t >= 1 / alpha) <= alpha`` for **arbitrary data-dependent stopping**.
+    """
+
+    def __init__(self, *, name: str = "sequential_monitor", alpha: float = 0.05) -> None:
+        if not math.isfinite(float(alpha)) or not (0.0 < float(alpha) < 1.0):
+            raise ValueError(f"alpha must lie in (0, 1), got {alpha!r}.")
+        self.name = str(name)
+        self.alpha = float(alpha)
+        self._e_values: list[float] = []
+        self._m_values: list[float] = []
+        self._current_m: float = 1.0
+
+    def update_e_value(self, e_value: float) -> AnytimeSequentialStatus:
+        """Record a pre-computed valid e-value ``E_t >= 0`` (with ``E_{H0}[E_t | F_{t-1}] <= 1``)."""
+        ev = float(e_value)
+        if not math.isfinite(ev) or ev < 0.0:
+            raise ValueError(f"e_value must be finite and >= 0, got {e_value!r}.")
+        self._e_values.append(ev)
+        self._current_m *= ev
+        self._m_values.append(self._current_m)
+        return self.status()
+
+    def update_binomial_cohort(
+        self,
+        n_pass: int,
+        n_total: int,
+        *,
+        null_rate: float = 0.02,
+        alt_rate: float = 0.10,
+    ) -> AnytimeSequentialStatus:
+        """Update with a binomial cohort outcome using the exact likelihood-ratio e-value.
+
+        Tests ``H0: p <= null_rate`` vs ``H1: p = alt_rate > null_rate``. Because the binomial
+        likelihood ratio ``(p1/p0)^k * ((1-p1)/(1-p0))^(n-k)`` is monotone increasing in ``k``,
+        its expectation is ``<= 1`` for ALL ``p <= null_rate`` (exact composite null e-value!).
+        """
+        if n_total <= 0 or n_pass < 0 or n_pass > n_total:
+            raise ValueError(f"Need 0 <= n_pass <= n_total with n_total > 0, got {n_pass}/{n_total}.")
+        if not (0.0 < null_rate < alt_rate < 1.0):
+            raise ValueError(f"Need 0 < null_rate < alt_rate < 1, got {null_rate}, {alt_rate}.")
+        log_e = (
+            n_pass * math.log(alt_rate / null_rate)
+            + (n_total - n_pass) * math.log((1.0 - alt_rate) / (1.0 - null_rate))
+        )
+        return self.update_e_value(math.exp(min(log_e, 500.0)))
+
+    def update_subgaussian_draws(
+        self,
+        draws: Sequence[float],
+        *,
+        null_threshold: float,
+        sigma: float,
+        alt_margin: float = 0.05,
+        higher_is_better: bool = True,
+    ) -> AnytimeSequentialStatus:
+        """Update with stochastic score draws testing ``H0: mu <= null_threshold`` (or ``>=``).
+
+        Uses the exact sub-Gaussian exponential martingale factor
+        ``E_t = exp(lambda * sum_i (x_i - tau) - 0.5 * n * lambda^2 * sigma^2)`` with
+        Kelly-optimal ``lambda = alt_margin / sigma^2``.
+        """
+        arr = np.asarray(draws, dtype=np.float64).reshape(-1)
+        if arr.size == 0 or not bool(np.all(np.isfinite(arr))):
+            raise ValueError("draws must be non-empty and finite.")
+        if not math.isfinite(float(sigma)) or float(sigma) <= 0.0:
+            raise ValueError(f"sigma must be > 0, got {sigma!r}.")
+        if not math.isfinite(float(alt_margin)) or float(alt_margin) <= 0.0:
+            raise ValueError(f"alt_margin must be > 0, got {alt_margin!r}.")
+        centered = (arr - float(null_threshold)) if higher_is_better else (float(null_threshold) - arr)
+        lam = float(alt_margin) / (float(sigma) ** 2)
+        log_e = float(lam * np.sum(centered) - 0.5 * arr.size * (lam**2) * (float(sigma) ** 2))
+        return self.update_e_value(math.exp(min(log_e, 500.0)))
+
+    def status(self) -> AnytimeSequentialStatus:
+        """Return current anytime-valid status backed by ``Formal/Stats/Reliability.lean``."""
+        evs = self._e_values if self._e_values else [1.0]
+        cert = certify_reliability_and_evalue(
+            e_values=evs,
+            alpha=self.alpha,
+            n_peeks=max(1, len(self._e_values)),
+        )
+        max_m = max(self._m_values) if self._m_values else 1.0
+        ville_thr = 1.0 / self.alpha
+        rejected = max_m >= ville_thr
+        p_any = min(1.0, 1.0 / max(max_m, 1e-12))
+        if rejected:
+            summary = (
+                f"ANYTIME-VALID REJECTION at step {len(self._e_values)}: max M_t={max_m:.3f} >= "
+                f"1/alpha={ville_thr:.1f} (anytime p={p_any:.4g} <= {self.alpha}; safe under unlimited peeking)."
+            )
+        else:
+            summary = (
+                f"Continue collecting evidence ({len(self._e_values)} step(s)): max M_t={max_m:.3f} < "
+                f"1/alpha={ville_thr:.1f} (anytime p={p_any:.4g})."
+            )
+        return AnytimeSequentialStatus(
+            monitor_name=self.name,
+            alpha=self.alpha,
+            ville_threshold=ville_thr,
+            n_steps=len(self._e_values),
+            current_e_process=self._current_m,
+            max_e_process=max_m,
+            anytime_p_value=p_any,
+            rejected_null=rejected,
+            step_e_values=tuple(self._e_values),
+            certificate=cert,
+            summary=summary,
+        )

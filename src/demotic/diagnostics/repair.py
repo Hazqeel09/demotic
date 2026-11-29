@@ -21,6 +21,7 @@ from demotic.diagnostics.diagnosis import DesignDoctor, DiagnosticReport, Geomet
 from demotic.movers.packing import MutateResidueMover, _resolve_residue_index, _to_aa3
 from demotic.movers.relax import FastRelaxMover
 from demotic.scoring.score_function import ScoreFunction
+from demotic.theorems import TheoremCertificate, certify_epistasis
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +64,7 @@ class RepairReport:
     verify_score_before: float | None = None
     verify_score_after: float | None = None
     geometry_source: GeometrySource = "raw"
+    epistasis_certificate: TheoremCertificate | None = None
 
     @property
     def delta_total_score(self) -> float:
@@ -98,6 +100,9 @@ class RepairReport:
             "geometry_source": self.geometry_source,
             "epistasis_delta": (
                 None if self.epistasis_delta is None else round(self.epistasis_delta, 4)
+            ),
+            "epistasis_certificate": (
+                self.epistasis_certificate.to_dict() if self.epistasis_certificate is not None else None
             ),
             "delta_total_score": round(self.delta_total_score, 3),
             "delta_dG_separated": (
@@ -433,6 +438,7 @@ class DesignRepairer:
         # Compute apples-to-apples epistasis_delta strictly AFTER rollback and on the SAME pre-relax
         # scoring protocol used for single-point scans (so unbound repacking/FastRelax never pollute it!).
         epistasis_delta: float | None = None
+        epistasis_cert: TheoremCertificate | None = None
         if len(applied) >= 2:
             additive_sum = sum(r.ddg_mean for r in applied)
             if self.interface is not None:
@@ -454,6 +460,13 @@ class DesignRepairer:
             else:
                 joint_delta = float(sfxn.score(pre_relax_pose) - sfxn.score(work_pose))
             epistasis_delta = float(joint_delta - additive_sum)
+            if len(applied) == 2 and math.isfinite(epistasis_delta):
+                # 2-locus Walsh-Hadamard epistasis certificate on fitness = -ddG (higher is better)
+                f00 = 0.0
+                f10 = round(-float(applied[0].ddg_mean), 4)
+                f01 = round(-float(applied[1].ddg_mean), 4)
+                f11 = round(-float(joint_delta), 4)
+                epistasis_cert = certify_epistasis([f00, f10, f01, f11])
 
         final_geo: GeometrySource = "relaxed" if did_relax else eff_geo
         prov = capture_provenance(
@@ -484,4 +497,5 @@ class DesignRepairer:
             verify_score_before=v_before,
             verify_score_after=v_after,
             geometry_source=final_geo,
+            epistasis_certificate=epistasis_cert,
         )

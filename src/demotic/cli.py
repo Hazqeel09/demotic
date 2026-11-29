@@ -1015,10 +1015,11 @@ def proof_audit_cmd(
     valency: Annotated[int, typer.Option("--valency", help="Current binder valency n.")] = 1,
     proxy_std: Annotated[float | None, typer.Option("--proxy-std", help="Proxy error std for Goodhart risk.")] = None,
     select_frac: Annotated[float | None, typer.Option("--select-frac", help="Top-alpha selection fraction.")] = None,
+    target_plddt: Annotated[float | None, typer.Option("--target-plddt", help="Optional target mean pLDDT (0-1 or 0-100) for fold-collapse guard.")] = None,
     device: Annotated[str, typer.Option("--device")] = "cpu",
     json_out: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
-    """Run Demotic's Proof-Carrying Design Audit (Lean-4 theorem certificates + GlycoSHIELD + blockers)."""
+    """Run Demotic's 23-Theorem Proof-Carrying Causal Design Audit (Lean-4 certificates + GlycoSHIELD + DO-NOT-DO vetoes)."""
     pose = dm.Pose.from_file(structure, device=device) if structure is not None else None
     rep = dm.proof_carrying_audit(
         target_pose=pose,
@@ -1037,8 +1038,60 @@ def proof_audit_cmd(
         current_valency=valency,
         proxy_error_std=proxy_std,
         selection_fraction=select_frac,
+        target_mean_plddt=target_plddt,
     )
     if json_out:
         typer.echo(_dump_json(rep.to_dict()))
         return
     console.print(rep.to_markdown())
+
+
+@app.command("reachability")
+def reachability_cmd(
+    structure: Annotated[Path, typer.Argument(help="Target PDB/mmCIF structure.")],
+    required: Annotated[str, typer.Option("--required", help="Comma-separated required epitope labels/ranges.")],
+    explicit_sites: Annotated[str, typer.Option("--sites", help="Optional explicit N-glycan labels.")] = "",
+    contact_shell: Annotated[float, typer.Option("--shell", help="Fibonacci-sphere approach shell radius (A).")] = 6.0,
+    n_dirs: Annotated[int, typer.Option("--dirs", help="Number of Fibonacci directions per residue.")] = 64,
+    device: Annotated[str, typer.Option("--device")] = "cpu",
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Run 6 A Fibonacci-sphere directional glycan-free epitope reachability audit."""
+    pose = dm.Pose.from_file(structure, device=device)
+    rep = dm.check_epitope_reachability(
+        pose,
+        required_epitope=[s.strip() for s in required.split(",") if s.strip()],
+        explicit_glycan_sites=[s.strip() for s in explicit_sites.split(",") if s.strip()],
+        contact_shell_A=contact_shell,
+        n_directions=n_dirs,
+    )
+    if json_out:
+        typer.echo(_dump_json(rep.to_dict()))
+        return
+    console.print(f"[bold cyan]Reachability ({rep.verdict.upper()}):[/bold cyan] {rep.summary}")
+
+
+@app.command("reconcile-chains")
+def reconcile_chains_cmd(
+    reference: Annotated[Path, typer.Argument(help="Full-length reference target PDB/mmCIF.")],
+    query: Annotated[Path, typer.Argument(help="Cropped/renumbered complex PDB/mmCIF.")],
+    ref_chain: Annotated[str | None, typer.Option("--ref-chain", help="Reference chain ID.")] = None,
+    query_chain: Annotated[str | None, typer.Option("--query-chain", help="Query chain ID.")] = None,
+    labels: Annotated[str, typer.Option("--labels", help="Comma-separated reference residue labels to remap.")] = "",
+    device: Annotated[str, typer.Option("--device")] = "cpu",
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Sequence-align a reference target chain against a cropped/renumbered complex chain."""
+    ref_pose = dm.Pose.from_file(reference, device=device)
+    qry_pose = dm.Pose.from_file(query, device=device)
+    rep = dm.reconcile_chain_residue_numbering(
+        ref_pose,
+        qry_pose,
+        ref_chain=ref_chain,
+        query_chain=query_chain,
+        labels_to_map=[s.strip() for s in labels.split(",") if s.strip()],
+    )
+    if json_out:
+        typer.echo(_dump_json(rep.to_dict()))
+        return
+    console.print(f"[bold green]Chain Reconciliation:[/bold green] {rep.summary}")

@@ -30,6 +30,7 @@ from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance
 from demotic.scoring.openmm_scoring import OpenMMScoreFunction
 from demotic.scoring.score_function import ScoreFunction
+from demotic.theorems import TheoremCertificate, certify_preorganization
 from demotic.types import EnergyValue
 
 MonomerVerdict = Literal["stable_folded", "marginal_stability", "unstable_or_misfolded"]
@@ -96,6 +97,7 @@ class BoundVsUnboundReport:
     verdict: PreorgVerdict
     explanation: str
     provenance: ProvenanceStamp | None = None
+    preorganization_certificate: TheoremCertificate | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -116,6 +118,11 @@ class BoundVsUnboundReport:
             ),
             "verdict": self.verdict,
             "explanation": self.explanation,
+            "preorganization_certificate": (
+                self.preorganization_certificate.to_dict()
+                if self.preorganization_certificate is not None
+                else None
+            ),
             "provenance": self.provenance.to_dict() if self.provenance else None,
         }
 
@@ -261,6 +268,15 @@ def analyze_bound_vs_unbound(
             f"lDDT={lddt:.3f}, dE_reorg={reorg_reu.value:+.2f} REU, SS retention={ss_ret:.1f}%)."
         )
 
+    # 2-state Boltzmann pre-organization certificate (unbound vs bound conformation strain in kBT units, ~1.74 REU/kBT)
+    strain_kbt = max(0.0, float(reorg_reu.value) / 1.74)
+    preorg_cert = certify_preorganization(
+        unbound_energies=[0.0, strain_kbt],
+        interaction_energies=[0.0, -(strain_kbt + 5.0)],
+        beta=1.0,
+        max_reorg_penalty=float(max_reorg_strain_reu) / 1.74,
+    )
+
     return BoundVsUnboundReport(
         complex_name=complex_pose.name,
         monomer_name=monomer_pose.name,
@@ -279,4 +295,5 @@ def analyze_bound_vs_unbound(
             poses=[complex_pose, monomer_pose],
             parameters={"binder_chains": list(b_chains), "include_openmm": include_openmm},
         ),
+        preorganization_certificate=preorg_cert,
     )

@@ -23,6 +23,7 @@ from typing import Literal
 import numpy as np
 
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
+from demotic.theorems import TheoremCertificate, certify_consensus_scoring
 from demotic.validation.calibration import ScoreCalibrator, _logit, _sigmoid
 from demotic.validation.target_calibration import target_z_score
 
@@ -76,6 +77,7 @@ class PredictorConsensusReport:
     distinct_families: tuple[str, ...] = ()
     shared_lineage_warning: bool = False
     shared_data_notes: str = ""
+    consensus_certificate: TheoremCertificate | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -98,6 +100,9 @@ class PredictorConsensusReport:
             "verdict": self.verdict,
             "explanation": self.explanation,
             "warnings": list(self.warnings),
+            "consensus_certificate": (
+                self.consensus_certificate.to_dict() if self.consensus_certificate is not None else None
+            ),
             "provenance": self.provenance.to_dict() if self.provenance else None,
         }
 
@@ -134,10 +139,17 @@ def aggregate_predictor_consensus(
 
     raw: dict[str, float] = {}
     for pname, val in predictor_scores.items():
+        if isinstance(val, (bool, np.bool_)):
+            raise ValueError(f"Predictor {pname!r} score must be numeric (not bool), got {val!r}.")
         if isinstance(val, (int, float, np.integer, np.floating)):
-            raw[str(pname)] = float(val)
+            fv = float(val)
+            if not math.isfinite(fv):
+                raise ValueError(f"Predictor {pname!r} score must be finite, got {val!r}.")
+            raw[str(pname)] = fv
         else:
             arr = np.asarray(val, dtype=np.float64).reshape(-1)
+            if arr.size == 0 or not bool(np.all(np.isfinite(arr))):
+                raise ValueError(f"Predictor {pname!r} draw array must be non-empty and finite.")
             raw[str(pname)] = float(np.median(arr))
 
     names = list(raw.keys())
@@ -237,6 +249,13 @@ def aggregate_predictor_consensus(
     if shared_data_notes:
         warnings.append(f"Correlated-error / shared-data note: {shared_data_notes}")
 
+    cons_cert: TheoremCertificate | None = None
+    if mode == "calibrated_log_odds":
+        cons_cert = certify_consensus_scoring(
+            [calibrated_map[k] for k in names],
+            weights=[w_norm[k] for k in names],
+        )
+
     return PredictorConsensusReport(
         design_name=design_name,
         mode=mode,
@@ -259,4 +278,5 @@ def aggregate_predictor_consensus(
         distinct_families=distinct_fams,
         shared_lineage_warning=shared_lineage,
         shared_data_notes=shared_data_notes,
+        consensus_certificate=cons_cert,
     )

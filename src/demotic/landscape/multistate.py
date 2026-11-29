@@ -43,6 +43,7 @@ from demotic.core.utils import (
 )
 from demotic.movers.packing import MutateResidueMover
 from demotic.scoring.score_function import ScoreFunction
+from demotic.theorems import TheoremCertificate, certify_drug_resistance, certify_wyman_ph_switch
 from demotic.types import AA3_TO_AA1, EnergyValue
 
 StateRole = Literal["positive", "negative", "apo", "bound", "escape_mutant"]
@@ -376,6 +377,7 @@ class PHSwitchReport:
     candidate_his_engineering_sites: list[str]  # non-His interfacial residues near positive partner charges
     is_acid_releasing_switch: bool
     provenance: ProvenanceStamp | None = None
+    wyman_certificate: TheoremCertificate | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -390,6 +392,9 @@ class PHSwitchReport:
             "is_acid_releasing_switch": self.is_acid_releasing_switch,
             "switch_residues": [r.to_dict() for r in self.switch_residues],
             "candidate_his_engineering_sites": list(self.candidate_his_engineering_sites),
+            "wyman_certificate": (
+                self.wyman_certificate.to_dict() if self.wyman_certificate is not None else None
+            ),
             "provenance": self.provenance.to_dict() if self.provenance else None,
         }
 
@@ -596,6 +601,11 @@ def analyze_ph_switch(
             "eps_eff": eps_eff,
         },
     )
+    wyman_cert = certify_wyman_ph_switch(
+        ph_high=float(ph_high),
+        ph_low=float(ph_low),
+        n_ionizable_sites=max(1, iface_his),
+    )
     return PHSwitchReport(
         pose_name=actual_pose.name,
         interface=iface_label,
@@ -609,6 +619,7 @@ def analyze_ph_switch(
         candidate_his_engineering_sites=[lbl for lbl, _ in candidate_his_sites[:6]],
         is_acid_releasing_switch=(ev_ddg.value >= 0.5),
         provenance=prov,
+        wyman_certificate=wyman_cert,
     )
 
 
@@ -651,6 +662,7 @@ class EscapeResilienceReport:
     worst_escape_mutation: str
     cvar_25_ddg: float  # mean ddG of worst 25% escape mutants
     provenance: ProvenanceStamp | None = None
+    resistance_certificate: TheoremCertificate | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -663,6 +675,9 @@ class EscapeResilienceReport:
             "worst_escape_mutation": self.worst_escape_mutation,
             "cvar_25_ddg": round(self.cvar_25_ddg, 4),
             "mutants": [m.to_dict() for m in self.mutants],
+            "resistance_certificate": (
+                self.resistance_certificate.to_dict() if self.resistance_certificate is not None else None
+            ),
             "provenance": self.provenance.to_dict() if self.provenance else None,
         }
 
@@ -737,6 +752,12 @@ def analyze_escape_resilience(
             "tolerance_cutoff_reu": tolerance_cutoff_reu,
         },
     )
+    # Higher-is-better variant potency proxy: -ddG_escape (so escape loss > tolerance_cutoff_reu fails floor)
+    res_cert = certify_drug_resistance(
+        variant_scores=[-float(r.ddG_escape) for r in results],
+        minimax_beta=1.0,
+        min_breadth_floor=-float(tolerance_cutoff_reu),
+    )
     return EscapeResilienceReport(
         pose_name=actual_pose.name,
         interface=interface,
@@ -748,4 +769,5 @@ def analyze_escape_resilience(
         worst_escape_mutation=results[worst_idx].mutation_label,
         cvar_25_ddg=cvar_25,
         provenance=prov,
+        resistance_certificate=res_cert,
     )
