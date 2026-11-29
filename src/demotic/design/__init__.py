@@ -15,16 +15,37 @@ from .antibody import (
     annotate_antibody_chain,
 )
 from .developability import (
+    AggregationHotspot,
+    AggregationReport,
     AssayRoutingReport,
     ChemicalLiability,
     DevelopabilityReport,
     SynthesisRoute,
+    compute_aggregation_propensity,
     compute_developability,
     compute_isoelectric_point,
     compute_net_charge,
     route_to_assay,
 )
 from .docking import DockingDecoy, DockingRefiner, DockingResult
+from .inverse_fold import (
+    CallableInverseFolder,
+    InverseFolder,
+    InverseFoldReport,
+    InverseFoldSample,
+    PhysicsInverseFolder,
+    ProteinMPNNBackend,
+    SequenceVsBackboneReport,
+    evaluate_sequence_vs_backbone,
+    inverse_fold,
+)
+from .safety import (
+    ProteomeSource,
+    SelfSimilarityHit,
+    SelfSimilarityReport,
+    SelfSimilarityRisk,
+    screen_self_similarity,
+)
 from .scanning import (
     AlanineScanner,
     MutationScanResult,
@@ -38,12 +59,15 @@ from .symmetry import (
 )
 
 __all__ = [
+    "AggregationHotspot",
+    "AggregationReport",
     "AlanineScanner",
     "AntibodyChainAnnotation",
     "AntibodyReport",
     "AssayRoutingReport",
     "CDRRegionName",
     "CDRSelector",
+    "CallableInverseFolder",
     "ChemicalLiability",
     "DevelopabilityReport",
     "DockingDecoy",
@@ -51,7 +75,17 @@ __all__ = [
     "DockingResult",
     "DomainType",
     "EpitopeTargetingReport",
+    "InverseFoldReport",
+    "InverseFoldSample",
+    "InverseFolder",
     "MutationScanResult",
+    "PhysicsInverseFolder",
+    "ProteinMPNNBackend",
+    "ProteomeSource",
+    "SelfSimilarityHit",
+    "SelfSimilarityReport",
+    "SelfSimilarityRisk",
+    "SequenceVsBackboneReport",
     "SiteSaturationScanner",
     "SymmetricAlanineScanner",
     "SymmetricMutateMover",
@@ -64,8 +98,12 @@ __all__ = [
     "analyze_epitope_targeting",
     "annotate_antibody",
     "annotate_antibody_chain",
+    "compute_aggregation_propensity",
     "compute_developability",
     "compute_isoelectric_point",
     "compute_net_charge",
+    "evaluate_sequence_vs_backbone",
+    "inverse_fold",
     "route_to_assay",
+    "screen_self_similarity",
 ]

@@ -28,8 +28,14 @@ from demotic.core.utils import parse_interface_spec
 from demotic.dbtl.active_learning import AcquisitionKind, ActiveLearningAdvisor
 from demotic.dbtl.ledger import CensoringKind, DBTLLedger, OutcomeStatus
 from demotic.design.antibody import analyze_antibody_interface, annotate_antibody
-from demotic.design.developability import compute_developability, route_to_assay
+from demotic.design.developability import (
+    compute_aggregation_propensity,
+    compute_developability,
+    route_to_assay,
+)
 from demotic.design.docking import DockingRefiner
+from demotic.design.inverse_fold import evaluate_sequence_vs_backbone, inverse_fold
+from demotic.design.safety import screen_self_similarity
 from demotic.design.scanning import AlanineScanner
 from demotic.diagnostics.campaign import (
     DEFAULT_HARD_VETOES,
@@ -40,6 +46,7 @@ from demotic.diagnostics.diagnosis import DesignDoctor
 from demotic.diagnostics.explain import explain_diff
 from demotic.diagnostics.portfolio import select_hit_portfolio
 from demotic.diagnostics.repair import DesignRepairer
+from demotic.dynamics.md import MDSolventModel, md_stability
 from demotic.landscape.multistate import analyze_ph_switch
 from demotic.ligand.analyzer import LigandInterfaceAnalyzer
 from demotic.movers.packing import MutateResidueMover
@@ -52,6 +59,7 @@ from demotic.planning.voi import (
     check_ranking_fragility,
     plan_next_action,
 )
+from demotic.predict.backends import discover_predictors
 from demotic.scoring.mlip import AnalyticalNonbondedBackend, MLIPScoreFunction
 from demotic.scoring.openmm_scoring import OpenMMScoreFunction
 from demotic.scoring.score_function import ScoreFunction
@@ -413,6 +421,41 @@ class GuidedTriageInput(BaseModel):
     target_epitope: list[str] | None = Field(default=None, description="Optional target epitope labels (e.g. ['C:45', 'C:48-52']).")
     prepare_ligands: bool = Field(default=False, description="Parameterize small-molecule ligands with RosettaGenFF when loading mmCIF.")
     ph: float = Field(default=7.4, ge=1.0, le=13.0, description="Operating pH.")
+
+
+class RunMDStabilityInput(BaseModel):
+    pose_id: str = Field(description="Workspace pose handle to simulate.")
+    duration_ns: float = Field(default=0.004, gt=0.0, le=100.0, description="MD duration in nanoseconds (default 0.004 ns = 4 ps fast check).")
+    interface: str | None = Field(default=None, description="Optional interface spec like 'E_I' to track contact & H-bond retention + MM-GBSA.")
+    solvent: MDSolventModel = Field(default="gbn2", description="'gbn2' (fast implicit), 'obc2', 'vacuum', or 'explicit_tip3p' (TIP3P water box + 150 mM NaCl + PME/NPT).")
+    temperature_k: float = Field(default=300.0, gt=0.0, le=600.0, description="Simulation temperature in Kelvin.")
+    output_pose_id: str | None = Field(default=None, description="Optional workspace handle for final MD frame.")
+
+
+class AggregationPropensityInput(BaseModel):
+    pose_id: str | None = Field(default=None, description="Workspace pose handle (for 1D AGGRESCAN/CamSol + 3D SAP exposure fusion).")
+    sequence: str | None = Field(default=None, description="Raw 1-letter amino acid sequence (pre-folding 1D aggregation screen).")
+    ph: float = Field(default=7.4, ge=1.0, le=13.0, description="Operating pH.")
+
+
+class SelfSimilarityScreenInput(BaseModel):
+    pose_id: str | None = Field(default=None, description="Workspace pose handle to screen.")
+    sequence: str | None = Field(default=None, description="Raw 1-letter sequence to screen.")
+    proteome_fasta: str | None = Field(default=None, description="Optional path to reference proteome FASTA (.fa/.fasta/.fa.gz). Uses curated human sentinel panel if omitted.")
+    align_top_n: int = Field(default=5, ge=1, le=50, description="Number of top k-mer hits to align with BLOSUM62 Smith-Waterman.")
+
+
+class InverseFoldInput(BaseModel):
+    pose_id: str = Field(description="Fixed-backbone workspace pose handle.")
+    design_chains: list[str] = Field(min_length=1, description="Chain ID(s) to inverse-fold.")
+    n: int = Field(default=4, ge=1, le=32, description="Number of sequence samples to generate.")
+    temperatures: list[float] = Field(default=[0.1, 0.2], min_length=1, description="Sampling temperatures.")
+    fixed_positions: list[str] = Field(default_factory=list, description="PDB labels to keep fixed (e.g. protected anchors).")
+    interface: str | None = Field(default=None, description="Optional interface spec to also diagnose sequence-vs-backbone bottleneck.")
+
+
+class DiscoverPredictorsInput(BaseModel):
+    pass
 
 
 # ---------------------------------------------------------------------------
@@ -814,6 +857,36 @@ class AgentToolbox:
             "Foolproof one-call Glass-Box autopilot: loads/validates structure, auto-detects modality (antibody/VHH, ligand, protein-protein, monomer), runs unified DesignDoctor + solvation + assay routing, lists DO-NOT-MUTATE anchors/disulfides/ligands, and returns an exact next-step plan.",
             GuidedTriageInput,
             self._handle_guided_triage,
+        )
+        self._register(
+            "run_md_stability",
+            "Run OpenMM Langevin MD stability check (implicit GBn2 OR explicit TIP3P water + 150 mM NaCl + PME/NPT) reporting CA RMSD drift, interface contact persistence, interface H-bond retention, and ensemble MM-GBSA.",
+            RunMDStabilityInput,
+            self._handle_run_md_stability,
+        )
+        self._register(
+            "aggregation_propensity",
+            "Compute 1D AGGRESCAN a4v + CamSol intrinsic solubility + optional 3D SAP surface exposure to flag aggregation-prone regions and suggest gatekeeper rescue mutations.",
+            AggregationPropensityInput,
+            self._handle_aggregation_propensity,
+        )
+        self._register(
+            "self_similarity_screen",
+            "Screen sequence/pose against a proteome FASTA (or curated human sentinel panel) via 6/8-mer prefilter + BLOSUM62 Smith-Waterman alignment to flag cross-reactivity/autoimmunity risk.",
+            SelfSimilarityScreenInput,
+            self._handle_self_similarity_screen,
+        )
+        self._register(
+            "inverse_fold",
+            "Generate temperature-stratified fixed-backbone sequence ensembles (and optionally diagnose sequence-defect vs backbone-bottleneck on an interface).",
+            InverseFoldInput,
+            self._handle_inverse_fold,
+        )
+        self._register(
+            "discover_predictors",
+            "Inspect available local structure prediction engines (Protenix, Boltz, ESMFold, Chai) for monomer collapse checks and cross-family echo-chamber verification.",
+            DiscoverPredictorsInput,
+            self._handle_discover_predictors,
         )
 
     def _handle_load_pose(self, inp: LoadPoseInput) -> ToolResponse:
@@ -2010,4 +2083,128 @@ class AgentToolbox:
             },
             next_suggested_tools=tuple(next_tools[:4]),
             guardrails=guardrails,
+        )
+
+    def _handle_run_md_stability(self, inp: RunMDStabilityInput) -> ToolResponse:
+        pose = self.workspace.get(inp.pose_id)
+        rep = md_stability(
+            pose,
+            duration_ns=inp.duration_ns,
+            interface=inp.interface,
+            solvent=inp.solvent,
+            temperature_k=inp.temperature_k,
+        )
+        entry = self.workspace.register(
+            rep.final_pose,
+            pose_id=inp.output_pose_id or f"{inp.pose_id}_md",
+            parent_id=inp.pose_id,
+            operation=f"md_{inp.solvent}",
+            params={"duration_ns": inp.duration_ns, "interface": inp.interface, "solvent": inp.solvent},
+            metrics={"ca_rmsd_mean_A": rep.ca_rmsd_mean_A},
+        )
+        return ToolResponse(
+            ok=True,
+            tool="run_md_stability",
+            pose_id=entry.pose_id,
+            summary=(
+                f"MD stability `{inp.pose_id}` ({inp.solvent}, {rep.total_time_ps:.1f} ps): "
+                f"verdict={rep.stability_verdict.upper()}, mean CA-RMSD={rep.ca_rmsd_mean_A:.2f} A, "
+                f"contact_persistence={rep.interface_contact_persistence}, hbond_retention={rep.interface_hbond_retention}."
+            ),
+            data=rep.to_dict(),
+            next_suggested_tools=("explain_diff", "diagnose_pose"),
+        )
+
+    def _handle_aggregation_propensity(self, inp: AggregationPropensityInput) -> ToolResponse:
+        if bool(inp.pose_id) == bool(inp.sequence):
+            raise ValueError("Provide exactly one of `pose_id` or `sequence`.")
+        target: Any = self.workspace.get(inp.pose_id) if inp.pose_id else inp.sequence
+        rep = compute_aggregation_propensity(target, ph=inp.ph)
+        return ToolResponse(
+            ok=True,
+            tool="aggregation_propensity",
+            pose_id=inp.pose_id,
+            summary=(
+                f"Aggregation screen: verdict={rep.risk_verdict.upper()}, Na4vSS={rep.na4vss:+.1f}, "
+                f"CamSol={rep.camsol_intrinsic_score:+.2f}, APRs={rep.n_aprs} (3D exposed={rep.n_exposed_aprs})."
+            ),
+            data=rep.to_dict(),
+            next_suggested_tools=("mutate_pose", "repair_pose", "route_to_assay"),
+            guardrails=rep.warnings,
+        )
+
+    def _handle_self_similarity_screen(self, inp: SelfSimilarityScreenInput) -> ToolResponse:
+        if bool(inp.pose_id) == bool(inp.sequence):
+            raise ValueError("Provide exactly one of `pose_id` or `sequence`.")
+        target: Any = self.workspace.get(inp.pose_id) if inp.pose_id else inp.sequence
+        rep = screen_self_similarity(
+            target,
+            proteome_fasta=inp.proteome_fasta,
+            align_top_n=inp.align_top_n,
+        )
+        return ToolResponse(
+            ok=True,
+            tool="self_similarity_screen",
+            pose_id=inp.pose_id,
+            summary=(
+                f"Self-similarity ({rep.proteome_source}, {rep.n_reference_proteins} refs): "
+                f"verdict={rep.risk_verdict.upper()}, max_local_id={100*rep.max_local_identity:.1f}%, "
+                f"exact_8mers={rep.total_exact_8mer_hits}."
+            ),
+            data=rep.to_dict(),
+            next_suggested_tools=("mutate_pose", "route_to_assay"),
+            guardrails=rep.warnings,
+        )
+
+    def _handle_inverse_fold(self, inp: InverseFoldInput) -> ToolResponse:
+        pose = self.workspace.get(inp.pose_id)
+        if inp.interface:
+            svb = evaluate_sequence_vs_backbone(
+                pose,
+                inp.interface,
+                inp.design_chains,
+                n_samples=inp.n,
+                temperatures=inp.temperatures,
+                fixed_positions=inp.fixed_positions,
+            )
+            return ToolResponse(
+                ok=True,
+                tool="inverse_fold",
+                pose_id=inp.pose_id,
+                summary=(
+                    f"Sequence-vs-Backbone `{inp.pose_id}` ({inp.interface}): diagnosis={svb.diagnosis.upper()} "
+                    f"(native dG={svb.native_dG_separated:.2f} -> best redesigned={svb.best_redesigned_dG_separated:.2f} REU)."
+                ),
+                data=svb.to_dict(),
+                next_suggested_tools=("diagnose_pose", "repair_pose"),
+            )
+        rep = inverse_fold(
+            pose,
+            inp.design_chains,
+            n=inp.n,
+            temperatures=inp.temperatures,
+            fixed_positions=inp.fixed_positions,
+        )
+        return ToolResponse(
+            ok=True,
+            tool="inverse_fold",
+            pose_id=inp.pose_id,
+            summary=(
+                f"Inverse-folded `{inp.pose_id}` chains={inp.design_chains} ({rep.n_samples} samples, "
+                f"backend={rep.backend_name}): mean recovery={100*rep.mean_native_recovery:.1f}%, "
+                f"mean entropy={rep.mean_shannon_entropy:.2f} bits."
+            ),
+            data=rep.to_dict(),
+            next_suggested_tools=("aggregation_propensity", "self_similarity_screen"),
+        )
+
+    def _handle_discover_predictors(self, _: DiscoverPredictorsInput) -> ToolResponse:
+        avail = discover_predictors()
+        ready = [k for k, v in avail.items() if v.available]
+        return ToolResponse(
+            ok=True,
+            tool="discover_predictors",
+            summary=f"Structure predictors probed ({len(avail)}): available locally={ready}.",
+            data={k: v.to_dict() for k, v in avail.items()},
+            next_suggested_tools=("guided_triage", "load_pose"),
         )

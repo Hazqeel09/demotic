@@ -620,3 +620,284 @@ def route_to_assay(
         warnings=tuple(warnings),
         rationale=rationale,
     )
+
+
+# ---------------------------------------------------------------------------
+# 1D + 3D Aggregation Propensity & Intrinsic Solubility (AGGRESCAN + CamSol + 3D SAP)
+# ---------------------------------------------------------------------------
+
+# Conchillo-Solé et al. (2007, BMC Bioinformatics) AGGRESCAN a3v/a4v aggregation propensity scale
+_AGGRESCAN_A3V: dict[str, float] = {
+    "I": 1.822, "F": 1.754, "V": 1.594, "L": 1.380, "Y": 1.159,
+    "W": 1.037, "M": 0.910, "C": 0.604, "A": -0.036, "T": -0.159,
+    "S": -0.294, "G": -0.535, "Q": -1.231, "N": -1.302, "H": -1.033,
+    "E": -1.412, "K": -0.931, "R": -1.240, "D": -1.836, "P": -0.334,
+}
+_AGGRESCAN_HOTSPOT_THRESHOLD: float = -0.02
+
+# Sormanni et al. (2015, J. Mol. Biol.) CamSol-style intrinsic solubility & gatekeeper contribution
+_CAMSOL_INTRINSIC: dict[str, float] = {
+    "D": 2.10, "E": 1.95, "K": 1.85, "R": 1.55, "P": 1.15,
+    "N": 0.85, "Q": 0.75, "S": 0.60, "G": 0.55, "H": 0.45,
+    "T": 0.25, "A": -0.05, "C": -0.65, "M": -0.95, "Y": -1.15,
+    "W": -1.45, "L": -1.55, "V": -1.65, "F": -1.85, "I": -1.95,
+}
+_GATEKEEPER_AAS: frozenset[str] = frozenset({"K", "R", "D", "E", "P"})
+
+
+@dataclass(frozen=True)
+class AggregationHotspot:
+    """Contiguous sequence Aggregation-Prone Region (APR) with optional 3D surface exposure."""
+
+    chain_id: str
+    start_pos: int  # 1-based within chain
+    end_pos: int  # 1-based inclusive
+    motif: str
+    mean_a4v: float
+    peak_a4v: float
+    has_gatekeeper_flanks: bool
+    is_surface_exposed_3d: bool | None = None
+    suggested_rescue_mutations: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "chain_id": self.chain_id,
+            "start_pos": self.start_pos,
+            "end_pos": self.end_pos,
+            "motif": self.motif,
+            "mean_a4v": round(self.mean_a4v, 3),
+            "peak_a4v": round(self.peak_a4v, 3),
+            "has_gatekeeper_flanks": self.has_gatekeeper_flanks,
+            "is_surface_exposed_3d": self.is_surface_exposed_3d,
+            "suggested_rescue_mutations": list(self.suggested_rescue_mutations),
+        }
+
+
+@dataclass(frozen=True)
+class AggregationReport:
+    """Combined 1D biophysical (AGGRESCAN a4v + CamSol solubility) & optional 3D SAP aggregation report."""
+
+    n_residues: int
+    na4vss: float  # AGGRESCAN normalized aggregation propensity (100 * sum(a4v) / N; > 0 = aggregation-prone)
+    camsol_intrinsic_score: float  # CamSol-style intrinsic solubility (> +0.5 soluble, < -0.5 insoluble)
+    net_charge_per_residue: float
+    hydrophobic_fraction: float
+    n_aprs: int
+    n_exposed_aprs: int
+    aprs: tuple[AggregationHotspot, ...]
+    sap_positive_sum_5a: float | None = None
+    sap_max_5a: float | None = None
+    risk_verdict: Literal["low_risk", "moderate_risk", "high_aggregation_risk"] = "low_risk"
+    warnings: tuple[str, ...] = ()
+    provenance: object | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        from demotic.core.provenance import ProvenanceStamp
+
+        return {
+            "n_residues": self.n_residues,
+            "na4vss": round(self.na4vss, 2),
+            "camsol_intrinsic_score": round(self.camsol_intrinsic_score, 3),
+            "net_charge_per_residue": round(self.net_charge_per_residue, 4),
+            "hydrophobic_fraction": round(self.hydrophobic_fraction, 4),
+            "n_aprs": self.n_aprs,
+            "n_exposed_aprs": self.n_exposed_aprs,
+            "sap_positive_sum_5a": (
+                None if self.sap_positive_sum_5a is None else round(self.sap_positive_sum_5a, 3)
+            ),
+            "sap_max_5a": None if self.sap_max_5a is None else round(self.sap_max_5a, 4),
+            "risk_verdict": self.risk_verdict,
+            "warnings": list(self.warnings),
+            "aprs": [a.to_dict() for a in self.aprs],
+            "provenance": (
+                self.provenance.to_dict() if isinstance(self.provenance, ProvenanceStamp) else None
+            ),
+        }
+
+
+def compute_aggregation_propensity(
+    target: Pose | str,
+    *,
+    window: int = 5,
+    ph: float = 7.4,
+    min_apr_length: int = 5,
+) -> AggregationReport:
+    """Compute sequence-level AGGRESCAN a4v + CamSol intrinsic solubility + optional 3D SAP exposure.
+
+    Works directly on raw amino-acid sequences (pre-folding triage) AND fuses with 3D Chennamsetty
+    SAP + FreeSASA exposure when passed a ``Pose`` so buried hydrophobic cores are distinguished
+    from dangerous surface-exposed aggregation-prone regions (APRs).
+    """
+    from demotic.core.provenance import capture_provenance, hash_payload, hash_pose
+
+    w = max(3, int(window))
+    if w % 2 == 0:
+        w += 1
+    half = w // 2
+
+    chain_seqs: list[tuple[str, str]] = []
+    pose_obj: Pose | None = None
+    sap_pos_sum: float | None = None
+    sap_max: float | None = None
+    exposed_by_chain_pos: dict[tuple[str, int], bool] = {}
+    labels_by_chain_pos: dict[tuple[str, int], str] = {}
+
+    if isinstance(target, Pose):
+        pose_obj = target
+        for ch in target.chains:
+            chain_seqs.append((ch, target.sequence(ch)))
+        dev = compute_developability(target, ph=ph)
+        sap_pos_sum = dev.sap_positive_sum_5a
+        sap_max = dev.sap_max_5a
+        sasa_vals = compute_sasa(target).per_residue
+        pos_counter: dict[str, int] = {}
+        for r in target.residues:
+            if not r.is_polymer:
+                continue
+            pos_counter[r.chain_id] = pos_counter.get(r.chain_id, 0) + 1
+            p1 = pos_counter[r.chain_id]
+            exposed_by_chain_pos[(r.chain_id, p1)] = float(sasa_vals[r.index]) >= 30.0
+            labels_by_chain_pos[(r.chain_id, p1)] = r.pdb_label
+    else:
+        raw = str(target).strip()
+        if not raw:
+            raise ValueError("compute_aggregation_propensity requires a non-empty sequence or Pose.")
+        for idx, seg in enumerate(raw.split("/")):
+            s = "".join(c for c in seg.strip().upper() if c.isalpha())
+            if s:
+                chain_seqs.append((chr(ord("A") + (idx % 26)), s))
+
+    if not chain_seqs:
+        raise ValueError("No valid amino-acid sequence found.")
+
+    all_a4v: list[float] = []
+    all_camsol: list[float] = []
+    aprs: list[AggregationHotspot] = []
+    total_len = 0
+    total_hydro = 0
+    hydro_set = {"I", "L", "V", "F", "W", "Y", "M", "C"}
+
+    for ch_id, seq in chain_seqs:
+        n = len(seq)
+        total_len += n
+        total_hydro += sum(1 for c in seq if c in hydro_set)
+        raw_a3v = np.array([_AGGRESCAN_A3V.get(c, 0.0) for c in seq], dtype=np.float64)
+        raw_cs = np.array([_CAMSOL_INTRINSIC.get(c, 0.0) for c in seq], dtype=np.float64)
+
+        a4v = np.zeros(n, dtype=np.float64)
+        cs_win = np.zeros(n, dtype=np.float64)
+        for i in range(n):
+            lo = max(0, i - half)
+            hi = min(n, i + half + 1)
+            a4v[i] = float(np.mean(raw_a3v[lo:hi]))
+            # CamSol-style local solubility + gatekeeper flanking bonus (Sormanni et al. 2015)
+            gk_bonus = 0.0
+            for offset in (-2, -1, 1, 2):
+                j = i + offset
+                if 0 <= j < n and seq[j] in _GATEKEEPER_AAS:
+                    gk_bonus += 0.18 if abs(offset) == 1 else 0.09
+            cs_win[i] = float(np.mean(raw_cs[lo:hi])) + gk_bonus
+
+        all_a4v.extend(a4v.tolist())
+        all_camsol.extend(cs_win.tolist())
+
+        # Detect contiguous Aggregation-Prone Regions (APRs): a4v > threshold for >= min_apr_length
+        i = 0
+        while i < n:
+            if a4v[i] > _AGGRESCAN_HOTSPOT_THRESHOLD:
+                j = i
+                while j < n and a4v[j] > _AGGRESCAN_HOTSPOT_THRESHOLD:
+                    j += 1
+                if (j - i) >= min_apr_length:
+                    motif = seq[i:j]
+                    flank_l = seq[max(0, i - 2) : i]
+                    flank_r = seq[j : min(n, j + 2)]
+                    has_gk = any(c in _GATEKEEPER_AAS for c in flank_l + flank_r)
+                    if pose_obj is not None:
+                        exp_frac = sum(
+                            1 for p1 in range(i + 1, j + 1) if exposed_by_chain_pos.get((ch_id, p1), False)
+                        ) / max(j - i, 1)
+                        is_exp: bool | None = exp_frac >= 0.40
+                    else:
+                        is_exp = None
+                    # Suggest gatekeeper charge/proline rescue at peak aggregation position
+                    peak_rel = int(np.argmax(a4v[i:j]))
+                    peak_p1 = i + peak_rel + 1
+                    lbl = labels_by_chain_pos.get((ch_id, peak_p1), f"{ch_id}:{peak_p1}")
+                    rescues = (f"{lbl}->{gk}" for gk in ("K", "E", "D"))
+                    aprs.append(
+                        AggregationHotspot(
+                            chain_id=ch_id,
+                            start_pos=i + 1,
+                            end_pos=j,
+                            motif=motif,
+                            mean_a4v=float(np.mean(a4v[i:j])),
+                            peak_a4v=float(np.max(a4v[i:j])),
+                            has_gatekeeper_flanks=has_gk,
+                            is_surface_exposed_3d=is_exp,
+                            suggested_rescue_mutations=tuple(rescues),
+                        )
+                    )
+                i = j
+            else:
+                i += 1
+
+    na4vss = float(100.0 * np.mean(all_a4v))
+    camsol_score = float(np.mean(all_camsol))
+    net_q = compute_net_charge([s for _, s in chain_seqs], ph=ph)
+    ncpr = float(net_q / max(total_len, 1))
+    hydro_frac = float(total_hydro / max(total_len, 1))
+    n_exposed_aprs = sum(1 for a in aprs if a.is_surface_exposed_3d is True)
+
+    warnings: list[str] = []
+    if abs(ncpr) < 0.02 and total_len <= 100:
+        warnings.append(
+            f"Near-neutral net charge per residue (NCPR={ncpr:+.3f} at pH {ph}); disulfide-free "
+            "miniproteins near pI are prone to self-association."
+        )
+    if n_exposed_aprs > 0:
+        warnings.append(
+            f"{n_exposed_aprs} surface-exposed APR(s) detected in 3D; introduce gatekeeper K/E/D flanks or disrupt peak hydrophobic residue."
+        )
+    elif pose_obj is None and len(aprs) >= 2:
+        warnings.append(
+            f"{len(aprs)} sequence APR(s) detected; verify 3D surface exposure after folding (buried core APRs may be benign)."
+        )
+    if sap_max is not None and sap_max > 0.35:
+        warnings.append(f"High 3D SAP peak ({sap_max:.3f} > 0.35) indicates exposed hydrophobic patch.")
+
+    if (
+        (n_exposed_aprs >= 2)
+        or (na4vss > 5.0 and camsol_score < -0.5)
+        or (sap_pos_sum is not None and sap_pos_sum > 80.0)
+    ):
+        verdict: Literal["low_risk", "moderate_risk", "high_aggregation_risk"] = "high_aggregation_risk"
+    elif (
+        n_exposed_aprs >= 1
+        or len(aprs) >= 2
+        or camsol_score < 0.0
+        or (sap_max is not None and sap_max > 0.35)
+    ):
+        verdict = "moderate_risk"
+    else:
+        verdict = "low_risk"
+
+    prov = capture_provenance(
+        input_sha256=hash_pose(pose_obj) if pose_obj is not None else hash_payload(chain_seqs),
+        parameters={"window": w, "ph": ph, "has_3d_pose": pose_obj is not None},
+    )
+    return AggregationReport(
+        n_residues=total_len,
+        na4vss=na4vss,
+        camsol_intrinsic_score=camsol_score,
+        net_charge_per_residue=ncpr,
+        hydrophobic_fraction=hydro_frac,
+        n_aprs=len(aprs),
+        n_exposed_aprs=n_exposed_aprs,
+        aprs=tuple(aprs),
+        sap_positive_sum_5a=sap_pos_sum,
+        sap_max_5a=sap_max,
+        risk_verdict=verdict,
+        warnings=tuple(warnings),
+        provenance=prov,
+    )

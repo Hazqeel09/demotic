@@ -488,7 +488,7 @@ class PhysicsSteeringGuide:
 
         (grad_x,) = torch.autograd.grad(total.sum(), x)
         # Per-batch gradient norm clipping for stable diffusion/SMC guidance
-        g_norms = torch.sqrt(torch.sum(grad_x * grad_x, dim=(1, 2)) + 1e-12)
+        g_norms = torch.linalg.vector_norm(grad_x, dim=(1, 2))
         scale = torch.clamp(float(max_grad_norm) / (g_norms + 1e-12), max=1.0)
         grad_clipped = grad_x * scale.view(-1, 1, 1)
 

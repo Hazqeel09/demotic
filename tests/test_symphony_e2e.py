@@ -54,6 +54,7 @@ def test_strict_acyclic_layered_dag_and_report_harmony() -> None:
         "diagnostics": 6,
         "pipeline": 6,
         "planning": 6,
+        "predict": 6,
         "agent": 7,
         "cli": 7,
     }

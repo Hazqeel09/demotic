@@ -50,7 +50,9 @@ class GateCheck:
     """Single literature-backed biophysical quality gate verdict."""
 
     name: str
-    category: Literal["geometry", "interface", "ligand", "confidence", "developability"]
+    category: Literal[
+        "geometry", "interface", "ligand", "confidence", "developability", "solvation", "antibody", "stability"
+    ]
     value: float
     threshold_desc: str
     status: GateStatus
@@ -949,6 +951,10 @@ class DesignDoctor:
                     threshold_desc="== 0 (warn <= 2)",
                     status=solv_status,
                     citation="Young et al. (2007) PNAS WaterMap / Wesson-Eisenberg (1992)",
+                    explanation=(
+                        f"{solv_rep.n_frustrated_cavity_waters} frustrated cavity water site(s) and "
+                        f"{solv_rep.n_bridging_waters} bridging water(s) detected across interface."
+                    ),
                 )
             )
             if solv_rep.n_frustrated_cavity_waters >= 1:
@@ -958,6 +964,7 @@ class DesignDoctor:
                         defect_type="packing_cavity",
                         severity="high" if solv_rep.n_frustrated_cavity_waters >= 3 else "medium",
                         residues=top_res,
+                        atoms=(),
                         driving_term="polar_desolvation",
                         magnitude=float(solv_rep.estimated_water_network_kcal_mol),
                         explanation=(
@@ -986,6 +993,10 @@ class DesignDoctor:
                         threshold_desc="== 0 (Raybould 2019 TAP CST)",
                         status=tap_status,
                         citation="Raybould et al. (2019) PNAS TAP",
+                        explanation=(
+                            f"Raybould TAP audit: {ab_rep.tap.n_red_flags} red and "
+                            f"{ab_rep.tap.n_amber_flags} amber developability flag(s)."
+                        ),
                     )
                 )
                 helix_status: GateStatus = "fail" if ab_rep.cdr_helical_collapse_flag else "pass"
@@ -997,6 +1008,10 @@ class DesignDoctor:
                         threshold_desc="<= 0.25 (CDR3 <= 0.30)",
                         status=helix_status,
                         citation="Germinal (2025) CDR helical-collapse guard",
+                        explanation=(
+                            f"CDR helical fraction={100.0 * ab_rep.cdr_helix_fraction:.1f}% "
+                            f"(CDR3={100.0 * ab_rep.cdr3_helix_fraction:.1f}%)."
+                        ),
                     )
                 )
                 if ab_rep.cdr_helical_collapse_flag:
@@ -1005,6 +1020,7 @@ class DesignDoctor:
                             defect_type="backbone_strain",
                             severity="high",
                             residues=ab_rep.paratope_residues[:5],
+                            atoms=(),
                             driving_term="cdr_helical_collapse",
                             magnitude=float(ab_rep.cdr3_helix_fraction),
                             explanation=(
@@ -1031,6 +1047,10 @@ class DesignDoctor:
                     threshold_desc="<= -1.5 REU/res",
                     status=stab_status,
                     citation="Alford et al. (2017) JCTC / beta2016 monomer fold stability",
+                    explanation=(
+                        f"Monomer stability verdict '{stab_rep.verdict}' "
+                        f"({stab_rep.energy_per_residue_reu:.2f} REU/residue)."
+                    ),
                 )
             )
 
