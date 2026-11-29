@@ -41,4 +41,5 @@ jobs:
             tests/test_v09_epistemic_and_planning.py \
             tests/test_v010_symphony_and_hardening.py \
             tests/test_v010_university_validation.py \
+            tests/test_v010_orchestration.py \
             tests/test_agent.py

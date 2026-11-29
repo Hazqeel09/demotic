@@ -13,6 +13,7 @@ from .backends import (
     discover_predictors,
 )
 from .workflows import (
+    ComplexEnsemblePredictionReport,
     CrossFamilyVerificationReport,
     FamilyPredictionEval,
     MonomerCollapseReport,
@@ -20,12 +21,14 @@ from .workflows import (
     cross_family_verify,
     fold_monomer,
     predict_complex,
+    predict_complex_ensemble,
 )
 
 __all__ = [
     "BoltzBackend",
     "CallablePredictorBackend",
     "ChaiBackend",
+    "ComplexEnsemblePredictionReport",
     "CrossFamilyVerificationReport",
     "DirectoryPredictorBackend",
     "ESMFoldBackend",
@@ -40,4 +43,5 @@ __all__ = [
     "discover_predictors",
     "fold_monomer",
     "predict_complex",
+    "predict_complex_ensemble",
 ]

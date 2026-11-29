@@ -865,3 +865,78 @@ def verify_repro(
     console.print(rep.to_markdown())
     if not rep.reproduced:
         raise typer.Exit(code=1)
+
+
+@app.command("repair-spec")
+def repair_spec(
+    structure: Annotated[Path, typer.Argument(help="Target antigen/receptor PDB or mmCIF structure.")],
+    required: Annotated[str, typer.Option("--required", help="Comma-separated required epitope labels.")] = "",
+    forbidden: Annotated[str, typer.Option("--forbidden", help="Comma-separated forbidden patch labels.")] = "",
+    min_sep: Annotated[float, typer.Option("--min-sep", help="Minimum 3D heavy-atom separation (A).")] = 10.0,
+    max_span: Annotated[float, typer.Option("--max-span", help="Maximum paratope diameter (A).")] = 32.0,
+    out_yaml: Annotated[Path | None, typer.Option("-o", "--out-yaml", help="Optional path to write repaired YAML.")] = None,
+    device: Annotated[str, typer.Option("--device")] = "cpu",
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Automatically repair physical, burial, steric, and span conflicts in a design spec."""
+    pose = dm.Pose.from_file(structure, device=device)
+    req_list = [s.strip() for s in required.split(",") if s.strip()]
+    forb_list = [s.strip() for s in forbidden.split(",") if s.strip()]
+    rep = dm.repair_design_spec(
+        pose,
+        required_epitope=req_list,
+        forbidden_patches=forb_list,
+        min_sep_A=min_sep,
+        max_paratope_span_A=max_span,
+    )
+    if out_yaml is not None:
+        out_yaml.parent.mkdir(parents=True, exist_ok=True)
+        out_yaml.write_text(rep.spec.to_yaml(), encoding="utf-8")
+    if json_out:
+        typer.echo(_dump_json(rep.to_dict()))
+        return
+    console.print(rep.to_markdown())
+
+
+@app.command("next-action")
+def next_action_cmd(
+    artifact: Annotated[Path, typer.Argument(help="Path to a CanonicalCampaignArtifact JSON.")],
+    budget_usd: Annotated[float, typer.Option("--budget", help="Remaining compute budget (USD).")] = 1000.0,
+    spec_ok: Annotated[bool, typer.Option("--spec-ok/--spec-bad", help="Pre-flight spec satisfiability.")] = True,
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Compute the optimal strategic next campaign action from a canonical campaign artifact."""
+    art = dm.CanonicalCampaignArtifact.load(artifact)
+    attr = dm.attribute_failures(art, min_confirm_draws=art.min_confirm_draws)
+    dom_rate = attr.causes[0].fraction_affected if attr.causes else 0.0
+    state = art.to_decision_state(
+        spec_satisfiable=spec_ok,
+        remaining_budget_usd=budget_usd,
+        dominant_failure_cause=attr.dominant_pillar,
+        dominant_failure_rate=dom_rate,
+    )
+    rep = dm.recommend_campaign_action(state)
+    if json_out:
+        typer.echo(_dump_json(rep.to_dict()))
+        return
+    console.print(rep.to_markdown())
+
+
+@app.command("export-dossier")
+def export_dossier_cmd(
+    artifact: Annotated[Path, typer.Argument(help="Path to a CanonicalCampaignArtifact JSON.")],
+    out_dir: Annotated[Path, typer.Option("-o", "--out", help="Output directory for HTML/MD/JSON dossier.")],
+    top_k: Annotated[int, typer.Option("--top-k", help="Max shortlist candidates.")] = 10,
+    budget_usd: Annotated[float, typer.Option("--budget", help="Remaining compute budget (USD).")] = 1000.0,
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Export a unified HTML + Markdown + JSON campaign & shortlist review dossier."""
+    art = dm.CanonicalCampaignArtifact.load(artifact)
+    rep = dm.export_campaign_dossier(art, out_dir=out_dir, top_k=top_k, remaining_budget_usd=budget_usd)
+    if json_out:
+        typer.echo(_dump_json(rep.to_dict()))
+        return
+    console.print(
+        f"[bold green]Exported Campaign Review Dossier:[/bold green] {rep.html_path} "
+        f"(decision={rep.decision.action.upper()}, {rep.n_passing}/{rep.n_designs} passing)"
+    )

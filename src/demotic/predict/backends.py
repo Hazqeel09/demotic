@@ -12,12 +12,17 @@ multi-chain complex co-folding work seamlessly across independent model families
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
+import math
+import os
+import re
 import shutil
+import signal
 import subprocess
 import tempfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol, runtime_checkable
@@ -242,12 +247,62 @@ class DirectoryPredictorBackend:
         return self._load(name=name, device=device)
 
 
+def _safe_stem(name: str) -> str:
+    """Sanitize predictor job name to safe filename characters (prevents path traversal)."""
+    cleaned = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(name).strip()).strip("._-")
+    return cleaned or "complex"
+
+
+def _validate_timeout(timeout_s: float | None) -> float | None:
+    if timeout_s is None:
+        return None
+    if isinstance(timeout_s, bool) or not math.isfinite(float(timeout_s)) or float(timeout_s) <= 0.0:
+        raise ValueError(f"timeout_s must be finite and > 0, got {timeout_s!r}.")
+    return float(timeout_s)
+
+
+def _run_cli_with_pg_cleanup(cmd: Sequence[str], *, timeout_s: float | None, label: str) -> tuple[int, str, str]:
+    """Run external predictor CLI in its own process group so timeouts/interrupts never leak GPU workers."""
+    proc = subprocess.Popen(
+        [str(x) for x in cmd],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        out, err = proc.communicate(timeout=timeout_s)
+        return int(proc.returncode), out, err
+    except subprocess.TimeoutExpired as exc:
+        with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+            os.killpg(proc.pid, signal.SIGTERM)
+        try:
+            proc.communicate(timeout=2.0)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            with contextlib.suppress(Exception):
+                proc.communicate(timeout=2.0)
+        raise RuntimeError(f"{label} timed out after {timeout_s}s.") from exc
+    except BaseException:
+        with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+            os.killpg(proc.pid, signal.SIGTERM)
+        raise
+
+
 class ProtenixBackend:
     """Native Demotic adapter for Protenix (AF3-class co-folding & monomer prediction)."""
 
-    def __init__(self, *, cli_path: str = "protenix", extra_args: tuple[str, ...] = ()) -> None:
+    def __init__(
+        self,
+        *,
+        cli_path: str = "protenix",
+        extra_args: tuple[str, ...] = (),
+        timeout_s: float | None = None,
+    ) -> None:
         self.cli_path = cli_path
         self.extra_args = extra_args
+        self.timeout_s = _validate_timeout(timeout_s)
 
     @property
     def name(self) -> str:
@@ -280,13 +335,14 @@ class ProtenixBackend:
                 f"Protenix CLI `{self.cli_path}` not found in PATH. Install `protenix` or pass a "
                 "custom `CallablePredictorBackend` / `DirectoryPredictorBackend`."
             )
+        safe_name = _safe_stem(name)
         with tempfile.TemporaryDirectory(prefix="demotic_protenix_") as tmp:
             tdir = Path(tmp)
-            inp_json = tdir / f"{name}.json"
+            inp_json = tdir / f"{safe_name}.json"
             out_dir = tdir / "out"
             payload = [
                 {
-                    "name": name,
+                    "name": safe_name,
                     "sequences": [
                         {"proteinChain": {"sequence": seq.strip().upper(), "count": 1}}
                         for seq in chains.values()
@@ -302,9 +358,9 @@ class ProtenixBackend:
                 "--seeds", str(int(seed)),
                 *self.extra_args,
             ]
-            proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-            if proc.returncode != 0:
-                raise RuntimeError(f"Protenix failed (exit {proc.returncode}): {proc.stderr[:400]}")
+            rc, _out, err = _run_cli_with_pg_cleanup(cmd, timeout_s=self.timeout_s, label="Protenix")
+            if rc != 0:
+                raise RuntimeError(f"Protenix failed (exit {rc}): {err[:400]}")
             cifs = sorted(out_dir.rglob("*.cif"))
             if not cifs:
                 raise RuntimeError(f"Protenix produced no .cif structure under {out_dir}.")
@@ -314,9 +370,16 @@ class ProtenixBackend:
 class BoltzBackend:
     """Native Demotic adapter for Boltz-1 / Boltz-2 co-folding."""
 
-    def __init__(self, *, cli_path: str = "boltz", extra_args: tuple[str, ...] = ()) -> None:
+    def __init__(
+        self,
+        *,
+        cli_path: str = "boltz",
+        extra_args: tuple[str, ...] = (),
+        timeout_s: float | None = None,
+    ) -> None:
         self.cli_path = cli_path
         self.extra_args = extra_args
+        self.timeout_s = _validate_timeout(timeout_s)
 
     @property
     def name(self) -> str:
@@ -349,9 +412,10 @@ class BoltzBackend:
                 f"Boltz CLI `{self.cli_path}` not found in PATH. Install `boltz` or load cached "
                 "outputs via `DirectoryPredictorBackend` / `Pose.from_boltz`."
             )
+        safe_name = _safe_stem(name)
         with tempfile.TemporaryDirectory(prefix="demotic_boltz_") as tmp:
             tdir = Path(tmp)
-            fa = tdir / f"{name}.fasta"
+            fa = tdir / f"{safe_name}.fasta"
             out_dir = tdir / "out"
             fa_lines: list[str] = []
             for ch_id, seq in chains.items():
@@ -366,9 +430,9 @@ class BoltzBackend:
                 "--seed", str(int(seed)),
                 *self.extra_args,
             ]
-            proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-            if proc.returncode != 0:
-                raise RuntimeError(f"Boltz failed (exit {proc.returncode}): {proc.stderr[:400]}")
+            rc, _out, err = _run_cli_with_pg_cleanup(cmd, timeout_s=self.timeout_s, label="Boltz")
+            if rc != 0:
+                raise RuntimeError(f"Boltz failed (exit {rc}): {err[:400]}")
             cifs = sorted(out_dir.rglob("*.cif"))
             if not cifs:
                 raise RuntimeError(f"Boltz produced no .cif structure under {out_dir}.")
@@ -452,10 +516,18 @@ class ESMFoldBackend:
 
 
 class ChaiBackend:
-    """Native Demotic adapter for Chai-1 multi-chain co-folding."""
+    """Native Demotic adapter for Chai-1 multi-chain co-folding (with .npz PAE/pLDDT/ipTM parsing)."""
 
-    def __init__(self, *, cli_path: str = "chai-lab") -> None:
+    def __init__(
+        self,
+        *,
+        cli_path: str = "chai-lab",
+        extra_args: tuple[str, ...] = (),
+        timeout_s: float | None = None,
+    ) -> None:
         self.cli_path = cli_path
+        self.extra_args = extra_args
+        self.timeout_s = _validate_timeout(timeout_s)
 
     @property
     def name(self) -> str:
@@ -475,6 +547,40 @@ class ChaiBackend:
     ) -> PredictedComplex:
         return self.predict_complex({"A": sequence}, name=name, seed=seed, device=device)
 
+    @staticmethod
+    def _load_chai_scores(
+        out_dir: Path, *, model_idx: int | None = None
+    ) -> tuple[np.ndarray | None, np.ndarray | None, float | None, float | None]:
+        """Extract PAE, pLDDT, pTM, and ipTM from Chai-1 ``scores.model_idx_*.npz`` if emitted."""
+        npzs = sorted(out_dir.rglob("scores*.npz"))
+        if not npzs:
+            return None, None, None, None
+        chosen = npzs[0]
+        if model_idx is not None:
+            for p in npzs:
+                if f"model_idx_{model_idx}" in p.name:
+                    chosen = p
+                    break
+        with np.load(chosen, allow_pickle=False) as data:
+            pae = np.asarray(data["pae"], dtype=np.float64) if "pae" in data else None
+            if pae is not None and pae.ndim == 3:
+                pae = pae[0]
+            plddt = np.asarray(data["plddt"], dtype=np.float64) if "plddt" in data else None
+            if plddt is not None:
+                if plddt.ndim == 3:
+                    plddt = np.nanmean(plddt[0], axis=-1)
+                elif plddt.ndim == 2:
+                    # (B, L) vs (L, A): if axis 0 == 1, unwrap batch; else average per-atom axis
+                    plddt = plddt[0] if plddt.shape[0] == 1 else np.nanmean(plddt, axis=-1)
+                finite_p = plddt[np.isfinite(plddt)]
+                if finite_p.size > 0 and float(np.max(finite_p)) <= 1.0:
+                    plddt = plddt * 100.0
+            ptm_arr = np.asarray(data["ptm"], dtype=np.float64).reshape(-1) if "ptm" in data else np.array([])
+            iptm_arr = np.asarray(data["iptm"], dtype=np.float64).reshape(-1) if "iptm" in data else np.array([])
+            ptm = float(ptm_arr[0]) if ptm_arr.size > 0 and math.isfinite(float(ptm_arr[0])) else None
+            iptm = float(iptm_arr[0]) if iptm_arr.size > 0 and math.isfinite(float(iptm_arr[0])) else None
+        return pae, plddt, ptm, iptm
+
     def predict_complex(
         self,
         chains: Mapping[str, str],
@@ -488,21 +594,33 @@ class ChaiBackend:
                 f"Chai CLI `{self.cli_path}` not found in PATH. Install `chai_lab` or use "
                 "`ProtenixBackend` / `BoltzBackend` / `CallablePredictorBackend`."
             )
+        safe_name = _safe_stem(name)
         with tempfile.TemporaryDirectory(prefix="demotic_chai_") as tmp:
             tdir = Path(tmp)
-            fa = tdir / f"{name}.fasta"
+            fa = tdir / f"{safe_name}.fasta"
             out_dir = tdir / "out"
             fa_lines = []
             for ch_id, seq in chains.items():
                 fa_lines.append(f">protein|name={ch_id}")
                 fa_lines.append(seq.strip().upper())
             fa.write_text("\n".join(fa_lines) + "\n", encoding="utf-8")
-            cmd = [self.cli_path, "fold", str(fa), str(out_dir)]
-            proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-            if proc.returncode != 0:
-                raise RuntimeError(f"Chai-1 failed (exit {proc.returncode}): {proc.stderr[:400]}")
+            cmd = [self.cli_path, "fold", str(fa), str(out_dir), *self.extra_args]
+            rc, _out, err = _run_cli_with_pg_cleanup(cmd, timeout_s=self.timeout_s, label="Chai-1")
+            if rc != 0:
+                raise RuntimeError(f"Chai-1 failed (exit {rc}): {err[:400]}")
             cifs = sorted(out_dir.rglob("*.cif"))
             if not cifs:
                 raise RuntimeError(f"Chai-1 produced no .cif structure under {out_dir}.")
+            m_idx_match = re.search(r"model_idx_(\d+)", cifs[0].name)
+            m_idx = int(m_idx_match.group(1)) if m_idx_match else None
             pose = Pose.from_file(cifs[0], device=device, name=name)
-            return PredictedComplex(pose=pose, source="chai", metadata={"seed": seed})
+            pae, plddt, ptm, iptm = self._load_chai_scores(out_dir, model_idx=m_idx)
+            return PredictedComplex(
+                pose=pose,
+                pae=pae,
+                plddt=plddt,
+                ptm=ptm,
+                iptm=iptm,
+                source="chai",
+                metadata={"seed_requested": seed, "seed_forwarded": False},
+            )

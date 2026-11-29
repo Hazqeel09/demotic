@@ -408,9 +408,9 @@ class TestCandidateEvidenceReportAndROCrateRepro:
         assert ver.all_inputs_verified is True
         assert ver.n_metrics_failed == 0
 
-        # Test all 4 new MCP tools via AgentToolbox (50 total!)
+        # Test all 4 new MCP tools via AgentToolbox (55 total!)
         tb = dm.AgentToolbox(dm.AgentWorkspace(default_device="cpu"))
-        assert len(tb.tool_names) == 50
+        assert len(tb.tool_names) == 55
         assert tb.call("load_pose", {"path": str(PTC), "pose_id": "ptc"}).ok is True
         r_ref = tb.call("run_reference_validation", {"pose_id": "ptc", "interface": "E_I", "timing_repeats": 1})
         assert r_ref.ok is True and r_ref.data["all_passed"] is True

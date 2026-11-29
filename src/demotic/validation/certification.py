@@ -448,6 +448,11 @@ def certify(
         )
     if not (0.0 <= target_fpr < 1.0):
         raise ValueError(f"target_fpr must be in [0, 1), got {target_fpr}.")
+    if n_bootstrap < 1 or n_permutations < 1 or min_samples_per_class < 1:
+        raise ValueError(
+            f"n_bootstrap ({n_bootstrap}), n_permutations ({n_permutations}), and "
+            f"min_samples_per_class ({min_samples_per_class}) must all be >= 1."
+        )
 
     name = descriptor_name or (getattr(descriptor, "__name__", None) or "descriptor")
     raw_pos = np.array([_extract_value(x, descriptor) for x in controls], dtype=np.float64)
@@ -495,14 +500,15 @@ def certify(
         boot_aucs[b] = _exact_roc_auc(p_s, n_s)
     ci_low, ci_high = (float(np.quantile(boot_aucs, 0.025)), float(np.quantile(boot_aucs, 0.975)))
 
-    # One-sided permutation test for H0: AUC <= 0.5 (plus-one continuity correction)
+    # Permutation test for H0: AUC = 0.5 (two-sided when direction was inferred from data!)
     pooled = np.concatenate([pos, neg])
     n_tot = len(pooled)
     exceed = 0
     for _ in range(n_permutations):
         perm = rng.permutation(n_tot)
         perm_auc = _exact_roc_auc(pooled[perm[:n_pos]], pooled[perm[n_pos:]])
-        if perm_auc >= auc - 1e-12:
+        stat_p = max(perm_auc, 1.0 - perm_auc) if direction_inferred else perm_auc
+        if stat_p >= auc - 1e-12:
             exceed += 1
     p_val = float((exceed + 1) / (n_permutations + 1))
 
@@ -544,13 +550,27 @@ def certify(
                 passed=passed_k,
             )
 
-    # Power & verdict gating
-    if n_pos < min_samples_per_class or n_neg < min_samples_per_class:
+    # Power & verdict gating (both sample-size floor AND exact Mann-Whitney permutation floor!)
+    import math as _math
+
+    exact_min_p = (
+        min(1.0, 2.0 / _math.comb(n_pos + n_neg, n_pos))
+        if direction_inferred
+        else (1.0 / _math.comb(n_pos + n_neg, n_pos))
+    )
+    if n_pos < min_samples_per_class or n_neg < min_samples_per_class or exact_min_p > max_p_value:
         verdict: CertificationVerdict = "underpowered"
-        reason = (
-            f"Underpowered sample size ({n_pos} controls, {n_neg} decoys; need >= {min_samples_per_class} each). "
-            f"Observed AUC={auc:.3f} (CI [{ci_low:.3f}, {ci_high:.3f}]) cannot be certified reliably."
-        )
+        if exact_min_p > max_p_value:
+            reason = (
+                f"Mathematically underpowered ({n_pos} controls, {n_neg} decoys): even perfect separation "
+                f"has exact one-sided Mann-Whitney p={exact_min_p:.4f} > alpha={max_p_value:.3g}. "
+                f"Observed AUC={auc:.3f} cannot be certified."
+            )
+        else:
+            reason = (
+                f"Underpowered sample size ({n_pos} controls, {n_neg} decoys; need >= {min_samples_per_class} each). "
+                f"Observed AUC={auc:.3f} (CI [{ci_low:.3f}, {ci_high:.3f}]) cannot be certified reliably."
+            )
         warnings.append(reason)
     elif auc < min_auc:
         verdict = "rejected"

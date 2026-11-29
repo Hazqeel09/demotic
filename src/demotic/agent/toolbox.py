@@ -44,13 +44,16 @@ from demotic.diagnostics.campaign import (
     CampaignAnalyzer,
     select_diverse_shortlist,
 )
+from demotic.diagnostics.campaign_schema import CanonicalCampaignArtifact
 from demotic.diagnostics.diagnosis import DesignDoctor
+from demotic.diagnostics.dossier import export_campaign_dossier
 from demotic.diagnostics.evidence_report import (
     CandidateCheckResult,
     CheckStatus,
     build_candidate_evidence_report,
 )
 from demotic.diagnostics.explain import explain_diff
+from demotic.diagnostics.failure_modes import attribute_failures
 from demotic.diagnostics.portfolio import select_hit_portfolio
 from demotic.diagnostics.repair import DesignRepairer
 from demotic.dynamics.md import MDSolventModel, md_stability
@@ -66,8 +69,9 @@ from demotic.pipeline.funnel import (
     screen_and_confirm,
 )
 from demotic.pipeline.repro import verify_reproduction_package
+from demotic.planning.decision import CampaignDecisionState, recommend_campaign_action
 from demotic.planning.policy import MetricRule, SelectionPolicy, VetoRule, accept_improvement
-from demotic.planning.spec_audit import audit_design_spec
+from demotic.planning.spec_audit import audit_design_spec, repair_design_spec
 from demotic.planning.voi import (
     ActionSpec,
     CandidateBelief,
@@ -79,6 +83,7 @@ from demotic.scoring.mlip import AnalyticalNonbondedBackend, MLIPScoreFunction
 from demotic.scoring.openmm_scoring import OpenMMScoreFunction
 from demotic.scoring.score_function import ScoreFunction
 from demotic.steer.steering import PhysicsSteeringGuide, SteeringWeights
+from demotic.validation.bench import BenchItem, CalibrationBench
 from demotic.validation.certification import certify
 from demotic.validation.decoy_generator import DecoyKind, make_decoys
 from demotic.validation.reference import run_reference_validation_suite
@@ -549,6 +554,63 @@ class PreviewExperimentalImportInput(BaseModel):
 class VerifyReproductionPackageInput(BaseModel):
     package_dir: str = Field(description="Path to an exported Workflow Run RO-Crate reproduction package directory.")
     device_override: str | None = Field(default=None, description="Optional 'cpu' or 'cuda' override during replay.")
+
+
+class RepairDesignSpecInput(BaseModel):
+    pose_id: str = Field(description="Target antigen/receptor pose handle.")
+    required_epitope: list[str] = Field(default_factory=list, description="Required target epitope residue labels/ranges (e.g. ['E:40-45', 'E:57']).")
+    forbidden_patches: list[str] = Field(default_factory=list, description="Forbidden target patch labels/ranges to avoid.")
+    min_sep_A: float = Field(default=10.0, gt=0.0, le=50.0, description="Minimum 3D heavy-atom separation between required & forbidden residues (A).")
+    max_paratope_span_A: float = Field(default=32.0, gt=5.0, le=100.0, description="Maximum binder paratope diameter (A).")
+    min_rsa: float = Field(default=0.15, ge=0.0, le=1.0, description="Minimum Tien-2013 relative solvent accessibility.")
+    suggest_surface_substitutes: bool = Field(default=True, description="Replace buried required residues with nearest exposed non-colliding surface neighbors.")
+    avoid_glycan_masked: bool = Field(default=False, description="Drop required residues within 8 A of exposed N-glycosylation sequons.")
+    yaml_output_path: str | None = Field(default=None, description="Optional file path to save the repaired spec YAML.")
+
+
+class RecommendCampaignActionInput(BaseModel):
+    campaign_name: str = Field(default="campaign", description="Campaign identifier.")
+    artifact_path: str | None = Field(default=None, description="Optional path to a saved CanonicalCampaignArtifact JSON.")
+    n_cohorts_completed: int = Field(default=0, ge=0, description="Completed cohorts (ignored if artifact_path provided).")
+    n_designs_evaluated: int = Field(default=0, ge=0, description="Total designs evaluated.")
+    n_confirmed_pass: int = Field(default=0, ge=0, description="Designs passing all gates with >= min_confirm_draws.")
+    n_under_measured_pass_or_near: int = Field(default=0, ge=0, description="Under-measured passers or near-misses needing confirmation.")
+    n_repairable_packing_or_dev: int = Field(default=0, ge=0, description="On-epitope designs failing localized packing/SAP.")
+    n_cross_family_verified: int = Field(default=0, ge=0, description="Confirmed designs verified by >= 2 independent predictor families.")
+    confirmed_hit_probs: list[float] = Field(default_factory=list, description="Per-confirmed-design hit probabilities in [0, 1].")
+    spec_satisfiable: bool = Field(default=True, description="Whether pre-flight audit_design_spec passed.")
+    dominant_failure_cause: str | None = Field(default=None, description="Dominant cohort failure pillar if known.")
+    dominant_failure_rate: float = Field(default=0.0, ge=0.0, le=1.0, description="Fraction of cohort affected by dominant cause.")
+    consecutive_zero_yield_cohorts: int = Field(default=0, ge=0, description="Trailing zero-yield cohort streak.")
+    remaining_budget_usd: float = Field(default=1000.0, ge=0.0, description="Remaining compute budget (USD).")
+    target_portfolio_hit_prob: float = Field(default=0.85, gt=0.0, le=1.0, description="Target portfolio P(>=1 hit).")
+    target_min_confirmed: int = Field(default=3, ge=1, description="Target minimum number of confirmed designs.")
+    cross_family_required: bool = Field(default=True, description="Require >= 2 independent predictor families before wet-lab handoff.")
+
+
+class AttributeCohortFailuresInput(BaseModel):
+    artifact_path: str = Field(description="Path to a saved CanonicalCampaignArtifact JSON.")
+    min_confirm_draws: int = Field(default=5, ge=1, description="Minimum confirmation draws required per candidate.")
+
+
+class CheckBenchPowerInput(BaseModel):
+    bench_name: str = Field(default="calibration_bench", description="Benchmark identifier.")
+    n_controls: int = Field(ge=1, description="Number of positive controls in benchmark.")
+    n_decoys: int = Field(ge=1, description="Number of negative decoys in benchmark.")
+    n_unique_control_parents: int | None = Field(default=None, ge=1, description="Optional unique positive parent structures.")
+    n_unique_decoy_parents: int | None = Field(default=None, ge=1, description="Optional unique decoy parent structures.")
+    target_auc: float = Field(default=0.75, gt=0.5, lt=1.0, description="Target ROC-AUC to power.")
+    max_detectable_auc: float = Field(default=0.92, gt=0.5, le=1.0, description="Maximum allowable min_detectable_auc for certification.")
+    min_samples_per_class: int = Field(default=5, ge=1, description="Minimum sample count per class.")
+    min_unique_parents: int | None = Field(default=None, ge=1, description="Optional minimum unique parent lineages required.")
+
+
+class ExportCampaignDossierInput(BaseModel):
+    artifact_path: str = Field(description="Path to a saved CanonicalCampaignArtifact JSON.")
+    out_dir: str = Field(description="Destination directory for dossier.html, dossier.md, and dossier.json.")
+    top_k: int = Field(default=10, ge=1, le=100, description="Max shortlist candidates to feature.")
+    remaining_budget_usd: float = Field(default=1000.0, ge=0.0, description="Remaining budget for strategic next-action section.")
+    title: str | None = Field(default=None, description="Optional custom dossier title.")
 
 
 # ---------------------------------------------------------------------------
@@ -1022,6 +1084,36 @@ class AgentToolbox:
             "Verify an exported Workflow Run RO-Crate reproduction package (input SHA-256 digests, RO-Crate metadata, and replayed numerical outputs within declared tolerances).",
             VerifyReproductionPackageInput,
             self._handle_verify_reproduction_package,
+        )
+        self._register(
+            "repair_design_spec",
+            "Automatically repair physical, steric, burial (with exposed surface-neighbor substitution), paratope-span, and objective-bound conflicts in a design spec, returning a re-audited spec, YAML, and itemized changelog.",
+            RepairDesignSpecInput,
+            self._handle_repair_design_spec,
+        )
+        self._register(
+            "recommend_campaign_action",
+            "Strategic round-level decision engine (Bayesian Beta-Binomial yield posterior + Winner's Curse + portfolio P(>=1 hit)): recommends repair_spec, confirm_candidates, repair_designs, run_next_cohort, advance_to_wet_lab, escalate_to_human, or stop with exact rationale, expected gain, cost, and next_tool_call.",
+            RecommendCampaignActionInput,
+            self._handle_recommend_campaign_action,
+        )
+        self._register(
+            "attribute_cohort_failures",
+            "Attribute cohort failures from a CanonicalCampaignArtifact JSON into ranked causal pillars (folding, epitope, interface_binding, interface_packing, developability_specificity, under_measurement) with Wilson 95% CIs and sole-blocker rescue counts.",
+            AttributeCohortFailuresInput,
+            self._handle_attribute_cohort_failures,
+        )
+        self._register(
+            "check_bench_power",
+            "Statistical power & minimum-detectable-effect gate for a CalibrationBench: computes exact Mann-Whitney permutation floor, Hanley-McNeil min detectable ROC-AUC, Cliff's delta, required balanced N, and refuses certification on underpowered cohorts.",
+            CheckBenchPowerInput,
+            self._handle_check_bench_power,
+        )
+        self._register(
+            "export_campaign_dossier",
+            "Export a unified, self-contained HTML + Markdown + JSON campaign review dossier composing canonical cohort results, failure attribution, cohort reconciliation, and strategic next-action.",
+            ExportCampaignDossierInput,
+            self._handle_export_campaign_dossier,
         )
 
     def _handle_load_pose(self, inp: LoadPoseInput) -> ToolResponse:
@@ -2559,4 +2651,158 @@ class AgentToolbox:
             ),
             data=rep.to_dict(),
             next_suggested_tools=("run_reference_validation",),
+        )
+
+    def _handle_repair_design_spec(self, inp: RepairDesignSpecInput) -> ToolResponse:
+        pose = self.workspace.get(inp.pose_id)
+        rep = repair_design_spec(
+            pose,
+            required_epitope=inp.required_epitope,
+            forbidden_patches=inp.forbidden_patches,
+            min_sep_A=inp.min_sep_A,
+            max_paratope_span_A=inp.max_paratope_span_A,
+            min_rsa=inp.min_rsa,
+            suggest_surface_substitutes=inp.suggest_surface_substitutes,
+            avoid_glycan_masked=inp.avoid_glycan_masked,
+        )
+        data = rep.to_dict()
+        data["yaml"] = rep.spec.to_yaml()
+        if inp.yaml_output_path:
+            out_p = Path(inp.yaml_output_path)
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(rep.spec.to_yaml(), encoding="utf-8")
+            data["yaml_output_path"] = str(out_p)
+        return ToolResponse(
+            ok=True,
+            tool="repair_design_spec",
+            pose_id=inp.pose_id,
+            summary=rep.summary,
+            data=data,
+            next_suggested_tools=("plan_funnel", "recommend_campaign_action", "guided_triage"),
+            guardrails=(
+                "Verify the repaired required_epitope matches your biological mechanism before launching GPU generation.",
+            ),
+        )
+
+    def _handle_recommend_campaign_action(self, inp: RecommendCampaignActionInput) -> ToolResponse:
+        if inp.artifact_path:
+            art = CanonicalCampaignArtifact.load(inp.artifact_path)
+            attr = attribute_failures(art, min_confirm_draws=art.min_confirm_draws)
+            dom_rate = attr.causes[0].fraction_affected if attr.causes else 0.0
+            state = art.to_decision_state(
+                spec_satisfiable=inp.spec_satisfiable,
+                remaining_budget_usd=inp.remaining_budget_usd,
+                target_portfolio_hit_prob=inp.target_portfolio_hit_prob,
+                target_min_confirmed=inp.target_min_confirmed,
+                cross_family_required=inp.cross_family_required,
+                dominant_failure_cause=inp.dominant_failure_cause or attr.dominant_pillar,
+                dominant_failure_rate=inp.dominant_failure_rate or dom_rate,
+            )
+        else:
+            state = CampaignDecisionState(
+                campaign_name=inp.campaign_name,
+                n_cohorts_completed=inp.n_cohorts_completed,
+                n_designs_evaluated=inp.n_designs_evaluated,
+                n_confirmed_pass=inp.n_confirmed_pass,
+                n_under_measured_pass_or_near=inp.n_under_measured_pass_or_near,
+                n_repairable_packing_or_dev=inp.n_repairable_packing_or_dev,
+                n_cross_family_verified=inp.n_cross_family_verified,
+                confirmed_hit_probs=tuple(inp.confirmed_hit_probs),
+                spec_satisfiable=inp.spec_satisfiable,
+                dominant_failure_cause=inp.dominant_failure_cause,
+                dominant_failure_rate=inp.dominant_failure_rate,
+                consecutive_zero_yield_cohorts=inp.consecutive_zero_yield_cohorts,
+                remaining_budget_usd=inp.remaining_budget_usd,
+                target_portfolio_hit_prob=inp.target_portfolio_hit_prob,
+                target_min_confirmed=inp.target_min_confirmed,
+                cross_family_required=inp.cross_family_required,
+            )
+        rep = recommend_campaign_action(state)
+        next_t = str(rep.next_tool_call.get("tool", "guided_triage"))
+        return ToolResponse(
+            ok=True,
+            tool="recommend_campaign_action",
+            summary=(
+                f"Campaign `{rep.campaign_name}` -> `{rep.action.upper()}` "
+                f"(confidence={rep.confidence}, exp_gain={rep.expected_gain:+.4f}, "
+                f"cost=${rep.estimated_cost_usd:.2f}, portfolio_P={rep.current_portfolio_hit_prob:.1%})."
+            ),
+            data=rep.to_dict(),
+            next_suggested_tools=(next_t, "export_campaign_dossier"),
+            guardrails=rep.blocking_evidence,
+        )
+
+    def _handle_attribute_cohort_failures(self, inp: AttributeCohortFailuresInput) -> ToolResponse:
+        art = CanonicalCampaignArtifact.load(inp.artifact_path)
+        rep = attribute_failures(art, min_confirm_draws=inp.min_confirm_draws)
+        return ToolResponse(
+            ok=True,
+            tool="attribute_cohort_failures",
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("recommend_campaign_action", "repair_design_spec", "export_campaign_dossier"),
+        )
+
+    def _handle_check_bench_power(self, inp: CheckBenchPowerInput) -> ToolResponse:
+        # Build lightweight placeholder items strictly for exact sample-size / lineage power analysis
+        dummy_pose = Pose.from_sequence("ACDEF", device="cpu", name="power_stub")
+        items: list[BenchItem] = []
+        n_cp = inp.n_unique_control_parents or inp.n_controls
+        n_dp = inp.n_unique_decoy_parents or inp.n_decoys
+        for i in range(inp.n_controls):
+            items.append(
+                BenchItem(
+                    item_id=f"pos_{i}",
+                    pose=dummy_pose,
+                    label=1,
+                    kind="positive_control",
+                    sha256=f"p{i}",
+                    parent_id=f"ctrl_parent_{i % n_cp}",
+                )
+            )
+        for j in range(inp.n_decoys):
+            items.append(
+                BenchItem(
+                    item_id=f"neg_{j}",
+                    pose=dummy_pose,
+                    label=0,
+                    kind="decoy",
+                    sha256=f"n{j}",
+                    parent_id=f"dec_parent_{j % n_dp}",
+                )
+            )
+        bench = CalibrationBench(inp.bench_name, items)
+        rep = bench.power(
+            target_auc=inp.target_auc,
+            max_detectable_auc=inp.max_detectable_auc,
+            min_samples_per_class=inp.min_samples_per_class,
+            min_unique_parents=inp.min_unique_parents,
+        )
+        return ToolResponse(
+            ok=True,
+            tool="check_bench_power",
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("make_decoys", "certify_descriptor"),
+            guardrails=rep.refusal_reasons,
+        )
+
+    def _handle_export_campaign_dossier(self, inp: ExportCampaignDossierInput) -> ToolResponse:
+        art = CanonicalCampaignArtifact.load(inp.artifact_path)
+        rep = export_campaign_dossier(
+            art,
+            out_dir=inp.out_dir,
+            top_k=inp.top_k,
+            remaining_budget_usd=inp.remaining_budget_usd,
+            title=inp.title,
+        )
+        return ToolResponse(
+            ok=True,
+            tool="export_campaign_dossier",
+            summary=(
+                f"Exported dossier for `{rep.campaign_name}` ({rep.n_designs} designs, "
+                f"{rep.n_passing} passing, decision=`{rep.decision.action}`) to `{rep.html_path}`."
+            ),
+            data=rep.to_dict(),
+            next_suggested_tools=("recommend_campaign_action", "verify_reproduction_package"),
         )

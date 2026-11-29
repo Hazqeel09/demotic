@@ -295,6 +295,121 @@ class CrossFamilyVerificationReport:
         }
 
 
+@dataclass(frozen=True)
+class ComplexEnsemblePredictionReport:
+    """Multi-seed ensemble co-folding summary with exact per-draw arrays & median/IQR statistics."""
+
+    name: str
+    predictor_name: str
+    family: ModelFamily
+    seeds: tuple[int, ...]
+    interface: str | None
+    predictions: tuple[PredictedComplex, ...]
+    ipsae_min_draws: tuple[float, ...]
+    pdockq2_draws: tuple[float, ...]
+    iptm_draws: tuple[float, ...]
+    median_ipsae_min: float | None
+    iqr_ipsae_min: float | None
+    median_pdockq2: float | None
+    median_iptm: float | None
+    best_draw_index: int
+    provenance: ProvenanceStamp | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "name": self.name,
+            "predictor_name": self.predictor_name,
+            "family": self.family,
+            "n_draws": len(self.predictions),
+            "seeds": list(self.seeds),
+            "interface": self.interface,
+            "ipsae_min_draws": [round(x, 4) for x in self.ipsae_min_draws],
+            "pdockq2_draws": [round(x, 4) for x in self.pdockq2_draws],
+            "iptm_draws": [round(x, 4) for x in self.iptm_draws],
+            "median_ipsae_min": None if self.median_ipsae_min is None else round(self.median_ipsae_min, 4),
+            "iqr_ipsae_min": None if self.iqr_ipsae_min is None else round(self.iqr_ipsae_min, 4),
+            "median_pdockq2": None if self.median_pdockq2 is None else round(self.median_pdockq2, 4),
+            "median_iptm": None if self.median_iptm is None else round(self.median_iptm, 4),
+            "best_draw_index": self.best_draw_index,
+            "provenance": self.provenance.to_dict() if self.provenance else None,
+        }
+
+
+def predict_complex_ensemble(
+    chains: Mapping[str, str],
+    *,
+    backend: StructurePredictor | str | None = None,
+    seeds: Sequence[int] = (42, 43, 44),
+    interface: str | None = None,
+    name: str = "complex",
+    device: DeviceLike = "auto",
+) -> ComplexEnsemblePredictionReport:
+    """Run multi-seed complex co-folding and compute exact draw distributions (anti-Winner's-Curse)."""
+    if not chains:
+        raise ValueError("predict_complex_ensemble requires at least one chain sequence.")
+    seed_tup = tuple(int(s) for s in seeds)
+    if not seed_tup:
+        raise ValueError("predict_complex_ensemble requires at least one seed.")
+    pred = _resolve_backend(backend, for_complex=True)
+
+    pcs: list[PredictedComplex] = []
+    ipsae_indexed: list[tuple[int, float]] = []
+    pdq2_vals: list[float] = []
+    iptm_indexed: list[tuple[int, float]] = []
+
+    for idx_s, s in enumerate(seed_tup):
+        pc = pred.predict_complex(chains, name=f"{name}_s{s}", seed=s, device=device)
+        pcs.append(pc)
+        if interface is not None and pc.pae is not None and pc.plddt is not None:
+            conf = compute_interface_confidence(pc.pose, pc.pae, pc.plddt, interface)
+            if np.isfinite(conf.ipsae_min):
+                ipsae_indexed.append((idx_s, float(conf.ipsae_min)))
+            if np.isfinite(conf.pdockq2):
+                pdq2_vals.append(float(conf.pdockq2))
+        if pc.iptm is not None and np.isfinite(float(pc.iptm)):
+            iptm_indexed.append((idx_s, float(pc.iptm)))
+
+    ipsae_vals = [v for _i, v in ipsae_indexed]
+    iptm_vals = [v for _i, v in iptm_indexed]
+
+    med_ipsae = float(np.median(ipsae_vals)) if ipsae_vals else None
+    iqr_ipsae = (
+        float(np.quantile(ipsae_vals, 0.75) - np.quantile(ipsae_vals, 0.25))
+        if len(ipsae_vals) >= 2
+        else (0.0 if len(ipsae_vals) == 1 else None)
+    )
+    med_pdq2 = float(np.median(pdq2_vals)) if pdq2_vals else None
+    med_iptm = float(np.median(iptm_vals)) if iptm_vals else None
+    if ipsae_indexed:
+        best_idx = max(ipsae_indexed, key=lambda pair: pair[1])[0]
+    elif iptm_indexed:
+        best_idx = max(iptm_indexed, key=lambda pair: pair[1])[0]
+    else:
+        best_idx = 0
+
+    prov = capture_provenance(
+        input_sha256=hash_payload({"chains": dict(chains), "seeds": list(seed_tup), "predictor": pred.name}),
+        parameters={"predictor": pred.name, "family": pred.family, "n_draws": len(seed_tup), "interface": interface},
+    )
+    return ComplexEnsemblePredictionReport(
+        name=name,
+        predictor_name=pred.name,
+        family=pred.family,
+        seeds=seed_tup,
+        interface=interface,
+        predictions=tuple(pcs),
+        ipsae_min_draws=tuple(ipsae_vals),
+        pdockq2_draws=tuple(pdq2_vals),
+        iptm_draws=tuple(iptm_vals),
+        median_ipsae_min=med_ipsae,
+        iqr_ipsae_min=iqr_ipsae,
+        median_pdockq2=med_pdq2,
+        median_iptm=med_iptm,
+        best_draw_index=best_idx,
+        provenance=prov,
+    )
+
+
 def cross_family_verify(
     interface: str,
     *,
@@ -304,63 +419,121 @@ def cross_family_verify(
     ipsae_threshold: float = 0.61,
     design_name: str = "complex",
     seed: int = 42,
+    seeds: Sequence[int] | None = None,
     device: DeviceLike = "auto",
 ) -> CrossFamilyVerificationReport:
     """Verify a binder–target complex across independent predictor families to break echo chambers.
 
-    Accepts either live ``backends`` + ``chains`` OR pre-computed ``predictions``
-    ``[(predictor_name, family, PredictedComplex), ...]``. Computes Dunbrack ipSAE v4 + pDockQ2 on
-    every family and aggregates them via ``aggregate_predictor_consensus``. Explicitly flags
-    ``echo_chamber_warning=True`` whenever fewer than 2 distinct model families are evaluated!
+    Accepts either live ``backends`` + ``chains`` (single ``seed`` or multi-draw ``seeds``) OR
+    pre-computed ``predictions`` ``[(predictor_name, family, PredictedComplex), ...]``. Computes
+    Dunbrack ipSAE v4 + pDockQ2 on every family and aggregates them via
+    ``aggregate_predictor_consensus`` with explicit ``predictor_families`` lineage tracking.
+    Explicitly flags ``echo_chamber_warning=True`` whenever fewer than 2 distinct model families
+    are evaluated!
     """
     bundles: list[tuple[str, ModelFamily, PredictedComplex]] = []
     if predictions is not None:
         bundles.extend(predictions)
-    if backends is not None:
-        if not chains:
-            raise ValueError("`chains` must be provided when running live `backends`.")
-        for b in backends:
-            pc = b.predict_complex(chains, name=f"{design_name}_{b.name}", seed=seed, device=device)
-            bundles.append((b.name, b.family, pc))
-
-    if not bundles:
-        raise ValueError("cross_family_verify requires at least one backend or pre-computed prediction.")
 
     evals: list[FamilyPredictionEval] = []
     probs_by_pred: dict[str, float] = {}
-    for pname, fam, pc in bundles:
+    fam_by_pred: dict[str, str] = {}
+    seen_pred_names: set[str] = set()
+
+    def _register_pred_name(pname: str) -> str:
+        if pname in seen_pred_names:
+            raise ValueError(
+                f"Duplicate predictor name {pname!r} in cross_family_verify; pass distinct predictor names "
+                "so consensus never silently overwrites a second family."
+            )
+        seen_pred_names.add(pname)
+        return pname
+
+    if backends is not None:
+        if not chains:
+            raise ValueError("`chains` must be provided when running live `backends`.")
+        run_seeds = tuple(int(s) for s in seeds) if seeds is not None else (int(seed),)
+        if len(run_seeds) == 1:
+            for b in backends:
+                pc = b.predict_complex(chains, name=f"{design_name}_{b.name}", seed=run_seeds[0], device=device)
+                bundles.append((b.name, b.family, pc))
+        else:
+            for b in backends:
+                pname = _register_pred_name(b.name)
+                ens = predict_complex_ensemble(
+                    chains,
+                    backend=b,
+                    seeds=run_seeds,
+                    interface=interface,
+                    name=f"{design_name}_{pname}",
+                    device=device,
+                )
+                ipsae_v = ens.median_ipsae_min
+                pdq2_v = ens.median_pdockq2
+                iptm_v = ens.median_iptm
+                if ipsae_v is not None:
+                    passes = ipsae_v >= float(ipsae_threshold)
+                    probs_by_pred[pname] = float(np.clip(ipsae_v, 0.01, 0.99))
+                else:
+                    passes = bool(iptm_v is not None and np.isfinite(iptm_v) and iptm_v >= float(ipsae_threshold))
+                    if iptm_v is not None and np.isfinite(iptm_v):
+                        probs_by_pred[pname] = float(np.clip(iptm_v, 0.01, 0.99))
+                fam_by_pred[pname] = b.family
+                evals.append(
+                    FamilyPredictionEval(
+                        predictor_name=pname,
+                        family=b.family,
+                        ipsae_min=ipsae_v,
+                        pdockq2=pdq2_v,
+                        iptm=iptm_v,
+                        regime=f"median_of_{len(run_seeds)}_draws",
+                        passes_threshold=passes,
+                    )
+                )
+
+    if not bundles and not evals:
+        raise ValueError("cross_family_verify requires at least one backend or pre-computed prediction.")
+
+    for pname_raw, fam, pc in bundles:
+        pname = _register_pred_name(pname_raw)
         conf: ConfidenceReport | None = None
         if pc.pae is not None and pc.plddt is not None:
             conf = compute_interface_confidence(pc.pose, pc.pae, pc.plddt, interface)
-            ipsae_v: float | None = float(conf.ipsae_min)
-            pdq2_v: float | None = float(conf.pdockq2)
+            ipsae_v_s: float | None = float(conf.ipsae_min)
+            pdq2_v_s: float | None = float(conf.pdockq2)
             regime: str | None = conf.regime
-            passes = ipsae_v >= float(ipsae_threshold)
-            probs_by_pred[pname] = float(np.clip(ipsae_v, 0.01, 0.99))
+            passes_s = ipsae_v_s >= float(ipsae_threshold)
+            probs_by_pred[pname] = float(np.clip(ipsae_v_s, 0.01, 0.99))
         else:
-            ipsae_v = None
-            pdq2_v = None
+            ipsae_v_s = None
+            pdq2_v_s = None
             regime = None
-            passes = bool(pc.iptm is not None and pc.iptm >= float(ipsae_threshold))
-            if pc.iptm is not None:
-                probs_by_pred[pname] = float(np.clip(pc.iptm, 0.01, 0.99))
+            valid_iptm = pc.iptm is not None and np.isfinite(float(pc.iptm))
+            passes_s = bool(valid_iptm and float(pc.iptm) >= float(ipsae_threshold))  # type: ignore[arg-type]
+            if valid_iptm:
+                probs_by_pred[pname] = float(np.clip(float(pc.iptm), 0.01, 0.99))  # type: ignore[arg-type]
+        fam_by_pred[pname] = fam
 
         evals.append(
             FamilyPredictionEval(
                 predictor_name=pname,
                 family=fam,
-                ipsae_min=ipsae_v,
-                pdockq2=pdq2_v,
+                ipsae_min=ipsae_v_s,
+                pdockq2=pdq2_v_s,
                 iptm=pc.iptm,
                 regime=regime,
-                passes_threshold=passes,
+                passes_threshold=passes_s,
             )
         )
 
     families = tuple(dict.fromkeys(e.family for e in evals))
     echo_warn = len(families) < 2
     consensus: PredictorConsensusReport | None = (
-        aggregate_predictor_consensus(probs_by_pred, design_name=design_name)
+        aggregate_predictor_consensus(
+            probs_by_pred,
+            design_name=design_name,
+            predictor_families={k: fam_by_pred[k] for k in probs_by_pred if k in fam_by_pred},
+        )
         if len(probs_by_pred) >= 2
         else None
     )

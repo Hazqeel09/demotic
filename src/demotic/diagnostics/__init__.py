@@ -15,6 +15,14 @@ from .campaign import (
     compute_pareto_ranks_and_crowding,
     select_diverse_shortlist,
 )
+from .campaign_schema import (
+    CanonicalCampaignArtifact,
+    DesignResult,
+    DesignVerdict,
+    GateOutcome,
+    MetricDraws,
+    merge_campaign_artifacts,
+)
 from .diagnosis import (
     DefectFinding,
     DesignDoctor,
@@ -23,6 +31,7 @@ from .diagnosis import (
     RecommendedAction,
     StrengthFinding,
 )
+from .dossier import CampaignDossierReport, export_campaign_dossier
 from .evidence_report import (
     CandidateCheckResult,
     CandidateEvidenceReport,
@@ -38,8 +47,12 @@ from .evidence_report import (
 )
 from .explain import DiffReport, explain_diff
 from .failure_modes import (
+    CohortFailureAttributionReport,
     FailureBucket,
     FailureBucketReport,
+    FailureCauseAttribution,
+    FailurePillar,
+    attribute_failures,
     diagnose_failure_bucket,
     summarize_cohort_buckets,
 )
@@ -62,12 +75,15 @@ __all__ = [
     "DEFAULT_HARD_VETOES",
     "AppliedRepair",
     "CampaignAnalyzer",
+    "CampaignDossierReport",
     "CampaignEntry",
     "CampaignReport",
     "CandidateCheckResult",
     "CandidateEvidenceReport",
+    "CanonicalCampaignArtifact",
     "CertifiedRankReport",
     "CheckStatus",
+    "CohortFailureAttributionReport",
     "CohortReconciliationReport",
     "CohortSummary",
     "ConsistencyError",
@@ -75,14 +91,20 @@ __all__ = [
     "DefectFinding",
     "DesignDoctor",
     "DesignRepairer",
+    "DesignResult",
+    "DesignVerdict",
     "DiagnosticReport",
     "DiffReport",
     "FailureBucket",
     "FailureBucketReport",
+    "FailureCauseAttribution",
+    "FailurePillar",
     "FailureRegime",
     "GateBottleneck",
     "GateCheck",
+    "GateOutcome",
     "LOAOAxisStability",
+    "MetricDraws",
     "PortfolioCandidate",
     "PortfolioSelectionReport",
     "RankAxis",
@@ -97,12 +119,15 @@ __all__ = [
     "StrengthFinding",
     "VetoedDesign",
     "aggregate_certified_ranks",
+    "attribute_failures",
     "build_candidate_evidence_report",
     "compute_constrained_pareto_ranks",
     "compute_pareto_ranks_and_crowding",
     "diagnose_failure_bucket",
     "evaluate_joint_hit_probability",
     "explain_diff",
+    "export_campaign_dossier",
+    "merge_campaign_artifacts",
     "reconcile_cohort_summaries",
     "select_diverse_shortlist",
     "select_hit_portfolio",

@@ -44,11 +44,16 @@ class BehavioralRequirement:
     recommended_engine: str = "InterfaceAnalyzer"
     required_experiment: str | None = None
     falsification_criterion: str = ""
+    priority: Literal["hard_gate", "soft_objective"] = "hard_gate"
 
     def __post_init__(self) -> None:
         if self.op not in ("<=", ">=", "<", ">"):
             raise ValueError(
                 f"BehavioralRequirement {self.req_id!r} op must be one of '<=', '>=', '<', '>'; got {self.op!r}."
+            )
+        if self.priority not in ("hard_gate", "soft_objective"):
+            raise ValueError(
+                f"BehavioralRequirement {self.req_id!r} priority must be 'hard_gate' or 'soft_objective', got {self.priority!r}."
             )
 
     def check_value(self, value: float) -> bool:
@@ -77,6 +82,7 @@ class BehavioralRequirement:
             "recommended_engine": self.recommended_engine,
             "required_experiment": self.required_experiment,
             "falsification_criterion": self.falsification_criterion,
+            "priority": self.priority,
         }
 
 

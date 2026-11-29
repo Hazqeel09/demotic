@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 
@@ -25,6 +25,8 @@ from demotic.analysis.confidence import ConfidenceReport
 from demotic.analysis.interface import EnsembleInterfaceReport, InterfaceReport
 from demotic.analysis.specificity import SpecificityMarginReport
 from demotic.analysis.stability import BoundVsUnboundReport, MonomerStabilityReport
+from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
+from demotic.core.utils import wilson_ci95
 from demotic.diagnostics.diagnosis import DiagnosticReport
 
 FailureBucket = Literal[
@@ -282,3 +284,305 @@ def summarize_cohort_buckets(reports: Sequence[FailureBucketReport]) -> dict[str
         "dominant_failure_bucket": top_failure,
         "buckets": ranked,
     }
+
+
+FailurePillar = Literal[
+    "folding_stability",
+    "epitope_targeting",
+    "interface_binding",
+    "interface_packing",
+    "developability_specificity",
+    "under_measurement_or_variance",
+]
+
+_BUCKET_TO_PILLAR: dict[str, FailurePillar] = {
+    "fails_to_fold_alone": "folding_stability",
+    "drifts_off_epitope": "epitope_targeting",
+    "low_confidence_or_weak_binding": "interface_binding",
+    "docks_but_packs_badly": "interface_packing",
+    "developability_or_specificity_veto": "developability_specificity",
+    "high_variance_unstable": "under_measurement_or_variance",
+    "under_measured": "under_measurement_or_variance",
+}
+
+_PILLAR_ACTIONS: dict[FailurePillar, str] = {
+    "folding_stability": (
+        "Redesign monomer hydrophobic core / solubility (ProteinMPNN / core PackRotamers) "
+        "or switch to a pre-organized scaffold before re-evaluating complexes."
+    ),
+    "epitope_targeting": (
+        "Run `repair_design_spec` & `analyze_epitope_usage`: verify epitope accessibility/steric "
+        "separation and resample backbones rather than tweaking side-chains."
+    ),
+    "interface_binding": (
+        "Strengthen primary interface hotspots (alanine-scan anchors, hotspot-seeded backbone "
+        "generation, or alternative binder geometry)."
+    ),
+    "interface_packing": (
+        "Run `DesignRepairer` + local `FastRelax` / `OpenMMRelax` to fix clashes, dBUNS, and "
+        "Connolly Sc while protecting binding anchors."
+    ),
+    "developability_specificity": (
+        "Apply surface negative-design / SAP-reducing mutations away from protected anchors "
+        "via `DesignRepairer` to clear aggregation, chemical liabilities, or off-target binding."
+    ),
+    "under_measurement_or_variance": (
+        "Run multi-draw confirmation (`screen_and_confirm` / `plan_funnel`) and independent "
+        "cross-family co-folding (`cross_family_verify`) before trusting single-draw screening hits."
+    ),
+}
+
+
+@dataclass(frozen=True)
+class FailureCauseAttribution:
+    """Ranked causal failure pillar with Wilson 95% CI, sole-blocker count, and evidence."""
+
+    pillar: FailurePillar
+    n_affected: int
+    fraction_affected: float
+    wilson_ci95: tuple[float, float]
+    sole_blocker_count: int
+    affected_design_ids: tuple[str, ...]
+    evidence_summary: str
+    recommended_action: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "pillar": self.pillar,
+            "n_affected": self.n_affected,
+            "fraction_affected": round(self.fraction_affected, 4),
+            "wilson_ci95": [round(self.wilson_ci95[0], 4), round(self.wilson_ci95[1], 4)],
+            "sole_blocker_count": self.sole_blocker_count,
+            "affected_design_ids": list(self.affected_design_ids),
+            "evidence_summary": self.evidence_summary,
+            "recommended_action": self.recommended_action,
+        }
+
+
+@dataclass(frozen=True)
+class CohortFailureAttributionReport:
+    """Quantitative cohort-level failure attribution ranking causal pillars with CIs & rescues."""
+
+    cohort_name: str
+    n_designs: int
+    n_passing: int
+    n_failing_or_under_measured: int
+    dominant_pillar: FailurePillar | None
+    causes: tuple[FailureCauseAttribution, ...]
+    bucket_counts: dict[str, int]
+    summary: str
+    provenance: ProvenanceStamp | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "cohort_name": self.cohort_name,
+            "n_designs": self.n_designs,
+            "n_passing": self.n_passing,
+            "n_failing_or_under_measured": self.n_failing_or_under_measured,
+            "dominant_pillar": self.dominant_pillar,
+            "causes": [c.to_dict() for c in self.causes],
+            "bucket_counts": dict(self.bucket_counts),
+            "summary": self.summary,
+            "provenance": self.provenance.to_dict() if self.provenance else None,
+        }
+
+    def to_markdown(self) -> str:
+        lines = [
+            f"# Demotic Cohort Failure Attribution (`{self.cohort_name}`)",
+            "",
+            f"- **Designs:** `{self.n_designs}` | **Confirmed Pass:** `{self.n_passing}` | "
+            f"**Failing / Under-Measured:** `{self.n_failing_or_under_measured}`",
+            f"- **Dominant Cause:** `{self.dominant_pillar or 'none'}`",
+            f"- **Summary:** {self.summary}",
+        ]
+        if self.causes:
+            lines.extend(
+                [
+                    "",
+                    "| Rank | Causal Pillar | Affected | Rate (95% Wilson CI) | Sole-Blocker | Recommended Action |",
+                    "| ---: | :--- | ---: | :--- | ---: | :--- |",
+                ]
+            )
+            for idx, c in enumerate(self.causes, 1):
+                lines.append(
+                    f"| {idx} | `{c.pillar}` | {c.n_affected}/{self.n_designs} | "
+                    f"{100.0 * c.fraction_affected:.1f}% [{100.0 * c.wilson_ci95[0]:.1f}%, {100.0 * c.wilson_ci95[1]:.1f}%] | "
+                    f"**{c.sole_blocker_count}** | {c.recommended_action} |"
+                )
+        return "\n".join(lines)
+
+
+def _gate_name_to_pillar(gate_name: str) -> FailurePillar | None:
+    """Map a gate name to a causal failure pillar using exact word tokens (never 2-letter substrings!)."""
+    import re as _re
+
+    tokens = set(_re.split(r"[^a-z0-9]+", gate_name.lower())) - {""}
+    if tokens & {"fold", "folding", "monomer", "collapse", "plddt", "monomer_plddt", "stability"}:
+        return "folding_stability"
+    if tokens & {"epitope", "dockq", "hotspot", "hotspots", "paratope"}:
+        return "epitope_targeting"
+    if tokens & {"sap", "agg", "aggregation", "liab", "liability", "liabilities", "tap", "spec", "specificity", "self", "dev", "developability", "charge", "viscosity"}:
+        return "developability_specificity"
+    if tokens & {"sc", "pack", "packstat", "clash", "clashscore", "buns", "dbuns", "hbonds"}:
+        return "interface_packing"
+    if tokens & {"ipsae", "pdockq", "pdockq2", "iptm", "dg", "affinity", "binding", "bind", "interface"}:
+        return "interface_binding"
+    return None
+
+
+def attribute_failures(
+    cohort: Any,
+    *,
+    min_confirm_draws: int = 5,
+    cohort_name: str | None = None,
+    require_cross_family: bool = False,
+) -> CohortFailureAttributionReport:
+    """Attribute cohort failures into ranked causal pillars with Wilson CIs & sole-blocker counts.
+
+    Accepts any of:
+    - ``CanonicalCampaignArtifact`` (automatically inspects draw counts, optional cross-family
+      coverage, gates, verdicts, and failure buckets!)
+    - ``CampaignReport`` (from ``CampaignAnalyzer``)
+    - ``Sequence[DesignResult | FailureBucketReport]``
+    """
+    from demotic.diagnostics.campaign import CampaignReport
+    from demotic.diagnostics.campaign_schema import CanonicalCampaignArtifact, DesignResult
+
+    records: list[tuple[str, set[FailurePillar], str, str, bool]] = []  # (id, pillars, primary_bucket, detail, is_pass)
+    resolved_name = cohort_name or "cohort"
+
+    if isinstance(cohort, CanonicalCampaignArtifact):
+        resolved_name = cohort_name or cohort.campaign_name
+        eff_min_draws = max(int(min_confirm_draws), int(cohort.min_confirm_draws))
+        items: Sequence[Any] = cohort.designs
+    elif isinstance(cohort, CampaignReport):
+        eff_min_draws = int(min_confirm_draws)
+        items = cohort.entries
+    elif isinstance(cohort, Sequence) and not isinstance(cohort, (str, bytes)):
+        eff_min_draws = int(min_confirm_draws)
+        items = cohort
+    else:
+        raise TypeError(
+            "attribute_failures expects a CanonicalCampaignArtifact, CampaignReport, or "
+            f"sequence of DesignResult/FailureBucketReport, got {type(cohort).__name__}."
+        )
+
+    if not items:
+        raise ValueError("attribute_failures requires a non-empty cohort.")
+
+    bucket_counts: Counter[str] = Counter()
+    for item in items:
+        pillars: set[FailurePillar] = set()
+        if isinstance(item, DesignResult):
+            did = item.uid
+            pb = str(item.failure_bucket or "low_confidence_or_weak_binding")
+            bucket_counts[pb] += 1
+            if pb in _BUCKET_TO_PILLAR:
+                pillars.add(_BUCKET_TO_PILLAR[pb])
+            # Detect under-measurement explicitly (including 0-draw passes!)
+            has_enough_draws = bool(item.draws) and item.min_draws_across_metrics >= eff_min_draws
+            if item.verdict == "under_measured" or (item.verdict in ("pass", "near_miss") and not has_enough_draws):
+                pillars.add("under_measurement_or_variance")
+            if require_cross_family and item.verdict == "pass" and item.n_distinct_predictor_families < 2:
+                pillars.add("under_measurement_or_variance")
+            for gname, gstat in item.gates.items():
+                if gstat != "failed":
+                    continue
+                mapped_p = _gate_name_to_pillar(gname)
+                if mapped_p is not None:
+                    pillars.add(mapped_p)
+            # Never count fail/vetoed/near_miss/under_measured as passing even if failure_bucket was mislabeled!
+            if item.verdict == "vetoed" and not pillars:
+                pillars.add("developability_specificity")
+            elif item.verdict in ("fail", "near_miss") and not pillars:
+                pillars.add("interface_binding")
+            is_pass = item.is_confirmed_pass(eff_min_draws) and not pillars
+            detail = item.notes or pb
+            records.append((did, pillars, pb, detail, is_pass))
+        elif isinstance(item, FailureBucketReport):
+            did = item.design_name
+            pb = item.primary_bucket
+            bucket_counts[pb] += 1
+            for b in (item.primary_bucket, *item.secondary_buckets):
+                if b in _BUCKET_TO_PILLAR:
+                    pillars.add(_BUCKET_TO_PILLAR[b])
+            records.append((did, pillars, pb, item.root_cause_summary, not pillars))
+        else:
+            # CampaignEntry from CampaignAnalyzer
+            did = str(getattr(item, "name", "design"))
+            pb = str(getattr(item, "failure_bucket", "passes_all"))
+            bucket_counts[pb] += 1
+            if pb in _BUCKET_TO_PILLAR:
+                pillars.add(_BUCKET_TO_PILLAR[pb])
+            for gname in getattr(item, "failed_gates", ()):
+                mapped_p = _gate_name_to_pillar(str(gname))
+                if mapped_p is not None:
+                    pillars.add(mapped_p)
+            records.append((did, pillars, pb, pb, not pillars))
+
+    n_total = len(records)
+    n_pass = sum(1 for _d, _ps, _pb, _det, ok in records if ok)
+    n_fail = n_total - n_pass
+
+    all_pillars: tuple[FailurePillar, ...] = (
+        "folding_stability",
+        "epitope_targeting",
+        "interface_binding",
+        "interface_packing",
+        "developability_specificity",
+        "under_measurement_or_variance",
+    )
+
+    causes: list[FailureCauseAttribution] = []
+    for p in all_pillars:
+        aff = [did for did, ps, _pb, _det, _ok in records if p in ps]
+        if not aff:
+            continue
+        sole = sum(1 for _did, ps, _pb, _det, _ok in records if ps == {p})
+        frac = len(aff) / max(n_total, 1)
+        ci_lo, ci_hi = wilson_ci95(len(aff), n_total)
+        ev_sum = (
+            f"{len(aff)}/{n_total} designs ({100.0 * frac:.1f}%, 95% Wilson CI "
+            f"[{100.0 * ci_lo:.1f}%, {100.0 * ci_hi:.1f}%]) affected by `{p}`; "
+            f"{sole} design(s) blocked SOLELY by this pillar."
+        )
+        causes.append(
+            FailureCauseAttribution(
+                pillar=p,
+                n_affected=len(aff),
+                fraction_affected=frac,
+                wilson_ci95=(ci_lo, ci_hi),
+                sole_blocker_count=sole,
+                affected_design_ids=tuple(aff),
+                evidence_summary=ev_sum,
+                recommended_action=_PILLAR_ACTIONS[p],
+            )
+        )
+
+    causes.sort(key=lambda c: (-c.n_affected, -c.sole_blocker_count, c.pillar))
+    dom = causes[0].pillar if causes else None
+    if dom is None:
+        summary = f"All {n_total}/{n_total} designs in `{resolved_name}` clear every failure pillar."
+    else:
+        top = causes[0]
+        summary = (
+            f"Dominant failure cause in `{resolved_name}` is `{dom}` "
+            f"({top.n_affected}/{n_total} designs, {100.0 * top.fraction_affected:.1f}%; "
+            f"{top.sole_blocker_count} sole-blocker rescue(s)). {top.recommended_action}"
+        )
+
+    prov = capture_provenance(
+        input_sha256=hash_payload([(did, sorted(ps)) for did, ps, _pb, _det, _ok in records]),
+        parameters={"cohort_name": resolved_name, "n_designs": n_total, "dominant_pillar": dom},
+    )
+    return CohortFailureAttributionReport(
+        cohort_name=resolved_name,
+        n_designs=n_total,
+        n_passing=n_pass,
+        n_failing_or_under_measured=n_fail,
+        dominant_pillar=dom,
+        causes=tuple(causes),
+        bucket_counts=dict(bucket_counts),
+        summary=summary,
+        provenance=prov,
+    )

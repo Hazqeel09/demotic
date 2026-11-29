@@ -28,10 +28,14 @@ import contextlib
 import gc
 import os
 import resource
+import signal
+import subprocess
 import sys
+import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from collections import deque
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -45,7 +49,7 @@ from demotic.pipeline.stages import ImmutableStageError, StagePipeline
 from demotic.planning.requirements import BehavioralRequirement
 from demotic.planning.spec_audit import DesignSpecAuditReport, audit_design_spec
 
-StageMode = Literal["stage", "map"]
+StageMode = Literal["stage", "map", "command", "command_map"]
 
 
 class ResourceLimitExceededError(RuntimeError):
@@ -54,6 +58,10 @@ class ResourceLimitExceededError(RuntimeError):
 
 class UnsatisfiableDesignSpecError(ValueError):
     """Raised when pre-flight audit_design_spec finds a physically impossible design specification."""
+
+
+class ExternalStageError(RuntimeError):
+    """Raised when an external subprocess stage fails or times out."""
 
 
 @dataclass(frozen=True)
@@ -120,9 +128,11 @@ def get_memory_snapshot() -> MemorySnapshot:
 
 @dataclass(frozen=True)
 class ResourceBudget:
-    """Explicit compute, memory, thread, and timeout ceilings for a campaign run."""
+    """Explicit compute, memory, GPU-slot, thread, and timeout ceilings for a campaign run."""
 
     max_workers: int = 2
+    max_gpus: int = 1
+    gpu_device_ids: tuple[str, ...] | None = None
     max_ram_gb: float | None = None  # max allowed process RSS (GiB)
     min_free_ram_gb: float = 1.5  # minimum host MemAvailable required before launching a stage
     device: str = "auto"
@@ -134,22 +144,43 @@ class ResourceBudget:
     def __post_init__(self) -> None:
         import math
 
-        if self.max_workers < 1:
-            raise ValueError(f"max_workers must be >= 1, got {self.max_workers}.")
-        if self.omp_threads < 1:
-            raise ValueError(f"omp_threads must be >= 1, got {self.omp_threads}.")
-        if self.max_ram_gb is not None and (not math.isfinite(self.max_ram_gb) or self.max_ram_gb <= 0.0):
-            raise ValueError(f"max_ram_gb must be finite and > 0, got {self.max_ram_gb}.")
-        if not math.isfinite(self.min_free_ram_gb) or self.min_free_ram_gb < 0.0:
-            raise ValueError(f"min_free_ram_gb must be finite and >= 0, got {self.min_free_ram_gb}.")
-        if self.item_timeout_s is not None and (not math.isfinite(self.item_timeout_s) or self.item_timeout_s <= 0.0):
-            raise ValueError(f"item_timeout_s must be finite and > 0, got {self.item_timeout_s}.")
+        if isinstance(self.max_workers, bool) or self.max_workers < 1:
+            raise ValueError(f"max_workers must be an int >= 1, got {self.max_workers!r}.")
+        if isinstance(self.max_gpus, bool) or self.max_gpus < 0:
+            raise ValueError(f"max_gpus must be an int >= 0, got {self.max_gpus!r}.")
+        if isinstance(self.omp_threads, bool) or self.omp_threads < 1:
+            raise ValueError(f"omp_threads must be an int >= 1, got {self.omp_threads!r}.")
+        if self.max_ram_gb is not None and (
+            isinstance(self.max_ram_gb, bool) or not math.isfinite(self.max_ram_gb) or self.max_ram_gb <= 0.0
+        ):
+            raise ValueError(f"max_ram_gb must be finite and > 0, got {self.max_ram_gb!r}.")
+        if isinstance(self.min_free_ram_gb, bool) or not math.isfinite(self.min_free_ram_gb) or self.min_free_ram_gb < 0.0:
+            raise ValueError(f"min_free_ram_gb must be finite and >= 0, got {self.min_free_ram_gb!r}.")
+        if self.item_timeout_s is not None and (
+            isinstance(self.item_timeout_s, bool) or not math.isfinite(self.item_timeout_s) or self.item_timeout_s <= 0.0
+        ):
+            raise ValueError(f"item_timeout_s must be finite and > 0, got {self.item_timeout_s!r}.")
         if self.max_gpu_mem_fraction is not None and (
-            not math.isfinite(self.max_gpu_mem_fraction) or not (0.05 <= self.max_gpu_mem_fraction <= 1.0)
+            isinstance(self.max_gpu_mem_fraction, bool)
+            or not math.isfinite(self.max_gpu_mem_fraction)
+            or not (0.05 <= self.max_gpu_mem_fraction <= 1.0)
         ):
             raise ValueError(
-                f"max_gpu_mem_fraction must be finite in [0.05, 1.0], got {self.max_gpu_mem_fraction}."
+                f"max_gpu_mem_fraction must be finite in [0.05, 1.0], got {self.max_gpu_mem_fraction!r}."
             )
+
+    def resolved_gpu_pool(self) -> tuple[str, ...]:
+        """Return concrete GPU device IDs capped to ``max_gpus`` for subprocess slot leasing."""
+        if self.max_gpus <= 0:
+            return ()
+        if self.gpu_device_ids is not None:
+            return tuple(str(x).strip() for x in self.gpu_device_ids if str(x).strip())[: self.max_gpus]
+        env_devs = os.environ.get("CUDA_VISIBLE_DEVICES", "").strip()
+        if env_devs:
+            parsed = [x.strip() for x in env_devs.split(",") if x.strip()]
+            if parsed:
+                return tuple(parsed[: self.max_gpus])
+        return tuple(str(i) for i in range(self.max_gpus))
 
     def apply_runtime_limits(self) -> None:
         """Apply conservative thread limits and optional CUDA memory fraction cap."""
@@ -181,6 +212,8 @@ class ResourceBudget:
     def to_dict(self) -> dict[str, object]:
         return {
             "max_workers": self.max_workers,
+            "max_gpus": self.max_gpus,
+            "gpu_device_ids": list(self.gpu_device_ids) if self.gpu_device_ids is not None else None,
             "max_ram_gb": self.max_ram_gb,
             "min_free_ram_gb": self.min_free_ram_gb,
             "device": self.device,
@@ -191,17 +224,199 @@ class ResourceBudget:
         }
 
 
+class _GPUSlotPool:
+    """Deadlock-free atomic GPU device-ID pool enforcing ``ResourceBudget.max_gpus``."""
+
+    def __init__(self, device_ids: Sequence[str]) -> None:
+        self._cond = threading.Condition()
+        self._available: deque[str] = deque(str(d) for d in device_ids)
+        self._size = len(self._available)
+
+    @contextlib.contextmanager
+    def lease(self, n_slots: int) -> Iterator[tuple[str, ...]]:
+        if n_slots <= 0:
+            yield ()
+            return
+        if n_slots > self._size:
+            raise ResourceLimitExceededError(
+                f"External stage requested {n_slots} GPU slot(s), but ResourceBudget provides only {self._size}."
+            )
+        leased: list[str] = []
+        with self._cond:
+            # Atomic all-or-nothing wait eliminates multi-GPU partial-allocation deadlocks!
+            while len(self._available) < n_slots:
+                self._cond.wait()
+            for _ in range(n_slots):
+                leased.append(self._available.popleft())
+        try:
+            yield tuple(leased)
+        finally:
+            with self._cond:
+                for did in leased:
+                    self._available.append(did)
+                self._cond.notify_all()
+
+
+def _kill_process_group(proc: subprocess.Popen[Any]) -> None:
+    """Terminate an external subprocess and its entire process group cleanly."""
+    with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+        os.killpg(proc.pid, signal.SIGTERM)
+    try:
+        proc.wait(timeout=2.0)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        with contextlib.suppress(Exception):
+            proc.wait(timeout=2.0)
+
+
+def _run_external_command(
+    argv: Sequence[str],
+    *,
+    stage_name: str,
+    item_key: str,
+    logs_dir: Path,
+    item_out_dir: Path,
+    budget: ResourceBudget,
+    gpu_pool: _GPUSlotPool,
+    gpu_slots: int = 0,
+    timeout_s: float | None = None,
+    extra_env: Mapping[str, str] | None = None,
+    cwd: str | Path | None = None,
+    output_parser: Callable[[Path, Path, Path], Any] | None = None,
+    allow_nonzero_exit: bool = False,
+) -> dict[str, object]:
+    """Execute an external CLI command with GPU-slot leasing, process-group cleanup & durable logs."""
+    if isinstance(argv, (str, bytes)):
+        raise TypeError(
+            f"External stage {stage_name!r} ({item_key}) requires an argv Sequence[str] (not a raw string)."
+        )
+    cmd_list = [str(x) for x in argv]
+    if not cmd_list:
+        raise ValueError(f"External stage {stage_name!r} ({item_key}) received empty argv.")
+
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    item_out_dir.mkdir(parents=True, exist_ok=True)
+    safe_key = "".join(c if (c.isalnum() or c in "-_.") else "_" for c in item_key)
+    stdout_log = logs_dir / f"{stage_name}_{safe_key}.stdout.log"
+    stderr_log = logs_dir / f"{stage_name}_{safe_key}.stderr.log"
+
+    eff_timeout = timeout_s if timeout_s is not None else budget.item_timeout_s
+
+    with gpu_pool.lease(gpu_slots) as leased_gpus:
+        child_env = dict(os.environ)
+        n_t = str(int(budget.omp_threads))
+        for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "TORCH_NUM_THREADS"):
+            child_env[var] = n_t
+        # Strictly isolate GPUs: CPU stages (gpu_slots == 0) NEVER inherit ambient GPUs!
+        if gpu_slots > 0:
+            child_env["CUDA_VISIBLE_DEVICES"] = ",".join(leased_gpus)
+        else:
+            child_env["CUDA_VISIBLE_DEVICES"] = ""
+        if extra_env:
+            for k, v in extra_env.items():
+                child_env[str(k)] = str(v)
+
+        t0 = time.perf_counter()
+        with stdout_log.open("w", encoding="utf-8") as f_out, stderr_log.open("w", encoding="utf-8") as f_err:
+            proc = subprocess.Popen(
+                cmd_list,
+                stdout=f_out,
+                stderr=f_err,
+                env=child_env,
+                cwd=str(cwd) if cwd is not None else None,
+                start_new_session=True,
+            )
+            try:
+                rc = proc.wait(timeout=eff_timeout)
+            except subprocess.TimeoutExpired as exc:
+                _kill_process_group(proc)
+                raise ExternalStageError(
+                    f"External stage {stage_name!r} ({item_key}) timed out after {eff_timeout}s: "
+                    f"argv={cmd_list!r} (logs: {stderr_log})"
+                ) from exc
+            except BaseException:
+                _kill_process_group(proc)
+                raise
+        elapsed = time.perf_counter() - t0
+
+    if rc != 0 and not allow_nonzero_exit:
+        err_tail = ""
+        with contextlib.suppress(OSError):
+            err_tail = stderr_log.read_text(encoding="utf-8", errors="replace")[-400:]
+        raise ExternalStageError(
+            f"External stage {stage_name!r} ({item_key}) exited with code {rc}: "
+            f"argv={cmd_list!r}. stderr tail: {err_tail!r}"
+        )
+
+    parsed: Any = None
+    if output_parser is not None:
+        parsed = output_parser(stdout_log, stderr_log, item_out_dir)
+
+    return {
+        "returncode": int(rc),
+        "elapsed_s": round(elapsed, 4),
+        "argv": cmd_list,
+        "gpu_ids": list(leased_gpus),
+        "stdout_log": str(stdout_log),
+        "stderr_log": str(stderr_log),
+        "out_dir": str(item_out_dir),
+        "parsed": parsed,
+    }
+
+
 @dataclass(frozen=True)
 class CampaignStage:
-    """Declarative stage definition inside a ``CampaignRunner`` workflow."""
+    """Declarative Python or external-CLI stage inside a ``CampaignRunner`` workflow."""
 
     name: str
-    fn: Callable[[Any], Any]
+    fn: Callable[[Any], Any] | None = None
     mode: StageMode = "stage"
     params: Mapping[str, object] | None = None
     track_code_version: bool = False
     depends_on: str | None = None
     retry_failed: bool = False
+    # External command orchestration fields (used when mode is 'command' or 'command_map')
+    command: Sequence[str] | Callable[[Any, Path], Sequence[str]] | None = None
+    gpu_slots: int = 0
+    timeout_s: float | None = None
+    env: Mapping[str, str] | None = None
+    cwd: str | Path | None = None
+    output_parser: Callable[[Path, Path, Path], Any] | None = None
+    allow_nonzero_exit: bool = False
+
+
+def CommandStage(
+    name: str,
+    command: Sequence[str] | Callable[[Any, Path], Sequence[str]],
+    *,
+    mapped: bool = False,
+    gpu_slots: int = 0,
+    timeout_s: float | None = None,
+    env: Mapping[str, str] | None = None,
+    cwd: str | Path | None = None,
+    output_parser: Callable[[Path, Path, Path], Any] | None = None,
+    depends_on: str | None = None,
+    params: Mapping[str, object] | None = None,
+    retry_failed: bool = False,
+    allow_nonzero_exit: bool = False,
+) -> CampaignStage:
+    """Ergonomic factory for an external subprocess stage (e.g. BoltzGen, Boltz-2, Protenix, ProteinMPNN)."""
+    return CampaignStage(
+        name=name,
+        fn=None,
+        mode="command_map" if mapped else "command",
+        params=params,
+        depends_on=depends_on,
+        retry_failed=retry_failed,
+        command=command,
+        gpu_slots=int(gpu_slots),
+        timeout_s=timeout_s,
+        env=env,
+        cwd=cwd,
+        output_parser=output_parser,
+        allow_nonzero_exit=allow_nonzero_exit,
+    )
 
 
 @dataclass(frozen=True)
@@ -310,6 +525,7 @@ class CampaignRunner:
         *,
         tag: str = "run_01",
         budget: ResourceBudget | None = None,
+        caps: Mapping[str, int | float] | None = None,
         resume: bool = True,
         commit_on_success: bool = False,
         strict_clean_git: bool = False,
@@ -325,21 +541,81 @@ class CampaignRunner:
         names = [s.name for s in stages]
         if len(set(names)) != len(names):
             raise ValueError(f"Duplicate stage names in CampaignRunner: {names}")
+        import math as _math
+
         seen_prev: set[str] = set()
         for s in stages:
-            if s.mode not in ("stage", "map"):
-                raise ValueError(f"CampaignStage {s.name!r} mode must be 'stage' or 'map', got {s.mode!r}.")
+            if not s.name.strip() or "/" in s.name or "\\" in s.name or ".." in s.name:
+                raise ValueError(
+                    f"Invalid CampaignStage name {s.name!r}: must be non-empty and contain no path separators or '..'."
+                )
+            if s.mode not in ("stage", "map", "command", "command_map"):
+                raise ValueError(
+                    f"CampaignStage {s.name!r} mode must be 'stage', 'map', 'command', or 'command_map', got {s.mode!r}."
+                )
+            if s.mode in ("stage", "map") and s.fn is None:
+                raise ValueError(f"CampaignStage {s.name!r} (mode={s.mode!r}) requires a callable `fn`.")
+            if s.mode in ("command", "command_map"):
+                if s.command is None:
+                    raise ValueError(
+                        f"CampaignStage {s.name!r} (mode={s.mode!r}) requires `command` argv or builder."
+                    )
+                if isinstance(s.command, (str, bytes)):
+                    raise TypeError(
+                        f"CampaignStage {s.name!r} command must be a Sequence[str] or callable, not a raw string."
+                    )
+            if isinstance(s.gpu_slots, bool) or s.gpu_slots < 0:
+                raise ValueError(f"CampaignStage {s.name!r} gpu_slots must be an int >= 0, got {s.gpu_slots!r}.")
+            if s.timeout_s is not None and (
+                isinstance(s.timeout_s, bool) or not _math.isfinite(float(s.timeout_s)) or float(s.timeout_s) <= 0.0
+            ):
+                raise ValueError(f"CampaignStage {s.name!r} timeout_s must be finite and > 0, got {s.timeout_s!r}.")
             if s.depends_on is not None and s.depends_on not in seen_prev:
                 raise ValueError(
                     f"CampaignStage {s.name!r} depends_on {s.depends_on!r} which is not an earlier stage ({sorted(seen_prev)})."
                 )
             seen_prev.add(s.name)
 
+        eff_budget = budget or ResourceBudget()
+        if caps is not None:
+            unknown_caps = set(caps.keys()) - {"gpu", "gpus", "workers", "omp_threads", "max_ram_gb", "min_free_ram_gb"}
+            if unknown_caps:
+                raise ValueError(
+                    f"Unknown keys in caps={dict(caps)!r}: {sorted(unknown_caps)}. "
+                    "Supported: gpu/gpus, workers, omp_threads, max_ram_gb, min_free_ram_gb."
+                )
+            if "gpu" in caps and "gpus" in caps and caps["gpu"] != caps["gpus"]:
+                raise ValueError(f"Conflicting caps keys 'gpu'={caps['gpu']} and 'gpus'={caps['gpus']}.")
+            updates: dict[str, Any] = {}
+            for k, v in caps.items():
+                if isinstance(v, bool):
+                    raise ValueError(f"caps[{k!r}] must not be a bool, got {v!r}.")
+            if "gpu" in caps or "gpus" in caps:
+                updates["max_gpus"] = int(caps.get("gpu", caps.get("gpus", eff_budget.max_gpus)))
+            if "workers" in caps:
+                updates["max_workers"] = int(caps["workers"])
+            if "omp_threads" in caps:
+                updates["omp_threads"] = int(caps["omp_threads"])
+            if "max_ram_gb" in caps:
+                updates["max_ram_gb"] = float(caps["max_ram_gb"])
+            if "min_free_ram_gb" in caps:
+                updates["min_free_ram_gb"] = float(caps["min_free_ram_gb"])
+            if updates:
+                eff_budget = replace(eff_budget, **updates)
+
+        avail_gpu_pool = eff_budget.resolved_gpu_pool()
+        for s in stages:
+            if s.gpu_slots > len(avail_gpu_pool):
+                raise ResourceLimitExceededError(
+                    f"CampaignStage {s.name!r} requests gpu_slots={s.gpu_slots}, "
+                    f"exceeding available GPU pool size {len(avail_gpu_pool)} (max_gpus={eff_budget.max_gpus})."
+                )
+
         self.out_dir = Path(out_dir)
         self.campaign_name = str(campaign_name)
         self.tag = str(tag)
         self.stages = tuple(stages)
-        self.budget = budget or ResourceBudget()
+        self.budget = eff_budget
         self.resume = bool(resume)
         self.commit_on_success = bool(commit_on_success)
         self.strict_clean_git = bool(strict_clean_git)
@@ -388,9 +664,11 @@ class CampaignRunner:
         has_existing_map = any(
             (pipeline.tag_dir / f"batch_{s.name}.jsonl").is_file()
             for s in self.stages
-            if s.mode == "map"
+            if s.mode in ("map", "command_map")
         )
         resumed = bool(pipeline.stages) or has_existing_map
+        gpu_pool = _GPUSlotPool(self.budget.resolved_gpu_pool())
+        logs_dir = pipeline.tag_dir / "logs"
 
         outputs: dict[str, Any] = {}
         telemetry: list[CampaignStageTelemetry] = []
@@ -402,6 +680,7 @@ class CampaignRunner:
             t0 = time.perf_counter()
 
             if st.mode == "stage":
+                assert st.fn is not None
                 if not self.resume and (pipeline.tag_dir / f"stage_{st.name}.json").is_file():
                     (pipeline.tag_dir / f"stage_{st.name}.json").unlink()
                 res, rec = pipeline.run_stage(
@@ -416,10 +695,55 @@ class CampaignRunner:
                 n_ok, n_fail = n_items, 0
                 from_cache = rec.from_cache
                 art_path = rec.output_path
+            elif st.mode == "command":
+                assert st.command is not None
+                if not self.resume and (pipeline.tag_dir / f"stage_{st.name}.json").is_file():
+                    (pipeline.tag_dir / f"stage_{st.name}.json").unlink()
+                stage_work_dir = pipeline.tag_dir / f"cmd_{st.name}"
+                if not pipeline.is_committed:
+                    stage_work_dir.mkdir(parents=True, exist_ok=True)
+                argv_resolved = (
+                    list(st.command(stage_in, stage_work_dir))
+                    if callable(st.command)
+                    else [str(x) for x in st.command]
+                )
+                cmd_params = {
+                    **(dict(st.params) if st.params else {}),
+                    "argv": argv_resolved,
+                    "gpu_slots": st.gpu_slots,
+                    "env": sorted((str(k), str(v)) for k, v in (st.env or {}).items()),
+                    "cwd": str(st.cwd) if st.cwd is not None else None,
+                    "allow_nonzero_exit": st.allow_nonzero_exit,
+                }
+                res, rec = pipeline.run_stage(
+                    st.name,
+                    lambda _argv=argv_resolved, _st=st, _wd=stage_work_dir: _run_external_command(
+                        _argv,
+                        stage_name=_st.name,
+                        item_key="single",
+                        logs_dir=logs_dir,
+                        item_out_dir=_wd,
+                        budget=self.budget,
+                        gpu_pool=gpu_pool,
+                        gpu_slots=_st.gpu_slots,
+                        timeout_s=_st.timeout_s,
+                        extra_env=_st.env,
+                        cwd=_st.cwd,
+                        output_parser=_st.output_parser,
+                        allow_nonzero_exit=_st.allow_nonzero_exit,
+                    ),
+                    inputs=stage_in,
+                    params=cmd_params,
+                    track_code_version=st.track_code_version,
+                )
+                elapsed = time.perf_counter() - t0
+                n_items, n_ok, n_fail = 1, 1, 0
+                from_cache = rec.from_cache
+                art_path = rec.output_path
             else:
-                # mode == "map": checkpoint every item atomically with BatchRunner!
+                # mode == "map" or "command_map": checkpoint every item atomically with BatchRunner!
                 if isinstance(stage_in, Mapping):
-                    item_map: Mapping[str, Any] = stage_in
+                    item_map: dict[str, Any] = {str(k): v for k, v in stage_in.items()}
                 elif isinstance(stage_in, Sequence) and not isinstance(stage_in, (str, bytes)):
                     item_map = {f"item_{i}": v for i, v in enumerate(stage_in)}
                 else:
@@ -439,22 +763,105 @@ class CampaignRunner:
                 if st.track_code_version:
                     map_params["git_commit"] = get_git_state().get("commit")
 
-                def _item_hash(item: Any, _mp: dict[str, object] = map_params) -> str:
-                    base = hash_payload(item)
-                    return hash_payload({"item": base, "params": _mp}) if _mp else base
+                if st.mode == "map":
+                    assert st.fn is not None
+                    worker_fn: Callable[[Any], Any] = st.fn
+                    dispatch_map: Mapping[str, Any] = item_map
+                    eff_workers = self.budget.max_workers
+                    eff_isolation: IsolationMode = self.budget.isolation
+
+                    def _item_hash(item: Any, _mp: dict[str, object] = map_params) -> str:
+                        base = hash_payload(item)
+                        return hash_payload({"item": base, "params": _mp}) if _mp else base
+                else:
+                    assert st.command is not None
+                    cmd_root = pipeline.tag_dir / f"cmd_{st.name}"
+                    map_params["gpu_slots"] = st.gpu_slots
+                    map_params["env"] = sorted((str(k), str(v)) for k, v in (st.env or {}).items())
+                    map_params["cwd"] = str(st.cwd) if st.cwd is not None else None
+                    map_params["allow_nonzero_exit"] = st.allow_nonzero_exit
+
+                    # Pre-resolve unique per-item workdirs (by item_id + payload hash) and argv so
+                    # distinct keys with equal values NEVER collide and CLI flag changes invalidate cache!
+                    resolved_entries: dict[str, tuple[str, Path, list[str]]] = {}
+                    for k_id, v_val in item_map.items():
+                        safe_id = "".join(c if (c.isalnum() or c in "-_") else "_" for c in k_id)[:40]
+                        uniq_key = f"{safe_id}_{hash_payload([k_id, v_val], length=10)}"
+                        item_wd = cmd_root / uniq_key
+                        if not pipeline.is_committed:
+                            item_wd.mkdir(parents=True, exist_ok=True)
+                        argv_i = (
+                            list(st.command(v_val, item_wd))
+                            if callable(st.command)
+                            else [str(x) for x in st.command]
+                        )
+                        resolved_entries[k_id] = (uniq_key, item_wd, argv_i)
+
+                    dispatch_map = {k_id: (k_id, v_val) for k_id, v_val in item_map.items()}
+
+                    def _item_hash(
+                        pair: Any,
+                        _mp: dict[str, object] = map_params,
+                        _res_map: dict[str, tuple[str, Path, list[str]]] = resolved_entries,
+                    ) -> str:
+                        k_id, v_val = pair
+                        argv_k = _res_map[k_id][2]
+                        return hash_payload({"id": k_id, "item": v_val, "argv": argv_k, "params": _mp})
+
+                    def _cmd_worker(
+                        pair: Any,
+                        _st: CampaignStage = st,
+                        _res_map: dict[str, tuple[str, Path, list[str]]] = resolved_entries,
+                    ) -> dict[str, object]:
+                        k_id, _v_val = pair
+                        uniq_key, item_wd, argv_i = _res_map[k_id]
+                        return _run_external_command(
+                            argv_i,
+                            stage_name=_st.name,
+                            item_key=uniq_key,
+                            logs_dir=logs_dir,
+                            item_out_dir=item_wd,
+                            budget=self.budget,
+                            gpu_pool=gpu_pool,
+                            gpu_slots=_st.gpu_slots,
+                            timeout_s=_st.timeout_s,
+                            extra_env=_st.env,
+                            cwd=_st.cwd,
+                            output_parser=_st.output_parser,
+                            allow_nonzero_exit=_st.allow_nonzero_exit,
+                        )
+
+                    worker_fn = _cmd_worker
+                    eff_workers = (
+                        min(self.budget.max_workers, max(1, len(self.budget.resolved_gpu_pool()) // st.gpu_slots))
+                        if st.gpu_slots > 0 and self.budget.resolved_gpu_pool()
+                        else self.budget.max_workers
+                    )
+                    # Real concurrent thread execution for command_map when eff_workers > 1!
+                    eff_isolation = "thread" if eff_workers > 1 else "inprocess"
 
                 runner = BatchRunner(
-                    st.fn,
+                    worker_fn,
                     checkpoint_path=ckpt_path,
-                    timeout_s=self.budget.item_timeout_s,
-                    isolation=self.budget.isolation,
+                    timeout_s=self.budget.item_timeout_s if st.mode == "map" else None,
+                    isolation=eff_isolation,
                     retry_failed=st.retry_failed,
                     strict_clean_git=self.strict_clean_git,
                     hash_fn=_item_hash,
                     parameters=map_params,
-                    max_workers=self.budget.max_workers,
+                    max_workers=eff_workers,
                 )
-                batch_res = runner.run(item_map)
+                # Guard committed tag against new/modified pending items!
+                if pipeline.is_committed:
+                    existing_ckpt = runner._load_checkpoint()
+                    for k_id, item_obj in dispatch_map.items():
+                        rec_prev = existing_ckpt.get(k_id)
+                        if rec_prev is None or rec_prev.status != "succeeded" or rec_prev.input_sha256 != _item_hash(item_obj):
+                            raise ImmutableStageError(
+                                f"Cannot execute new or modified item {k_id!r} in map stage {st.name!r} "
+                                f"of committed tag {self.tag!r}."
+                            )
+                batch_res = runner.run(dispatch_map)
                 res = batch_res.succeeded_results
                 elapsed = time.perf_counter() - t0
                 n_items = batch_res.total_items

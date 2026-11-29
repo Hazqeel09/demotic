@@ -136,6 +136,103 @@ class GroupSplitReport:
 
 
 @dataclass(frozen=True)
+class BenchPowerReport:
+    """Statistical power & minimum-detectable-effect gate for a ``CalibrationBench``.
+
+    Prevents premature judge certification on tiny or heavily parent-clustered benchmarks by
+    computing exact Mann-Whitney permutation floors, Hanley-McNeil minimum detectable AUC and
+    Cliff's delta, effective parent-clustered sample sizes, and the exact required sample size
+    per class to power a target AUC.
+    """
+
+    bench_name: str
+    n_controls: int
+    n_decoys: int
+    n_unique_control_parents: int
+    n_unique_decoy_parents: int
+    n_unique_parents: int
+    alpha: float
+    target_power: float
+    target_auc: float
+    max_detectable_auc: float
+    exact_min_p_value: float
+    min_detectable_auc: float
+    effective_min_detectable_auc: float
+    min_detectable_cliffs_delta: float
+    required_n_per_class_for_target_auc: int
+    can_certify: bool
+    refusal_reasons: tuple[str, ...]
+    summary: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "bench_name": self.bench_name,
+            "n_controls": self.n_controls,
+            "n_decoys": self.n_decoys,
+            "n_unique_control_parents": self.n_unique_control_parents,
+            "n_unique_decoy_parents": self.n_unique_decoy_parents,
+            "n_unique_parents": self.n_unique_parents,
+            "alpha": self.alpha,
+            "target_power": self.target_power,
+            "target_auc": self.target_auc,
+            "max_detectable_auc": self.max_detectable_auc,
+            "exact_min_p_value": round(self.exact_min_p_value, 6),
+            "min_detectable_auc": round(self.min_detectable_auc, 4),
+            "effective_min_detectable_auc": round(self.effective_min_detectable_auc, 4),
+            "min_detectable_cliffs_delta": round(self.min_detectable_cliffs_delta, 4),
+            "required_n_per_class_for_target_auc": self.required_n_per_class_for_target_auc,
+            "can_certify": self.can_certify,
+            "refusal_reasons": list(self.refusal_reasons),
+            "summary": self.summary,
+        }
+
+    def to_markdown(self) -> str:
+        lines = [
+            f"# Demotic Benchmark Power Analysis (`{self.bench_name}`)",
+            "",
+            f"- **Certification Allowed:** `{'YES' if self.can_certify else 'REFUSED (UNDERPOWERED)'}`",
+            f"- **Sample Sizes:** `{self.n_controls}` controls vs `{self.n_decoys}` decoys "
+            f"(unique parents: `{self.n_unique_parents}`)",
+            f"- **Exact Min Attainable p-value:** `{self.exact_min_p_value:.4g}` (alpha=`{self.alpha:.3g}`)",
+            f"- **Min Detectable ROC-AUC ({self.target_power:.0%} power):** `{self.min_detectable_auc:.3f}` "
+            f"(Cliff's delta `{self.min_detectable_cliffs_delta:+.3f}`; parent-effective `{self.effective_min_detectable_auc:.3f}`)",
+            f"- **Required Balanced N per Class for AUC >= {self.target_auc:.2f}:** `{self.required_n_per_class_for_target_auc}`",
+            f"- **Summary:** {self.summary}",
+        ]
+        if self.refusal_reasons:
+            lines.extend(["", "## Certification Refusal Reasons", ""])
+            for r in self.refusal_reasons:
+                lines.append(f"- {r}")
+        return "\n".join(lines)
+
+
+def _required_balanced_n_for_auc(
+    target_auc: float,
+    *,
+    alpha: float = 0.05,
+    power: float = 0.80,
+    max_n: int = 10000,
+) -> int:
+    """Solve smallest balanced n_pos == n_neg achieving min_detectable_auc <= target_auc."""
+    if target_auc <= 0.501:
+        return max_n
+    lo = 2
+    hi = 32
+    while hi < max_n and min_detectable_auc(hi, hi, alpha=alpha, power=power) > target_auc:
+        lo = hi + 1
+        hi = min(max_n, hi * 2)
+    if min_detectable_auc(hi, hi, alpha=alpha, power=power) > target_auc:
+        return max_n
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if min_detectable_auc(mid, mid, alpha=alpha, power=power) <= target_auc:
+            hi = mid
+        else:
+            lo = mid + 1
+    return int(lo)
+
+
+@dataclass(frozen=True)
 class BenchEvaluationReport:
     """Standardized small-sample-aware, lineage-transparent & difficulty-stratified benchmark report."""
 
@@ -160,15 +257,29 @@ class BenchEvaluationReport:
     n_unique_studies: int = 0
     n_unique_labs: int = 0
     lineage_warnings: tuple[str, ...] = ()
+    power_report: BenchPowerReport | None = None
+
+    @property
+    def verdict(self) -> Literal["certified", "rejected", "underpowered"]:
+        """Power-gated verdict: NEVER returns ``'certified'`` when the bench fails power gating."""
+        if self.is_underpowered or (self.power_report is not None and not self.power_report.can_certify):
+            return "underpowered"
+        return self.certification.verdict
+
+    @property
+    def passed(self) -> bool:
+        """True strictly when certified AND adequately powered."""
+        return self.verdict == "certified"
 
     def to_dict(self) -> dict[str, object]:
         return {
             "bench_name": self.bench_name,
             "bench_sha256": self.bench_sha256,
             "metric_name": self.metric_name,
-            "verdict": "underpowered" if self.is_underpowered else self.certification.verdict,
+            "verdict": self.verdict,
             "is_underpowered": self.is_underpowered,
             "min_detectable_auc_80": round(self.min_detectable_auc_80, 4),
+            "power_report": self.power_report.to_dict() if self.power_report is not None else None,
             "average_precision": round(self.average_precision, 4),
             "roc_auc": round(self.roc_auc, 4),
             "roc_auc_ci95": [
@@ -334,6 +445,120 @@ class CalibrationBench:
                 )
         return cls(name=name, items=items)
 
+    def power(
+        self,
+        *,
+        alpha: float = 0.05,
+        power: float = 0.80,
+        target_auc: float = 0.75,
+        max_detectable_auc: float = 0.92,
+        min_samples_per_class: int = 5,
+        min_unique_parents: int | None = None,
+        enforce_parent_power: bool = True,
+    ) -> BenchPowerReport:
+        """Compute statistical power, minimum detectable ROC-AUC / Cliff's delta, and certification gate.
+
+        Refuses certification (``can_certify=False``) when sample sizes fall below
+        ``min_samples_per_class``, when the exact Mann-Whitney permutation floor exceeds ``alpha``,
+        when ``min_detectable_auc > max_detectable_auc``, or when parent-clustered pseudoreplication
+        causes ``effective_min_detectable_auc > max_detectable_auc`` (when ``parent_id`` metadata is
+        present and ``enforce_parent_power=True``) or violates ``min_unique_parents``.
+        """
+        import math as _math
+
+        if not (0.5 < float(target_auc) < 1.0):
+            raise ValueError(f"target_auc must be in (0.5, 1.0), got {target_auc}.")
+        if not (0.5 < float(max_detectable_auc) <= 1.0):
+            raise ValueError(f"max_detectable_auc must be in (0.5, 1.0], got {max_detectable_auc}.")
+        n_pos = len(self.controls)
+        n_neg = len(self.decoys)
+
+        ctrl_parents = {it.parent_id for it in self.controls if it.parent_id}
+        dec_parents = {it.parent_id for it in self.decoys if it.parent_id}
+        n_ctrl_untracked = sum(1 for it in self.controls if not it.parent_id)
+        n_dec_untracked = sum(1 for it in self.decoys if not it.parent_id)
+        all_parents = ctrl_parents | dec_parents
+        n_ctrl_p = len(ctrl_parents)
+        n_dec_p = len(dec_parents)
+        n_all_p = len(all_parents)
+
+        exact_min_p = (
+            1.0 / _math.comb(n_pos + n_neg, n_pos) if (n_pos > 0 and n_neg > 0) else 1.0
+        )
+        m_auc = min_detectable_auc(n_pos, n_neg, alpha=alpha, power=power)
+        eff_n_pos = (n_ctrl_p + n_ctrl_untracked) if n_ctrl_p > 0 else n_pos
+        eff_n_neg = (n_dec_p + n_dec_untracked) if n_dec_p > 0 else n_neg
+        eff_m_auc = min_detectable_auc(eff_n_pos, eff_n_neg, alpha=alpha, power=power)
+        req_n = _required_balanced_n_for_auc(target_auc, alpha=alpha, power=power)
+
+        refusals: list[str] = []
+        if n_pos < int(min_samples_per_class):
+            refusals.append(
+                f"Insufficient positive controls ({n_pos} < required {min_samples_per_class})."
+            )
+        if n_neg < int(min_samples_per_class):
+            refusals.append(
+                f"Insufficient negative decoys ({n_neg} < required {min_samples_per_class})."
+            )
+        if exact_min_p > float(alpha):
+            refusals.append(
+                f"Exact Mann-Whitney permutation floor p={exact_min_p:.4f} > alpha={alpha:.3g} "
+                "(mathematically impossible to reach significance even at AUC=1.0)."
+            )
+        if m_auc > float(max_detectable_auc):
+            refusals.append(
+                f"Min detectable AUC ({m_auc:.3f} at {power:.0%} power) exceeds gate ceiling "
+                f"{max_detectable_auc:.2f}; need >= {req_n} positives & {req_n} negatives "
+                f"to power target AUC={target_auc:.2f}."
+            )
+        if (
+            enforce_parent_power
+            and (n_ctrl_p > 0 or n_dec_p > 0)
+            and (eff_n_pos < n_pos or eff_n_neg < n_neg)
+            and eff_m_auc > float(max_detectable_auc)
+        ):
+            refusals.append(
+                f"Parent-clustered pseudoreplication: effective independent lineages ({eff_n_pos} ctrl / "
+                f"{eff_n_neg} decoy) yield effective min detectable AUC={eff_m_auc:.3f} > {max_detectable_auc:.2f}."
+            )
+        if min_unique_parents is not None and n_all_p < int(min_unique_parents):
+            refusals.append(
+                f"Insufficient independent parent lineages ({n_all_p} < required {min_unique_parents})."
+            )
+
+        can_cert = len(refusals) == 0
+        if can_cert:
+            summary = (
+                f"Bench `{self.name}` passes power gate ({n_pos} controls vs {n_neg} decoys; "
+                f"min detectable AUC={m_auc:.3f} <= {max_detectable_auc:.2f})."
+            )
+        else:
+            summary = (
+                f"Certification REFUSED on `{self.name}` (underpowered: {n_pos} controls vs {n_neg} decoys, "
+                f"min detectable AUC={m_auc:.3f}; need >= {req_n} per class for AUC={target_auc:.2f})."
+            )
+
+        return BenchPowerReport(
+            bench_name=self.name,
+            n_controls=n_pos,
+            n_decoys=n_neg,
+            n_unique_control_parents=n_ctrl_p,
+            n_unique_decoy_parents=n_dec_p,
+            n_unique_parents=n_all_p,
+            alpha=float(alpha),
+            target_power=float(power),
+            target_auc=float(target_auc),
+            max_detectable_auc=float(max_detectable_auc),
+            exact_min_p_value=float(exact_min_p),
+            min_detectable_auc=float(m_auc),
+            effective_min_detectable_auc=float(eff_m_auc),
+            min_detectable_cliffs_delta=float(2.0 * m_auc - 1.0),
+            required_n_per_class_for_target_auc=req_n,
+            can_certify=can_cert,
+            refusal_reasons=tuple(refusals),
+            summary=summary,
+        )
+
     def evaluate(
         self,
         metric: Callable[[Pose], float] | MetricSpec,
@@ -342,6 +567,8 @@ class CalibrationBench:
         higher_is_better: bool | None = None,
         target_fpr: float = 0.05,
         min_samples_per_class: int = 5,
+        max_detectable_auc: float = 0.92,
+        min_unique_parents: int | None = None,
         n_bootstrap: int = 1000,
         seed: int = 42,
     ) -> BenchEvaluationReport:
@@ -369,6 +596,15 @@ class CalibrationBench:
         neg_scores = np.array([float(fn(it.pose)) for it in self.decoys], dtype=np.float64)
         decoy_kinds = [it.kind for it in self.decoys]
 
+        pwr = self.power(
+            alpha=0.05,
+            power=0.80,
+            target_auc=0.75,
+            max_detectable_auc=max_detectable_auc,
+            min_samples_per_class=min_samples_per_class,
+            min_unique_parents=min_unique_parents,
+        )
+
         cert = certify(
             None,
             pos_scores,
@@ -384,13 +620,8 @@ class CalibrationBench:
         ef1, prec_r80, hits_k = _tail_metrics(
             pos_scores, neg_scores, higher_is_better=cert.higher_is_better
         )
-        m_auc = min_detectable_auc(len(pos_scores), len(neg_scores))
-        underpowered = (
-            cert.verdict == "underpowered"
-            or len(pos_scores) < min_samples_per_class
-            or len(neg_scores) < min_samples_per_class
-            or m_auc >= 0.98
-        )
+        m_auc = pwr.min_detectable_auc
+        underpowered = cert.verdict == "underpowered" or not pwr.can_certify
 
         # Difficulty-stratified per-stratum evaluation (native_vs_native, design_vs_design, crystal_vs_generated)
         strata_pos: dict[str, list[float]] = defaultdict(list)
@@ -481,6 +712,7 @@ class CalibrationBench:
             n_unique_studies=len(studies),
             n_unique_labs=len(labs),
             lineage_warnings=tuple(lin_warns),
+            power_report=pwr,
         )
 
     def group_split(
