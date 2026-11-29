@@ -17,10 +17,12 @@ Implements two research-backed closed-loop learning primitives:
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
+from scipy.stats import chi2, norm
 
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
 
@@ -60,12 +62,15 @@ def update_hypotheses(
         raise ValueError("update_hypotheses requires at least one FailureHypothesis.")
     raw: list[float] = []
     for h in hypotheses:
+        prior = float(h.probability)
+        if not math.isfinite(prior) or prior < 0.0:
+            raise ValueError(f"Prior probability must be finite and >= 0, got {h.probability!r} for {h.hypothesis_id!r}.")
         lik = float(likelihood_by_hypothesis.get(h.hypothesis_id, 1.0))
-        if lik < 0.0:
-            raise ValueError(f"Likelihood must be >= 0, got {lik} for {h.hypothesis_id!r}.")
-        raw.append(max(h.probability, 0.0) * lik)
+        if not math.isfinite(lik) or lik < 0.0:
+            raise ValueError(f"Likelihood must be finite and >= 0, got {lik!r} for {h.hypothesis_id!r}.")
+        raw.append(prior * lik)
     total = sum(raw)
-    if total <= 1e-15:
+    if not math.isfinite(total) or total <= 1e-15:
         raise ValueError("All hypotheses have zero posterior mass under the supplied likelihoods.")
     updated = [
         FailureHypothesis(
@@ -195,6 +200,10 @@ class BoundedPhysicsCorrection:
         n, d = X_arr.shape
         if n < 4:
             raise ValueError(f"BoundedPhysicsCorrection requires >= 4 training observations, got {n}.")
+        if d < 1:
+            raise ValueError(f"BoundedPhysicsCorrection requires >= 1 feature column, got {d}.")
+        if not (np.all(np.isfinite(X_arr)) and np.all(np.isfinite(yb)) and np.all(np.isfinite(ye))):
+            raise ValueError("X, y_baseline, and y_experimental must contain only finite numbers.")
 
         self._feature_names = (
             tuple(feature_names) if feature_names is not None else tuple(f"f{i}" for i in range(d))
@@ -204,14 +213,16 @@ class BoundedPhysicsCorrection:
         self._x_std = np.where(xs > 1e-9, xs, 1.0)
         Xn = (X_arr - self._x_mean) / self._x_std
 
-        # Regularized Mahalanobis covariance inverse for applicability domain checking
-        cov = np.cov(Xn, rowvar=False) if d > 1 else np.array([[float(np.var(Xn))]])
+        # Regularized Mahalanobis covariance inverse (consistent ddof=1 for all d >= 1)
+        cov = np.cov(Xn, rowvar=False, ddof=1) if d > 1 else np.array([[float(np.var(Xn, ddof=1))]])
         cov_reg = cov + 0.1 * np.eye(d)
         self._cov_inv = np.linalg.inv(cov_reg)
         train_maha = np.sqrt(np.maximum(np.sum((Xn @ self._cov_inv) * Xn, axis=1), 0.0))
-        self._maha_cutoff = float(
-            max(np.max(train_maha) * 1.25, self.domain_sigma_multiplier * np.sqrt(d))
-        )
+        # Exact chi-square quantile cutoff matching domain_sigma_multiplier in d dimensions
+        # (prevents 3*sqrt(d) from becoming vacuously loose in high d!)
+        central_prob = float(np.clip(2.0 * norm.cdf(self.domain_sigma_multiplier) - 1.0, 0.5, 0.999999))
+        chi2_cut = float(np.sqrt(chi2.ppf(central_prob, df=d)))
+        self._maha_cutoff = float(max(np.max(train_maha) * 1.15, chi2_cut))
 
         # Fit Ridge regression on residuals r = y_exp - y_baseline (with unpenalized intercept)
         resid = ye - yb
@@ -219,19 +230,27 @@ class BoundedPhysicsCorrection:
         r_c = resid - r_mean
         lam = max(self.ridge_lambda, 1e-6)
         A = Xn.T @ Xn + lam * np.eye(d)
-        A_inv = np.linalg.inv(A)
-        w = A_inv @ (Xn.T @ r_c)
+        w = np.linalg.solve(A, Xn.T @ r_c)
 
-        # Exact analytical Ridge LOO-CV via hat matrix H = Xn @ A_inv @ Xn^T + 1/n
-        H = Xn @ A_inv @ Xn.T + (1.0 / n)
-        h_diag = np.clip(np.diag(H), 0.0, 0.999)
-        pred_in = r_mean + Xn @ w
-        loo_resid_err = (resid - pred_in) / (1.0 - h_diag)
-        loo_pred_corr = np.clip(
-            resid - loo_resid_err,
-            -self.max_correction_magnitude,
-            self.max_correction_magnitude,
-        )
+        # True zero-leakage leave-one-out CV: standardizes X inside each fold and refits Ridge
+        # cleanly without ANY hat-matrix diagonal clipping artifact (even when n <= d + 1!).
+        loo_pred_corr = np.zeros(n, dtype=np.float64)
+        for i in range(n):
+            mask = np.ones(n, dtype=bool)
+            mask[i] = False
+            X_tr = X_arr[mask]
+            r_tr = resid[mask]
+            mu_tr = np.mean(X_tr, axis=0)
+            sd_tr = np.std(X_tr, axis=0)
+            sd_tr = np.where(sd_tr > 1e-9, sd_tr, 1.0)
+            Xn_tr = (X_tr - mu_tr) / sd_tr
+            x_te = (X_arr[i] - mu_tr) / sd_tr
+            rm_tr = float(np.mean(r_tr))
+            w_tr = np.linalg.solve(Xn_tr.T @ Xn_tr + lam * np.eye(d), Xn_tr.T @ (r_tr - rm_tr))
+            pred_i = rm_tr + float(x_te @ w_tr)
+            loo_pred_corr[i] = float(
+                np.clip(pred_i, -self.max_correction_magnitude, self.max_correction_magnitude)
+            )
 
         base_rmse = float(np.sqrt(np.mean((yb - ye) ** 2)))
         loo_rmse = float(np.sqrt(np.mean(((yb + loo_pred_corr) - ye) ** 2)))

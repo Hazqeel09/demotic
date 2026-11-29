@@ -145,8 +145,16 @@ class DesignRepairer:
         )
         before = doctor.diagnose(pose)
 
-        # Collect mutation targets from prioritized recommendations (strictly avoiding protected anchors)
+        # Collect mutation targets from prioritized recommendations (strictly protecting anchors,
+        # small-molecule ligands, and structural disulfide cysteines!)
+        from demotic.analysis.interactions import find_disulfides
+
         protected = set(before.protected_anchors)
+        disulfide_idx: set[int] = set()
+        for ds in find_disulfides(pose):
+            disulfide_idx.add(ds.res_i)
+            disulfide_idx.add(ds.res_j)
+        lig_mask = pose.ligand_mask
         designable_set = set(self.designable_chains) if self.designable_chains is not None else None
 
         requests: list[tuple[int, str]] = []
@@ -154,31 +162,34 @@ class DesignRepairer:
         seen_pairs: set[tuple[int, str]] = set()
         selected_sites: list[int] = []
 
-        for rec in before.recommendations:
-            if rec.action_type != "mutate" or not rec.candidate_aas:
-                continue
-            for lbl in rec.target_residues:
-                if lbl in protected:
+        if self.max_mutations_to_apply > 0:
+            for rec in before.recommendations:
+                if rec.action_type != "mutate" or not rec.candidate_aas:
                     continue
-                if designable_set is not None and lbl.split(":", 1)[0] not in designable_set:
-                    continue
-                try:
-                    r_idx = _resolve_residue_index(pose, lbl)
-                except KeyError:
-                    continue
-                if r_idx not in selected_sites:
-                    if len(selected_sites) >= self.max_sites:
+                for lbl in rec.target_residues:
+                    if lbl in protected:
                         continue
-                    selected_sites.append(r_idx)
-                    reason_by_site[r_idx] = rec.reason
-                wt_aa = pose.residues[r_idx].aa1
-                for aa in rec.candidate_aas:
-                    if aa == wt_aa:
+                    if designable_set is not None and lbl.split(":", 1)[0] not in designable_set:
                         continue
-                    aa3 = _to_aa3(aa)
-                    if (r_idx, aa3) not in seen_pairs:
-                        seen_pairs.add((r_idx, aa3))
-                        requests.append((r_idx, aa3))
+                    try:
+                        r_idx = _resolve_residue_index(pose, lbl)
+                    except KeyError:
+                        continue
+                    if lig_mask[r_idx] or r_idx in disulfide_idx or not pose.residues[r_idx].is_polymer:
+                        continue
+                    if r_idx not in selected_sites:
+                        if len(selected_sites) >= self.max_sites:
+                            continue
+                        selected_sites.append(r_idx)
+                        reason_by_site[r_idx] = rec.reason
+                    wt_aa = pose.residues[r_idx].aa1
+                    for aa in rec.candidate_aas:
+                        if aa == wt_aa:
+                            continue
+                        aa3 = _to_aa3(aa)
+                        if (r_idx, aa3) not in seen_pairs:
+                            seen_pairs.add((r_idx, aa3))
+                            requests.append((r_idx, aa3))
 
         # Evaluate ALL candidate single-point fixes in ONE batched GPU scan with WT controls!
         scan_mode = "binding" if self.interface is not None else "stability"
@@ -206,7 +217,9 @@ class DesignRepairer:
             : self.max_mutations_to_apply
         ]
 
-        def _apply_subset(subset: Sequence[MutationScanResult]) -> tuple[Pose, list[AppliedRepair], bool, DiagnosticReport]:
+        def _apply_subset(
+            subset: Sequence[MutationScanResult],
+        ) -> tuple[Pose, list[AppliedRepair], bool, DiagnosticReport, Pose]:
             cur = pose.clone()
             app: list[AppliedRepair] = []
             for idx, cand in enumerate(subset):
@@ -227,12 +240,13 @@ class DesignRepairer:
                         reason=reason_by_site.get(cand.residue_index, "Targeted defect repair"),
                     )
                 )
+            pre_relax_pose = cur.clone()
             did_rel = False
             if self.relax_after or (not app and before.clash_report.clashscore > 10.0):
                 cur = FastRelaxMover(sfxn, num_repeats=1, constrain_ca=True).apply(cur)
                 did_rel = True
-            aft = doctor.diagnose(cur)
-            return cur, app, did_rel, aft
+            aft = before if (not app and not did_rel) else doctor.diagnose(cur)
+            return cur, app, did_rel, aft, pre_relax_pose
 
         def _check_acceptable(aft: DiagnosticReport) -> tuple[bool, str | None]:
             if aft.n_fail > before.n_fail:
@@ -240,6 +254,7 @@ class DesignRepairer:
                     False,
                     f"Combined repair increased failed gates ({before.n_fail} -> {aft.n_fail}).",
                 )
+            d_tot = aft.score_breakdown.total - before.score_breakdown.total
             if before.interface_report is not None and aft.interface_report is not None:
                 d_dg = aft.interface_report.dG_separated - before.interface_report.dG_separated
                 if d_dg > 0.50:
@@ -247,42 +262,47 @@ class DesignRepairer:
                         False,
                         f"Combined repair degraded interface dG_separated by {d_dg:+.2f} REU (> +0.50 REU).",
                     )
-            else:
-                d_tot = aft.score_breakdown.total - before.score_breakdown.total
-                if (
-                    d_tot > 0.50
-                    and aft.developability_report.n_exposed_high_risk_liabilities
-                    >= before.developability_report.n_exposed_high_risk_liabilities
-                ):
+                if d_tot > 15.0:
                     return (
                         False,
-                        f"Combined repair degraded total energy by {d_tot:+.2f} REU without resolving liabilities.",
+                        f"Combined repair severely destabilized monomer/complex total energy by {d_tot:+.2f} REU (> +15.0 REU).",
+                    )
+            else:
+                # Even when resolving a chemical liability, refuse severe energetic destabilization (> +5.0 REU)
+                liab_improved = (
+                    aft.developability_report.n_exposed_high_risk_liabilities
+                    < before.developability_report.n_exposed_high_risk_liabilities
+                )
+                max_dtot = 5.0 if liab_improved else 0.50
+                if d_tot > max_dtot:
+                    return (
+                        False,
+                        f"Combined repair degraded total energy by {d_tot:+.2f} REU (> +{max_dtot:.2f} REU).",
                     )
             return True, None
 
-        current, applied, did_relax, after = _apply_subset(chosen)
+        current, applied, did_relax, after, pre_relax_pose = _apply_subset(chosen)
         ok, fail_reason = _check_acceptable(after) if (applied or did_relax) else (True, None)
-
-        epistasis_delta: float | None = None
-        if len(applied) >= 2:
-            additive_sum = sum(r.ddg_mean for r in applied)
-            if before.interface_report is not None and after.interface_report is not None:
-                joint_delta = after.interface_report.dG_separated - before.interface_report.dG_separated
-            else:
-                joint_delta = after.score_breakdown.total - before.score_breakdown.total
-            epistasis_delta = float(joint_delta - additive_sum)
 
         rolled_back = False
         rollback_reason: str | None = None
+        joint_verified = bool(ok)
         if not ok:
             recovered = False
             if len(chosen) > 1:
                 for single in chosen:
-                    cand_pose, cand_app, cand_rel, cand_after = _apply_subset([single])
+                    cand_pose, cand_app, cand_rel, cand_after, cand_pre = _apply_subset([single])
                     s_ok, _ = _check_acceptable(cand_after)
                     if s_ok:
-                        current, applied, did_relax, after = cand_pose, cand_app, cand_rel, cand_after
+                        current, applied, did_relax, after, pre_relax_pose = (
+                            cand_pose,
+                            cand_app,
+                            cand_rel,
+                            cand_after,
+                            cand_pre,
+                        )
                         rolled_back = True
+                        joint_verified = True
                         rollback_reason = (
                             f"Joint combination rejected ({fail_reason}); backtracked to verified "
                             f"single repair {single.pdb_label} {single.wt_aa}->{single.mut_aa}."
@@ -291,11 +311,38 @@ class DesignRepairer:
                         break
             if not recovered:
                 current = pose.clone()
+                pre_relax_pose = current
                 applied = []
                 did_relax = False
                 after = before
                 rolled_back = True
+                joint_verified = False
                 rollback_reason = f"Rolled back to original pose: {fail_reason}"
+
+        # Compute apples-to-apples epistasis_delta strictly AFTER rollback and on the SAME pre-relax
+        # scoring protocol used for single-point scans (so unbound repacking/FastRelax never pollute it!).
+        epistasis_delta: float | None = None
+        if len(applied) >= 2:
+            additive_sum = sum(r.ddg_mean for r in applied)
+            if self.interface is not None:
+                from demotic.core.utils import parse_interface_spec
+
+                pa, pb = parse_interface_spec(pose, self.interface)
+                set_a, set_b = set(pa), set(pb)
+                res_a = [r.index for r in pose.residues if r.chain_id in set_a]
+                res_b = [r.index for r in pose.residues if r.chain_id in set_b]
+                # Same rigid cross-interface binding energy metric as _run_batched_mutations(mode='binding')
+                e_before = float(sfxn.score_interface_cross(pose, res_a, res_b)) if hasattr(sfxn, "score_interface_cross") else float(
+                    before.interface_report.dG_cross if before.interface_report is not None else before.score_breakdown.total
+                )
+                pre_diag = doctor.diagnose(pre_relax_pose) if did_relax else after
+                e_after = float(
+                    pre_diag.interface_report.dG_cross if pre_diag.interface_report is not None else pre_diag.score_breakdown.total
+                )
+                joint_delta = e_after - e_before
+            else:
+                joint_delta = float(sfxn.score(pre_relax_pose) - sfxn.score(pose))
+            epistasis_delta = float(joint_delta - additive_sum)
 
         prov = capture_provenance(
             input_sha256=hash_pose(pose),
@@ -304,6 +351,7 @@ class DesignRepairer:
                 "max_sites": self.max_sites,
                 "max_mutations_to_apply": self.max_mutations_to_apply,
                 "rolled_back": rolled_back,
+                "joint_verified": joint_verified,
             },
         )
         return RepairReport(
@@ -313,7 +361,7 @@ class DesignRepairer:
             applied_repairs=applied,
             tested_candidates=tested,
             relaxed=did_relax,
-            joint_verified=True,
+            joint_verified=joint_verified,
             rolled_back=rolled_back,
             rollback_reason=rollback_reason,
             epistasis_delta=epistasis_delta,

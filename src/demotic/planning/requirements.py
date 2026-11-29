@@ -10,6 +10,7 @@ evaluation plan that explicitly distinguishes:
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
@@ -17,7 +18,14 @@ from typing import Literal
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
 
 ComparatorOp = Literal["<=", ">=", "<", ">"]
-RequirementVerdict = Literal["pass_in_silico", "fail_in_silico", "needs_experiment", "missing_evidence"]
+RequirementVerdict = Literal[
+    "pass_in_silico",
+    "fail_in_silico",
+    "pass_experimental",
+    "fail_experimental",
+    "needs_experiment",
+    "missing_evidence",
+]
 
 
 @dataclass(frozen=True)
@@ -37,14 +45,25 @@ class BehavioralRequirement:
     required_experiment: str | None = None
     falsification_criterion: str = ""
 
+    def __post_init__(self) -> None:
+        if self.op not in ("<=", ">=", "<", ">"):
+            raise ValueError(
+                f"BehavioralRequirement {self.req_id!r} op must be one of '<=', '>=', '<', '>'; got {self.op!r}."
+            )
+
     def check_value(self, value: float) -> bool:
+        v = float(value)
+        if not math.isfinite(v):
+            return False
         if self.op == "<=":
-            return value <= self.threshold
+            return v <= self.threshold
         if self.op == ">=":
-            return value >= self.threshold
+            return v >= self.threshold
         if self.op == "<":
-            return value < self.threshold
-        return value > self.threshold
+            return v < self.threshold
+        if self.op == ">":
+            return v > self.threshold
+        raise ValueError(f"Invalid comparator {self.op!r}.")
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -107,15 +126,17 @@ class RequirementPlanReport:
         all_reqs = self.computable_requirements + self.experimental_only_requirements
 
         for req in all_reqs:
+            state_key = f"{req.state_id}:{req.observable}"
             if not req.evaluable_in_silico:
-                if req.observable in exp_map:
-                    v = float(exp_map[req.observable])
+                lookup_key = state_key if state_key in exp_map else req.observable
+                if lookup_key in exp_map:
+                    v = float(exp_map[lookup_key])
                     passed = req.check_value(v)
                     results.append(
                         CandidateRequirementEval(
                             req_id=req.req_id,
                             observable=req.observable,
-                            verdict="pass_in_silico" if passed else "fail_in_silico",
+                            verdict="pass_experimental" if passed else "fail_experimental",
                             observed_value=v,
                             detail=f"Experimental value {v:.3g} {req.unit} vs {req.op} {req.threshold}.",
                         )
@@ -134,7 +155,8 @@ class RequirementPlanReport:
                         )
                     )
             else:
-                if req.observable not in observables:
+                lookup_key = state_key if state_key in observables else req.observable
+                if lookup_key not in observables:
                     results.append(
                         CandidateRequirementEval(
                             req_id=req.req_id,
@@ -145,7 +167,7 @@ class RequirementPlanReport:
                         )
                     )
                 else:
-                    v = float(observables[req.observable])
+                    v = float(observables[lookup_key])
                     passed = req.check_value(v)
                     results.append(
                         CandidateRequirementEval(
@@ -157,7 +179,7 @@ class RequirementPlanReport:
                         )
                     )
 
-        n_fail = sum(1 for r in results if r.verdict == "fail_in_silico")
+        n_fail = sum(1 for r in results if r.verdict in ("fail_in_silico", "fail_experimental"))
         n_exp = sum(1 for r in results if r.verdict == "needs_experiment")
         n_miss = sum(1 for r in results if r.verdict == "missing_evidence")
         if n_fail > 0:

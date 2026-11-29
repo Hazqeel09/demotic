@@ -62,7 +62,10 @@ def evaluate_joint_hit_probability(
     - General case: canonicalized Sobol quasi-Monte Carlo integration of the multivariate normal
       orthant probability ``1 - P(Z_1 > t_1, ..., Z_m > t_m)`` (100% invariant to input ordering!).
     """
-    p = np.clip(np.asarray(probs, dtype=np.float64), 0.0, 1.0)
+    p_raw = np.asarray(probs, dtype=np.float64)
+    if not np.all(np.isfinite(p_raw)):
+        raise ValueError("probs must contain only finite probabilities in [0, 1] (no NaN/Inf).")
+    p = np.clip(p_raw, 0.0, 1.0)
     m = len(p)
     if m == 0:
         return 0.0
@@ -73,9 +76,14 @@ def evaluate_joint_hit_probability(
     if np.all(p <= 1e-12):
         return 0.0
 
-    sim = np.clip(np.asarray(sim_matrix, dtype=np.float64), 0.0, 1.0)
-    if sim.shape != (m, m):
-        raise ValueError(f"sim_matrix shape {sim.shape} does not match len(probs)={m}.")
+    sim_raw = np.asarray(sim_matrix, dtype=np.float64)
+    if sim_raw.shape != (m, m):
+        raise ValueError(f"sim_matrix shape {sim_raw.shape} does not match len(probs)={m}.")
+    if not np.all(np.isfinite(sim_raw)):
+        raise ValueError("sim_matrix must contain only finite numbers.")
+    # Symmetrize BEFORE checking boundaries or canonicalizing so asymmetric inputs are handled identically
+    sim = np.clip(0.5 * (sim_raw + sim_raw.T), 0.0, 1.0)
+    np.fill_diagonal(sim, 1.0)
 
     rho = float(np.clip(correlation, 0.0, 1.0))
     off_mask = ~np.eye(m, dtype=bool)
@@ -85,13 +93,26 @@ def evaluate_joint_hit_probability(
     if rho >= 1.0 - 1e-12 and float(np.min(off_vals)) >= 1.0 - 1e-12:
         return float(np.max(p))
 
-    # Canonical permutation-invariant ordering so ANY permutation of the exact same set
+    # Multi-hop Weisfeiler-Lehman color refinement canonicalization so ANY permutation of
+    # the exact same weighted similarity graph (including 2-hop / k-hop regular symmetries!)
     # produces the bit-identical QMC integral!
-    canon_keys = [
-        (round(float(p[i]), 10), tuple(sorted(round(float(v), 8) for v in sim[i])))
-        for i in range(m)
-    ]
-    order = sorted(range(m), key=lambda i: canon_keys[i], reverse=True)
+    colors: list[tuple[object, ...]] = [(round(float(p[i]), 10),) for i in range(m)]
+    for _ in range(min(m, 6)):
+        new_colors: list[tuple[object, ...]] = []
+        for i in range(m):
+            nbr_sig = tuple(
+                sorted((round(float(sim[i, j]), 8), colors[j]) for j in range(m) if j != i)
+            )
+            new_colors.append((colors[i], nbr_sig))
+        # Compress to dense integer ranks for fast next iteration while preserving total order
+        uniq = sorted(set(new_colors), reverse=True)
+        rank_map = {c: idx for idx, c in enumerate(uniq)}
+        next_colors: list[tuple[object, ...]] = [(rank_map[c],) for c in new_colors]
+        if next_colors == colors:
+            break
+        colors = next_colors
+
+    order = sorted(range(m), key=lambda i: colors[i])
     p_ord = p[order]
     sim_ord = sim[np.ix_(order, order)]
 
@@ -246,14 +267,19 @@ def select_hit_portfolio(
                     if pi.n_residues == pj.n_residues and pi.chains == pj.chains:
                         try:
                             s_tm = float(compute_tm_score(pi, pj))
-                        except Exception:
+                        except (ValueError, RuntimeError) as exc:
+                            import warnings as _warnings
+
+                            _warnings.warn(
+                                f"TM-score fallback to sequence identity for ({ni}, {nj}): {exc}",
+                                RuntimeWarning,
+                                stacklevel=2,
+                            )
                             s_tm = 0.0
                 if ni in seq_map and nj in seq_map:
                     s_seq = _sequence_identity(seq_map[ni], seq_map[nj])
-                if ni in pose_map and nj in pose_map and ni in seq_map and nj in seq_map:
-                    s_val = min(s_tm, s_seq) if s_tm > 0.0 else s_seq
-                else:
-                    s_val = max(s_tm, s_seq)
+                # Shared fold OR shared sequence induces correlated failure modes -> max(s_tm, s_seq)
+                s_val = max(s_tm, s_seq)
                 sim[i, j] = sim[j, i] = float(np.clip(s_val, 0.0, 1.0))
 
     # Build probability-ordered similarity clusters
@@ -314,7 +340,8 @@ def select_hit_portfolio(
             if cur_joint_p < 1.0 - 1e-12
             else 0.0
         )
-        cur_joint_p = best_new_p
+        # Guarantee non-decreasing cumulative probability even under finite QMC Monte Carlo variance
+        cur_joint_p = max(cur_joint_p, best_new_p)
         selected_out.append(
             PortfolioCandidate(
                 rank=step + 1,

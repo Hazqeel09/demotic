@@ -19,7 +19,10 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 import numpy as np
-from scipy.stats import norm
+from scipy.integrate import quad
+from scipy.stats import beta as beta_dist
+from scipy.stats import nct, norm
+from scipy.stats import t as t_dist
 
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
 from demotic.validation.target_calibration import lower_confidence_bound
@@ -106,6 +109,38 @@ class FunnelPlanReport:
         }
 
 
+def _exact_even_median_cdf(z: float, k: int) -> float:
+    """Exact CDF P(median(Z_1..Z_k) <= z) for i.i.d. standard normal Z_i and even k = 2m >= 2.
+
+    Uses exact closed form for k=2 (mean of 2 normals) and 1D numerical quadrature over the exact
+    joint order-statistic density of (Z_(m), Z_(m+1)) for even k >= 4.
+    """
+    if k == 2:
+        return float(norm.cdf(z * math.sqrt(2.0)))
+    m = k // 2
+    # P((Z_(m) + Z_(m+1))/2 <= z) = int_{-inf}^{z} P(Z_(m+1) <= 2z - u | Z_(m) = u) f_{Z_(m)}(u) du
+    # Exact joint density of (Z_(m), Z_(m+1)):
+    #   f(u, v) = C * Phi(u)^(m-1) * (1 - Phi(v))^(m-1) * phi(u) * phi(v) for u <= v
+    # Integrating v from u to 2z - u gives exact closed-form inner integral:
+    #   int_u^{2z-u} (1 - Phi(v))^(m-1) phi(v) dv = [(1 - Phi(u))^m - (1 - Phi(2z-u))^m] / m
+    # With C = k! / ((m-1)! (m-1)!), C / m = k! / ((m-1)! m!) = m * comb(k, m).
+    coeff = float(m * math.comb(k, m))
+
+    def _integrand(u: float) -> float:
+        fu = float(norm.cdf(u))
+        f2 = float(norm.cdf(2.0 * z - u))
+        if fu <= 0.0:
+            return 0.0
+        sf_u = 1.0 - fu
+        sf_2 = 1.0 - f2
+        inner = max(0.0, sf_u ** m - sf_2 ** m)
+        return coeff * (fu ** (m - 1)) * float(norm.pdf(u)) * inner
+
+    lo = min(z - 10.0, -10.0)
+    val, _ = quad(_integrand, lo, z, epsabs=1e-9, epsrel=1e-7, limit=100)
+    return float(np.clip(val, 0.0, 1.0))
+
+
 def plan_funnel(
     rungs: Sequence[FunnelRung],
     *,
@@ -115,18 +150,26 @@ def plan_funnel(
     n_candidates: int = 100,
     higher_is_better: bool = True,
     default_acceptance: AcceptanceMode = "mean",
+    lcb_alpha: float = 0.10,
 ) -> FunnelPlanReport:
     """Analytically compute exact per-rung False-Negative Rate (FNR) for true positives before running.
 
-    Uses exact Gaussian & order-statistic distributions for i.i.d. draws ``X_1, ..., X_k ~ N(mu, sigma_w^2)``:
-    - ``acceptance == "any_max"``: ``FNR = P(max X_j < theta_eff) = Phi((theta_eff - mu) / sigma_w)^k``.
-    - ``acceptance == "mean"`` (or ``"lcb"`` / ``"median"``):
-      ``FNR = Phi((theta_eff - mu) / (sigma_w / sqrt(k_eff)))`` (with ``k_eff = k / (pi/2)`` for median).
+    Uses exact finite-sample sampling distributions for i.i.d. draws ``X_1, ..., X_k ~ N(mu, sigma_w^2)``:
+    - ``acceptance == "any_max"``: exact ``Phi((theta_eff - mu) / sigma_w)^k``.
+    - ``acceptance == "mean"``: exact ``Phi((theta_eff - mu) / (sigma_w / sqrt(k)))``.
+    - ``acceptance == "median"``: exact Beta order-statistic CDF for odd ``k = 2m+1`` and exact
+      order-statistic quadrature for even ``k = 2m``.
+    - ``acceptance == "lcb"``: exact non-central Student-t CDF ``F_{t_{k-1, delta}}(t_{1-alpha, k-1})``
+      with non-centrality ``delta = (mu - theta_eff) / (sigma_w / sqrt(k))`` for ``k >= 2``.
     """
     if not rungs:
         raise ValueError("plan_funnel requires at least one FunnelRung.")
-    if sigma_w <= 0.0:
-        raise ValueError(f"sigma_w must be > 0, got {sigma_w}.")
+    if not math.isfinite(float(true_positive_mean)):
+        raise ValueError(f"true_positive_mean must be finite, got {true_positive_mean}.")
+    if not math.isfinite(float(sigma_w)) or float(sigma_w) <= 0.0:
+        raise ValueError(f"sigma_w must be finite and > 0, got {sigma_w}.")
+    if not (0.0 < float(lcb_alpha) < 0.5):
+        raise ValueError(f"lcb_alpha must be in (0, 0.5), got {lcb_alpha}.")
 
     sign = 1.0 if higher_is_better else -1.0
     mu = sign * float(true_positive_mean)
@@ -148,15 +191,29 @@ def plan_funnel(
             eff_t = (raw_t - margin) if higher_is_better else (raw_t + margin)
             t_oriented = sign * eff_t
             k = max(1, int(rg.total_draws))
+            z_single = (t_oriented - mu) / sw
             if acc == "any_max":
-                # P(all k draws miss threshold) = Phi((t - mu)/sw)^k
-                p_single_miss = float(norm.cdf((t_oriented - mu) / sw))
+                # Exact P(all k draws miss threshold) = Phi((t - mu)/sw)^k
+                p_single_miss = float(norm.cdf(z_single))
                 fnr = float(p_single_miss ** k)
             elif acc == "median":
-                # Asymptotic variance of sample median is (pi/2) * sigma_w^2 / k
-                se = sw * math.sqrt((math.pi / 2.0) / k) if k >= 3 else sw / math.sqrt(k)
-                fnr = float(norm.cdf((t_oriented - mu) / max(se, 1e-12)))
-            else:
+                if k == 1:
+                    fnr = float(norm.cdf(z_single))
+                elif k % 2 == 1:
+                    m = (k - 1) // 2
+                    fnr = float(beta_dist.cdf(float(norm.cdf(z_single)), m + 1, m + 1))
+                else:
+                    fnr = _exact_even_median_cdf(z_single, k)
+            elif acc == "lcb":
+                if k == 1:
+                    fnr = float(norm.cdf(z_single))
+                else:
+                    # Exact non-central t distribution: (X_bar - t) / (S / sqrt(k)) ~ nct(df=k-1, nc=delta)
+                    df = k - 1
+                    t_crit = float(t_dist.ppf(1.0 - float(lcb_alpha), df=df))
+                    ncp = (mu - t_oriented) / (sw / math.sqrt(k))
+                    fnr = float(np.clip(nct.cdf(t_crit, df=df, nc=ncp), 0.0, 1.0))
+            else:  # "mean"
                 se = sw / math.sqrt(k)
                 fnr = float(norm.cdf((t_oriented - mu) / max(se, 1e-12)))
 
@@ -358,15 +415,17 @@ class SuccessiveHalvingFunnel:
                 if self.veto_fn is not None and self.veto_fn(cand_map[cid], existing):
                     vetoed_count += 1
                     continue
-                if eff_thresh is not None:
-                    stat = self._rank_value(existing, mode=rung_mode)
-                    if sign * stat < sign * eff_thresh:
-                        threshold_pruned += 1
-                        continue
+                stat = self._rank_value(existing, mode=rung_mode)
+                if not math.isfinite(stat):
+                    threshold_pruned += 1
+                    continue
+                if eff_thresh is not None and (sign * stat < sign * eff_thresh):
+                    threshold_pruned += 1
+                    continue
                 survivors_after_veto.append(cid)
 
             scored = [(cid, self._rank_value(draws_by_id[cid], mode=rung_mode)) for cid in survivors_after_veto]
-            scored.sort(key=lambda pair: sign * pair[1], reverse=True)
+            scored.sort(key=lambda pair: (math.isfinite(pair[1]), sign * pair[1] if math.isfinite(pair[1]) else -float("inf")), reverse=True)
 
             is_last = r_idx == len(self.rungs) - 1
             if rung.keep_top_k is not None:

@@ -8,6 +8,7 @@ rejected with explicit, machine-actionable reasons.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
@@ -27,6 +28,10 @@ class MetricRule:
     min_gain: float = 0.0  # minimum oriented improvement required (positive = must improve)
     max_regression: float = 0.0  # maximum oriented degradation tolerated (>= 0)
 
+    def __post_init__(self) -> None:
+        if self.direction not in ("max", "min"):
+            raise ValueError(f"MetricRule {self.name!r} direction must be 'max' or 'min', got {self.direction!r}.")
+
 
 @dataclass(frozen=True)
 class VetoRule:
@@ -36,14 +41,23 @@ class VetoRule:
     op: Literal["<=", ">=", "<", ">"] = "<="
     threshold: float = 0.0
 
+    def __post_init__(self) -> None:
+        if self.op not in ("<=", ">=", "<", ">"):
+            raise ValueError(f"VetoRule {self.name!r} op must be one of '<=', '>=', '<', '>'; got {self.op!r}.")
+
     def passes(self, value: float) -> bool:
+        v = float(value)
+        if not math.isfinite(v):
+            return False
         if self.op == "<=":
-            return value <= self.threshold
+            return v <= self.threshold
         if self.op == ">=":
-            return value >= self.threshold
+            return v >= self.threshold
         if self.op == "<":
-            return value < self.threshold
-        return value > self.threshold
+            return v < self.threshold
+        if self.op == ">":
+            return v > self.threshold
+        raise ValueError(f"Invalid VetoRule comparator {self.op!r}.")
 
 
 @dataclass(frozen=True)
@@ -88,7 +102,11 @@ class AcceptanceDecisionReport:
 
 
 def _oriented_delta(base_val: float, cand_val: float, direction: Direction) -> float:
-    return (cand_val - base_val) if direction == "max" else (base_val - cand_val)
+    if direction == "max":
+        return cand_val - base_val
+    if direction == "min":
+        return base_val - cand_val
+    raise ValueError(f"Invalid direction {direction!r}; expected 'max' or 'min'.")
 
 
 def accept_improvement(
@@ -129,11 +147,11 @@ def accept_improvement(
             continue
         d = _oriented_delta(float(baseline[rule.name]), float(candidate[rule.name]), rule.direction)
         deltas[rule.name] = d
-        if d < rule.min_gain:
+        if not math.isfinite(d) or d < rule.min_gain:
             accepted = False
             primary_passed = False
             reasons.append(
-                f"Primary metric `{rule.name}` oriented gain {d:+.4f} < required min_gain {rule.min_gain:+.4f}."
+                f"Primary metric `{rule.name}` oriented gain {d:+.4f} failed (non-finite or < min_gain {rule.min_gain:+.4f})."
             )
 
     # 3. Orthogonal corroboration rules (Goodhart guard!)
@@ -150,13 +168,15 @@ def accept_improvement(
         n_orth_eval += 1
         d = _oriented_delta(float(baseline[rule.name]), float(candidate[rule.name]), rule.direction)
         deltas[rule.name] = d
-        if d >= -rule.max_regression:
+        if not math.isfinite(d):
+            orth_regressions.append(f"Orthogonal metric `{rule.name}` is non-finite ({d!r}).")
+        elif d >= -rule.max_regression:
             n_orth_non_reg += 1
         else:
             orth_regressions.append(
                 f"Orthogonal metric `{rule.name}` regressed by {d:+.4f} (max allowed -{rule.max_regression:.4f})."
             )
-        if d >= rule.min_gain and d > 0.0:
+        if math.isfinite(d) and d >= rule.min_gain and d > 0.0:
             n_orth_impr += 1
 
     if orth_regressions:
@@ -175,13 +195,14 @@ def accept_improvement(
             f"Only {n_orth_impr}/{policy.require_n_orthogonal_improving} orthogonal metrics improved."
         )
 
-    # 4. Cross-predictor consensus disagreement guard
+    # 4. Cross-predictor consensus disagreement guard (non-finite JS fails closed!)
     consensus_disagreed = False
     if (
         consensus is not None
         and policy.max_predictor_disagreement_js is not None
         and (
-            consensus.js_divergence > policy.max_predictor_disagreement_js
+            not math.isfinite(float(consensus.js_divergence))
+            or float(consensus.js_divergence) > policy.max_predictor_disagreement_js
             or consensus.disagreement_flag
         )
     ):

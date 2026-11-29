@@ -396,7 +396,7 @@ class CoDesignCampaign:
                 interface=self.interface,
                 designable_chains=list(self.binder_chains) if self.binder_chains else None,
                 max_sites=2,
-                max_mutations=1,
+                max_mutations_to_apply=1,
                 relax_after=False,
                 seed=self.seed,
             )

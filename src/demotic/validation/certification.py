@@ -52,18 +52,40 @@ def _exact_roc_auc(pos: np.ndarray, neg: np.ndarray) -> float:
 
 
 def _exact_pr_auc(pos: np.ndarray, neg: np.ndarray) -> float:
-    """Exact Average Precision (area under step-wise precision-recall curve)."""
-    scores = np.concatenate([pos, neg])
-    labels = np.concatenate([np.ones(len(pos), dtype=np.int64), np.zeros(len(neg), dtype=np.int64)])
-    order = np.argsort(-scores, kind="mergesort")
-    sorted_labels = labels[order]
+    """Tie-invariant Average Precision (Davis & Goadrich / sklearn-exact grouped-tie precision-recall).
+
+    Evaluates precision strictly at unique score thresholds so tied positives and negatives share
+    their group precision — a constant dummy scorer achieves exact ``base_rate = n_pos / n_tot``,
+    NEVER a fake ``1.0``.
+    """
     n_pos = len(pos)
-    if n_pos == 0:
+    n_tot = n_pos + len(neg)
+    if n_pos == 0 or n_tot == 0:
         return float("nan")
-    tp_cum = np.cumsum(sorted_labels)
-    ranks = np.arange(1, len(sorted_labels) + 1, dtype=np.float64)
-    precisions = tp_cum / ranks
-    return float(np.sum(precisions * sorted_labels) / n_pos)
+    scores = np.concatenate([pos, neg])
+    labels = np.concatenate([np.ones(n_pos, dtype=np.int64), np.zeros(len(neg), dtype=np.int64)])
+    order = np.argsort(-scores, kind="mergesort")
+    sorted_s = scores[order]
+    sorted_y = labels[order]
+
+    # Group identical score values together (standard sklearn average_precision_score semantics)
+    tp_cum = 0.0
+    n_cum = 0.0
+    ap = 0.0
+    i = 0
+    while i < n_tot:
+        j = i + 1
+        while j < n_tot and sorted_s[j] == sorted_s[i]:
+            j += 1
+        group_tp = float(np.sum(sorted_y[i:j]))
+        group_n = float(j - i)
+        tp_cum += group_tp
+        n_cum += group_n
+        if group_tp > 0.0:
+            precision_g = tp_cum / n_cum
+            ap += precision_g * (group_tp / n_pos)
+        i = j
+    return float(ap)
 
 
 def _exact_bedroc(pos: np.ndarray, neg: np.ndarray, *, alpha: float = 20.0) -> float:
@@ -104,17 +126,47 @@ def _exact_bedroc(pos: np.ndarray, neg: np.ndarray, *, alpha: float = 20.0) -> f
     return float(np.clip((s_obs - s_min) / denom, 0.0, 1.0))
 
 
+def _expected_hits_top_k(pos: np.ndarray, neg: np.ndarray, k: int) -> float:
+    """Tie-invariant expected number of positives in the top-``k`` ranked items (uniform tie-breaking)."""
+    n_pos = len(pos)
+    n_tot = n_pos + len(neg)
+    if n_pos == 0 or n_tot == 0 or k <= 0:
+        return 0.0
+    k_eff = min(int(k), n_tot)
+    scores = np.concatenate([pos, neg])
+    labels = np.concatenate([np.ones(n_pos, dtype=np.int64), np.zeros(len(neg), dtype=np.int64)])
+    order = np.argsort(-scores, kind="mergesort")
+    sorted_s = scores[order]
+    sorted_y = labels[order]
+
+    rem = k_eff
+    hits = 0.0
+    i = 0
+    while i < n_tot and rem > 0:
+        j = i + 1
+        while j < n_tot and sorted_s[j] == sorted_s[i]:
+            j += 1
+        g_size = j - i
+        g_pos = float(np.sum(sorted_y[i:j]))
+        if g_size <= rem:
+            hits += g_pos
+            rem -= g_size
+        else:
+            # Uniform random expectation over the straddling tie group
+            hits += g_pos * (rem / g_size)
+            rem = 0
+        i = j
+    return float(hits)
+
+
 def _enrichment_factor(pos: np.ndarray, neg: np.ndarray, fraction: float) -> float:
-    """Enrichment Factor at top ``fraction`` of ranked pool (1.0 = random)."""
+    """Tie-invariant Enrichment Factor at top ``fraction`` of ranked pool (1.0 = random / constant scorer)."""
     n_pos = len(pos)
     n_tot = n_pos + len(neg)
     if n_pos == 0 or n_tot == 0:
         return float("nan")
     k = max(1, int(np.ceil(fraction * n_tot)))
-    scores = np.concatenate([pos, neg])
-    labels = np.concatenate([np.ones(n_pos, dtype=np.int64), np.zeros(len(neg), dtype=np.int64)])
-    order = np.argsort(-scores, kind="mergesort")
-    hits_top_k = int(np.sum(labels[order[:k]]))
+    hits_top_k = _expected_hits_top_k(pos, neg, k)
     base_rate = n_pos / n_tot
     return float((hits_top_k / k) / base_rate)
 

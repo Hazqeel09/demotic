@@ -181,8 +181,18 @@ class DecisionPlanReport:
 
 
 def _kg_f(z: float) -> float:
-    """Exact Knowledge Gradient function f(z) = z * Phi(z) + phi(z) for z <= 0."""
-    return float(z * norm.cdf(z) + norm.pdf(z))
+    """Numerically stable Knowledge Gradient function f(z) = z * Phi(z) + phi(z) for z <= 0.
+
+    Uses the exact asymptotic Mills-ratio expansion for ``z < -10`` so catastrophic cancellation
+    between ``z * Phi(z)`` and ``phi(z)`` never occurs in the deep tail.
+    """
+    zf = float(z)
+    if zf < -10.0:
+        inv_z2 = 1.0 / (zf * zf)
+        # phi(z) / z^2 * (1 - 3/z^2 + 15/z^4 - 105/z^6 + 945/z^8), exact to >10 digits for z < -10
+        series = 1.0 - 3.0 * inv_z2 + 15.0 * (inv_z2 ** 2) - 105.0 * (inv_z2 ** 3) + 945.0 * (inv_z2 ** 4)
+        return float(max(0.0, norm.pdf(zf) * inv_z2 * series))
+    return float(max(0.0, zf * norm.cdf(zf) + norm.pdf(zf)))
 
 
 def plan_next_action(
@@ -192,24 +202,48 @@ def plan_next_action(
     budget_usd: float = 1000.0,
     time_cost_per_hour_usd: float = 0.0,
     min_voi_per_effective_cost: float = 1e-4,
+    baseline_utility: float | None = None,
 ) -> DecisionPlanReport:
     """Choose the next calculation or experiment maximizing closed-form Knowledge Gradient / cost."""
+    import math as _math
+
+    if not _math.isfinite(float(budget_usd)) or float(budget_usd) < 0.0:
+        raise ValueError(f"budget_usd must be finite and >= 0, got {budget_usd}.")
+    if not _math.isfinite(float(time_cost_per_hour_usd)) or float(time_cost_per_hour_usd) < 0.0:
+        raise ValueError(
+            f"time_cost_per_hour_usd must be finite and >= 0, got {time_cost_per_hour_usd}."
+        )
+    if not _math.isfinite(float(min_voi_per_effective_cost)) or float(min_voi_per_effective_cost) < 0.0:
+        raise ValueError(
+            f"min_voi_per_effective_cost must be finite and >= 0, got {min_voi_per_effective_cost}."
+        )
+
+    seen_cids: set[str] = set()
+    for c in candidates:
+        if c.candidate_id in seen_cids:
+            raise ValueError(f"Duplicate candidate_id {c.candidate_id!r} in plan_next_action.")
+        seen_cids.add(c.candidate_id)
+        if not _math.isfinite(float(c.mean_utility)) or not _math.isfinite(float(c.std_utility)):
+            raise ValueError(f"Candidate {c.candidate_id!r} has non-finite mean or std utility.")
+
     active = [c for c in candidates if not c.is_vetoed]
     if not active:
         raise ValueError("plan_next_action requires at least one non-vetoed CandidateBelief.")
 
     by_id = {c.candidate_id: c for c in active}
-    sorted_cands = sorted(active, key=lambda c: -c.mean_utility)
+    sorted_cands = sorted(active, key=lambda c: (-c.mean_utility, c.candidate_id))
     leader = sorted_cands[0]
 
     scored: list[tuple[float, float, float, float, bool, ActionSpec, str]] = []
     for act in actions:
-        if act.cost_usd <= 0.0:
-            raise ValueError(f"Action {act.action_id!r} cost_usd must be > 0, got {act.cost_usd}.")
-        eff_cost = float(act.cost_usd) + float(time_cost_per_hour_usd) * max(
-            float(act.turnaround_hours), 0.0
-        )
-        affordable = act.cost_usd <= float(budget_usd)
+        if not _math.isfinite(float(act.cost_usd)) or float(act.cost_usd) <= 0.0:
+            raise ValueError(f"Action {act.action_id!r} cost_usd must be finite and > 0, got {act.cost_usd}.")
+        if not _math.isfinite(float(act.turnaround_hours)) or float(act.turnaround_hours) < 0.0:
+            raise ValueError(
+                f"Action {act.action_id!r} turnaround_hours must be finite and >= 0, got {act.turnaround_hours}."
+            )
+        eff_cost = float(act.cost_usd) + float(time_cost_per_hour_usd) * float(act.turnaround_hours)
+        affordable = float(act.cost_usd) <= float(budget_usd)
 
         cand = by_id.get(act.candidate_id)
         if cand is None or cand.std_utility <= 1e-12:
@@ -218,35 +252,44 @@ def plan_next_action(
                 "Candidate is vetoed, absent, or has zero uncertainty; measurement cannot improve decision."
             )
         else:
-            # Best competing candidate's mean utility (excluding cand itself)
+            # Best competing candidate's mean utility (excluding cand itself).
+            # If only 1 non-vetoed candidate exists and no explicit baseline_utility rival is given,
+            # no competing choice exists -> exact KG = 0.0 (never fabricate a phantom rival at 0.0!).
             others = [c.mean_utility for c in active if c.candidate_id != cand.candidate_id]
-            mu_other = max(others) if others else 0.0
-            s2 = cand.std_utility ** 2
-            sigma_tilde = s2 / float(np.sqrt(s2 + max(act.measurement_noise_std, 0.0) ** 2))
-            if sigma_tilde <= 1e-12:
+            if not others and baseline_utility is None:
                 evppi = 0.0
+                rationale = (
+                    "Only one non-vetoed candidate remains and no baseline rival was specified; "
+                    "measurement cannot change the selection decision (EVPPI=0)."
+                )
             else:
-                z = -abs(cand.mean_utility - mu_other) / sigma_tilde
-                evppi = sigma_tilde * _kg_f(z)
+                mu_other = max(others) if others else float(baseline_utility)
+                s2 = cand.std_utility ** 2
+                sigma_tilde = s2 / float(np.sqrt(s2 + max(act.measurement_noise_std, 0.0) ** 2))
+                if sigma_tilde <= 1e-12:
+                    evppi = 0.0
+                else:
+                    z = -abs(cand.mean_utility - mu_other) / sigma_tilde
+                    evppi = sigma_tilde * _kg_f(z)
 
-            gap = cand.mean_utility - mu_other
-            if evppi < 1e-5:
-                rationale = (
-                    f"Low decision value (EVPPI={evppi:.2e}): gap to rival ({gap:+.3f}) is large "
-                    f"relative to reducible uncertainty (sigma_tilde={sigma_tilde:.3f})."
-                )
-            else:
-                rationale = (
-                    f"High-leverage evidence (EVPPI={evppi:.4f}, gap={gap:+.3f}, "
-                    f"sigma_tilde={sigma_tilde:.3f}) directly resolves top-candidate ambiguity."
-                )
+                gap = cand.mean_utility - mu_other
+                if evppi < 1e-5:
+                    rationale = (
+                        f"Low decision value (EVPPI={evppi:.2e}): gap to rival ({gap:+.3f}) is large "
+                        f"relative to reducible uncertainty (sigma_tilde={sigma_tilde:.3f})."
+                    )
+                else:
+                    rationale = (
+                        f"High-leverage evidence (EVPPI={evppi:.4f}, gap={gap:+.3f}, "
+                        f"sigma_tilde={sigma_tilde:.3f}) directly resolves top-candidate ambiguity."
+                    )
 
         voi_usd = evppi / float(act.cost_usd)
         voi_eff = evppi / max(eff_cost, 1e-9)
         scored.append((voi_eff, evppi, voi_usd, eff_cost, affordable, act, rationale))
 
     # Rank primarily by VoI / effective_cost (affordable actions surfaced cleanly)
-    scored.sort(key=lambda t: (-t[0], -t[1]))
+    scored.sort(key=lambda t: (-t[0], -t[1], t[5].action_id))
     ranked = [
         PlannedAction(
             rank=idx + 1,
@@ -268,13 +311,16 @@ def plan_next_action(
         stop_reason: str | None = (
             f"No remaining action fits within budget (${budget_usd:.2f}); advance `{leader.candidate_id}`."
         )
-    elif affordable_ranked[0].voi_per_effective_cost < float(min_voi_per_effective_cost):
+    elif (
+        affordable_ranked[0].evppi_utility_gain <= 1e-12
+        or affordable_ranked[0].voi_per_effective_cost < float(min_voi_per_effective_cost)
+    ):
         should_stop = True
         rec = None
         stop_reason = (
             f"Stopping rule triggered: best affordable VoI/cost "
-            f"({affordable_ranked[0].voi_per_effective_cost:.2e}) < threshold "
-            f"({min_voi_per_effective_cost:.2e}). Further testing is unlikely to change the top decision."
+            f"({affordable_ranked[0].voi_per_effective_cost:.2e}, EVPPI={affordable_ranked[0].evppi_utility_gain:.2e}) "
+            f"< threshold ({min_voi_per_effective_cost:.2e}). Further testing is unlikely to change the top decision."
         )
     else:
         should_stop = False
@@ -398,30 +444,41 @@ def check_ranking_fragility(
 
     k_eff = min(max(1, int(top_k)), len(common_cands))
     ranks_by_cond: dict[str, dict[str, int]] = {}
+    raw_scores_by_cond: dict[str, list[float]] = {}
     topk_sets: dict[str, set[str]] = {}
     for cond in cond_names:
         sc = scores_by_condition[cond]
+        vals = [float(sc[cid]) for cid in common_cands]
+        if not all(np.isfinite(vals)):
+            raise ValueError(f"Condition {cond!r} contains non-finite (NaN/Inf) scores.")
+        raw_scores_by_cond[cond] = [-v if higher_is_better else v for v in vals]
         ordered = sorted(
             common_cands,
             key=lambda cid: (-float(sc[cid]) if higher_is_better else float(sc[cid]), cid),
         )
         ranks_by_cond[cond] = {cid: r + 1 for r, cid in enumerate(ordered)}
-        topk_sets[cond] = set(ordered[:k_eff])
+        # If ALL scores in a condition are identical (degenerate flat scorer), top-k membership is empty
+        # rather than artificially selecting alphabetically first candidate IDs!
+        if len(set(vals)) <= 1:
+            topk_sets[cond] = set()
+        else:
+            topk_sets[cond] = set(ordered[:k_eff])
 
-    # Pairwise Kendall tau & Top-k Jaccard
+    # Pairwise Kendall tau (computed directly on raw oriented scores so flat/tied scorers give tau=0.0,
+    # NEVER fake tau=1.0 from alphabetical tie-breaking!) & Top-k Jaccard
     tau_mat: dict[str, dict[str, float]] = {c: {} for c in cond_names}
     off_taus: list[float] = []
     off_jacc: list[float] = []
     cond_mean_tau: dict[str, float] = {}
     for i, c1 in enumerate(cond_names):
-        r1 = [ranks_by_cond[c1][cid] for cid in common_cands]
+        s1 = raw_scores_by_cond[c1]
         c_taus: list[float] = []
         for j, c2 in enumerate(cond_names):
             if i == j:
                 tau_mat[c1][c2] = 1.0
                 continue
-            r2 = [ranks_by_cond[c2][cid] for cid in common_cands]
-            t_val = float(kendalltau(r1, r2).statistic)
+            s2 = raw_scores_by_cond[c2]
+            t_val = float(kendalltau(s1, s2).statistic)
             t_clean = round(t_val, 4) if np.isfinite(t_val) else 0.0
             tau_mat[c1][c2] = t_clean
             c_taus.append(t_clean)
@@ -429,7 +486,7 @@ def check_ranking_fragility(
                 off_taus.append(t_clean)
                 inter = len(topk_sets[c1] & topk_sets[c2])
                 union = len(topk_sets[c1] | topk_sets[c2])
-                off_jacc.append(inter / max(union, 1))
+                off_jacc.append(inter / union if union > 0 else 0.0)
         cond_mean_tau[c1] = float(np.mean(c_taus))
 
     most_disruptive = min(cond_mean_tau, key=lambda c: cond_mean_tau[c])
@@ -440,7 +497,7 @@ def check_ranking_fragility(
     for cid in common_cands:
         c_ranks = {c: ranks_by_cond[c][cid] for c in cond_names}
         r_vals = list(c_ranks.values())
-        in_topk = sum(1 for r in r_vals if r <= k_eff) / len(cond_names)
+        in_topk = sum(1 for c in cond_names if cid in topk_sets[c]) / len(cond_names)
         if in_topk == 1.0:
             cls_lbl: Literal["robust_core", "fragile_assumption_dependent", "consistently_below_cutoff"] = (
                 "robust_core"

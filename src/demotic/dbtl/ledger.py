@@ -144,9 +144,13 @@ class AssayMeasurement:
         if self.higher_is_better:
             if self.censoring == "left_censored":
                 return False if self.value <= self.hit_threshold else None
+            if self.censoring == "right_censored":
+                return True if self.value >= self.hit_threshold else None
             return bool(self.value >= self.hit_threshold)
         if self.censoring == "right_censored":
             return False if self.value >= self.hit_threshold else None
+        if self.censoring == "left_censored":
+            return True if self.value <= self.hit_threshold else None
         return bool(self.value <= self.hit_threshold)
 
     def to_dict(self) -> dict[str, object]:
@@ -619,17 +623,31 @@ class DBTLLedger:
         )
 
     def latest_assays(self, assay_name: str) -> dict[str, AssayMeasurement]:
-        """Return the latest measurement per ``design_id`` for ``assay_name``."""
+        """Return the latest measurement per ``design_id`` ordered by ``(round_id, timestamp_utc, append_index)``."""
+        best_key: dict[str, tuple[int, str, int]] = {}
         out: dict[str, AssayMeasurement] = {}
-        for m in self._assays:
-            if m.assay_name == assay_name:
+        for idx, m in enumerate(self._assays):
+            if m.assay_name != assay_name:
+                continue
+            key = (int(m.round_id), str(m.timestamp_utc), idx)
+            if m.design_id not in best_key or key >= best_key[m.design_id]:
+                best_key[m.design_id] = key
                 out[m.design_id] = m
         return out
 
     def untested_designs(self, assay_name: str) -> list[DesignRecord]:
-        """Return all registered designs that do not yet have a measurement for ``assay_name``."""
-        tested = set(self.latest_assays(assay_name).keys())
-        return [d for did, d in self._designs.items() if did not in tested]
+        """Return all registered designs lacking a completed measurement for ``assay_name``.
+
+        Designs whose latest record has ``outcome_status`` in ``('not_tested', 'assay_failed')``
+        remain eligible for testing.
+        """
+        latest = self.latest_assays(assay_name)
+        completed = {
+            did
+            for did, m in latest.items()
+            if m.resolved_outcome_status not in ("not_tested", "assay_failed")
+        }
+        return [d for did, d in self._designs.items() if did not in completed]
 
     def audit_in_silico_judges(
         self,

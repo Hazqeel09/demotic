@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 from scipy.linalg import cho_factor, cho_solve
@@ -32,27 +32,57 @@ from demotic.dbtl.ledger import CensoringKind, DBTLLedger, DesignRecord
 AcquisitionKind = Literal["ei", "ucb", "pi", "ts"]
 
 
+def _kmer_spectrum_vector(seq: str, ks: tuple[int, ...] = (1, 2, 3)) -> dict[str, float]:
+    """Build unit-L2-normalized multi-scale k-mer spectrum vector for a Mercer-PSD string kernel."""
+    s = seq.strip().upper()
+    if not s:
+        return {"<EMPTY>": 1.0}
+    counts: dict[str, float] = {}
+    for k in ks:
+        if len(s) >= k:
+            for p in range(len(s) - k + 1):
+                tok = f"{k}:{s[p : p + k]}"
+                counts[tok] = counts.get(tok, 0.0) + 1.0
+    if not counts:
+        counts[f"0:{s}"] = 1.0
+    norm_val = float(np.sqrt(sum(v * v for v in counts.values())))
+    if norm_val <= 1e-12:
+        return {"<EMPTY>": 1.0}
+    inv = 1.0 / norm_val
+    return {tok: v * inv for tok, v in counts.items()}
+
+
 def _seq_similarity_matrix(seqs_a: Sequence[str], seqs_b: Sequence[str]) -> np.ndarray:
-    """Fast length-normalized sequence identity kernel matrix in [0, 1]."""
+    """Guaranteed Mercer Positive-Semi-Definite multi-scale k-mer spectrum cosine kernel in [0, 1].
+
+    Because ``K(s_a, s_b) = <phi(s_a), phi(s_b)>`` is an exact inner product of unit-norm feature
+    vectors, the Gram matrix ``K = Phi @ Phi^T`` is mathematically PSD for ANY mix of sequence lengths.
+    """
     na, nb = len(seqs_a), len(seqs_b)
-    mat = np.zeros((na, nb), dtype=np.float64)
-    for i, sa in enumerate(seqs_a):
-        for j, sb in enumerate(seqs_b):
-            if not sa or not sb:
-                mat[i, j] = 1.0 if sa == sb else 0.0
-            elif len(sa) == len(sb):
-                mat[i, j] = sum(a == b for a, b in zip(sa, sb, strict=True)) / len(sa)
-            else:
-                k = 3
-                if min(len(sa), len(sb)) < k:
-                    mat[i, j] = sum(a == b for a, b in zip(sa, sb, strict=False)) / max(
-                        len(sa), len(sb)
-                    )
-                else:
-                    set_a = {sa[p : p + k] for p in range(len(sa) - k + 1)}
-                    set_b = {sb[p : p + k] for p in range(len(sb) - k + 1)}
-                    mat[i, j] = len(set_a & set_b) / max(len(set_a | set_b), 1)
-    return mat
+    if na == 0 or nb == 0:
+        return np.zeros((na, nb), dtype=np.float64)
+    vecs_a = [_kmer_spectrum_vector(s) for s in seqs_a]
+    vecs_b = vecs_a if seqs_a is seqs_b else [_kmer_spectrum_vector(s) for s in seqs_b]
+    vocab: dict[str, int] = {}
+    for v in vecs_a:
+        for tok in v:
+            if tok not in vocab:
+                vocab[tok] = len(vocab)
+    for v in vecs_b:
+        for tok in v:
+            if tok not in vocab:
+                vocab[tok] = len(vocab)
+    dim = len(vocab)
+    A = np.zeros((na, dim), dtype=np.float64)
+    for i, v in enumerate(vecs_a):
+        for tok, val in v.items():
+            A[i, vocab[tok]] = val
+    B = A if seqs_a is seqs_b else np.zeros((nb, dim), dtype=np.float64)
+    if seqs_a is not seqs_b:
+        for j, v in enumerate(vecs_b):
+            for tok, val in v.items():
+                B[j, vocab[tok]] = val
+    return np.clip(A @ B.T, 0.0, 1.0)
 
 
 def _matern52_kernel(X1: np.ndarray, X2: np.ndarray, lengthscale: float) -> np.ndarray:
@@ -417,8 +447,10 @@ def _acquisition_values(
         acq = pi
     elif kind == "ts":
         if cov is not None:
-            jitter = 1e-6 * np.eye(len(mu))
-            L = np.linalg.cholesky(cov + jitter)
+            cov_sym = 0.5 * (cov + cov.T)
+            eigvals, eigvecs = np.linalg.eigh(cov_sym)
+            cov_psd = (eigvecs * np.maximum(eigvals, 1e-8)) @ eigvecs.T
+            L = np.linalg.cholesky(cov_psd)
             acq = mu + L @ rng.standard_normal(len(mu))
         else:
             acq = rng.normal(mu, s)
@@ -461,22 +493,57 @@ class ActiveLearningAdvisor:
             raise ValueError(f"batch_size must be >= 1, got {batch_size}.")
 
         latest = ledger.latest_assays(assay_name)
-        train_pairs: list[tuple[DesignRecord, float, CensoringKind]] = []
+        informative_rows: list[tuple[DesignRecord, Any]] = []
         higher_is_better: bool | None = None
         for did, meas in latest.items():
             rec = ledger.designs.get(did)
             if rec is None or not meas.is_binding_informative:
                 continue
-            train_pairs.append((rec, meas.value, meas.censoring))
+            informative_rows.append((rec, meas))
             if higher_is_better is None:
                 higher_is_better = meas.higher_is_better
 
-        if len(train_pairs) < 2:
+        if len(informative_rows) < 2:
             raise ValueError(
                 f"ActiveLearningAdvisor requires >= 2 tested designs in ledger for assay {assay_name!r}, "
-                f"found {len(train_pairs)}."
+                f"found {len(informative_rows)}."
             )
         assert higher_is_better is not None
+
+        # Derive a physically safe worst-case censored bound for `no_detected_binding` records
+        # so e.g. `value=0.0, higher_is_better=False, log_transform=True` NEVER becomes +12 super-binder!
+        quant_vals = [
+            float(m.value)
+            for _, m in informative_rows
+            if m.resolved_outcome_status != "no_detected_binding"
+        ]
+        train_pairs: list[tuple[DesignRecord, float, CensoringKind]] = []
+        for rec, meas in informative_rows:
+            if meas.resolved_outcome_status == "no_detected_binding":
+                if higher_is_better:
+                    fallback = (
+                        float(meas.hit_threshold)
+                        if meas.hit_threshold is not None
+                        else (min(quant_vals) - 1.0 if quant_vals else float(meas.value))
+                    )
+                    val_eff = min(float(meas.value), fallback) if not self.log_transform else max(
+                        min(float(meas.value), fallback) if float(meas.value) > 0 else fallback, 1e-6
+                    )
+                    cens_eff: CensoringKind = "left_censored"
+                else:
+                    # Lower is better (e.g., KD): non-binder is WORSE than highest tested/threshold concentration
+                    pos_q = [v for v in quant_vals if v > 0.0]
+                    worst_hi = max(
+                        [v for v in pos_q]
+                        + ([float(meas.hit_threshold) * 10.0] if meas.hit_threshold is not None else [])
+                        + ([float(meas.value)] if float(meas.value) > 0.0 else []),
+                        default=1e5,
+                    )
+                    val_eff = worst_hi if float(meas.value) <= 0.0 else max(float(meas.value), worst_hi)
+                    cens_eff = "right_censored"
+                train_pairs.append((rec, val_eff, cens_eff))
+            else:
+                train_pairs.append((rec, float(meas.value), meas.censoring))
 
         candidates = (
             list(candidate_pool)
@@ -519,11 +586,10 @@ class ActiveLearningAdvisor:
             seed=self.seed,
         ).fit(X_train, y_train, censoring=censor_train, sequences=seqs_train if has_seqs else None)
 
-        # Best observed exact (or overall) utility for EI/PI reference
-        exact_vals = np.array(
-            [val for _, val, c in train_pairs if c == "exact"], dtype=np.float64
-        )
-        ref_vals = exact_vals if len(exact_vals) > 0 else y_train
+        # Best observed exact OR favorable-side saturated (e.g. KD < 0.1 nM left_censored) utility
+        strong_censor = "right_censored" if higher_is_better else "left_censored"
+        ref_list = [val for _, val, c in train_pairs if c in ("exact", strong_censor)]
+        ref_vals = np.array(ref_list, dtype=np.float64) if ref_list else y_train
         y_best_u = float(np.max(gp._to_utility(ref_vals)))
 
         X_cand = np.array(
@@ -545,7 +611,7 @@ class ActiveLearningAdvisor:
 
         med_sigma0 = float(np.median(sigma0))
         med_mu0 = float(np.median(mu0))
-        obs_noise_u2 = max(gp._noise_var * (gp._y_std ** 2), 1e-6)
+        obs_noise_u2 = max(gp._noise_var * (gp._y_std ** 2), 1e-12 * max(gp._y_std ** 2, 1e-12))
 
         for step in range(n_pick):
             sig_cur = np.sqrt(np.maximum(np.diag(cov_cur), 1e-12))

@@ -12,8 +12,6 @@ Ensures multi-stage protein/ligand design campaigns NEVER overwrite a committed 
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -63,18 +61,9 @@ class StageRecord:
 
 
 def _atomic_write_json(path: Path, payload: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
-    tmp_path = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh, indent=2, default=str)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp_path, path)
-    except Exception:
-        tmp_path.unlink(missing_ok=True)
-        raise
+    from demotic.core.utils import atomic_write_json
+
+    atomic_write_json(path, payload)
 
 
 class StagePipeline:
@@ -149,14 +138,17 @@ class StagePipeline:
         if not clean_name or "/" in clean_name or "\\" in clean_name:
             raise ValueError(f"Invalid stage name {stage_name!r}.")
 
+        if self.manifest_path.is_file():
+            self._manifest = json.loads(self.manifest_path.read_text(encoding="utf-8"))
+
         in_hash = inputs_hash if inputs_hash is not None else hash_payload(inputs)
         dep_payload: dict[str, object] = {
             "inputs_hash": in_hash,
             "params": dict(params) if params else {},
         }
         if track_code_version:
-            git_commit, _branch, _dirty, _files = get_git_state()
-            dep_payload["git_commit"] = git_commit
+            git_state = get_git_state()
+            dep_payload["git_commit"] = git_state.get("commit")
         dep_hash = hash_payload(dep_payload) if (params or track_code_version) else in_hash
 
         existing = self._manifest["stages"].get(clean_name)

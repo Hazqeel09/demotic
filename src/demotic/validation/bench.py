@@ -40,15 +40,27 @@ def min_detectable_auc(
     alpha: float = 0.05,
     power: float = 0.80,
 ) -> float:
-    """Exact Hanley-McNeil (1982) minimum ROC-AUC distinguishable from 0.50 at ``(n_pos, n_neg)``.
+    """Exact small-sample-guarded Hanley-McNeil (1982) minimum detectable ROC-AUC (one-sided ``alpha``).
 
-    Uses bisection on the Hanley-McNeil variance formula:
-    ``Var(AUC) = (A*(1-A) + (n_pos-1)*(Q1 - A^2) + (n_neg-1)*(Q2 - A^2)) / (n_pos * n_neg)``
-    with ``Q1 = A / (2 - A)`` and ``Q2 = 2*A^2 / (1 + A)``.
-    Returns ``1.0`` when sample sizes are too small to reach target power even at ``AUC -> 1.0``.
+    First checks whether the exact one-sided Mann-Whitney U test can mathematically reject at
+    significance ``alpha`` even with perfect separation (``1 / comb(n_pos + n_neg, n_pos) <= alpha``).
+    When exact rejection is impossible (e.g. ``(2, 3)`` or ``(2, 4)`` at ``alpha=0.05``), returns ``1.0``.
+    Otherwise bisects Hanley-McNeil's variance equation:
+    ``Var(AUC) = (A*(1-A) + (n_pos-1)*(Q1 - A^2) + (n_neg-1)*(Q2 - A^2)) / (n_pos * n_neg)``.
     """
+    import math as _math
+
+    if not (0.0 < float(alpha) < 1.0):
+        raise ValueError(f"alpha must be in (0, 1), got {alpha}.")
+    if not (0.5 <= float(power) < 1.0):
+        raise ValueError(f"power must be in [0.5, 1), got {power}.")
     if n_pos < 1 or n_neg < 1:
         return 1.0
+    # Exact permutation floor: minimum attainable one-sided Mann-Whitney U p-value at AUC = 1.0
+    min_exact_p = 1.0 / _math.comb(int(n_pos) + int(n_neg), int(n_pos))
+    if min_exact_p > float(alpha):
+        return 1.0
+
     z_a = float(norm.ppf(1.0 - float(alpha)))
     z_b = float(norm.ppf(float(power)))
     se_null = float(np.sqrt((n_pos + n_neg + 1.0) / (12.0 * n_pos * n_neg)))
@@ -145,27 +157,38 @@ def _tail_metrics(
     higher_is_better: bool,
     top_ks: Sequence[int] = (1, 5, 10),
 ) -> tuple[float, float, dict[int, int]]:
-    """Compute EF@1%, precision at >=80% recall, and Hits@k."""
+    """Compute tie-invariant EF@1%, precision at >=80% recall, and expected Hits@k."""
+    from demotic.validation.certification import _enrichment_factor, _expected_hits_top_k
+
     p = pos if higher_is_better else -pos
     n = neg if higher_is_better else -neg
-    scores = np.concatenate([p, n])
-    labels = np.concatenate([np.ones(len(p), dtype=np.int64), np.zeros(len(n), dtype=np.int64)])
-    order = np.argsort(-scores, kind="mergesort")
-    sl = labels[order]
-
     n_pos = len(p)
-    n_tot = len(scores)
-    k1 = max(1, int(np.ceil(0.01 * n_tot)))
-    ef1 = float((np.sum(sl[:k1]) / k1) / (n_pos / n_tot))
+    n_tot = n_pos + len(n)
+    ef1 = _enrichment_factor(p, n, 0.01)
 
-    tp_cum = np.cumsum(sl)
-    recalls = tp_cum / max(n_pos, 1)
-    ranks = np.arange(1, n_tot + 1, dtype=np.float64)
-    precisions = tp_cum / ranks
-    hits_80 = np.flatnonzero(recalls >= 0.80)
-    prec_at_r80 = float(precisions[hits_80[0]]) if len(hits_80) > 0 else 0.0
+    # Grouped-tie precision at >=80% recall (constant scorer gets exact base_rate, never 1.0!)
+    scores = np.concatenate([p, n])
+    labels = np.concatenate([np.ones(n_pos, dtype=np.int64), np.zeros(len(n), dtype=np.int64)])
+    order = np.argsort(-scores, kind="mergesort")
+    sorted_s = scores[order]
+    sorted_y = labels[order]
 
-    hits_k = {int(k): int(np.sum(sl[: min(int(k), n_tot)])) for k in top_ks}
+    tp_cum = 0.0
+    n_cum = 0.0
+    prec_at_r80 = 0.0
+    i = 0
+    while i < n_tot:
+        j = i + 1
+        while j < n_tot and sorted_s[j] == sorted_s[i]:
+            j += 1
+        tp_cum += float(np.sum(sorted_y[i:j]))
+        n_cum += float(j - i)
+        if tp_cum / max(n_pos, 1) >= 0.80:
+            prec_at_r80 = float(tp_cum / n_cum)
+            break
+        i = j
+
+    hits_k = {int(k): int(round(_expected_hits_top_k(p, n, int(k)))) for k in top_ks}
     return ef1, prec_at_r80, hits_k
 
 
@@ -481,6 +504,10 @@ def ceiling_probe(
     arr = np.asarray(positive_control_scores, dtype=np.float64)
     if len(arr) == 0:
         raise ValueError("ceiling_probe requires at least one positive-control score draw.")
+    if not np.all(np.isfinite(arr)):
+        raise ValueError("positive_control_scores must contain only finite numbers.")
+    if not np.isfinite(float(target_threshold)):
+        raise ValueError(f"target_threshold must be finite, got {target_threshold}.")
 
     q25, med, q75 = (float(x) for x in np.quantile(arr, [0.25, 0.5, 0.75]))
     iqr = q75 - q25
@@ -496,7 +523,9 @@ def ceiling_probe(
     plddt_mean: float | None = None
     if target_plddt is not None and len(target_plddt) > 0:
         plddt_arr = np.asarray(target_plddt, dtype=np.float64)
-        if float(np.max(plddt_arr)) <= 1.0:
+        if not np.all(np.isfinite(plddt_arr)):
+            raise ValueError("target_plddt must contain only finite numbers.")
+        if float(np.max(plddt_arr)) <= 1.0 and float(np.min(plddt_arr)) >= 0.0:
             plddt_arr = plddt_arr * 100.0
         plddt_mean = float(np.mean(plddt_arr))
 
@@ -515,10 +544,12 @@ def ceiling_probe(
         )
     elif not clears:
         verdict = "assay_ceiling_limited"
+        gate_str = f">= {achievable:.3f}" if higher_is_better else f"<= {achievable:.3f}"
+        verb = "Relax threshold to"
         explanation = (
             f"Assay ceiling limited: known positive control `{known_binder_name}` achieved median "
             f"`{metric_name}`={med:.3f} (IQR={iqr:.3f}) which FAILS requested threshold "
-            f"{target_threshold:.3f}. Lower threshold to <= {achievable:.3f} (or adjust predictor/MSA "
+            f"{target_threshold:.3f}. {verb} {gate_str} (or adjust predictor/MSA "
             "setup) before rejecting designed cohorts."
         )
     else:
@@ -582,12 +613,18 @@ def target_audit(
     *,
     target_chains: Sequence[str] | None = None,
 ) -> TargetAuditReport:
-    """Aggregate target-side recurring defect residues and surface hydrophobicity across a design cohort."""
+    """Aggregate target-side recurring defect residues and true surface hydrophobicity (SASA RSA >= 0.20)."""
+    from demotic.analysis.surface import compute_sasa
+
     t_chains = tuple(target_chains) if target_chains is not None else tuple(target_pose.chains)
     t_set = set(t_chains)
     hydro_aas = {"A", "V", "I", "L", "M", "F", "W", "Y"}
     t_res = [r for r in target_pose.residues if r.chain_id in t_set and r.is_polymer]
-    hydro_frac = sum(1 for r in t_res if r.aa1 in hydro_aas) / max(len(t_res), 1)
+    # True surface hydrophobicity: filter to solvent-exposed residues (SASA >= 25 A^2)
+    sasa_vals = compute_sasa(target_pose).per_residue
+    surf_res = [r for r in t_res if float(sasa_vals[r.index]) >= 25.0]
+    denom_res = surf_res if surf_res else t_res
+    hydro_frac = sum(1 for r in denom_res if r.aa1 in hydro_aas) / max(len(denom_res), 1)
 
     counts: Counter[str] = Counter()
     n_designs = len(failure_residues_per_design)

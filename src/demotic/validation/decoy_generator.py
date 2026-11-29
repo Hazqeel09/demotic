@@ -140,7 +140,11 @@ def _apply_mutations_and_repack(
         cloned.name = name
         return cloned, ()
 
-    if not np.any(pose.ligand_mask):
+    can_use_seq_mover = (
+        not np.any(pose.ligand_mask)
+        and all(r.res_name in AA3_TO_AA1 for r in pose.residues)
+    )
+    if can_use_seq_mover:
         # Single GPU call via MutateSequenceMover for canonical protein poses
         seq_chars = [AA3_TO_AA1[r.res_name] for r in pose.residues]
         for idx, new_aa in filtered.items():
@@ -382,23 +386,37 @@ def make_decoys(
                 )
 
             elif kind == "charge_swap":
-                # Invert interface/surface formal charges (K/R/H <-> D/E).
+                # Invert interface/surface formal charges (K/R/H <-> D/E), varying subsets across replicates
+                charged_sites = [
+                    idx
+                    for idx in focus_idx
+                    if AA3_TO_AA1.get(pose.residues[idx].res_name, "") in (_POS_TO_NEG | _NEG_TO_POS)
+                ]
                 mut_map = {}
-                for idx in focus_idx:
-                    aa = AA3_TO_AA1[pose.residues[idx].res_name]
-                    if aa in _POS_TO_NEG:
-                        mut_map[idx] = _POS_TO_NEG[aa]
-                    elif aa in _NEG_TO_POS:
-                        mut_map[idx] = _NEG_TO_POS[aa]
+                if charged_sites:
+                    if rep_i == 0 or len(charged_sites) <= 2:
+                        chosen_ch = charged_sites
+                    else:
+                        n_sub = max(2, int(round(len(charged_sites) * 0.75)))
+                        chosen_ch = [int(x) for x in rng.choice(charged_sites, size=n_sub, replace=False)]
+                    for idx in chosen_ch:
+                        aa = AA3_TO_AA1[pose.residues[idx].res_name]
+                        if aa in _POS_TO_NEG:
+                            mut_map[idx] = _POS_TO_NEG[aa] if rep_i % 2 == 0 else ("D" if _POS_TO_NEG[aa] == "E" else "E")
+                        elif aa in _NEG_TO_POS:
+                            mut_map[idx] = _NEG_TO_POS[aa] if rep_i % 2 == 0 else ("K" if _NEG_TO_POS[aa] == "R" else "R")
                 # If no charged residues in focus region, introduce clashing like-charges on polar sites
                 if not mut_map:
                     polar_sites = [
                         idx
                         for idx in focus_idx
-                        if AA3_TO_AA1[pose.residues[idx].res_name] in _POLAR_OR_CHARGED
-                    ][:4]
-                    for idx in polar_sites:
-                        mut_map[idx] = "E" if rep_i % 2 == 0 else "R"
+                        if AA3_TO_AA1.get(pose.residues[idx].res_name, "") in _POLAR_OR_CHARGED
+                    ]
+                    if polar_sites:
+                        k_pick = min(4, len(polar_sites))
+                        picked = [int(x) for x in rng.choice(polar_sites, size=k_pick, replace=False)]
+                        for idx in picked:
+                            mut_map[idx] = "E" if rep_i % 2 == 0 else "R"
                 dec_pose, muts = _apply_mutations_and_repack(
                     pose, mut_map, sfxn=sfxn, repack=repack, repack_radius=repack_radius,
                     seed=step_seed, name=decoy_name,
@@ -585,7 +603,16 @@ def mutant_panel(
                 chosen = [int(x) for x in rng.choice(pool, size=d_eff, replace=False)]
                 aas = [AA3_TO_AA1[pose.residues[i].res_name] for i in chosen]
                 perm = list(aas)
-                perm = perm[1:] + perm[:1] if len(perm) >= 2 else ["A" if perm[0] != "A" else "D"]
+                if len(perm) >= 2 and len(set(perm)) >= 2:
+                    # Guaranteed derangement-like shift so scramble actually changes residues
+                    for shift in range(1, len(perm)):
+                        cand_p = perm[shift:] + perm[:shift]
+                        if any(a != b for a, b in zip(aas, cand_p, strict=True)):
+                            perm = cand_p
+                            break
+                else:
+                    # Single-site or uniform-AA fallback: substitute distinct non-Ala disruptor (D/R)
+                    perm = ["D" if a != "D" else "R" for a in aas]
                 mut_map = dict(zip(chosen, perm, strict=True))
             else:  # "ala"
                 non_ala = [i for i in pool if AA3_TO_AA1[pose.residues[i].res_name] != "A"]
@@ -604,7 +631,9 @@ def mutant_panel(
                 seed=step_seed,
                 name=f"{pose.name}_d{depth}_{kind}",
             )
-            items.append(MutantPanelItem(pose=mpose, depth=depth, kind=kind, mutations=muts))
+            # Record actual realized mutation depth (len(muts)) so predictor_sensitivity never correlates
+            # against unrealized requested depths!
+            items.append(MutantPanelItem(pose=mpose, depth=len(muts), kind=kind, mutations=muts))
     return items
 
 

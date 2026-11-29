@@ -533,7 +533,18 @@ def select_diverse_shortlist(
     if isinstance(poses, Mapping):
         pose_by_name = dict(poses)
     elif poses is not None:
-        pose_by_name = {p.name: p for p in poses}
+        # Match positional poses to campaign entries cleanly even when cloned poses share `.name`!
+        pose_list = list(poses)
+        if len(pose_list) == len(campaign.entries):
+            for entry, p in zip(campaign.entries, pose_list, strict=True):
+                pose_by_name[entry.name] = p
+        else:
+            seen_counts: dict[str, int] = {}
+            for p in pose_list:
+                cnt = seen_counts.get(p.name, 0) + 1
+                seen_counts[p.name] = cnt
+                key = p.name if cnt == 1 else f"{p.name}#{cnt}"
+                pose_by_name[key] = p
 
     seq_by_name: dict[str, str] = dict(sequences) if sequences else {}
     for name, p in pose_by_name.items():
@@ -593,7 +604,14 @@ def select_diverse_shortlist(
                 if pi.n_residues == pj.n_residues and pi.chains == pj.chains:
                     try:
                         sim_tm = float(compute_tm_score(pi, pj))
-                    except Exception:
+                    except (ValueError, RuntimeError) as exc:
+                        import warnings as _warnings
+
+                        _warnings.warn(
+                            f"TM-score fallback to sequence identity for ({ni}, {nj}): {exc}",
+                            RuntimeWarning,
+                            stacklevel=2,
+                        )
                         sim_tm = 0.0
             if ni in seq_by_name and nj in seq_by_name:
                 sim_seq = _sequence_identity(seq_by_name[ni], seq_by_name[nj])
