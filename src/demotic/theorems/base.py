@@ -227,6 +227,66 @@ THEOREM_REGISTRY: dict[str, LeanTheoremRef] = {
         title="Feynman-Kac and Sequential Monte Carlo steering, importance-sampling collapse, and optimal annealing barriers",
         domain="physics",
     ),
+    "wyman_ph_switch_barriers": LeanTheoremRef(
+        theorem_id="wyman_ph_switch_barriers",
+        lean_module="Formal/Biophysics/WymanLinkage.lean",
+        title="Wyman protonation-linkage thermodynamics and sharp recycling-antibody pH-switch ceilings",
+        domain="biophysics",
+    ),
+    "preorganization_binding_barriers": LeanTheoremRef(
+        theorem_id="preorganization_binding_barriers",
+        lean_module="Formal/Biophysics/Preorganization.lean",
+        title="Conformational pre-organization, subspace rigidification laws, and CS/IF kinetic reversal",
+        domain="biophysics",
+    ),
+    "allosteric_coupling_barriers": LeanTheoremRef(
+        theorem_id="allosteric_coupling_barriers",
+        lean_module="Formal/Biophysics/Allostery.lean",
+        title="Quantitative barriers in allosteric cooperativity and multi-domain coupling",
+        domain="biophysics",
+    ),
+    "epistasis_fourier_barriers": LeanTheoremRef(
+        theorem_id="epistasis_fourier_barriers",
+        lean_module="Formal/Biophysics/Epistasis.lean",
+        title="Walsh-Hadamard epistasis barriers, wild-type extrapolation bias, and spectral ruggedness",
+        domain="biophysics",
+    ),
+    "drug_resistance_barriers": LeanTheoremRef(
+        theorem_id="drug_resistance_barriers",
+        lean_module="Formal/Biophysics/DrugResist.lean",
+        title="Quantitative barriers in multi-drug synergy, resistance escape, and broad-spectrum pharmacology",
+        domain="biophysics",
+    ),
+    "discrete_tur_barriers": LeanTheoremRef(
+        theorem_id="discrete_tur_barriers",
+        lean_module="Formal/Physics/DiscreteTUR.lean",
+        title="Discrete-time thermodynamic uncertainty relations: counterexamples, sharp hierarchy, and multi-current saturation",
+        domain="physics",
+    ),
+    "conformal_shift_barriers": LeanTheoremRef(
+        theorem_id="conformal_shift_barriers",
+        lean_module="Formal/Stats/ConformalShift.lean",
+        title="Weighted conformal prediction under covariate shift: coverage sandwiches and ESS barriers",
+        domain="statistics",
+    ),
+    "consensus_scoring_barriers": LeanTheoremRef(
+        theorem_id="consensus_scoring_barriers",
+        lean_module="Formal/Stats/Consensus.lean",
+        title="Probabilistic consensus scoring, log-odds ambiguity, and prior-shift calibration",
+        domain="statistics",
+    ),
+    "reliability_attenuation_barriers": LeanTheoremRef(
+        theorem_id="reliability_attenuation_barriers",
+        lean_module="Formal/Stats/Reliability.lean",
+        title="Assay reproducibility attenuation, optional stopping, and anytime-valid e-value barriers",
+        domain="statistics",
+    ),
+    "pareto_procrustes_geometry": LeanTheoremRef(
+        theorem_id="pareto_procrustes_geometry",
+        lean_module="Formal/Geometry/ParetoRMSD.lean",
+        title="Pareto scalarization completeness, hypervolume monotonicity, and sharp dRMSD-Procrustes geometry",
+        domain="geometry",
+    ),
 }
 
 

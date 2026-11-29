@@ -472,7 +472,14 @@ def recommend_campaign_action(state: CampaignDecisionState) -> CampaignDecisionR
             "repair_designs": {"tool": "repair_pose", "arguments": {"max_mutations": 2}},
             "run_next_cohort": {
                 "tool": "plan_funnel",
-                "arguments": {"draws_per_rung": [2, state.min_confirm_draws]},
+                "arguments": {
+                    "rungs": [
+                        {"name": "screen", "n_draws": 2},
+                        {"name": "confirm", "n_draws": state.min_confirm_draws},
+                    ],
+                    "true_positive_mean": 0.72,
+                    "sigma_w": 0.06,
+                },
             },
         }
         next_call = tool_map.get(chosen.action, {"tool": "guided_triage", "arguments": {}})

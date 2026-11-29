@@ -1064,11 +1064,11 @@ class DesignDoctor:
 
         stab_rep: MonomerStabilityReport | None = None
         if self.check_stability:
-            stab_rep = analyze_monomer_stability(pose)
+            stab_rep = analyze_monomer_stability(pose, plddt=plddt.tolist() if plddt is not None else None)
             stab_status: GateStatus = (
                 "pass"
-                if stab_rep.verdict == "stable"
-                else ("warn" if stab_rep.verdict == "marginal" else "fail")
+                if stab_rep.verdict == "stable_folded"
+                else ("warn" if stab_rep.verdict == "marginal_stability" else "fail")
             )
             gates.append(
                 GateCheck(
@@ -1166,6 +1166,44 @@ class DesignDoctor:
                 "re-evaluate with `relax_before_analysis=True` (or `FastRelaxMover(constrain_ca=True)`) "
                 "before rejecting this design."
             )
+
+        # Target/chain fold-collapse guardrail (catches single-sequence MSA omission & missing cofactors)
+        if plddt is not None and len(plddt) == n_res:
+            p_arr_chk = np.asarray(plddt, dtype=np.float64)
+            if p_arr_chk.size > 0 and np.all(np.isfinite(p_arr_chk)):
+                scale = 100.0 if float(np.max(p_arr_chk)) <= 1.0 and float(np.min(p_arr_chk)) >= 0.0 else 1.0
+                p_100 = p_arr_chk * scale
+                chain_means: dict[str, float] = {}
+                for ch in pose.chains:
+                    c_idxs = [r.index for r in residues if r.chain_id == ch and r.is_polymer]
+                    if c_idxs:
+                        chain_means[ch] = float(np.mean(p_100[c_idxs]))
+                collapsed_chains = {ch: val for ch, val in chain_means.items() if val < 65.0}
+                if collapsed_chains:
+                    worst_ch = min(collapsed_chains, key=collapsed_chains.__getitem__)
+                    worst_val = collapsed_chains[worst_ch]
+                    gates.append(
+                        GateCheck(
+                            name="chain_fold_integrity_plddt",
+                            category="confidence",
+                            value=worst_val,
+                            threshold_desc=">= 65.0 pLDDT per chain",
+                            status="fail",
+                            citation="Jumper et al. 2021 / Boltz-2 MSA & cofactor fold integrity",
+                            explanation=(
+                                f"Chain(s) {collapsed_chains} collapsed below 65.0 pLDDT "
+                                "(likely missing natural-target MSA or catalytic metal cofactor); "
+                                "interface/specificity scores from a broken fold are INVALID."
+                            ),
+                        )
+                    )
+                    n_fail += 1
+                    overall = "fail"
+                    diag_warnings.append(
+                        f"FOLD-COLLAPSE GUARDRAIL: Chain(s) {collapsed_chains} have mean pLDDT < 65.0. "
+                        "Do NOT interpret low ipSAE or zero off-target binding as biological evidence "
+                        "until the chain is refolded with a real MSA and required cofactors (e.g. ZN/CA)."
+                    )
 
         return DiagnosticReport(
             pose_name=pose.name,

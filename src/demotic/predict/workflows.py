@@ -23,7 +23,6 @@ from demotic.analysis.stability import (
     BoundVsUnboundReport,
     MonomerStabilityReport,
     analyze_bound_vs_unbound,
-    analyze_monomer_stability,
 )
 from demotic.core.adapters import PredictedComplex
 from demotic.core.pose import Pose
@@ -153,14 +152,17 @@ def check_monomer_collapse(
     b_pose = bound_pose.pose if isinstance(bound_pose, PredictedComplex) else bound_pose
     b_chains = (binder_chains,) if isinstance(binder_chains, str) else tuple(binder_chains)
 
+    u_plddt_arr: Sequence[float] | None = None
     if unbound_prediction is not None:
         if isinstance(unbound_prediction, PredictedComplex):
             u_pose = unbound_prediction.pose
-            u_plddt = (
-                float(np.mean(unbound_prediction.plddt))
-                if unbound_prediction.plddt is not None and len(unbound_prediction.plddt) > 0
-                else None
-            )
+            if unbound_prediction.plddt is not None and len(unbound_prediction.plddt) > 0:
+                p_arr = np.asarray(unbound_prediction.plddt, dtype=np.float64)
+                scale = 100.0 if float(np.max(p_arr)) <= 1.0 and float(np.min(p_arr)) >= 0.0 else 1.0
+                u_plddt = float(np.mean(p_arr * scale))
+                u_plddt_arr = (p_arr * scale).tolist()
+            else:
+                u_plddt = None
             pred_name = str(unbound_prediction.source)
         else:
             u_pose = unbound_prediction
@@ -184,18 +186,30 @@ def check_monomer_collapse(
                 device=b_pose.device,
             )
         u_pose = u_pred.pose
-        u_plddt = (
-            float(np.mean(u_pred.plddt))
-            if u_pred.plddt is not None and len(u_pred.plddt) > 0
-            else None
-        )
+        if u_pred.plddt is not None and len(u_pred.plddt) > 0:
+            p_arr = np.asarray(u_pred.plddt, dtype=np.float64)
+            scale = 100.0 if float(np.max(p_arr)) <= 1.0 and float(np.min(p_arr)) >= 0.0 else 1.0
+            u_plddt = float(np.mean(p_arr * scale))
+            u_plddt_arr = (p_arr * scale).tolist()
+        else:
+            u_plddt = None
         pred_name = str(u_pred.source)
 
-    bvu = analyze_bound_vs_unbound(b_pose, u_pose, binder_chains=list(b_chains))
-    mono = analyze_monomer_stability(u_pose)
+    bvu = analyze_bound_vs_unbound(
+        b_pose,
+        u_pose,
+        binder_chains=list(b_chains),
+        monomer_plddt=u_plddt_arr,
+    )
+    mono = bvu.monomer_stability
 
     plddt_ok = u_plddt is None or u_plddt >= float(min_plddt)
-    if bvu.ca_rmsd_A <= float(max_rmsd_A) and bvu.tm_score >= 0.75 and plddt_ok and mono.verdict != "unstable":
+    if (
+        bvu.ca_rmsd_A <= float(max_rmsd_A)
+        and bvu.tm_score >= 0.75
+        and plddt_ok
+        and mono.verdict != "unstable_or_misfolded"
+    ):
         verdict: Literal["folds_autonomously", "partial_reorganization", "induced_fit_or_collapse"] = (
             "folds_autonomously"
         )

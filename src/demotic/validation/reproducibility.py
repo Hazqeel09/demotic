@@ -23,21 +23,10 @@ from typing import Any, Literal
 import numpy as np
 
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
+from demotic.core.utils import wilson_ci95 as _wilson_ci95
 
 ReproducibilityVerdict = Literal["deterministic", "stochastic_reliable", "stochastic_noisy"]
 FloorDirection = Literal[">=", "<="]
-
-
-def _wilson_ci95(k: int, n: int) -> tuple[float, float]:
-    """Exact Wilson score 95% confidence interval for binomial proportion k/n."""
-    if n <= 0:
-        return (0.0, 1.0)
-    z = 1.959963984540054
-    p = k / n
-    denom = 1.0 + z * z / n
-    center = (p + z * z / (2.0 * n)) / denom
-    half = (z * math.sqrt((p * (1.0 - p) + z * z / (4.0 * n)) / n)) / denom
-    return (max(0.0, center - half), min(1.0, center + half))
 
 
 def _flatten_numeric_output(out: Any, prefix: str = "") -> dict[str, float]:
