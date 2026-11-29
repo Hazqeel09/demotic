@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -24,23 +24,35 @@ from demotic.analysis.stability import analyze_bound_vs_unbound, analyze_monomer
 from demotic.analysis.surface import compute_packstat, compute_shape_complementarity
 from demotic.core.pose import Pose
 from demotic.core.prep import prepare_structure
+from demotic.core.utils import parse_interface_spec
 from demotic.dbtl.active_learning import AcquisitionKind, ActiveLearningAdvisor
-from demotic.dbtl.ledger import DBTLLedger
-from demotic.design.antibody import analyze_antibody_interface
+from demotic.dbtl.ledger import CensoringKind, DBTLLedger, OutcomeStatus
+from demotic.design.antibody import analyze_antibody_interface, annotate_antibody
 from demotic.design.developability import compute_developability, route_to_assay
 from demotic.design.docking import DockingRefiner
 from demotic.design.scanning import AlanineScanner
-from demotic.diagnostics.campaign import CampaignAnalyzer, select_diverse_shortlist
+from demotic.diagnostics.campaign import (
+    DEFAULT_HARD_VETOES,
+    CampaignAnalyzer,
+    select_diverse_shortlist,
+)
 from demotic.diagnostics.diagnosis import DesignDoctor
 from demotic.diagnostics.explain import explain_diff
+from demotic.diagnostics.portfolio import select_hit_portfolio
 from demotic.diagnostics.repair import DesignRepairer
 from demotic.landscape.multistate import analyze_ph_switch
 from demotic.ligand.analyzer import LigandInterfaceAnalyzer
 from demotic.movers.packing import MutateResidueMover
 from demotic.movers.relax import FastRelaxMover, OpenMMRelaxMover
+from demotic.pipeline.funnel import AcceptanceMode, FunnelRung, plan_funnel
 from demotic.planning.policy import MetricRule, SelectionPolicy, VetoRule, accept_improvement
-from demotic.planning.voi import ActionSpec, CandidateBelief, plan_next_action
-from demotic.scoring.mlip import MLIPScoreFunction
+from demotic.planning.voi import (
+    ActionSpec,
+    CandidateBelief,
+    check_ranking_fragility,
+    plan_next_action,
+)
+from demotic.scoring.mlip import AnalyticalNonbondedBackend, MLIPScoreFunction
 from demotic.scoring.openmm_scoring import OpenMMScoreFunction
 from demotic.scoring.score_function import ScoreFunction
 from demotic.steer.steering import PhysicsSteeringGuide, SteeringWeights
@@ -86,6 +98,9 @@ class DiagnosePoseInput(BaseModel):
     interface: str | None = Field(default=None, description="Optional interface spec like 'A_B' or 'E_I'.")
     designable_chains: list[str] | None = Field(default=None, description="Chains editable for mutation recommendations.")
     pack_separated: bool = Field(default=False, description="Repack interface in separated state during dG evaluation.")
+    check_solvation: bool = Field(default=False, description="Also run Wesson-Eisenberg ASP desolvation & 3D cavity-water audit (requires interface).")
+    check_antibody: bool = Field(default=False, description="Also run IMGT antibody/VHH TAP + Germinal CDR helical-collapse audit if Ig chains are present.")
+    check_stability: bool = Field(default=False, description="Also run monomer stability gate.")
 
 
 class ExplainDiffInput(BaseModel):
@@ -109,11 +124,12 @@ class MutatePoseInput(BaseModel):
     new_aa: str = Field(description="Target canonical amino acid (1-letter or 3-letter).")
     repack_radius: float = Field(default=6.0, ge=0.0, le=15.0, description="Local repacking shell radius in Angstroms.")
     output_pose_id: str | None = Field(default=None, description="Optional handle for mutated pose.")
+    allow_disulfide_mutation: bool = Field(default=False, description="Explicit override to mutate a structural disulfide cysteine (default False refuses destructive disulfide disruption).")
 
 
 class RelaxPoseInput(BaseModel):
     pose_id: str = Field(description="Source pose handle.")
-    engine: str = Field(default="fastrelax", description="'fastrelax' (Rosetta beta2016) or 'openmm' (AMBER ff14SB + GBn2).")
+    engine: Literal["fastrelax", "openmm"] = Field(default="fastrelax", description="'fastrelax' (Rosetta beta2016) or 'openmm' (AMBER ff14SB + GBn2).")
     repeats: int = Field(default=1, ge=1, le=5, description="FastRelax repeats.")
     constrain_ca: bool = Field(default=True, description="Apply harmonic CA backbone restraints.")
     output_pose_id: str | None = Field(default=None, description="Optional handle for relaxed pose.")
@@ -160,7 +176,7 @@ class CampaignRankInput(BaseModel):
 class MakeDecoysInput(BaseModel):
     pose_id: str = Field(description="Reference positive pose handle.")
     interface: str | None = Field(default=None, description="Optional interface spec like 'E_I' (required for rigid_body).")
-    kinds: list[str] = Field(
+    kinds: list[DecoyKind] = Field(
         default=["sequence_scramble", "surface_shuffle", "greasy_interface", "charge_swap"],
         description="Adversarial decoy kinds: sequence_scramble, surface_shuffle, chain_reverse, greasy_interface, charge_swap, rigid_body.",
     )
@@ -170,7 +186,15 @@ class MakeDecoysInput(BaseModel):
 
 
 class CertifyDescriptorInput(BaseModel):
-    metric: str = Field(
+    metric: Literal[
+        "total_score",
+        "clashscore",
+        "packstat",
+        "sc_value",
+        "dG_separated",
+        "dG_cross",
+        "delta_unsat_hbonds",
+    ] = Field(
         description="Built-in metric to certify: 'total_score', 'clashscore', 'packstat', 'sc_value', 'dG_separated', 'dG_cross', 'delta_unsat_hbonds'."
     )
     control_pose_ids: list[str] = Field(min_length=1, description="Positive control pose handles.")
@@ -220,13 +244,33 @@ class CheckSpecificityInput(BaseModel):
     margin_threshold: float = Field(default=1.0, ge=0.0, description="Minimum selectivity margin required to pass.")
 
 
+class DBTLDesignItem(BaseModel):
+    design_id: str = Field(description="Unique design identifier.")
+    round_id: int = Field(default=0, ge=0, description="Design round index.")
+    sequence: str = Field(default="", description="Optional 1-letter sequence for sequence kernel & clone filtering.")
+    features: dict[str, float] = Field(default_factory=dict, description="Numeric in-silico descriptor dictionary.")
+    failure_bucket: str = Field(default="unknown", description="Optional biophysical failure bucket.")
+    in_silico_passed: bool = Field(default=True, description="Whether design passed computational gating.")
+
+
+class DBTLAssayItem(BaseModel):
+    design_id: str = Field(description="Measured design identifier.")
+    value: float = Field(description="Measured assay value (or censoring bound).")
+    higher_is_better: bool = Field(default=False, description="True for affinity/Tm/enrichment; False for KD/IC50.")
+    censoring: CensoringKind = Field(default="exact", description="'exact', 'right_censored', or 'left_censored'.")
+    outcome_status: OutcomeStatus | None = Field(default=None, description="Optional rich status: 'quantitative', 'censored', 'no_detected_binding', 'failed_expression', 'assay_failed', 'not_tested'.")
+    is_hit: bool | None = Field(default=None, description="Optional explicit boolean hit verdict.")
+    hit_threshold: float | None = Field(default=None, description="Optional numeric hit cutoff.")
+
+
 class DBTLAdviseInput(BaseModel):
     assay_name: str = Field(description="Wet-lab assay name (e.g. 'spr_kd_nm', 'binding_binary').")
-    designs: list[dict[str, Any]] = Field(min_length=2, description="List of design dicts: {'design_id', 'features': {...}, 'sequence': '', 'in_silico_passed': true}.")
-    assays: list[dict[str, Any]] = Field(min_length=2, description="List of wet-lab assay dicts: {'design_id', 'value', 'higher_is_better': false, 'censoring': 'exact', 'is_hit': true/false}.")
+    designs: list[DBTLDesignItem] = Field(min_length=2, description="List of registered design items.")
+    assays: list[DBTLAssayItem] = Field(min_length=2, description="List of wet-lab assay measurement items.")
     batch_size: int = Field(default=4, ge=1, le=96, description="Number of untested candidates to propose for the next wet-lab round.")
-    acquisition: str = Field(default="ei", description="Active-learning acquisition function: 'ei', 'ucb', 'pi', or 'ts'.")
+    acquisition: AcquisitionKind = Field(default="ei", description="Active-learning acquisition function: 'ei', 'ucb', 'pi', or 'ts'.")
     log_transform: bool = Field(default=False, description="Apply log10 transform to assay values (recommended for KD/IC50 in nM).")
+    ledger_path: str | None = Field(default=None, description="Optional persistent JSONL path to load/append DBTL ledger across sessions.")
 
 
 class AnalyzeSolvationInput(BaseModel):
@@ -255,11 +299,29 @@ class AnalyzePHSwitchInput(BaseModel):
 class ScoreMLIPInput(BaseModel):
     pose_id: str = Field(description="Pose handle to evaluate with the pluggable MLIP backend.")
     interface: str | None = Field(default=None, description="Optional interface split (e.g. 'E_I') to also compute rigid binding dG in kcal/mol.")
+    total_charge: int = Field(default=0, description="Formal net system charge (used for charge-conserving electrostatics and MLIP backends).")
+
+
+class VoICandidateItem(BaseModel):
+    candidate_id: str = Field(description="Unique candidate identifier.")
+    mean_utility: float = Field(description="Posterior mean utility estimate.")
+    std_utility: float = Field(ge=0.0, description="Posterior uncertainty (standard deviation).")
+    is_vetoed: bool = Field(default=False, description="True if candidate failed a hard safety veto.")
+
+
+class VoIActionItem(BaseModel):
+    action_id: str = Field(description="Unique action identifier.")
+    action_kind: Literal["cofold_draws", "md_relax", "mlip_rescore", "wet_lab_assay", "custom"] = Field(description="Type of computation or wet-lab assay.")
+    candidate_id: str = Field(description="Target candidate_id to evaluate.")
+    cost_usd: float = Field(gt=0.0, description="Direct financial cost in USD (> 0).")
+    turnaround_hours: float = Field(default=1.0, ge=0.0, description="Wall-clock turnaround in hours.")
+    measurement_noise_std: float = Field(default=0.05, ge=0.0, description="Expected measurement noise std.")
+    description: str = Field(default="", description="Optional action description.")
 
 
 class PlanNextActionInput(BaseModel):
-    candidates: list[dict[str, Any]] = Field(min_length=1, description="List of candidate belief dicts: {'candidate_id', 'mean_utility', 'std_utility', 'is_vetoed': false}.")
-    actions: list[dict[str, Any]] = Field(min_length=1, description="List of action dicts: {'action_id', 'action_kind', 'candidate_id', 'cost_usd', 'turnaround_hours': 1.0, 'measurement_noise_std': 0.05}.")
+    candidates: list[VoICandidateItem] = Field(min_length=1, description="List of candidate posterior belief items.")
+    actions: list[VoIActionItem] = Field(min_length=1, description="List of available computation or wet-lab action items.")
     budget_usd: float = Field(default=1000.0, gt=0.0, description="Remaining financial budget in USD.")
     time_cost_per_hour_usd: float = Field(default=0.0, ge=0.0, description="Optional wall-clock opportunity cost per hour.")
     min_voi_per_effective_cost: float = Field(default=1e-4, ge=0.0, description="Stopping rule ROI threshold.")
@@ -272,18 +334,85 @@ class RouteToAssayInput(BaseModel):
     has_noncanonical_aa: bool = Field(default=False, description="Whether the construct requires non-canonical amino acids.")
 
 
+class MetricRuleItem(BaseModel):
+    name: str = Field(description="Metric key name.")
+    direction: Literal["max", "min"] = Field(default="max", description="'max' (higher is better) or 'min' (lower is better).")
+    min_gain: float = Field(default=0.0, description="Minimum required oriented improvement.")
+    max_regression: float = Field(default=0.0, ge=0.0, description="Maximum tolerated oriented regression.")
+
+
+class VetoRuleItem(BaseModel):
+    name: str = Field(description="Veto metric key name.")
+    op: Literal["<=", ">=", "<", ">"] = Field(default="<=", description="Comparison operator.")
+    threshold: float = Field(description="Hard veto cutoff value.")
+
+
 class AcceptImprovementInput(BaseModel):
     baseline: dict[str, float] = Field(description="Baseline candidate metric dictionary.")
     candidate: dict[str, float] = Field(description="Proposed candidate metric dictionary.")
-    primary_rules: list[dict[str, Any]] = Field(default_factory=list, description="Primary gain rules: [{'name', 'direction': 'max'|'min', 'min_gain': 0.0}].")
-    orthogonal_rules: list[dict[str, Any]] = Field(default_factory=list, description="Orthogonal non-regression/corroboration rules: [{'name', 'direction', 'min_gain': 0.0, 'max_regression': 0.0}].")
-    vetoes: list[dict[str, Any]] = Field(default_factory=list, description="Hard veto rules: [{'name', 'op': '<='|'>=', 'threshold': 15.0}].")
+    primary_rules: list[MetricRuleItem] = Field(default_factory=list, description="Primary gain rules.")
+    orthogonal_rules: list[MetricRuleItem] = Field(default_factory=list, description="Orthogonal non-regression/corroboration rules.")
+    vetoes: list[VetoRuleItem] = Field(default_factory=list, description="Hard biophysical safety veto rules.")
     require_n_orthogonal_non_regressing: int = Field(default=0, ge=0)
     require_n_orthogonal_improving: int = Field(default=0, ge=0)
+    reject_if_missing_orthogonal: bool = Field(default=False, description="Fail closed if any declared orthogonal metric is missing.")
 
 
 class SaveWorkspaceInput(BaseModel):
     directory: str = Field(description="Destination directory path for durable workspace snapshot (poses + PredictedComplex arrays + SHA-256 ledger).")
+
+
+class LoadWorkspaceInput(BaseModel):
+    directory: str = Field(description="Source directory path of a previously saved AgentWorkspace snapshot.")
+    device: str | None = Field(default=None, description="Optional device override ('auto', 'cuda', or 'cpu').")
+
+
+class DropPoseInput(BaseModel):
+    pose_id: str = Field(description="Pose handle to drop from workspace memory (provenance ledger remains immutable).")
+
+
+class SelectHitPortfolioInput(BaseModel):
+    hit_probabilities: dict[str, float] = Field(description="Mapping design_name -> calibrated hit probability in [0, 1].")
+    k: int = Field(default=5, ge=1, le=96, description="Wet-lab synthesis budget (number of designs to select).")
+    pose_ids: list[str] | None = Field(default=None, description="Optional workspace pose handles matching keys in hit_probabilities for 3D TM+sequence similarity.")
+    sequences: dict[str, str] | None = Field(default=None, description="Optional mapping design_name -> sequence for similarity correlation.")
+    correlation: float = Field(default=0.80, ge=0.0, le=1.0, description="Copula correlation strength rho in [0, 1].")
+
+
+class FunnelRungItem(BaseModel):
+    name: str = Field(description="Rung identifier (e.g. 'rung1_screen').")
+    total_draws: int = Field(ge=1, le=50, description="Cumulative stochastic draws at this rung.")
+    threshold: float | None = Field(default=None, description="Optional numeric pass threshold.")
+    acceptance: AcceptanceMode | None = Field(default=None, description="'any_max', 'mean', 'median', or 'lcb'.")
+    sigma_w: float | None = Field(default=None, gt=0.0, description="Optional within-design noise std for sigma-margin thresholding.")
+    z_margin: float = Field(default=1.65, ge=0.0, description="Sigma-margin multiplier for noise-aware early rungs.")
+
+
+class PlanFunnelInput(BaseModel):
+    rungs: list[FunnelRungItem] = Field(min_length=1, description="Ordered successive-halving funnel rungs.")
+    true_positive_mean: float = Field(description="Expected true-positive metric mean.")
+    sigma_w: float = Field(gt=0.0, description="Within-design stochastic draw standard deviation (> 0).")
+    default_threshold: float | None = Field(default=None, description="Default pass cutoff if a rung omits threshold.")
+    higher_is_better: bool = Field(default=True, description="Metric orientation.")
+    default_acceptance: AcceptanceMode = Field(default="mean", description="Default rung acceptance mode.")
+    lcb_alpha: float = Field(default=0.10, gt=0.0, lt=0.5, description="One-sided alpha for LCB non-central-t FNR calculation.")
+
+
+class CheckRankingFragilityInput(BaseModel):
+    scores_by_condition: dict[str, dict[str, float]] = Field(description="Mapping condition_name -> {candidate_id: score} (>= 2 conditions).")
+    top_k: int = Field(default=5, ge=1, le=100, description="Shortlist size to audit for membership flips.")
+    higher_is_better: bool = Field(default=True, description="Score orientation.")
+
+
+class GuidedTriageInput(BaseModel):
+    path: str | None = Field(default=None, description="Optional PDB/mmCIF path to load automatically (if pose_id is not already loaded).")
+    boltz_dir: str | None = Field(default=None, description="Optional Boltz output directory to load automatically.")
+    alphafold_dir: str | None = Field(default=None, description="Optional AlphaFold output directory to load automatically.")
+    pose_id: str | None = Field(default=None, description="Existing workspace pose_id (or friendly name when loading from path).")
+    interface: str | None = Field(default=None, description="Optional interface spec like 'E_I' or 'HL_A' (auto-inferred on 2-chain complexes if omitted!).")
+    target_epitope: list[str] | None = Field(default=None, description="Optional target epitope labels (e.g. ['C:45', 'C:48-52']).")
+    prepare_ligands: bool = Field(default=False, description="Parameterize small-molecule ligands with RosettaGenFF when loading mmCIF.")
+    ph: float = Field(default=7.4, ge=1.0, le=13.0, description="Operating pH.")
 
 
 # ---------------------------------------------------------------------------
@@ -292,7 +421,7 @@ class SaveWorkspaceInput(BaseModel):
 
 @dataclass(frozen=True)
 class ToolResponse:
-    """Canonical structured response envelope returned to AI agents."""
+    """Canonical structured response envelope returned to AI agents with built-in scientific guardrails."""
 
     ok: bool
     tool: str
@@ -300,6 +429,7 @@ class ToolResponse:
     data: dict[str, Any]
     pose_id: str | None = None
     next_suggested_tools: tuple[str, ...] = ()
+    guardrails: tuple[str, ...] = ()
     error_type: str | None = None
     error_message: str | None = None
     recovery_hint: str | None = None
@@ -316,6 +446,8 @@ class ToolResponse:
             payload["data"] = self.data
             if self.next_suggested_tools:
                 payload["next_suggested_tools"] = list(self.next_suggested_tools)
+            if self.guardrails:
+                payload["guardrails"] = list(self.guardrails)
         else:
             payload["error_type"] = self.error_type
             payload["error_message"] = self.error_message
@@ -643,9 +775,45 @@ class AgentToolbox:
         )
         self._register(
             "save_workspace",
-            "Persist the complete stateful AgentWorkspace (all Poses, PredictedComplex arrays, and SHA-256 provenance DAG) to a portable directory snapshot.",
+            "Persist the complete stateful AgentWorkspace (all Poses, ligands, PredictedComplex arrays, and SHA-256 provenance DAG) to a portable directory snapshot.",
             SaveWorkspaceInput,
             self._handle_save_workspace,
+        )
+        self._register(
+            "load_workspace",
+            "Restore a previously saved AgentWorkspace directory snapshot (all Poses, ligands, PredictedComplex arrays, and provenance DAG) into the active session.",
+            LoadWorkspaceInput,
+            self._handle_load_workspace,
+        )
+        self._register(
+            "drop_pose",
+            "Remove a pose handle from workspace memory while preserving the immutable SHA-256 provenance ledger.",
+            DropPoseInput,
+            self._handle_drop_pose,
+        )
+        self._register(
+            "select_hit_portfolio",
+            "Order-invariant correlated Gaussian-copula wet-lab hit portfolio optimizer maximizing joint P(>=1 hit) across diverse clusters.",
+            SelectHitPortfolioInput,
+            self._handle_select_hit_portfolio,
+        )
+        self._register(
+            "plan_funnel",
+            "Noise-aware successive-halving funnel planner computing exact per-rung FNR and cumulative true-positive recall BEFORE spending GPU compute.",
+            PlanFunnelInput,
+            self._handle_plan_funnel,
+        )
+        self._register(
+            "check_ranking_fragility",
+            "Cross-condition ranking fragility audit detecting whether top-k shortlists flip across pH, force fields, or predictors.",
+            CheckRankingFragilityInput,
+            self._handle_check_ranking_fragility,
+        )
+        self._register(
+            "guided_triage",
+            "Foolproof one-call Glass-Box autopilot: loads/validates structure, auto-detects modality (antibody/VHH, ligand, protein-protein, monomer), runs unified DesignDoctor + solvation + assay routing, lists DO-NOT-MUTATE anchors/disulfides/ligands, and returns an exact next-step plan.",
+            GuidedTriageInput,
+            self._handle_guided_triage,
         )
 
     def _handle_load_pose(self, inp: LoadPoseInput) -> ToolResponse:
@@ -679,7 +847,14 @@ class AgentToolbox:
             op = "load_alphafold"
             params = {"alphafold_dir": inp.alphafold_dir, "chains": inp.chains}
         elif inp.path:
-            if inp.fix_structure and not inp.prepare_ligands:
+            if inp.fix_structure and inp.prepare_ligands:
+                raise ValueError(
+                    "Cannot combine fix_structure=True with prepare_ligands=True in a single load_pose call "
+                    "(PDBFixer removes non-protein heterogens unless keep_water/ligand handling is run separately). "
+                    "Use prepare_ligands=True directly for clean protein-ligand mmCIF files, or fix_structure=True "
+                    "for canonical protein structures."
+                )
+            if inp.fix_structure:
                 prep_rep = prepare_structure(
                     inp.path,
                     chains=inp.chains,
@@ -799,11 +974,22 @@ class AgentToolbox:
             interface=inp.interface,
             designable_chains=inp.designable_chains,
             pack_separated=inp.pack_separated,
+            check_solvation=inp.check_solvation,
+            check_antibody=inp.check_antibody,
+            check_stability=inp.check_stability,
         ).diagnose(target)
         bucket = rep.failure_bucket()
         payload = rep.to_dict()
         payload["failure_bucket"] = bucket.to_dict()  # type: ignore[attr-defined]
         top_defects = [f"{d.defect_type}@{','.join(d.residues)}" for d in rep.defects[:4]]
+        guards: list[str] = []
+        if rep.protected_anchors:
+            guards.append(
+                f"DO NOT MUTATE protected binding anchors: {rep.protected_anchors[:8]}."
+            )
+        guards.append(
+            "In-silico scores are relative physical indicators, not wet-lab proof; verify edits with explain_diff and accept_improvement."
+        )
         return ToolResponse(
             ok=True,
             tool="diagnose_pose",
@@ -815,6 +1001,7 @@ class AgentToolbox:
             ),
             data=payload,
             next_suggested_tools=("repair_pose", "relax_pose", "alanine_scan"),
+            guardrails=tuple(guards),
         )
 
     def _handle_explain_diff(self, inp: ExplainDiffInput) -> ToolResponse:
@@ -866,6 +1053,23 @@ class AgentToolbox:
 
     def _handle_mutate_pose(self, inp: MutatePoseInput) -> ToolResponse:
         pose = self.workspace.get(inp.pose_id)
+        # Foolproof guardrails: refuse mutating small-molecule ligands or structural disulfide cysteines
+        res_by_lbl = {r.pdb_label: r for r in pose.residues}
+        target_res = res_by_lbl.get(inp.target.strip())
+        if target_res is not None:
+            if pose.ligand_mask[target_res.index] or not target_res.is_polymer:
+                raise ValueError(
+                    f"Refusing to mutate non-polymer/ligand residue `{inp.target}` ({target_res.res_name}). "
+                    "Use `analyze_ligand` to inspect ligand contacts instead."
+                )
+            if not inp.allow_disulfide_mutation:
+                ds_idx = {b.res_i for b in find_disulfides(pose)} | {b.res_j for b in find_disulfides(pose)}
+                if target_res.index in ds_idx:
+                    raise ValueError(
+                        f"Refusing to mutate structural disulfide cysteine `{inp.target}` "
+                        "(breaking a disulfide destabilizes the fold). Pass `allow_disulfide_mutation=True` "
+                        "only if disulfide removal is explicitly intended."
+                    )
         mut = MutateResidueMover(
             inp.target, inp.new_aa, repack_radius=inp.repack_radius
         ).apply(pose)
@@ -883,6 +1087,9 @@ class AgentToolbox:
             summary=f"Mutated `{inp.pose_id}` at {inp.target} -> {inp.new_aa}, stored as `{entry.pose_id}`.",
             data={"ledger_entry": entry.to_dict()},
             next_suggested_tools=("explain_diff", "diagnose_pose", "analyze_interface"),
+            guardrails=(
+                f"Always verify `{entry.pose_id}` against `{inp.pose_id}` using `explain_diff` and `accept_improvement` before advancing.",
+            ),
         )
 
     def _handle_relax_pose(self, inp: RelaxPoseInput) -> ToolResponse:
@@ -1012,8 +1219,9 @@ class AgentToolbox:
         )
 
     def _handle_campaign_rank(self, inp: CampaignRankInput) -> ToolResponse:
-        poses = [self.workspace.get(pid) for pid in inp.pose_ids]
-        rep = CampaignAnalyzer(interface=inp.interface).analyze_poses(poses)
+        # Preserve PredictedComplex (PAE/pLDDT) arrays so confidence gates are NEVER silently dropped!
+        items = [self.workspace.get_pose_or_complex(pid) for pid in inp.pose_ids]
+        rep = CampaignAnalyzer(interface=inp.interface).analyze_poses(items)
         top_bottle = rep.bottlenecks[0].gate_name if rep.bottlenecks else "none"
         return ToolResponse(
             ok=True,
@@ -1023,7 +1231,7 @@ class AgentToolbox:
                 f"({[e.name for e in rep.pareto_front[:5]]}); top bottleneck gate: `{top_bottle}`."
             ),
             data=rep.to_dict(),
-            next_suggested_tools=("shortlist_diverse", "diagnose_pose", "repair_pose", "save_pose"),
+            next_suggested_tools=("shortlist_diverse", "select_hit_portfolio", "diagnose_pose", "repair_pose"),
         )
 
     def _handle_make_decoys(self, inp: MakeDecoysInput) -> ToolResponse:
@@ -1091,8 +1299,8 @@ class AgentToolbox:
                 return compute_packstat(p).packstat
             assert inp.interface is not None
             if m == "sc_value":
-                lhs, rhs = inp.interface.split("_", 1)
-                return compute_shape_complementarity(p, list(lhs), list(rhs)).sc
+                pa, pb = parse_interface_spec(p, inp.interface)
+                return compute_shape_complementarity(p, list(pa), list(pb)).sc
             rep = InterfaceAnalyzer(inp.interface, pack_separated=False).analyze(p)
             return float(getattr(rep, m))
 
@@ -1139,13 +1347,17 @@ class AgentToolbox:
         )
 
     def _handle_shortlist_diverse(self, inp: ShortlistDiverseInput) -> ToolResponse:
-        poses = [self.workspace.get(pid) for pid in inp.pose_ids]
-        camp = CampaignAnalyzer(interface=inp.interface).analyze_poses(poses)
+        # Preserve PredictedComplex (PAE/pLDDT) arrays AND full DEFAULT_HARD_VETOES (SAP + liabilities + clashscore)!
+        items = [self.workspace.get_pose_or_complex(pid) for pid in inp.pose_ids]
+        raw_poses = [self.workspace.get(pid) for pid in inp.pose_ids]
+        camp = CampaignAnalyzer(interface=inp.interface).analyze_poses(items)
+        vetoes = dict(DEFAULT_HARD_VETOES)
+        vetoes["clashscore"] = ("<=", inp.max_clashscore)
         sl = select_diverse_shortlist(
             camp,
-            poses=poses,
+            poses=raw_poses,
             k=inp.k,
-            hard_vetoes={"clashscore": ("<=", inp.max_clashscore)},
+            hard_vetoes=vetoes,
             tm_threshold=inp.tm_threshold,
             seq_id_threshold=inp.seq_id_threshold,
         )
@@ -1157,7 +1369,7 @@ class AgentToolbox:
                 f"({sl.n_vetoed} vetoed, {sl.n_clusters} clusters): {[s.name for s in sl.selected]}."
             ),
             data=sl.to_dict(),
-            next_suggested_tools=("score_interface_ensemble", "save_pose"),
+            next_suggested_tools=("select_hit_portfolio", "score_interface_ensemble", "save_pose"),
         )
 
     def _handle_analyze_antibody(self, inp: AnalyzeAntibodyInput) -> ToolResponse:
@@ -1239,38 +1451,39 @@ class AgentToolbox:
         )
 
     def _handle_dbtl_advise(self, inp: DBTLAdviseInput) -> ToolResponse:
-        ledger = DBTLLedger()
+        ledger = DBTLLedger(inp.ledger_path) if inp.ledger_path else DBTLLedger()
         for d in inp.designs:
             ledger.register_design(
-                str(d["design_id"]),
-                round_id=int(d.get("round_id", 0)),
-                sequence=str(d.get("sequence", "")),
-                features=d.get("features", {}),
-                failure_bucket=str(d.get("failure_bucket", "unknown")),
-                in_silico_passed=bool(d.get("in_silico_passed", True)),
+                d.design_id,
+                round_id=d.round_id,
+                sequence=d.sequence,
+                features=d.features,
+                failure_bucket=d.failure_bucket,
+                in_silico_passed=d.in_silico_passed,
             )
         for a in inp.assays:
             ledger.record_assay(
-                str(a["design_id"]),
+                a.design_id,
                 inp.assay_name,
-                float(a["value"]),
-                higher_is_better=bool(a.get("higher_is_better", False)),
-                censoring=str(a.get("censoring", "exact")),  # type: ignore[arg-type]
-                is_hit=a.get("is_hit"),
-                hit_threshold=a.get("hit_threshold"),
+                a.value,
+                higher_is_better=a.higher_is_better,
+                censoring=a.censoring,
+                outcome_status=a.outcome_status,
+                is_hit=a.is_hit,
+                hit_threshold=a.hit_threshold,
             )
         audit_dict: dict[str, object] | None = None
+        audit_warning: str | None = None
         try:
             audit_rep = ledger.audit_in_silico_judges(inp.assay_name, n_bootstrap=200)
             audit_dict = audit_rep.to_dict()
-        except ValueError:
-            audit_dict = None
+        except ValueError as exc:
+            audit_warning = str(exc)
 
         al_dict: dict[str, object] | None = None
         untested = ledger.untested_designs(inp.assay_name)
         if untested:
-            acq: AcquisitionKind = inp.acquisition.lower()  # type: ignore[assignment]
-            advisor = ActiveLearningAdvisor(acquisition=acq, log_transform=inp.log_transform)
+            advisor = ActiveLearningAdvisor(acquisition=inp.acquisition, log_transform=inp.log_transform)
             al_rep = advisor.propose_next_round(
                 ledger,
                 inp.assay_name,
@@ -1279,6 +1492,11 @@ class AgentToolbox:
             al_dict = al_rep.to_dict()
 
         n_prop = len(al_dict["proposals"]) if isinstance(al_dict, dict) else 0
+        guards: list[str] = []
+        if audit_warning:
+            guards.append(f"Prospective judge audit skipped: {audit_warning}")
+        if not inp.ledger_path:
+            guards.append("Pass `ledger_path` to persist DBTL designs/assays across sessions.")
         return ToolResponse(
             ok=True,
             tool="dbtl_advise",
@@ -1288,9 +1506,11 @@ class AgentToolbox:
             ),
             data={
                 "prospective_audit": audit_dict,
+                "audit_warning": audit_warning,
                 "active_learning": al_dict,
             },
-            next_suggested_tools=("diagnose_pose", "repair_pose", "campaign_rank"),
+            next_suggested_tools=("plan_next_action", "diagnose_pose", "repair_pose"),
+            guardrails=tuple(guards),
         )
 
     def _handle_analyze_solvation(self, inp: AnalyzeSolvationInput) -> ToolResponse:
@@ -1370,8 +1590,19 @@ class AgentToolbox:
     def _handle_score_mlip(self, inp: ScoreMLIPInput) -> ToolResponse:
         pose = self.workspace.get(inp.pose_id)
         mlip = MLIPScoreFunction(device=pose.device)
+        is_proxy = isinstance(mlip.backend, AnalyticalNonbondedBackend)
+        guards: tuple[str, ...] = (
+            (
+                "Using built-in AnalyticalNonbondedBackend (classical soft-core LJ+Coulomb proxy); "
+                "plug MACE-OFF/UMA/ORB via ASECalculatorBackend for quantum-grade DFT accuracy.",
+            )
+            if is_proxy
+            else ()
+        )
         if inp.interface:
             brep = mlip.score_binding(pose, inp.interface)
+            payload = brep.to_dict()
+            payload["is_classical_proxy"] = is_proxy
             return ToolResponse(
                 ok=True,
                 tool="score_mlip",
@@ -1380,10 +1611,13 @@ class AgentToolbox:
                     f"MLIP (`{brep.backend_name}`) `{inp.pose_id}` ({inp.interface}): "
                     f"dG_bind={brep.dG_bind.value:+.2f} kcal/mol."
                 ),
-                data=brep.to_dict(),
+                data=payload,
                 next_suggested_tools=("diagnose_pose", "analyze_solvation"),
+                guardrails=guards,
             )
-        rep = mlip.score_pose(pose)
+        rep = mlip.score_pose(pose, total_charge=inp.total_charge)
+        payload = rep.to_dict()
+        payload["is_classical_proxy"] = is_proxy
         return ToolResponse(
             ok=True,
             tool="score_mlip",
@@ -1392,29 +1626,30 @@ class AgentToolbox:
                 f"MLIP (`{rep.backend_name}`) `{inp.pose_id}`: "
                 f"E={rep.energy.value:+.2f} kcal/mol, fmax={rep.fmax_kcal_mol_A:.2f} kcal/(mol*A)."
             ),
-            data=rep.to_dict(),
+            data=payload,
             next_suggested_tools=("steer_pose", "relax_pose"),
+            guardrails=guards,
         )
 
     def _handle_plan_next_action(self, inp: PlanNextActionInput) -> ToolResponse:
         beliefs = [
             CandidateBelief(
-                candidate_id=str(c["candidate_id"]),
-                mean_utility=float(c["mean_utility"]),
-                std_utility=float(c["std_utility"]),
-                is_vetoed=bool(c.get("is_vetoed", False)),
+                candidate_id=c.candidate_id,
+                mean_utility=c.mean_utility,
+                std_utility=c.std_utility,
+                is_vetoed=c.is_vetoed,
             )
             for c in inp.candidates
         ]
         actions = [
             ActionSpec(
-                action_id=str(a["action_id"]),
-                action_kind=str(a["action_kind"]),  # type: ignore[arg-type]
-                candidate_id=str(a["candidate_id"]),
-                cost_usd=float(a["cost_usd"]),
-                turnaround_hours=float(a.get("turnaround_hours", 1.0)),
-                measurement_noise_std=float(a.get("measurement_noise_std", 0.05)),
-                description=str(a.get("description", "")),
+                action_id=a.action_id,
+                action_kind=a.action_kind,
+                candidate_id=a.candidate_id,
+                cost_usd=a.cost_usd,
+                turnaround_hours=a.turnaround_hours,
+                measurement_noise_std=a.measurement_noise_std,
+                description=a.description,
             )
             for a in inp.actions
         ]
@@ -1469,32 +1704,29 @@ class AgentToolbox:
         policy = SelectionPolicy(
             primary_rules=tuple(
                 MetricRule(
-                    name=str(r["name"]),
-                    direction=str(r.get("direction", "max")),  # type: ignore[arg-type]
-                    min_gain=float(r.get("min_gain", 0.0)),
-                    max_regression=float(r.get("max_regression", 0.0)),
+                    name=r.name,
+                    direction=r.direction,
+                    min_gain=r.min_gain,
+                    max_regression=r.max_regression,
                 )
                 for r in inp.primary_rules
             ),
             orthogonal_rules=tuple(
                 MetricRule(
-                    name=str(r["name"]),
-                    direction=str(r.get("direction", "max")),  # type: ignore[arg-type]
-                    min_gain=float(r.get("min_gain", 0.0)),
-                    max_regression=float(r.get("max_regression", 0.0)),
+                    name=r.name,
+                    direction=r.direction,
+                    min_gain=r.min_gain,
+                    max_regression=r.max_regression,
                 )
                 for r in inp.orthogonal_rules
             ),
             vetoes=tuple(
-                VetoRule(
-                    name=str(v["name"]),
-                    op=str(v.get("op", "<=")),  # type: ignore[arg-type]
-                    threshold=float(v["threshold"]),
-                )
+                VetoRule(name=v.name, op=v.op, threshold=v.threshold)
                 for v in inp.vetoes
             ),
             require_n_orthogonal_non_regressing=inp.require_n_orthogonal_non_regressing,
             require_n_orthogonal_improving=inp.require_n_orthogonal_improving,
+            reject_if_missing_orthogonal=inp.reject_if_missing_orthogonal,
         )
         rep = accept_improvement(inp.baseline, inp.candidate, policy)
         return ToolResponse(
@@ -1519,5 +1751,263 @@ class AgentToolbox:
                 "n_poses": len(self.workspace.list_poses()),
                 "n_ledger_entries": len(self.workspace.ledger()),
             },
+            next_suggested_tools=("load_workspace", "list_poses"),
+        )
+
+    def _handle_load_workspace(self, inp: LoadWorkspaceInput) -> ToolResponse:
+        restored = AgentWorkspace.load_snapshot(inp.directory, device=inp.device)
+        self.workspace = restored
+        poses = self.workspace.list_poses()
+        return ToolResponse(
+            ok=True,
+            tool="load_workspace",
+            summary=f"Restored durable workspace snapshot from `{inp.directory}` ({len(poses)} pose(s), {len(self.workspace.ledger())} ledger step(s)).",
+            data={"poses": poses, "n_ledger_entries": len(self.workspace.ledger())},
+            next_suggested_tools=("list_poses", "diagnose_pose"),
+        )
+
+    def _handle_drop_pose(self, inp: DropPoseInput) -> ToolResponse:
+        removed = self.workspace.drop(inp.pose_id)
+        if not removed:
+            raise KeyError(
+                f"Unknown pose_id {inp.pose_id!r}. Active handles: {[p['pose_id'] for p in self.workspace.list_poses()]}"
+            )
+        return ToolResponse(
+            ok=True,
+            tool="drop_pose",
+            pose_id=inp.pose_id,
+            summary=f"Dropped `{inp.pose_id}` from active memory (SHA-256 provenance ledger preserved).",
+            data={"dropped": True, "remaining_poses": len(self.workspace.list_poses())},
             next_suggested_tools=("list_poses",),
+        )
+
+    def _handle_select_hit_portfolio(self, inp: SelectHitPortfolioInput) -> ToolResponse:
+        pose_map: dict[str, Pose] | None = None
+        if inp.pose_ids:
+            pose_map = {pid: self.workspace.get(pid) for pid in inp.pose_ids}
+        rep = select_hit_portfolio(
+            inp.hit_probabilities,
+            k=inp.k,
+            poses=pose_map,
+            sequences=inp.sequences,
+            correlation=inp.correlation,
+        )
+        return ToolResponse(
+            ok=True,
+            tool="select_hit_portfolio",
+            summary=(
+                f"Selected {len(rep.selected)}/{inp.k} diverse designs: {[c.name for c in rep.selected]} "
+                f"| Order-invariant Gaussian-copula P(>=1 hit) = {100.0 * rep.joint_p_at_least_one:.1f}%."
+            ),
+            data=rep.to_dict(),
+            next_suggested_tools=("plan_next_action", "route_to_assay"),
+            guardrails=(
+                "Joint P(>=1 hit) assumes input hit_probabilities are calibrated on prospective/held-out data; raw uncalibrated scores are relative rankings only.",
+            ),
+        )
+
+    def _handle_plan_funnel(self, inp: PlanFunnelInput) -> ToolResponse:
+        rungs = [
+            FunnelRung(
+                name=r.name,
+                total_draws=r.total_draws,
+                threshold=r.threshold,
+                acceptance=r.acceptance,
+                sigma_w=r.sigma_w,
+                z_margin=r.z_margin,
+            )
+            for r in inp.rungs
+        ]
+        rep = plan_funnel(
+            rungs,
+            true_positive_mean=inp.true_positive_mean,
+            sigma_w=inp.sigma_w,
+            default_threshold=inp.default_threshold,
+            higher_is_better=inp.higher_is_better,
+            default_acceptance=inp.default_acceptance,
+            lcb_alpha=inp.lcb_alpha,
+        )
+        return ToolResponse(
+            ok=True,
+            tool="plan_funnel",
+            summary=(
+                f"Funnel plan ({len(rep.rungs)} rungs, sigma_w={rep.sigma_w:.3f}): "
+                f"expected cumulative TP recall={100.0 * rep.expected_cumulative_recall:.1f}% "
+                f"(FNR={100.0 * rep.expected_false_negative_rate:.1f}%, warnings={len(rep.warnings)})."
+            ),
+            data=rep.to_dict(),
+            next_suggested_tools=("score_interface_ensemble", "plan_next_action"),
+            guardrails=rep.warnings,
+        )
+
+    def _handle_check_ranking_fragility(self, inp: CheckRankingFragilityInput) -> ToolResponse:
+        rep = check_ranking_fragility(
+            inp.scores_by_condition,
+            top_k=inp.top_k,
+            higher_is_better=inp.higher_is_better,
+        )
+        return ToolResponse(
+            ok=True,
+            tool="check_ranking_fragility",
+            summary=(
+                f"Ranking fragility ({len(rep.conditions)} conditions, top-{rep.top_k}): "
+                f"mean Kendall tau={rep.mean_kendall_tau:.3f}, top-k Jaccard={rep.mean_topk_jaccard:.3f}, "
+                f"robust_core={list(rep.robust_core)}, fragile={list(rep.fragile_candidates)}."
+            ),
+            data=rep.to_dict(),
+            next_suggested_tools=("plan_next_action", "shortlist_diverse"),
+        )
+
+    def _handle_guided_triage(self, inp: GuidedTriageInput) -> ToolResponse:
+        """One-call foolproof Glass-Box autopilot guiding even weak LLMs to scientifically valid decisions."""
+        # 1. Resolve or load structure handle cleanly
+        sources = [bool(inp.path), bool(inp.boltz_dir), bool(inp.alphafold_dir)]
+        if sum(sources) > 1:
+            raise ValueError("Provide at most one of `path`, `boltz_dir`, or `alphafold_dir`.")
+        if sum(sources) == 1:
+            load_resp = self._handle_load_pose(
+                LoadPoseInput(
+                    path=inp.path,
+                    boltz_dir=inp.boltz_dir,
+                    alphafold_dir=inp.alphafold_dir,
+                    pose_id=inp.pose_id,
+                    prepare_ligands=inp.prepare_ligands,
+                )
+            )
+            assert load_resp.pose_id is not None
+            pid = load_resp.pose_id
+        elif inp.pose_id:
+            pid = inp.pose_id
+        else:
+            raise ValueError("Provide an existing `pose_id` or a structure source (`path`, `boltz_dir`, or `alphafold_dir`).")
+
+        pose_or_pred = self.workspace.get_pose_or_complex(pid)
+        pose = self.workspace.get(pid)
+
+        # 2. Auto-detect modality (antibody/VHH, protein-ligand, protein-protein, or monomer) & interface
+        ab_ann = annotate_antibody(pose)
+        ab_chains = [ch for ch, a in ab_ann.items() if a.is_antibody]
+        has_ligands = len(pose.ligand_residues) > 0
+        inferred_iface = inp.interface
+        if inferred_iface is None:
+            if ab_chains and len(ab_chains) < len(pose.chains):
+                ag_chains = [ch for ch in pose.chains if ch not in set(ab_chains)]
+                inferred_iface = f"{''.join(ab_chains)}_{''.join(ag_chains)}"
+            elif len(pose.chains) == 2:
+                inferred_iface = f"{pose.chains[0]}_{pose.chains[1]}"
+
+        if ab_chains:
+            modality = "antibody_complex" if inferred_iface else "antibody_monomer"
+        elif has_ligands:
+            modality = "protein_ligand_complex"
+        elif inferred_iface:
+            modality = "protein_protein_complex"
+        else:
+            modality = "monomer"
+
+        # 3. Unified Glass-Box diagnosis (DesignDoctor + solvation + antibody + stability + assay routing)
+        diag = DesignDoctor(
+            interface=inferred_iface,
+            pack_separated=False,
+            ph=inp.ph,
+            check_solvation=bool(inferred_iface),
+            check_antibody=bool(ab_chains),
+            check_stability=(modality == "monomer"),
+        ).diagnose(pose_or_pred)
+        bucket = diag.failure_bucket()
+        routing = route_to_assay(pose)
+
+        # 4. Collect exhaustive DO-NOT-MUTATE list (anchors + disulfides + ligands)
+        ds_labels = sorted(
+            {
+                pose.residues[idx].pdb_label
+                for b in find_disulfides(pose)
+                for idx in (b.res_i, b.res_j)
+            }
+        )
+        lig_labels = [f"{r.pdb_label}:{r.res_name}" for r in pose.ligand_residues]
+        do_not_mutate = sorted(set(diag.protected_anchors) | set(ds_labels) | set(lig_labels))
+
+        # 5. Build deterministic, foolproof next-step action plan
+        action_plan: list[dict[str, object]] = []
+        next_tools: list[str] = []
+        if diag.overall_status == "fail":
+            if diag.clash_report.clashscore > 15.0:
+                action_plan.append({
+                    "step": len(action_plan) + 1,
+                    "tool": "relax_pose",
+                    "args": {"pose_id": pid, "engine": "fastrelax", "constrain_ca": True},
+                    "why": f"High steric clashscore ({diag.clash_report.clashscore:.1f} > 15.0); relax before mutation scanning.",
+                })
+                next_tools.append("relax_pose")
+            action_plan.append({
+                "step": len(action_plan) + 1,
+                "tool": "repair_pose",
+                "args": {"pose_id": pid, "interface": inferred_iface, "max_mutations": 2},
+                "why": f"Closed-loop verified repair targeting top causal bottlenecks ({bucket.primary_bucket}) while protecting anchors/disulfides/ligands.",  # type: ignore[attr-defined]
+            })
+            next_tools.append("repair_pose")
+            action_plan.append({
+                "step": len(action_plan) + 1,
+                "tool": "explain_diff",
+                "args": {"pose_before": pid, "pose_after": f"{pid}_repaired"},
+                "why": "Verify causal energy, clash, and H-bond improvements after repair.",
+            })
+            next_tools.append("explain_diff")
+        else:
+            if inferred_iface:
+                action_plan.append({
+                    "step": len(action_plan) + 1,
+                    "tool": "score_interface_ensemble",
+                    "args": {"pose_id": pid, "interface": inferred_iface, "n": 5},
+                    "why": "Quantify median/IQR and floor convergence across stochastic packing draws.",
+                })
+                next_tools.append("score_interface_ensemble")
+            action_plan.append({
+                "step": len(action_plan) + 1,
+                "tool": "save_workspace",
+                "args": {"directory": "./demotic_workspace_snapshot"},
+                "why": "Checkpoint verified pose and SHA-256 provenance DAG.",
+            })
+            next_tools.append("save_workspace")
+
+        if inp.target_epitope and ab_chains:
+            action_plan.append({
+                "step": len(action_plan) + 1,
+                "tool": "analyze_antibody",
+                "args": {"pose_id": pid, "target_epitope": inp.target_epitope, "ph": inp.ph},
+                "why": "Verify exact contact recall/precision on requested target epitope.",
+            })
+            if "analyze_antibody" not in next_tools:
+                next_tools.append("analyze_antibody")
+
+        guardrails = (
+            f"DO NOT MUTATE these protected anchors / disulfides / ligands: {do_not_mutate[:12]}.",
+            "NEVER advance a modified pose without checking `explain_diff` and `accept_improvement` (Goodhart guard).",
+            "In-silico metrics are uncalibrated rankings unless certified via `dbtl_advise` against wet-lab assays.",
+        )
+
+        return ToolResponse(
+            ok=True,
+            tool="guided_triage",
+            pose_id=pid,
+            summary=(
+                f"Guided Triage `{pid}` ({modality}, interface={inferred_iface}): "
+                f"verdict={diag.overall_status.upper()}, bucket={bucket.primary_bucket}, "  # type: ignore[attr-defined]
+                f"gates={diag.n_pass}P/{diag.n_warn}W/{diag.n_fail}F, "
+                f"do_not_mutate={len(do_not_mutate)} site(s), assay_route=`{routing.primary_route}`."
+            ),
+            data={
+                "pose_id": pid,
+                "modality": modality,
+                "inferred_interface": inferred_iface,
+                "overall_status": diag.overall_status,
+                "failure_bucket": bucket.to_dict(),  # type: ignore[attr-defined]
+                "do_not_mutate": do_not_mutate,
+                "recommended_action_plan": action_plan,
+                "assay_routing": routing.to_dict(),
+                "diagnosis": diag.to_dict(),
+            },
+            next_suggested_tools=tuple(next_tools[:4]),
+            guardrails=guardrails,
         )

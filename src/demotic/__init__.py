@@ -43,6 +43,7 @@ from demotic.analysis import (
     compute_interface_confidence,
     compute_lddt,
     compute_packstat,
+    compute_per_residue_secondary_structure,
     compute_ramachandran,
     compute_rmsd,
     compute_sasa,
@@ -61,6 +62,10 @@ from demotic.analysis import (
     validate_structure,
 )
 from demotic.core import (
+    CANONICAL_PKA_ACIDIC,
+    CANONICAL_PKA_BASIC,
+    CANONICAL_PKA_CTERM,
+    CANONICAL_PKA_NTERM,
     AssayCondition,
     ClaimStatus,
     EvidenceAuditReport,
@@ -76,8 +81,12 @@ from demotic.core import (
     ProvenanceStamp,
     StructurePrepReport,
     ValidationScope,
+    atom_array_to_pdb_string,
+    atomic_write_json,
+    atomic_write_text,
     audit_evidence_claims,
     capture_provenance,
+    clean_atom_array,
     get_git_state,
     hash_file,
     hash_payload,
@@ -85,8 +94,14 @@ from demotic.core import (
     hash_poses,
     load_alphafold_complex,
     load_atom_array,
+    load_atom_array_from_string,
     load_boltz_complex,
+    parse_epitope_spec,
+    parse_interface_spec,
     prepare_structure,
+    residue_charge_at_ph,
+    sanitize_json_value,
+    wilson_ci95,
     write_atom_array,
 )
 from demotic.dbtl import (
@@ -371,9 +386,13 @@ from demotic.validation import (
     target_z_score,
 )
 
-__version__ = "0.9.0"
+__version__ = "1.0.0"
 
 __all__ = [
+    "CANONICAL_PKA_ACIDIC",
+    "CANONICAL_PKA_BASIC",
+    "CANONICAL_PKA_CTERM",
+    "CANONICAL_PKA_NTERM",
     "DEFAULT_DECOY_KINDS",
     "DEFAULT_HARD_VETOES",
     "DEFAULT_INTERFACE_FLOORS",
@@ -710,5 +729,17 @@ __all__ = [
     "update_hypotheses",
     "validate_structure",
     "validation",
+    "atom_array_to_pdb_string",
+    "atomic_write_json",
+    "atomic_write_text",
+    "audit_evidence_claims",
+    "clean_atom_array",
+    "compute_per_residue_secondary_structure",
+    "load_atom_array_from_string",
+    "parse_epitope_spec",
+    "parse_interface_spec",
+    "residue_charge_at_ph",
+    "sanitize_json_value",
+    "wilson_ci95",
     "write_atom_array",
 ]

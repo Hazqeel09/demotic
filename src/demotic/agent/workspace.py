@@ -163,14 +163,15 @@ class AgentWorkspace:
         return [e.to_dict() for e in self._ledger]
 
     def export_ledger(self, path: str | Path) -> Path:
-        out = Path(path)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(self.ledger(), indent=2), encoding="utf-8")
-        return out
+        from demotic.core.utils import atomic_write_json
+
+        return atomic_write_json(path, self.ledger())
 
     def save_snapshot(self, directory: str | Path) -> Path:
-        """Persist the entire workspace (all Poses, PredictedComplex arrays, and SHA-256 ledger) to disk."""
+        """Persist the entire workspace (all Poses, ligands, PredictedComplex arrays, and SHA-256 ledger) atomically."""
         import numpy as np
+
+        from demotic.core.utils import atomic_write_json
 
         snap_dir = Path(directory)
         poses_dir = snap_dir / "poses"
@@ -180,11 +181,15 @@ class AgentWorkspace:
 
         pose_manifest: list[dict[str, object]] = []
         for pid, pose in self._poses.items():
-            pdb_path = poses_dir / f"{pid}.pdb"
-            pose.save(pdb_path)
+            has_ligs = len(pose.ligand_residues) > 0
+            # Use mmCIF for ligand-bearing poses so chemical bond orders/CCD codes survive round-trip!
+            ext = "cif" if has_ligs else "pdb"
+            struct_path = poses_dir / f"{pid}.{ext}"
+            pose.save(struct_path)
             entry_meta: dict[str, object] = {
                 "pose_id": pid,
-                "structure_file": f"poses/{pid}.pdb",
+                "structure_file": f"poses/{pid}.{ext}",
+                "has_ligands": has_ligs,
                 "sha256": hash_pose(pose),
                 "has_prediction": pid in self._predictions,
             }
@@ -207,19 +212,17 @@ class AgentWorkspace:
                     "metadata": pred.metadata,
                     "has_arrays": bool(arrays),
                 }
-                (preds_dir / f"{pid}.json").write_text(
-                    json.dumps(pred_meta, indent=2), encoding="utf-8"
-                )
+                atomic_write_json(preds_dir / f"{pid}.json", pred_meta)
             pose_manifest.append(entry_meta)
 
         manifest = {
-            "schema_version": 1,
+            "schema_version": 2,
             "default_device": str(self.default_device),
             "counter": self._counter,
             "poses": pose_manifest,
             "ledger": self.ledger(),
         }
-        (snap_dir / "workspace.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+        atomic_write_json(snap_dir / "workspace.json", manifest)
         return snap_dir
 
     @classmethod
@@ -229,7 +232,7 @@ class AgentWorkspace:
         *,
         device: str | None = None,
     ) -> AgentWorkspace:
-        """Restore a durable ``AgentWorkspace`` snapshot (poses, confidence arrays & provenance DAG)."""
+        """Restore a durable ``AgentWorkspace`` snapshot (poses, ligands, confidence arrays & provenance DAG)."""
         import numpy as np
 
         snap_dir = Path(directory)
@@ -243,8 +246,14 @@ class AgentWorkspace:
 
         for row in manifest.get("poses", []):
             pid = str(row["pose_id"])
-            pdb_path = snap_dir / str(row["structure_file"])
-            pose = Pose.from_file(pdb_path, device=dev, name=pid)
+            struct_path = snap_dir / str(row["structure_file"])
+            has_ligs = bool(row.get("has_ligands", False))
+            pose = Pose.from_file(
+                struct_path,
+                device=dev,
+                prepare_ligands=has_ligs,
+                name=pid,
+            )
             ws._poses[pid] = pose
             if row.get("has_prediction"):
                 pmeta_path = snap_dir / "predictions" / f"{pid}.json"

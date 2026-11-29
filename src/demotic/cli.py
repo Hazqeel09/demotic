@@ -27,6 +27,11 @@ def _parse_chains(chains: str | None) -> list[str] | None:
     return [c.strip() for c in chains.split(",") if c.strip()]
 
 
+def _dump_json(payload: object) -> str:
+    """Emit strict RFC-8259 JSON (replaces NaN/Inf with null)."""
+    return json.dumps(dm.sanitize_json_value(payload), indent=2, allow_nan=False)
+
+
 @app.command()
 def info() -> None:
     """Show installed engines, GPU/CUDA availability, and OpenMM platforms."""
@@ -71,7 +76,7 @@ def score(
         payload["openmm_gbn2"] = omm.score_breakdown(pose).to_dict()
 
     if json_out:
-        typer.echo(json.dumps(payload, indent=2))
+        typer.echo(_dump_json(payload))
         return
 
     table = Table(title=f"Energy Breakdown: {structure.name} ({pose.device})")
@@ -147,7 +152,7 @@ def interface(
     )
     rep = analyzer.analyze(pose)
     if json_out:
-        typer.echo(json.dumps(rep.to_dict(), indent=2))
+        typer.echo(_dump_json(rep.to_dict()))
         return
 
     table = Table(title=f"Interface Analysis: {structure.name} ({partners})")
@@ -182,7 +187,7 @@ def alanine_scan(
     pose = dm.Pose.from_file(structure, chains=_parse_chains(chains), device=device)
     results = dm.AlanineScanner(interface=partners, n_replicates=replicates).scan(pose)
     if json_out:
-        typer.echo(json.dumps([r.to_dict() for r in results], indent=2))
+        typer.echo(_dump_json([r.to_dict() for r in results]))
         return
 
     table = Table(title=f"Alanine Scan Hotspots: {structure.name} ({partners})")
@@ -213,7 +218,7 @@ def validate(
     pose = dm.Pose.from_file(structure, chains=_parse_chains(chains), device=device)
     rep = dm.validate_structure(pose)
     if json_out:
-        typer.echo(json.dumps(rep.to_dict(), indent=2))
+        typer.echo(_dump_json(rep.to_dict()))
         return
 
     table = Table(title=f"Structural Quality Report: {structure.name}")
@@ -252,7 +257,7 @@ def dockq(
         "n_recovered_contacts": rep.n_recovered_contacts,
     }
     if json_out:
-        typer.echo(json.dumps(payload, indent=2))
+        typer.echo(_dump_json(payload))
         return
     console.print(
         f"[bold green]DockQ = {rep.dockq:.4f} ({rep.capri_class})[/bold green] | "
@@ -273,7 +278,7 @@ def ligand(
     pose = dm.Pose.from_file(structure, device=device, prepare_ligands=True)
     rep = dm.LigandInterfaceAnalyzer(ligand_resname=resname, compute_strain=strain).analyze(pose)
     if json_out:
-        typer.echo(json.dumps(rep.to_dict(), indent=2))
+        typer.echo(_dump_json(rep.to_dict()))
         return
 
     table = Table(title=f"Ligand Analysis: {structure.name} ({rep.ligand_label}:{rep.ligand_resname})")
@@ -310,7 +315,7 @@ def developability(
     pose = dm.Pose.from_file(structure, chains=_parse_chains(chains), device="cpu")
     rep = dm.compute_developability(pose, ph=ph)
     if json_out:
-        typer.echo(json.dumps(rep.to_dict(), indent=2))
+        typer.echo(_dump_json(rep.to_dict()))
         return
 
     table = Table(title=f"Developability Profile: {structure.name} (pH {ph})")
@@ -342,7 +347,7 @@ def confidence(
         plddt = np.full(pose.n_residues, 90.0, dtype=np.float64)
     rep = dm.compute_interface_confidence(pose, pae, plddt, partners, pae_cutoff=pae_cutoff)
     if json_out:
-        typer.echo(json.dumps(rep.to_dict(), indent=2))
+        typer.echo(_dump_json(rep.to_dict()))
         return
     console.print(
         f"[bold green]ipSAE_min={rep.ipsae_min:.4f} | ipSAE_max={rep.ipsae_max:.4f}[/bold green] | "
@@ -373,7 +378,7 @@ def dynamics(
     if output is not None:
         rep.final_pose.save(output)
     if json_out:
-        typer.echo(json.dumps(rep.to_dict(), indent=2))
+        typer.echo(_dump_json(rep.to_dict()))
         return
     console.print(
         f"[bold green]MD ({rep.platform}, {rep.total_time_ps:.2f} ps @ {rep.temperature_k:.0f} K)[/bold green] | "
@@ -398,7 +403,7 @@ def dock(
     if output is not None:
         res.best.pose.save(output)
     if json_out:
-        typer.echo(json.dumps(res.to_dict(), indent=2))
+        typer.echo(_dump_json(res.to_dict()))
         return
     best = res.best
     console.print(
@@ -436,7 +441,7 @@ def diagnose(
         markdown_out.parent.mkdir(parents=True, exist_ok=True)
         markdown_out.write_text(rep.to_markdown(), encoding="utf-8")
     if json_out:
-        typer.echo(json.dumps(rep.to_dict(), indent=2))
+        typer.echo(_dump_json(rep.to_dict()))
         return
     typer.echo(rep.to_markdown())
 
@@ -455,7 +460,7 @@ def diff(
     p1 = dm.Pose.from_file(after_path, chains=ch, device=device)
     rep = dm.explain_diff(p0, p1)
     if json_out:
-        typer.echo(json.dumps(rep.to_dict(), indent=2))
+        typer.echo(_dump_json(rep.to_dict()))
         return
     typer.echo(rep.to_markdown())
 
@@ -484,7 +489,7 @@ def repair(
     ).repair(pose)
     rep.repaired_pose.save(output)
     if json_out:
-        typer.echo(json.dumps(rep.to_dict(), indent=2))
+        typer.echo(_dump_json(rep.to_dict()))
         return
     console.print(
         f"[bold green]Repaired -> {output}[/bold green] | "
@@ -511,7 +516,7 @@ def campaign(
         markdown_out.parent.mkdir(parents=True, exist_ok=True)
         markdown_out.write_text(rep.to_markdown(), encoding="utf-8")
     if json_out:
-        typer.echo(json.dumps(rep.to_dict(), indent=2))
+        typer.echo(_dump_json(rep.to_dict()))
         return
     typer.echo(rep.to_markdown())
 
@@ -548,7 +553,7 @@ def tools_schema(
         raise typer.BadParameter(
             f"Unknown provider {provider!r}; expected one of: mcp, openai, anthropic, gemini."
         )
-    typer.echo(json.dumps(payload, indent=2))
+    typer.echo(_dump_json(payload))
 
 
 @app.command()
@@ -565,7 +570,7 @@ def provenance(
         strict_clean_git=strict_clean,
     )
     if json_out:
-        typer.echo(json.dumps(stamp.to_dict(), indent=2))
+        typer.echo(_dump_json(stamp.to_dict()))
         return
     console.print(f"[bold cyan]Provenance:[/bold cyan] {stamp.short_line()}")
     if stamp.git_dirty_files:
@@ -585,7 +590,7 @@ def ensemble(
     pose = dm.Pose.from_file(structure, chains=_parse_chains(chains), device=device)
     rep = dm.interface_score_ensemble(pose, partners, n=draws)
     if json_out:
-        typer.echo(json.dumps(rep.to_dict(), indent=2))
+        typer.echo(_dump_json(rep.to_dict()))
         return
     typer.echo(rep.to_markdown())
 
@@ -627,6 +632,145 @@ def decoys(
         d_meta["path"] = str(out_file)
         saved.append(d_meta)
     if json_out:
-        typer.echo(json.dumps(saved, indent=2))
+        typer.echo(_dump_json(saved))
         return
     console.print(f"[bold green]Generated {len(saved)} adversarial decoy(s)[/bold green] in {output_dir}")
+
+
+@app.command()
+def triage(
+    structure: Annotated[Path, typer.Argument(help="Input PDB/mmCIF structure file.")],
+    partners: Annotated[str | None, typer.Option("-i", "--interface", help="Interface split (auto-inferred on 2-chain/antibody complexes).")] = None,
+    prepare_ligands: Annotated[bool, typer.Option("--prepare-ligands", help="Parameterize small-molecule ligands with RosettaGenFF.")] = False,
+    ph: Annotated[float, typer.Option("--ph")] = 7.4,
+    device: Annotated[str, typer.Option("--device")] = "auto",
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """One-command Glass-Box autopilot: auto-detect modality, diagnose defects, list DO-NOT-MUTATE sites, and plan fixes."""
+    tb = dm.AgentToolbox(dm.AgentWorkspace(default_device=device))
+    resp = tb.call(
+        "guided_triage",
+        {
+            "path": str(structure),
+            "interface": partners,
+            "prepare_ligands": prepare_ligands,
+            "ph": ph,
+        },
+    )
+    if not resp.ok:
+        raise typer.BadParameter(f"{resp.error_type}: {resp.error_message}")
+    if json_out:
+        typer.echo(_dump_json(resp.to_dict()))
+        return
+    console.print(f"[bold cyan]{resp.summary}[/bold cyan]")
+    for g in resp.guardrails:
+        console.print(f"[yellow]Guardrail:[/yellow] {g}")
+    for step in resp.data.get("recommended_action_plan", []):
+        console.print(f"  {step['step']}. [green]{step['tool']}[/green] — {step['why']}")
+
+
+@app.command()
+def antibody(
+    structure: Annotated[Path, typer.Argument(help="Input antibody / VHH complex PDB or mmCIF.")],
+    epitope: Annotated[str | None, typer.Option("--epitope", help="Comma-separated epitope specs, e.g. 'C:45,C:48-52'.")] = None,
+    ph: Annotated[float, typer.Option("--ph")] = 7.4,
+    device: Annotated[str, typer.Option("--device")] = "auto",
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Run IMGT VH/VHH/VL annotation, Germinal paratope/CDR-helix audit, and Raybould TAP developability."""
+    pose = dm.Pose.from_file(structure, device=device)
+    ep_list = [e.strip() for e in epitope.split(",") if e.strip()] if epitope else None
+    rep = dm.analyze_antibody_interface(pose, target_epitope=ep_list, ph=ph)
+    if json_out:
+        typer.echo(_dump_json(rep.to_dict()))
+        return
+    typer.echo(rep.to_markdown())
+
+
+@app.command()
+def solvation(
+    structure: Annotated[Path, typer.Argument(help="Input complex PDB or mmCIF.")],
+    partners: Annotated[str, typer.Option("-i", "--interface", help="Interface split, e.g. 'E_I' or 'HL_A'.")],
+    grid_spacing: Annotated[float, typer.Option("--grid-spacing")] = 0.85,
+    device: Annotated[str, typer.Option("--device")] = "auto",
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Run Wesson-Eisenberg ASP desolvation decomposition and 3D enclosed cavity-water analysis."""
+    pose = dm.Pose.from_file(structure, device=device)
+    rep = dm.analyze_interface_solvation(pose, partners, grid_spacing=grid_spacing)
+    if json_out:
+        typer.echo(_dump_json(rep.to_dict()))
+        return
+    typer.echo(rep.to_markdown())
+
+
+@app.command("ph-switch")
+def ph_switch(
+    structure: Annotated[Path, typer.Argument(help="Input complex PDB or mmCIF.")],
+    partners: Annotated[str, typer.Option("-i", "--interface", help="Interface split, e.g. 'A_D'.")],
+    ph_high: Annotated[float, typer.Option("--ph-high")] = 7.4,
+    ph_low: Annotated[float, typer.Option("--ph-low")] = 5.5,
+    device: Annotated[str, typer.Option("--device")] = "auto",
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Compute Wyman-linkage + Born-desolvation pH-switch binding shift (e.g. blood 7.4 vs endosome 5.5)."""
+    pose = dm.Pose.from_file(structure, device=device)
+    rep = dm.analyze_ph_switch(pose, partners, ph_high=ph_high, ph_low=ph_low)
+    if json_out:
+        typer.echo(_dump_json(rep.to_dict()))
+        return
+    console.print(
+        f"[bold cyan]pH Switch ({partners}, {ph_high} -> {ph_low}):[/bold cyan] "
+        f"ddG = {rep.ddg_ph_switch.value:+.3f} kcal/mol | interface His={rep.n_interface_histidines} | "
+        f"acid_releasing={rep.is_acid_releasing_switch}"
+    )
+
+
+@app.command()
+def mlip(
+    structure: Annotated[Path, typer.Argument(help="Input PDB or mmCIF structure.")],
+    partners: Annotated[str | None, typer.Option("-i", "--interface", help="Optional interface split for binding dG.")] = None,
+    device: Annotated[str, typer.Option("--device")] = "auto",
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Score atomic potential energy (kcal/mol) and forces via Demotic's pluggable MLIP interface."""
+    pose = dm.Pose.from_file(structure, device=device)
+    scorer = dm.MLIPScoreFunction(device=pose.device)
+    if partners:
+        brep = scorer.score_binding(pose, partners)
+        if json_out:
+            typer.echo(_dump_json(brep.to_dict()))
+            return
+        console.print(
+            f"[bold cyan]MLIP ({brep.backend_name}, {partners}):[/bold cyan] "
+            f"dG_bind = {brep.dG_bind.value:+.2f} kcal/mol"
+        )
+        return
+    rep = scorer.score_pose(pose)
+    if json_out:
+        typer.echo(_dump_json(rep.to_dict()))
+        return
+    console.print(
+        f"[bold cyan]MLIP ({rep.backend_name}):[/bold cyan] "
+        f"E = {rep.energy.value:+.2f} kcal/mol | fmax = {rep.fmax_kcal_mol_A:.2f} kcal/(mol*A)"
+    )
+
+
+@app.command("route-assay")
+def route_assay(
+    structure: Annotated[Path, typer.Argument(help="Input PDB or mmCIF structure.")],
+    is_cyclic: Annotated[bool, typer.Option("--cyclic")] = False,
+    noncanonical: Annotated[bool, typer.Option("--noncanonical")] = False,
+    device: Annotated[str, typer.Option("--device")] = "auto",
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Recommend wet-lab synthesis/expression route (SPPS, display, E. coli, CHO/HEK) & QC checks."""
+    pose = dm.Pose.from_file(structure, device=device)
+    rep = dm.route_to_assay(pose, is_cyclic=is_cyclic, has_noncanonical_aa=noncanonical)
+    if json_out:
+        typer.echo(_dump_json(rep.to_dict()))
+        return
+    console.print(
+        f"[bold cyan]Assay Routing ({rep.modality}, {rep.total_length} aa):[/bold cyan] "
+        f"primary={rep.primary_route} | cost={rep.cost_class} | turnaround={rep.turnaround_class}"
+    )

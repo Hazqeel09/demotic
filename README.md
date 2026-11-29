@@ -88,11 +88,13 @@ pae, plddt = dm.load_confidence_arrays("pae_model_0.npz")
 conf = dm.compute_interface_confidence(relaxed, pae, plddt, "E_I")
 
 # 10. Glass-Box Diagnostics, Causal Diff, Automated Repair & Diverse Pareto Shortlist
-diag = dm.DesignDoctor(interface="E_I", designable_chains=["I"]).diagnose(pose)
+diag = dm.DesignDoctor(interface="E_I", designable_chains=["I"], check_solvation=True).diagnose(pose)
 repair = dm.DesignRepairer(interface="E_I", designable_chains=["I"]).repair(pose)
 diff = dm.explain_diff(pose, repair.repaired_pose)
-campaign = dm.CampaignAnalyzer(interface="E_I").analyze_poses([pose, relaxed, repair.repaired_pose])
-shortlist = dm.select_diverse_shortlist(campaign, poses=[pose, relaxed, repair.repaired_pose], k=5)
+relaxed.name, repair.repaired_pose.name = "2PTC_relaxed", "2PTC_repaired"
+variants = [pose, relaxed, repair.repaired_pose]
+campaign = dm.CampaignAnalyzer(interface="E_I").analyze_poses(variants)
+shortlist = dm.select_diverse_shortlist(campaign, poses=variants, k=5)
 
 # 11. Trustworthy Judges, Adversarial Decoys, Reproducibility/ICC & Ensemble Scoring
 decoys = dm.validation.make_decoys(pose, interface="E_I", kinds=("sequence_scramble", "greasy_interface", "rigid_body"))
@@ -111,7 +113,7 @@ sweep = runner.run(candidate_dict)                                          # Re
 
 Demotic is built from the ground up for autonomous AI scientists and coding agents (Claude Desktop, Claude Code, Cursor, Antigravity, OpenAI/Anthropic/Gemini SDKs):
 
-- **MCP Server (`demotic mcp`)**: Zero-dependency JSON-RPC 2.0 stdio server exposing 32 validated tools and two workspace resources (`demotic://workspace/poses`, `demotic://workspace/ledger`).
+- **MCP Server (`demotic mcp`)**: Zero-dependency JSON-RPC 2.0 stdio server exposing 38 strictly typed tools (including `guided_triage` autopilot with built-in scientific guardrails) and two workspace resources (`demotic://workspace/poses`, `demotic://workspace/ledger`).
 - **Stateful Handle Workspace + SHA-256 Provenance DAG**: Keeps multi-megabyte PDB coordinates out of LLM context windows while tracking every parent→child transformation.
 - **Multi-Provider Schemas**: Export strict Pydantic schemas via `AgentToolbox().openai_tools()`, `.anthropic_tools()`, `.gemini_tools()`, `.mcp_tools()`, or `demotic tools-schema --provider openai`.
 - **Agent Docs**: Includes [AGENTS.md](AGENTS.md) and [skills/demotic/SKILL.md](skills/demotic/SKILL.md).
@@ -192,12 +194,12 @@ Reproducible via `uv run python benchmarks/benchmark_demotic.py` on experimental
 
 ## Architecture (Strict Acyclic Layered DAG)
 
-- **Layer 0–1**: `demotic.types`, `demotic.core` (`Pose`, `PoseBatch`, sanitized PDB/mmCIF I/O), `demotic.native` (C++17+OpenMP Connolly $S_c$, multi-probe SASA, MolProbity clashscore).
-- **Layer 2**: `demotic.scoring` (`ScoreFunction` `beta2016` + single-pass pair decomposition + PyTorch autograd, differentiable `Restraint`s, `OpenMMScoreFunction` AMBER ff14SB/GBn2 with automatic platform kernel probing).
-- **Layer 3–4**: `demotic.selectors` (boolean algebra `&`, `|`, `~`, `-`), `demotic.movers` (`PackRotamers`, `MutateResidue`, `FastRelax`, `OpenMMRelax`, `DifferentiableOptimize`, `MonteCarlo`, `Align`, `SequenceMover` `>>`).
-- **Layer 5**: `demotic.analysis` (`InterfaceAnalyzer`, `surface`, `interactions`, `metrics` [clashscore/Ramachandran/RMSD/TM-score/lDDT/DockQ v2], `confidence` [Dunbrack ipSAE v4/pDockQ/pDockQ2/LIS]).
-- **Layer 6**: `demotic.ligand` (`LigandInterfaceAnalyzer`, PLIP profiler, RDKit properties), `demotic.dynamics` (`DynamicsRunner` GPU OpenMM MD + ensemble MM-GBSA), `demotic.design` (`AlanineScanner`, `SiteSaturationScanner`, `developability` 3D SAP, `SymmetrySpec` & symmetric design, `DockingRefiner`), `demotic.diagnostics` (`DesignDoctor`, `explain_diff`, `DesignRepairer`, `CampaignAnalyzer`).
-- **Layer 7**: `demotic.agent` (`AgentWorkspace`, `AgentToolbox`, `DemoticMCPServer`), `demotic.cli`, and `demotic.__init__`.
+- **Layer 0–1**: `demotic.types` (`EnergyValue`, `UnitMismatchError`), `demotic.core` (`Pose`, `PoseBatch`, `io`, `adapters`, `prep`, `provenance`, `utils`, `evidence`, `system`), `demotic.native` (C++17+OpenMP Connolly $S_c$, multi-probe SASA, MolProbity clashscore).
+- **Layer 2**: `demotic.scoring` (`ScoreFunction` `beta2016` + PyTorch autograd, differentiable `Restraint`s, `OpenMMScoreFunction` AMBER ff14SB/GBn2, pluggable `MLIPScoreFunction` / `MLIPBackend`).
+- **Layer 3–4**: `demotic.selectors` (boolean algebra `&`, `|`, `~`, `-`, `EpitopeSelector`, `CDRSelector`), `demotic.movers` (`PackRotamers`, `MutateResidue`, `FastRelax`, `OpenMMRelax`, `DifferentiableOptimize`, `MonteCarlo`, `Align`, `SequenceMover` `>>`).
+- **Layer 5**: `demotic.analysis` (`InterfaceAnalyzer`, `surface`, `interactions`, `solvation` [Wesson-Eisenberg ASP + enclosed 3D cavity waters], `metrics` [clashscore/Ramachandran/P-SEA/RMSD/TM-score/lDDT/DockQ v2], `confidence` [length-aware Dunbrack ipSAE v4/pDockQ/pDockQ2/LIS], `specificity`, `stability`), `demotic.steer` (`PhysicsSteeringGuide` batched `[B,N,3]` differentiable clash/interface/dBUNS/dSAP & Feynman-Kac log-weights).
+- **Layer 6**: `demotic.ligand`, `demotic.dynamics`, `demotic.design` (`antibody` IMGT + Germinal + Raybould TAP, `scanning`, `developability` + `route_to_assay`, `symmetry`, `docking`), `demotic.landscape` (Boltzmann `evaluate_landscape`, Wyman-linkage `analyze_ph_switch`, `analyze_escape_resilience`), `demotic.dbtl` (`DBTLLedger`, Mercer-PSD `ActiveLearningAdvisor`, `FailureHypothesis`, `BoundedPhysicsCorrection`), `demotic.diagnostics` (unified `DesignDoctor`, `explain_diff`, joint-verified `DesignRepairer`, `CampaignAnalyzer`, Gaussian-copula `select_hit_portfolio`), `demotic.validation` (tie-safe `certify`, `CalibrationBench`, `ceiling_probe`, `target_audit`, `mutant_panel`, `predictor_sensitivity`, `ScoreCalibrator`, `PrefilterLadder`), `demotic.pipeline` (`CoDesignCampaign`, exact non-central-$t$/Beta `SuccessiveHalvingFunnel` + `plan_funnel`, `BatchRunner`, integrity-verified `StagePipeline`), `demotic.planning` (VoI `plan_next_action`, `check_ranking_fragility`, Goodhart `SelectionPolicy` / `accept_improvement`, `compile_requirements`).
+- **Layer 7**: `demotic.agent` (atomic ligand-preserving `AgentWorkspace`, 38-tool strictly typed `AgentToolbox` with `guided_triage`, `DemoticMCPServer`), `demotic.cli`, and `demotic.__init__`.
 
 ---
 

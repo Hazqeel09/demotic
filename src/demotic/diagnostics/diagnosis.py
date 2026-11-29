@@ -28,10 +28,14 @@ from demotic.analysis.metrics import (
     compute_ramachandran,
     compute_secondary_structure,
 )
+from demotic.analysis.solvation import SolvationReport, analyze_interface_solvation
+from demotic.analysis.stability import MonomerStabilityReport, analyze_monomer_stability
 from demotic.analysis.surface import PackStatResult, compute_packstat
 from demotic.core.adapters import PredictedComplex
+from demotic.core.evidence import EvidenceClaim
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance
+from demotic.design.antibody import AntibodyReport, analyze_antibody_interface, annotate_antibody
 from demotic.design.developability import DevelopabilityReport, compute_developability
 from demotic.ligand.analyzer import LigandInterfaceAnalyzer, LigandInterfaceReport
 from demotic.scoring.score_function import ScoreBreakdown, ScoreFunction
@@ -168,6 +172,10 @@ class DiagnosticReport:
     protected_anchors: list[str]
     recommendations: list[RecommendedAction]
     residue_energy_attribution: dict[str, dict[str, float]]
+    solvation_report: SolvationReport | None = None
+    antibody_report: AntibodyReport | None = None
+    stability_report: MonomerStabilityReport | None = None
+    evidence_claims: tuple[EvidenceClaim, ...] = ()
     provenance: ProvenanceStamp | None = None
 
     def failure_bucket(self, **kwargs: object) -> object:
@@ -191,6 +199,10 @@ class DiagnosticReport:
             "ligand": self.ligand_report.to_dict() if self.ligand_report else None,
             "confidence": self.confidence_report.to_dict() if self.confidence_report else None,
             "developability": self.developability_report.to_dict(),
+            "solvation": self.solvation_report.to_dict() if self.solvation_report else None,
+            "antibody": self.antibody_report.to_dict() if self.antibody_report else None,
+            "stability": self.stability_report.to_dict() if self.stability_report else None,
+            "evidence_claims": [c.to_dict() for c in self.evidence_claims],
             "provenance": self.provenance.to_dict() if self.provenance else None,
         }
 
@@ -294,6 +306,9 @@ class DesignDoctor:
         n_pack_replicates: int = 2,
         ph: float = 7.4,
         seed: int = 42,
+        check_solvation: bool = False,
+        check_antibody: bool = False,
+        check_stability: bool = False,
     ) -> None:
         self.interface = interface
         self.designable_chains = list(designable_chains) if designable_chains is not None else None
@@ -303,6 +318,9 @@ class DesignDoctor:
         self.n_pack_replicates = max(1, int(n_pack_replicates))
         self.ph = float(ph)
         self.seed = int(seed)
+        self.check_solvation = bool(check_solvation)
+        self.check_antibody = bool(check_antibody)
+        self.check_stability = bool(check_stability)
 
     def diagnose(
         self,
@@ -914,6 +932,172 @@ class DesignDoctor:
             if len(recommendations) >= 10:
                 break
 
+        # Optional deep symphony diagnostics: Solvation, IMGT Antibody/TAP/Germinal, and Monomer Stability
+        solv_rep: SolvationReport | None = None
+        if self.check_solvation and self.interface is not None:
+            solv_rep = analyze_interface_solvation(pose, self.interface)
+            solv_status: GateStatus = (
+                "fail"
+                if solv_rep.n_frustrated_cavity_waters >= 3
+                else ("warn" if solv_rep.n_frustrated_cavity_waters >= 1 else "pass")
+            )
+            gates.append(
+                GateCheck(
+                    name="frustrated_cavity_waters",
+                    category="solvation",
+                    value=float(solv_rep.n_frustrated_cavity_waters),
+                    threshold_desc="== 0 (warn <= 2)",
+                    status=solv_status,
+                    citation="Young et al. (2007) PNAS WaterMap / Wesson-Eisenberg (1992)",
+                )
+            )
+            if solv_rep.n_frustrated_cavity_waters >= 1:
+                top_res = tuple(r for r, _ in solv_rep.top_desolvation_penalties[:3])
+                defects.append(
+                    DefectFinding(
+                        defect_type="packing_cavity",
+                        severity="high" if solv_rep.n_frustrated_cavity_waters >= 3 else "medium",
+                        residues=top_res,
+                        driving_term="polar_desolvation",
+                        magnitude=float(solv_rep.estimated_water_network_kcal_mol),
+                        explanation=(
+                            f"Detected {solv_rep.n_frustrated_cavity_waters} frustrated apolar interfacial "
+                            f"water cavity site(s) (polar desolvation={solv_rep.polar_desolvation_penalty.value:+.1f} kcal/mol)."
+                        ),
+                        suggested_fix="Fill apolar cavity with bulky hydrophobic packing or introduce bridging H-bond partner.",
+                    )
+                )
+
+        ab_rep: AntibodyReport | None = None
+        if self.check_antibody:
+            ann = annotate_antibody(pose)
+            if any(a.is_antibody for a in ann.values()):
+                ab_rep = analyze_antibody_interface(pose, ph=self.ph)
+                tap_status: GateStatus = (
+                    "fail"
+                    if ab_rep.tap.n_red_flags > 0
+                    else ("warn" if ab_rep.tap.n_amber_flags > 0 else "pass")
+                )
+                gates.append(
+                    GateCheck(
+                        name="tap_red_flags",
+                        category="developability",
+                        value=float(ab_rep.tap.n_red_flags),
+                        threshold_desc="== 0 (Raybould 2019 TAP CST)",
+                        status=tap_status,
+                        citation="Raybould et al. (2019) PNAS TAP",
+                    )
+                )
+                helix_status: GateStatus = "fail" if ab_rep.cdr_helical_collapse_flag else "pass"
+                gates.append(
+                    GateCheck(
+                        name="cdr_helix_fraction",
+                        category="antibody",
+                        value=float(ab_rep.cdr_helix_fraction),
+                        threshold_desc="<= 0.25 (CDR3 <= 0.30)",
+                        status=helix_status,
+                        citation="Germinal (2025) CDR helical-collapse guard",
+                    )
+                )
+                if ab_rep.cdr_helical_collapse_flag:
+                    defects.append(
+                        DefectFinding(
+                            defect_type="backbone_strain",
+                            severity="high",
+                            residues=ab_rep.paratope_residues[:5],
+                            driving_term="cdr_helical_collapse",
+                            magnitude=float(ab_rep.cdr3_helix_fraction),
+                            explanation=(
+                                f"CDR loop helical collapse detected (CDR={100*ab_rep.cdr_helix_fraction:.1f}%, "
+                                f"CDR3={100*ab_rep.cdr3_helix_fraction:.1f}%)."
+                            ),
+                            suggested_fix="Resample CDR loop backbone to restore canonical loop geometry.",
+                        )
+                    )
+
+        stab_rep: MonomerStabilityReport | None = None
+        if self.check_stability:
+            stab_rep = analyze_monomer_stability(pose)
+            stab_status: GateStatus = (
+                "pass"
+                if stab_rep.verdict == "stable"
+                else ("warn" if stab_rep.verdict == "marginal" else "fail")
+            )
+            gates.append(
+                GateCheck(
+                    name="monomer_energy_per_res",
+                    category="stability",
+                    value=float(stab_rep.energy_per_residue_reu),
+                    threshold_desc="<= -1.5 REU/res",
+                    status=stab_status,
+                    citation="Alford et al. (2017) JCTC / beta2016 monomer fold stability",
+                )
+            )
+
+        # Build typed Layer-1 EvidenceClaims so downstream VoI/DBTL/agents know exact evidence kind & scope
+        claims: list[EvidenceClaim] = [
+            EvidenceClaim(
+                name="beta2016_total_score",
+                value=float(score_bd.total),
+                unit="REU",
+                kind="force_field_energy",
+                validation_scope="unvalidated",
+                status="supported" if score_bd.total < 0.0 else "inconclusive",
+                conditions={"ph": self.ph},
+            ),
+            EvidenceClaim(
+                name="molprobity_clashscore",
+                value=float(clash_rep.clashscore),
+                unit="clashes/1000_atoms",
+                kind="geometric_descriptor",
+                validation_scope="retrospective_held_out",
+                status="supported" if clash_rep.clashscore <= 15.0 else "contradicted",
+            ),
+        ]
+        if iface_rep is not None:
+            claims.append(
+                EvidenceClaim(
+                    name="interface_sc",
+                    value=float(iface_rep.sc_value),
+                    unit="dimensionless",
+                    kind="geometric_descriptor",
+                    validation_scope="retrospective_held_out",
+                    status="supported" if iface_rep.sc_value >= 0.60 else "contradicted",
+                )
+            )
+            claims.append(
+                EvidenceClaim(
+                    name="interface_dG_separated",
+                    value=float(iface_rep.dG_separated),
+                    unit="REU",
+                    kind="force_field_energy",
+                    validation_scope="unvalidated",
+                    status="supported" if iface_rep.dG_separated <= -15.0 else "inconclusive",
+                )
+            )
+        if conf_rep is not None:
+            claims.append(
+                EvidenceClaim(
+                    name="ipsae_min",
+                    value=float(conf_rep.ipsae_min),
+                    unit="dimensionless",
+                    kind="predictor_confidence",
+                    validation_scope="retrospective_held_out",
+                    status="supported" if conf_rep.ipsae_min >= 0.61 else "contradicted",
+                )
+            )
+        if solv_rep is not None:
+            claims.append(
+                EvidenceClaim(
+                    name="net_desolvation_energy",
+                    value=float(solv_rep.net_desolvation_energy.value),
+                    unit="kcal/mol",
+                    kind="thermodynamic_estimate",
+                    validation_scope="unvalidated",
+                    status="supported" if solv_rep.n_frustrated_cavity_waters == 0 else "inconclusive",
+                )
+            )
+
         n_pass = sum(1 for g in gates if g.status == "pass")
         n_warn = sum(1 for g in gates if g.status == "warn")
         n_fail = sum(1 for g in gates if g.status == "fail")
@@ -939,11 +1123,18 @@ class DesignDoctor:
             protected_anchors=protected_anchors,
             recommendations=recommendations,
             residue_energy_attribution=res_attr,
+            solvation_report=solv_rep,
+            antibody_report=ab_rep,
+            stability_report=stab_rep,
+            evidence_claims=tuple(claims),
             provenance=capture_provenance(
                 pose=pose,
                 parameters={
                     "interface": str(self.interface) if self.interface else None,
                     "pack_separated": self.pack_separated,
+                    "check_solvation": self.check_solvation,
+                    "check_antibody": self.check_antibody,
+                    "check_stability": self.check_stability,
                     "seed": self.seed,
                 },
             ),

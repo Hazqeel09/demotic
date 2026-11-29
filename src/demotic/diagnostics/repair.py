@@ -119,6 +119,8 @@ class DesignRepairer:
         n_replicates: int = 2,
         relax_after: bool = False,
         scorefxn: ScoreFunction | None = None,
+        ligand_resname: str | None = None,
+        ph: float = 7.4,
         seed: int = 42,
     ) -> None:
         self.interface = interface
@@ -130,6 +132,8 @@ class DesignRepairer:
         self.n_replicates = max(1, int(n_replicates))
         self.relax_after = relax_after
         self.scorefxn = scorefxn
+        self.ligand_resname = ligand_resname
+        self.ph = float(ph)
         self.seed = int(seed)
 
     def repair(self, pose: Pose) -> RepairReport:
@@ -138,9 +142,11 @@ class DesignRepairer:
         doctor = DesignDoctor(
             interface=self.interface,
             designable_chains=self.designable_chains,
+            ligand_resname=self.ligand_resname,
             scorefxn=sfxn,
             pack_separated=True,
             n_pack_replicates=self.n_replicates,
+            ph=self.ph,
             seed=self.seed,
         )
         before = doctor.diagnose(pose)

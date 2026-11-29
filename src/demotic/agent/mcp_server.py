@@ -9,26 +9,20 @@ from __future__ import annotations
 
 import contextlib
 import json
-import math
 import sys
 from typing import Any, TextIO
 
 from demotic.agent.toolbox import AgentToolbox
 from demotic.agent.workspace import AgentWorkspace
 from demotic.core.provenance import _package_version
+from demotic.core.utils import sanitize_json_value
 
 MCP_PROTOCOL_VERSION = "2025-03-26"
 
 
 def _sanitize_json(obj: Any) -> Any:
-    """Recursively convert non-finite floats (NaN/Inf) to None for strict RFC 8259 JSON."""
-    if isinstance(obj, float):
-        return obj if math.isfinite(obj) else None
-    if isinstance(obj, dict):
-        return {str(k): _sanitize_json(v) for k, v in obj.items()}
-    if isinstance(obj, (list, tuple)):
-        return [_sanitize_json(v) for v in obj]
-    return obj
+    """Delegate to Layer-1 RFC 8259 JSON sanitizer (replaces NaN/Inf with None)."""
+    return sanitize_json_value(obj)
 
 
 def _dumps_strict(payload: dict[str, Any]) -> str:
@@ -85,7 +79,7 @@ class DemoticMCPServer:
                     },
                     "serverInfo": {
                         "name": "demotic",
-                        "version": _package_version("demotic", "0.6.0"),
+                        "version": _package_version("demotic", "1.0.0"),
                     },
                 }
             elif method == "ping":
