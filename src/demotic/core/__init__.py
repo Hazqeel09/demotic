@@ -4,11 +4,15 @@ from .adapters import PredictedComplex, load_alphafold_complex, load_boltz_compl
 from .batch import PoseBatch
 from .evidence import (
     ClaimStatus,
+    ClaimTier,
     EvidenceAuditReport,
     EvidenceClaim,
     EvidenceKind,
+    PredictionScope,
+    ScopedPredictionReport,
     ValidationScope,
     audit_evidence_claims,
+    classify_claim_tier,
 )
 from .io import (
     atom_array_to_pdb_string,
@@ -56,6 +60,7 @@ __all__ = [
     "CANONICAL_PKA_NTERM",
     "AssayCondition",
     "ClaimStatus",
+    "ClaimTier",
     "EvidenceAuditReport",
     "EvidenceClaim",
     "EvidenceKind",
@@ -66,7 +71,9 @@ __all__ = [
     "Pose",
     "PoseBatch",
     "PredictedComplex",
+    "PredictionScope",
     "ProvenanceStamp",
+    "ScopedPredictionReport",
     "StructurePrepReport",
     "ValidationScope",
     "atom_array_to_pdb_string",
@@ -74,6 +81,7 @@ __all__ = [
     "atomic_write_text",
     "audit_evidence_claims",
     "capture_provenance",
+    "classify_claim_tier",
     "clean_atom_array",
     "get_git_state",
     "hash_file",

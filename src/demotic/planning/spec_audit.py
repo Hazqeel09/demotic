@@ -198,14 +198,26 @@ def _min_heavy_dist(c1: np.ndarray, c2: np.ndarray) -> float:
 
 
 def _check_requirement_bounds(requirements: Sequence[BehavioralRequirement]) -> list[SpecConflict]:
-    """Detect mutually exclusive scalar bounds across BehavioralRequirements on the same (state, observable)."""
-    by_key: dict[tuple[str, str], list[BehavioralRequirement]] = defaultdict(list)
-    for req in requirements:
-        by_key[(req.state_id, req.observable)].append(req)
-
+    """Detect mutually exclusive scalar bounds across BehavioralRequirements sharing state, observable, unit & condition."""
+    by_key: dict[tuple[str, str, str, str], list[BehavioralRequirement]] = defaultdict(list)
     conflicts: list[SpecConflict] = []
-    for (st, obs), group in by_key.items():
-        # Track tightest lower bound (val, strict) and upper bound (val, strict)
+    for req in requirements:
+        if not math.isfinite(float(req.threshold)):
+            conflicts.append(
+                SpecConflict(
+                    kind="objective_bound_contradiction",
+                    severity="critical",
+                    required_residue=None,
+                    conflicting_entity=f"{req.state_id}:{req.observable} ({req.req_id})",
+                    distance_A=None,
+                    detail=f"Requirement `{req.req_id}` has non-finite threshold {req.threshold!r}.",
+                    recommended_fix="Supply a finite numeric threshold.",
+                )
+            )
+            continue
+        by_key[(req.state_id, req.observable, req.unit.strip(), req.condition_summary.strip())].append(req)
+
+    for (st, obs, unit, cond), group in by_key.items():
         lo_val, lo_strict, lo_id = -math.inf, False, ""
         hi_val, hi_strict, hi_id = math.inf, False, ""
         for r in group:
@@ -227,10 +239,10 @@ def _check_requirement_bounds(requirements: Sequence[BehavioralRequirement]) -> 
                     kind="objective_bound_contradiction",
                     severity="critical",
                     required_residue=None,
-                    conflicting_entity=f"{st}:{obs} ({lo_id} vs {hi_id})",
+                    conflicting_entity=f"{st}:{obs} [{unit}, {cond}] ({lo_id} vs {hi_id})",
                     distance_A=None,
                     detail=(
-                        f"Mutually exclusive scalar requirements on `{st}:{obs}`: "
+                        f"Mutually exclusive scalar requirements on `{st}:{obs}` ({unit}, {cond}): "
                         f"`{lo_id}` requires {lo_op} {lo_val} while `{hi_id}` requires {hi_op} {hi_val}."
                     ),
                     recommended_fix="Reconcile conflicting lower/upper bounds before running optimization.",
@@ -275,10 +287,12 @@ def audit_design_spec(
         If ``True``, ANY critical conflict marks ``satisfiable=False`` even if a reconciled subset
         remains non-empty.
     """
-    if float(min_sep_A) < 0.0:
-        raise ValueError(f"min_sep_A must be >= 0, got {min_sep_A}.")
-    if float(max_paratope_span_A) <= 0.0:
-        raise ValueError(f"max_paratope_span_A must be > 0, got {max_paratope_span_A}.")
+    if not math.isfinite(float(min_sep_A)) or float(min_sep_A) < 0.0:
+        raise ValueError(f"min_sep_A must be finite and >= 0, got {min_sep_A}.")
+    if not math.isfinite(float(max_paratope_span_A)) or float(max_paratope_span_A) <= 0.0:
+        raise ValueError(f"max_paratope_span_A must be finite and > 0, got {max_paratope_span_A}.")
+    if not math.isfinite(float(min_required_rsa)) or not (0.0 <= float(min_required_rsa) <= 1.0):
+        raise ValueError(f"min_required_rsa must be finite in [0, 1], got {min_required_rsa}.")
 
     req_indices = (
         np.flatnonzero(parse_epitope_spec(target_pose, required_epitope)).tolist()
@@ -383,10 +397,9 @@ def audit_design_spec(
                 )
             )
 
-    # 4. 3D spatial span check across required epitope residues
-    req_centroids = [
-        np.mean(heavy_by_idx[ri], axis=0) for ri in req_indices if ri in heavy_by_idx
-    ]
+    # 4. 3D spatial span check across required epitope residues (using aligned filtered index list!)
+    valid_req_indices = [ri for ri in req_indices if ri in heavy_by_idx]
+    req_centroids = [np.mean(heavy_by_idx[ri], axis=0) for ri in valid_req_indices]
     req_span = 0.0
     if len(req_centroids) >= 2:
         pts = np.stack(req_centroids, axis=0)
@@ -394,8 +407,8 @@ def audit_design_spec(
         i_max, j_max = np.unravel_index(int(np.argmax(dmat)), dmat.shape)
         req_span = float(dmat[i_max, j_max])
         if req_span > float(max_paratope_span_A):
-            r_a = target_pose.residues[req_indices[int(i_max)]].pdb_label
-            r_b = target_pose.residues[req_indices[int(j_max)]].pdb_label
+            r_a = target_pose.residues[valid_req_indices[int(i_max)]].pdb_label
+            r_b = target_pose.residues[valid_req_indices[int(j_max)]].pdb_label
             conflicts.append(
                 SpecConflict(
                     kind="paratope_span_exceeded",
@@ -424,6 +437,12 @@ def audit_design_spec(
             for pos in range(len(ch_idxs) - 2):
                 i0, i1, i2 = ch_idxs[pos], ch_idxs[pos + 1], ch_idxs[pos + 2]
                 r0, r1, r2 = target_pose.residues[i0], target_pose.residues[i1], target_pose.residues[i2]
+                if (r1.res_id - r0.res_id) > 1 or (r2.res_id - r1.res_id) > 1:
+                    c0, c1, c2 = heavy_by_idx.get(i0), heavy_by_idx.get(i1), heavy_by_idx.get(i2)
+                    if c0 is None or c1 is None or c2 is None:
+                        continue
+                    if _min_heavy_dist(c0, c1) > 2.2 or _min_heavy_dist(c1, c2) > 2.2:
+                        continue
                 a0 = AA3_TO_AA1.get(r0.res_name.split(":", 1)[0].upper(), "")
                 a1 = AA3_TO_AA1.get(r1.res_name.split(":", 1)[0].upper(), "")
                 a2 = AA3_TO_AA1.get(r2.res_name.split(":", 1)[0].upper(), "")
@@ -464,12 +483,24 @@ def audit_design_spec(
                     )
                 )
 
-    # 6. Disulfide check on required epitope sites
+    # 6. Disulfide check on required epitope sites (single call!)
     if req_indices:
-        ds_idxs = {b.res_i for b in find_disulfides(target_pose)} | {b.res_j for b in find_disulfides(target_pose)}
+        ds_bonds = find_disulfides(target_pose)
+        ds_idxs = {b.res_i for b in ds_bonds} | {b.res_j for b in ds_bonds}
         for ri in req_indices:
             if ri in ds_idxs:
                 lbl = target_pose.residues[ri].pdb_label
+                conflicts.append(
+                    SpecConflict(
+                        kind="disulfide_epitope_site",
+                        severity="low",
+                        required_residue=lbl,
+                        conflicting_entity="disulfide_bond",
+                        distance_A=0.0,
+                        detail=f"Required epitope residue {lbl} participates in a structural target disulfide bond.",
+                        recommended_fix="Expect low backbone plasticity at this site during docking/co-folding.",
+                    )
+                )
                 warnings.append(
                     f"Required epitope residue {lbl} is part of a structural target disulfide bond "
                     "(rigid backbone; expect low induced-fit plasticity)."
@@ -484,13 +515,13 @@ def audit_design_spec(
     dropped_lbls = tuple(target_pose.residues[ri].pdb_label for ri in req_indices if ri in dropped_set)
 
     has_obj_contradiction = len(obj_conflicts) > 0
-    has_critical = any(c.severity == "critical" for c in conflicts)
+    has_blocking = any(c.severity in ("critical", "high") for c in conflicts)
     has_non_critical = any(c.severity in ("high", "medium") for c in conflicts)
 
     if has_obj_contradiction:
         satisfiable = False
         verdict: SpecVerdict = "unsatisfiable"
-    elif req_indices and not reconciled_idx or strict and has_critical:
+    elif req_indices and not reconciled_idx or strict and has_blocking:
         satisfiable = False
         verdict = "unsatisfiable"
     elif dropped_lbls:

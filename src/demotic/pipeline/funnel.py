@@ -600,9 +600,10 @@ def expected_max_inflation(
     m_tot = k_int * n_int
     e_cohort = sw * _exact_expected_standard_normal_max(m_tot)
 
-    p90_w = sw * float(norm.ppf(0.90 ** (1.0 / k_int))) if k_int >= 1 else 0.0
-    p95_w = sw * float(norm.ppf(0.95 ** (1.0 / k_int))) if k_int >= 1 else 0.0
-    p95_c = sw * float(norm.ppf(0.95 ** (1.0 / m_tot))) if m_tot >= 1 else 0.0
+    # Overflow-safe order-statistic quantiles via norm.isf(-expm1(log(p) / m))
+    p90_w = sw * float(norm.isf(-math.expm1(math.log(0.90) / float(k_int)))) if k_int >= 1 else 0.0
+    p95_w = sw * float(norm.isf(-math.expm1(math.log(0.95) / float(k_int)))) if k_int >= 1 else 0.0
+    p95_c = sw * float(norm.isf(-math.expm1(math.log(0.95) / float(m_tot)))) if m_tot >= 1 else 0.0
 
     rel: float | None = None
     if sigma_between is not None:
@@ -612,8 +613,12 @@ def expected_max_inflation(
         denom = sb * sb + (sw * sw) / float(k_int)
         rel = (sb * sb / denom) if denom > 0.0 else 1.0
 
-    # Recommend enough confirmation draws to push SE = sigma_w / sqrt(n) <= 0.5 * sigma_w (min 3; more if noisy)
-    rec_draws = max(3, min(10, int(math.ceil((sw / max(0.03, 0.45 * sw)) ** 2)))) if sw > 0.0 else 3
+    # Recommend enough confirmation draws so Student-t margin <= max(0.5 * expected_cohort_inflation, 0.35 * sw)
+    if sw <= 0.0:
+        rec_draws = 3
+    else:
+        scale_factor = max(1.0, math.log10(max(m_tot, 10)))
+        rec_draws = max(3, min(15, int(math.ceil(3.0 * scale_factor))))
 
     expl = (
         f"With within-design noise sigma_w={sw:.4f}, taking the best of k={k_int} draw(s) inflates "
@@ -748,19 +753,27 @@ def screen_and_confirm(
         raise ValueError(f"min_confirm_draws must be >= 2 to prevent single-draw confirmation; got {min_d}.")
     if not (0.0 < float(alpha) < 0.5):
         raise ValueError(f"alpha must be in (0, 0.5), got {alpha}.")
+    if not math.isfinite(float(screen_z_margin)) or float(screen_z_margin) < 0.0:
+        raise ValueError(f"screen_z_margin must be finite and >= 0, got {screen_z_margin}.")
 
     sign = 1.0 if higher_is_better else -1.0
     tgt = float(target_threshold)
     scr_thr = (tgt - float(screen_z_margin) * sw) if higher_is_better else (tgt + float(screen_z_margin) * sw)
 
-    # Normalize input draws per candidate
+    # Normalize input draws per candidate (rejecting bools so True/False never silently become 1.0/0.0!)
     parsed: dict[str, list[float]] = {}
     max_init_k = 1
     for cid, raw in cohort.items():
+        if isinstance(raw, (bool, np.bool_)):
+            raise TypeError(f"Candidate {cid!r} score must be numeric, not bool ({raw!r}).")
         if isinstance(raw, (int, float, np.floating, np.integer)):
             vals = [float(raw)]
         else:
-            vals = [float(x) for x in raw]
+            vals = []
+            for x in raw:
+                if isinstance(x, (bool, np.bool_)):
+                    raise TypeError(f"Candidate {cid!r} draws must be numeric, not bool ({x!r}).")
+                vals.append(float(x))
         finite_vals = [x for x in vals if math.isfinite(x)]
         parsed[str(cid)] = finite_vals
         max_init_k = max(max_init_k, len(finite_vals))
@@ -842,10 +855,12 @@ def screen_and_confirm(
             if (require_lcb_pass and lcb_passes) or (not require_lcb_pass and mean_passes):
                 status = "confirmed"
                 confirmed_ids.append(cid)
-                reason = (
-                    f"Confirmed across {n_d} draws (mean={mean_v:.4f}, "
-                    f"LCB={lcb_v:.4f} clears target={tgt:.4f})."
+                lcb_note = (
+                    f"LCB={lcb_v:.4f} clears target={tgt:.4f}"
+                    if lcb_passes and lcb_v is not None
+                    else f"mean clears target={tgt:.4f} (LCB={lcb_v:.4f}, require_lcb_pass=False)"
                 )
+                reason = f"Confirmed across {n_d} draws (mean={mean_v:.4f}, {lcb_note})."
             elif mean_passes and not lcb_passes:
                 status = "provisional_needs_confirmation"
                 provisional_ids.append(cid)
@@ -881,9 +896,10 @@ def screen_and_confirm(
             )
         )
 
-    if provisional_ids and draw_fn is None:
+    under_drawn_prov = [c.candidate_id for c in details if c.status == "provisional_needs_confirmation" and c.n_draws < min_d]
+    if under_drawn_prov and draw_fn is None:
         warnings.append(
-            f"{len(provisional_ids)} candidate(s) cleared the screening gate with < {min_d} draws and "
+            f"{len(under_drawn_prov)} candidate(s) cleared the screening gate with < {min_d} draws and "
             "were held as `provisional_needs_confirmation` (Winner's Curse guard: never treat 1-draw "
             "passes as confirmed!)."
         )

@@ -27,6 +27,7 @@ from demotic.core.pose import Pose
 from demotic.core.prep import prepare_structure
 from demotic.core.utils import parse_interface_spec
 from demotic.dbtl.active_learning import AcquisitionKind, ActiveLearningAdvisor
+from demotic.dbtl.imports import ColumnMapping, preview_experimental_csv
 from demotic.dbtl.ledger import CensoringKind, DBTLLedger, OutcomeStatus
 from demotic.design.antibody import analyze_antibody_interface, annotate_antibody
 from demotic.design.developability import (
@@ -44,6 +45,11 @@ from demotic.diagnostics.campaign import (
     select_diverse_shortlist,
 )
 from demotic.diagnostics.diagnosis import DesignDoctor
+from demotic.diagnostics.evidence_report import (
+    CandidateCheckResult,
+    CheckStatus,
+    build_candidate_evidence_report,
+)
 from demotic.diagnostics.explain import explain_diff
 from demotic.diagnostics.portfolio import select_hit_portfolio
 from demotic.diagnostics.repair import DesignRepairer
@@ -59,6 +65,7 @@ from demotic.pipeline.funnel import (
     plan_funnel,
     screen_and_confirm,
 )
+from demotic.pipeline.repro import verify_reproduction_package
 from demotic.planning.policy import MetricRule, SelectionPolicy, VetoRule, accept_improvement
 from demotic.planning.spec_audit import audit_design_spec
 from demotic.planning.voi import (
@@ -74,6 +81,7 @@ from demotic.scoring.score_function import ScoreFunction
 from demotic.steer.steering import PhysicsSteeringGuide, SteeringWeights
 from demotic.validation.certification import certify
 from demotic.validation.decoy_generator import DecoyKind, make_decoys
+from demotic.validation.reference import run_reference_validation_suite
 
 # ---------------------------------------------------------------------------
 # Strict Pydantic Input Schemas (used for validation + LLM JSON schema export)
@@ -498,6 +506,49 @@ class AnalyzeEpitopeUsageInput(BaseModel):
     patch_cluster_cutoff_A: float = Field(default=8.0, gt=1.0, le=30.0, description="3D spatial patch clustering cutoff (A).")
     required_epitope: list[str] | None = Field(default=None, description="Optional required epitope to cross-check against good designs.")
     forbidden_patches: list[str] | None = Field(default=None, description="Optional forbidden patch to cross-check against good designs.")
+
+
+class RunReferenceValidationInput(BaseModel):
+    pose_id: str = Field(description="Reference complex pose handle (e.g. 2PTC) to run independent reference-agreement checks against.")
+    interface: str = Field(default="E_I", description="Interface specification, e.g. 'E_I'.")
+    timing_repeats: int = Field(default=3, ge=1, le=20, description="Number of repeated timing runs.")
+
+
+class EvidenceCheckItem(BaseModel):
+    check_name: str = Field(description="Required check name (e.g. 'ipsae_min', 'clashscore', 'monomer_collapse').")
+    status: CheckStatus = Field(description="'passed', 'failed', 'missing', or 'not_applicable'.")
+    score_definition: str = Field(description="Exact metric/aggregation definition (e.g. 'ipsae_min (Dunbrack d0res)').")
+    value: float | None = Field(default=None, description="Observed numeric value if available.")
+    unit: str = Field(default="", description="Physical unit.")
+    threshold_desc: str = Field(default="", description="Pass threshold description.")
+    optimized_by_generator: bool = Field(default=False, description="True if generator/repairer directly optimized this metric.")
+    source_report_ref: str = Field(default="", description="Click-through provenance reference.")
+
+
+class BuildCandidateEvidenceReportInput(BaseModel):
+    candidate_id: str = Field(description="Stable candidate identifier.")
+    pose_id: str | None = Field(default=None, description="Optional workspace pose handle for structure_sha256 & sequence verification.")
+    sequence: str | None = Field(default=None, description="Optional 1-letter sequence (verified against pose if both provided!).")
+    target_id: str = Field(description="Target antigen/receptor identifier.")
+    construct_id: str = Field(default="wt", description="Construct identifier.")
+    cohort_id: str = Field(description="Explicit cohort label.")
+    generation_spec_version: str = Field(description="Generation specification version.")
+    checks: list[EvidenceCheckItem] = Field(min_length=1, description="Required checks with explicit score definitions and statuses.")
+    html_output_path: str | None = Field(default=None, description="Optional path to save self-contained PI-friendly HTML review report.")
+
+
+class PreviewExperimentalImportInput(BaseModel):
+    csv_path: str = Field(description="Path to wet-lab experimental CSV/TSV file.")
+    design_id_col: str = Field(default="design_id", description="Column containing candidate design IDs.")
+    value_col: str = Field(default="value", description="Column containing numeric measurements or censoring limits ('>10000', 'NDB', etc.).")
+    ledger_path: str | None = Field(default=None, description="Optional DBTLLedger JSONL path to check candidate registration status.")
+    default_assay_name: str = Field(default="spr_kd_nm", description="Assay name if column is absent.")
+    default_unit: str = Field(default="nM", description="Measurement unit if column is absent.")
+
+
+class VerifyReproductionPackageInput(BaseModel):
+    package_dir: str = Field(description="Path to an exported Workflow Run RO-Crate reproduction package directory.")
+    device_override: str | None = Field(default=None, description="Optional 'cpu' or 'cuda' override during replay.")
 
 
 # ---------------------------------------------------------------------------
@@ -947,6 +998,30 @@ class AgentToolbox:
             "Cohort-level 3D epitope contact & spatial patch enrichment audit (Fisher's exact + BH FDR + patch AUC) revealing where working vs failing designs bind and whether a separable epitope exists.",
             AnalyzeEpitopeUsageInput,
             self._handle_analyze_epitope_usage,
+        )
+        self._register(
+            "run_reference_validation",
+            "Execute Demotic's independent reference-agreement validation suite (tie-safe stats, Dunbrack ipSAE v4/pDockQ2, DockQ v2, Connolly S_c & FreeSASA) reporting exact tolerances, unsupported cases, and timing.",
+            RunReferenceValidationInput,
+            self._handle_run_reference_validation,
+        )
+        self._register(
+            "build_candidate_evidence_report",
+            "Assemble a consistency-enforced CandidateEvidenceReport joining identity, fingerprints, required check statuses, and unresolved questions (refusing silent sequence/spec/score-definition/partial-pass mixing) with optional HTML export.",
+            BuildCandidateEvidenceReportInput,
+            self._handle_build_candidate_evidence_report,
+        )
+        self._register(
+            "preview_experimental_import",
+            "Dry-run validation preview of an experimental wet-lab CSV/TSV file preserving censoring, failure statuses, typed AssayConditions (leaving unrecorded conditions 'unknown'), replicates, labs, and raw-file SHA-256.",
+            PreviewExperimentalImportInput,
+            self._handle_preview_experimental_import,
+        )
+        self._register(
+            "verify_reproduction_package",
+            "Verify an exported Workflow Run RO-Crate reproduction package (input SHA-256 digests, RO-Crate metadata, and replayed numerical outputs within declared tolerances).",
+            VerifyReproductionPackageInput,
+            self._handle_verify_reproduction_package,
         )
 
     def _handle_load_pose(self, inp: LoadPoseInput) -> ToolResponse:
@@ -2368,4 +2443,120 @@ class AgentToolbox:
             data=rep.to_dict(),
             next_suggested_tools=("audit_design_spec", "inverse_fold", "campaign_rank"),
             guardrails=guards,
+        )
+
+    def _handle_run_reference_validation(self, inp: RunReferenceValidationInput) -> ToolResponse:
+        pose = self.workspace.get(inp.pose_id)
+        rep = run_reference_validation_suite(
+            pose, interface=inp.interface, timing_repeats=inp.timing_repeats
+        )
+        return ToolResponse(
+            ok=True,
+            tool="run_reference_validation",
+            pose_id=inp.pose_id,
+            summary=(
+                f"Reference validation on `{inp.pose_id}` ({inp.interface}): "
+                f"all_passed={rep.all_passed} ({rep.n_cases_passed}/{rep.n_cases_total} cases passed, "
+                f"{rep.n_cases_unsupported} unsupported across {rep.n_domains} domains)."
+            ),
+            data=rep.to_dict(),
+            next_suggested_tools=("build_candidate_evidence_report", "verify_reproduction_package"),
+            guardrails=(
+                "Reference agreement verifies numerical implementation correctness (NOT experimental binding prediction).",
+            ),
+        )
+
+    def _handle_build_candidate_evidence_report(
+        self, inp: BuildCandidateEvidenceReportInput
+    ) -> ToolResponse:
+        pose = self.workspace.get(inp.pose_id) if inp.pose_id else None
+        chks = [
+            CandidateCheckResult(
+                check_name=c.check_name,
+                status=c.status,
+                score_definition=c.score_definition,
+                value=c.value,
+                unit=c.unit,
+                threshold_desc=c.threshold_desc,
+                optimized_by_generator=c.optimized_by_generator,
+                source_report_ref=c.source_report_ref,
+            )
+            for c in inp.checks
+        ]
+        rep = build_candidate_evidence_report(
+            candidate_id=inp.candidate_id,
+            sequence=inp.sequence,
+            pose=pose,
+            target_id=inp.target_id,
+            construct_id=inp.construct_id,
+            cohort_id=inp.cohort_id,
+            generation_spec_version=inp.generation_spec_version,
+            checks=chks,
+        )
+        html_saved: str | None = None
+        if inp.html_output_path:
+            out_p = Path(inp.html_output_path)
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(rep.to_html(), encoding="utf-8")
+            html_saved = str(out_p)
+        data = rep.to_dict()
+        if html_saved is not None:
+            data["html_output_path"] = html_saved
+        return ToolResponse(
+            ok=True,
+            tool="build_candidate_evidence_report",
+            pose_id=inp.pose_id,
+            summary=(
+                f"Candidate `{rep.candidate_id}`: all_required_checks_passed={rep.all_required_checks_passed} "
+                f"({rep.n_passed}P/{rep.n_failed}F/{rep.n_missing}M), tier=`{rep.claim_tier}`."
+            ),
+            data=data,
+            next_suggested_tools=("preview_experimental_import", "dbtl_advise"),
+            guardrails=(
+                "Partial screening passes with missing checks are NEVER reported as full-gate passes.",
+            ),
+        )
+
+    def _handle_preview_experimental_import(
+        self, inp: PreviewExperimentalImportInput
+    ) -> ToolResponse:
+        ledger = DBTLLedger(inp.ledger_path) if inp.ledger_path else None
+        mp = ColumnMapping(
+            design_id_col=inp.design_id_col,
+            value_col=inp.value_col,
+            default_assay_name=inp.default_assay_name,
+            default_unit=inp.default_unit,
+        )
+        rep = preview_experimental_csv(inp.csv_path, ledger=ledger, mapping=mp)
+        return ToolResponse(
+            ok=True,
+            tool="preview_experimental_import",
+            summary=(
+                f"Previewed `{inp.csv_path}`: {rep.n_valid}/{rep.n_rows} valid row(s), "
+                f"{len(rep.distinct_conditions)} distinct condition(s), "
+                f"{rep.n_unknown_condition_rows} unknown-condition row(s)."
+            ),
+            data=rep.to_dict(),
+            next_suggested_tools=("dbtl_advise", "build_candidate_evidence_report"),
+            guardrails=(
+                "Distinct experimental conditions and laboratories are preserved separately and never silently pooled.",
+            ),
+        )
+
+    def _handle_verify_reproduction_package(
+        self, inp: VerifyReproductionPackageInput
+    ) -> ToolResponse:
+        rep = verify_reproduction_package(
+            inp.package_dir, device_override=inp.device_override
+        )
+        return ToolResponse(
+            ok=True,
+            tool="verify_reproduction_package",
+            summary=(
+                f"Reproduction package `{rep.package_name}`: reproduced={rep.reproduced} "
+                f"({rep.n_metrics_passed}/{rep.n_metrics_checked} metrics within tolerance, "
+                f"RO-Crate valid={rep.ro_crate_valid}, inputs verified={rep.all_inputs_verified})."
+            ),
+            data=rep.to_dict(),
+            next_suggested_tools=("run_reference_validation",),
         )

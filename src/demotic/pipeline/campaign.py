@@ -38,10 +38,10 @@ from typing import Any, Literal
 import torch
 
 from demotic.core.pose import Pose
-from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
+from demotic.core.provenance import ProvenanceStamp, capture_provenance, get_git_state, hash_payload
 from demotic.core.utils import atomic_write_json
 from demotic.pipeline.runner import BatchRunner, IsolationMode
-from demotic.pipeline.stages import StagePipeline
+from demotic.pipeline.stages import ImmutableStageError, StagePipeline
 from demotic.planning.requirements import BehavioralRequirement
 from demotic.planning.spec_audit import DesignSpecAuditReport, audit_design_spec
 
@@ -75,10 +75,20 @@ class MemorySnapshot:
 
 
 def get_memory_snapshot() -> MemorySnapshot:
-    """Query live process RSS, Linux `/proc/meminfo` available RAM, and CUDA allocated VRAM."""
-    ru = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    # Linux reports ru_maxrss in KiB; macOS reports bytes
-    rss_gb = (float(ru) / (1024.0 ** 3)) if sys.platform == "darwin" else (float(ru) / (1024.0 ** 2))
+    """Query live process RSS (VmRSS on Linux, ru_maxrss fallback), host MemAvailable, and CUDA VRAM."""
+    rss_gb: float | None = None
+    proc_status = Path("/proc/self/status")
+    if proc_status.is_file():
+        with contextlib.suppress(OSError, ValueError):
+            for line in proc_status.read_text(encoding="utf-8").splitlines():
+                if line.startswith("VmRSS:"):
+                    parts = line.split()
+                    if len(parts) >= 2:
+                        rss_gb = float(parts[1]) / (1024.0 ** 2)  # KiB -> GiB
+                        break
+    if rss_gb is None:
+        ru = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        rss_gb = (float(ru) / (1024.0 ** 3)) if sys.platform == "darwin" else (float(ru) / (1024.0 ** 2))
 
     avail_gb: float | None = None
     total_gb: float | None = None
@@ -122,24 +132,30 @@ class ResourceBudget:
     isolation: IsolationMode = "inprocess"
 
     def __post_init__(self) -> None:
+        import math
+
         if self.max_workers < 1:
             raise ValueError(f"max_workers must be >= 1, got {self.max_workers}.")
         if self.omp_threads < 1:
             raise ValueError(f"omp_threads must be >= 1, got {self.omp_threads}.")
-        if self.max_ram_gb is not None and self.max_ram_gb <= 0.0:
-            raise ValueError(f"max_ram_gb must be > 0, got {self.max_ram_gb}.")
-        if self.min_free_ram_gb < 0.0:
-            raise ValueError(f"min_free_ram_gb must be >= 0, got {self.min_free_ram_gb}.")
-        if self.max_gpu_mem_fraction is not None and not (0.05 <= self.max_gpu_mem_fraction <= 1.0):
+        if self.max_ram_gb is not None and (not math.isfinite(self.max_ram_gb) or self.max_ram_gb <= 0.0):
+            raise ValueError(f"max_ram_gb must be finite and > 0, got {self.max_ram_gb}.")
+        if not math.isfinite(self.min_free_ram_gb) or self.min_free_ram_gb < 0.0:
+            raise ValueError(f"min_free_ram_gb must be finite and >= 0, got {self.min_free_ram_gb}.")
+        if self.item_timeout_s is not None and (not math.isfinite(self.item_timeout_s) or self.item_timeout_s <= 0.0):
+            raise ValueError(f"item_timeout_s must be finite and > 0, got {self.item_timeout_s}.")
+        if self.max_gpu_mem_fraction is not None and (
+            not math.isfinite(self.max_gpu_mem_fraction) or not (0.05 <= self.max_gpu_mem_fraction <= 1.0)
+        ):
             raise ValueError(
-                f"max_gpu_mem_fraction must be in [0.05, 1.0], got {self.max_gpu_mem_fraction}."
+                f"max_gpu_mem_fraction must be finite in [0.05, 1.0], got {self.max_gpu_mem_fraction}."
             )
 
     def apply_runtime_limits(self) -> None:
         """Apply conservative thread limits and optional CUDA memory fraction cap."""
         n_t = str(int(self.omp_threads))
         for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "TORCH_NUM_THREADS"):
-            os.environ.setdefault(var, n_t)
+            os.environ[var] = n_t
         with contextlib.suppress(RuntimeError):
             torch.set_num_threads(int(self.omp_threads))
         if self.max_gpu_mem_fraction is not None and torch.cuda.is_available():
@@ -309,6 +325,15 @@ class CampaignRunner:
         names = [s.name for s in stages]
         if len(set(names)) != len(names):
             raise ValueError(f"Duplicate stage names in CampaignRunner: {names}")
+        seen_prev: set[str] = set()
+        for s in stages:
+            if s.mode not in ("stage", "map"):
+                raise ValueError(f"CampaignStage {s.name!r} mode must be 'stage' or 'map', got {s.mode!r}.")
+            if s.depends_on is not None and s.depends_on not in seen_prev:
+                raise ValueError(
+                    f"CampaignStage {s.name!r} depends_on {s.depends_on!r} which is not an earlier stage ({sorted(seen_prev)})."
+                )
+            seen_prev.add(s.name)
 
         self.out_dir = Path(out_dir)
         self.campaign_name = str(campaign_name)
@@ -354,7 +379,18 @@ class CampaignRunner:
             strict_clean_git=self.strict_clean_git,
             metadata={"campaign_name": self.campaign_name, "budget": self.budget.to_dict()},
         )
-        resumed = bool(pipeline.stages)
+        # Hard immutability guard BEFORE unlinking or running any map/stage on a committed tag!
+        if pipeline.is_committed and not self.resume:
+            raise ImmutableStageError(
+                f"Campaign tag {self.tag!r} is already committed and immutable; "
+                "cannot run with resume=False. Create a new tag instead."
+            )
+        has_existing_map = any(
+            (pipeline.tag_dir / f"batch_{s.name}.jsonl").is_file()
+            for s in self.stages
+            if s.mode == "map"
+        )
+        resumed = bool(pipeline.stages) or has_existing_map
 
         outputs: dict[str, Any] = {}
         telemetry: list[CampaignStageTelemetry] = []
@@ -392,8 +428,20 @@ class CampaignRunner:
                     )
 
                 ckpt_path = pipeline.tag_dir / f"batch_{st.name}.jsonl"
+                if pipeline.is_committed and (not ckpt_path.is_file() or st.retry_failed):
+                    raise ImmutableStageError(
+                        f"Cannot execute or mutate map stage {st.name!r} in committed tag {self.tag!r}."
+                    )
                 if not self.resume and ckpt_path.is_file():
                     ckpt_path.unlink()
+
+                map_params: dict[str, object] = dict(st.params) if st.params else {}
+                if st.track_code_version:
+                    map_params["git_commit"] = get_git_state().get("commit")
+
+                def _item_hash(item: Any, _mp: dict[str, object] = map_params) -> str:
+                    base = hash_payload(item)
+                    return hash_payload({"item": base, "params": _mp}) if _mp else base
 
                 runner = BatchRunner(
                     st.fn,
@@ -401,6 +449,9 @@ class CampaignRunner:
                     timeout_s=self.budget.item_timeout_s,
                     isolation=self.budget.isolation,
                     retry_failed=st.retry_failed,
+                    strict_clean_git=self.strict_clean_git,
+                    hash_fn=_item_hash,
+                    parameters=map_params,
                     max_workers=self.budget.max_workers,
                 )
                 batch_res = runner.run(item_map)
@@ -415,7 +466,6 @@ class CampaignRunner:
                 )
                 art_path = str(ckpt_path)
 
-            # Reclaim memory cleanly between stages to prevent fragmentation / OOM
             gc.collect()
             if torch.cuda.is_available():
                 with contextlib.suppress(RuntimeError):
@@ -439,7 +489,8 @@ class CampaignRunner:
             )
 
         committed = pipeline.is_committed
-        if self.commit_on_success and not committed:
+        any_failed = any(t.n_failed > 0 for t in telemetry)
+        if self.commit_on_success and not committed and not any_failed:
             pipeline.commit(note=f"CampaignRunner auto-commit for {self.campaign_name}")
             committed = True
 
@@ -464,5 +515,6 @@ class CampaignRunner:
             manifest_path=str(manifest_path),
             provenance=prov,
         )
-        atomic_write_json(manifest_path, rep.to_dict())
+        if not pipeline.is_committed or not manifest_path.is_file():
+            atomic_write_json(manifest_path, rep.to_dict())
         return rep

@@ -30,9 +30,11 @@ from typing import Literal
 import numpy as np
 
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
+from demotic.core.system import AssayCondition
 from demotic.validation.certification import CertificationReport, certify
 
 CensoringKind = Literal["exact", "right_censored", "left_censored"]
+ReplicateKind = Literal["primary", "technical_replicate", "biological_replicate", "repeat_confirmation"]
 OutcomeStatus = Literal[
     "quantitative",
     "censored",
@@ -44,8 +46,26 @@ OutcomeStatus = Literal[
 RuleAction = Literal["tighten_gate", "keep_metric", "downweight_or_drop", "needs_more_data"]
 
 
+class CrossConditionPoolingError(ValueError):
+    """Raised when attempting to silently flatten measurements recorded under distinct conditions."""
+
+
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def _parse_utc_sort_key(ts: str) -> float:
+    """Normalize ISO-8601 timestamp (including 'Z' or +/-HH:MM offsets) to UTC epoch seconds."""
+    s = str(ts).strip()
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        return float(dt.astimezone(UTC).timestamp())
+    except ValueError:
+        return 0.0
 
 
 @dataclass(frozen=True)
@@ -101,7 +121,7 @@ class DesignRecord:
 
 @dataclass(frozen=True)
 class AssayMeasurement:
-    """Experimental wet-lab assay observation (with rich outcome semantics, censoring & hit call)."""
+    """Experimental wet-lab assay observation with full condition, replicate, lab & raw-file provenance."""
 
     design_id: str
     round_id: int
@@ -115,6 +135,33 @@ class AssayMeasurement:
     hit_threshold: float | None = None
     notes: str = ""
     timestamp_utc: str = field(default_factory=_utc_now)
+    # Condition & laboratory provenance (None / "" means explicitly unknown — never fabricated!)
+    condition: AssayCondition | None = None
+    lab_id: str = ""
+    batch_id: str = ""
+    measurement_date: str = ""
+    replicate_id: str = ""
+    replicate_kind: ReplicateKind = "primary"
+    construct_id: str = ""
+    study_id: str = ""
+    blinded_id: str = ""
+    raw_file_path: str = ""
+    raw_file_sha256: str = ""
+
+    @property
+    def condition_fingerprint(self) -> str:
+        """Canonical condition key preserving unrecorded fields & construct_id without silent fabrication."""
+        if self.condition is None:
+            return f"unknown|construct={self.construct_id}" if self.construct_id else "unknown"
+        c = self.condition
+        unrec_raw = c.extra.get("unrecorded_condition_fields", ())
+        unrec = set(unrec_raw) if isinstance(unrec_raw, (list, tuple, set)) else set()
+        ph_s = "unknown" if "ph" in unrec else f"{c.ph:.2f}"
+        t_s = "unknown" if "temperature_k" in unrec else f"{c.temperature_k:.2f}K"
+        i_s = "unknown" if "ionic_strength_m" in unrec else f"{c.ionic_strength_m:.3f}M"
+        buf_s = "unknown" if ("buffer" in unrec or not c.buffer) else c.buffer
+        cons_s = self.construct_id or c.construct_id or "unknown"
+        return f"pH={ph_s}|T={t_s}|I={i_s}|buf={buf_s}|construct={cons_s}"
 
     @property
     def resolved_outcome_status(self) -> OutcomeStatus:
@@ -168,6 +215,18 @@ class AssayMeasurement:
             "hit_threshold": self.hit_threshold,
             "notes": self.notes,
             "timestamp_utc": self.timestamp_utc,
+            "condition": self.condition.to_dict() if self.condition is not None else None,
+            "condition_fingerprint": self.condition_fingerprint,
+            "lab_id": self.lab_id,
+            "batch_id": self.batch_id,
+            "measurement_date": self.measurement_date,
+            "replicate_id": self.replicate_id,
+            "replicate_kind": self.replicate_kind,
+            "construct_id": self.construct_id,
+            "study_id": self.study_id,
+            "blinded_id": self.blinded_id,
+            "raw_file_path": self.raw_file_path,
+            "raw_file_sha256": self.raw_file_sha256,
         }
 
     @classmethod
@@ -177,6 +236,20 @@ class AssayMeasurement:
             raise ValueError(f"Invalid censoring mode {censor!r}.")
         ostatus = d.get("outcome_status")
         ostatus_s = None if ostatus is None else str(ostatus)
+        cond_raw = d.get("condition")
+        cond_obj: AssayCondition | None = None
+        if isinstance(cond_raw, Mapping):
+            cond_obj = AssayCondition(
+                ph=float(cond_raw.get("ph", 7.4)),
+                temperature_k=float(cond_raw.get("temperature_k", 298.15)),
+                ionic_strength_m=float(cond_raw.get("ionic_strength_m", 0.15)),
+                buffer=str(cond_raw.get("buffer", "PBS")),
+                construct_id=str(cond_raw.get("construct_id", "wt")),
+                extra=dict(cond_raw.get("extra", {})) if isinstance(cond_raw.get("extra"), Mapping) else {},
+            )
+        rep_kind = str(d.get("replicate_kind", "primary"))
+        if rep_kind not in ("primary", "technical_replicate", "biological_replicate", "repeat_confirmation"):
+            rep_kind = "primary"
         return cls(
             design_id=str(d["design_id"]),
             round_id=int(d.get("round_id", 0)),
@@ -192,6 +265,17 @@ class AssayMeasurement:
             ),
             notes=str(d.get("notes", "")),
             timestamp_utc=str(d.get("timestamp_utc", _utc_now())),
+            condition=cond_obj,
+            lab_id=str(d.get("lab_id", "")),
+            batch_id=str(d.get("batch_id", "")),
+            measurement_date=str(d.get("measurement_date", "")),
+            replicate_id=str(d.get("replicate_id", "")),
+            replicate_kind=rep_kind,  # type: ignore[arg-type]
+            construct_id=str(d.get("construct_id", "")),
+            study_id=str(d.get("study_id", "")),
+            blinded_id=str(d.get("blinded_id", "")),
+            raw_file_path=str(d.get("raw_file_path", "")),
+            raw_file_sha256=str(d.get("raw_file_sha256", "")),
         )
 
 
@@ -505,8 +589,20 @@ class DBTLLedger:
         is_hit: bool | None = None,
         hit_threshold: float | None = None,
         notes: str = "",
+        condition: AssayCondition | None = None,
+        lab_id: str = "",
+        batch_id: str = "",
+        measurement_date: str = "",
+        replicate_id: str = "",
+        replicate_kind: ReplicateKind = "primary",
+        construct_id: str = "",
+        study_id: str = "",
+        blinded_id: str = "",
+        raw_file_path: str = "",
+        raw_file_sha256: str = "",
+        timestamp_utc: str | None = None,
     ) -> AssayMeasurement:
-        """Record a wet-lab experimental assay readout for a registered (or external) design."""
+        """Record a wet-lab experimental assay readout preserving conditions, replicates & lab provenance."""
         if not np.isfinite(float(value)):
             raise ValueError(f"Assay value must be finite, got {value}.")
         if round_id is None:
@@ -523,6 +619,18 @@ class DBTLLedger:
             is_hit=is_hit,
             hit_threshold=hit_threshold,
             notes=str(notes),
+            timestamp_utc=str(timestamp_utc) if timestamp_utc is not None else _utc_now(),
+            condition=condition,
+            lab_id=str(lab_id),
+            batch_id=str(batch_id),
+            measurement_date=str(measurement_date),
+            replicate_id=str(replicate_id),
+            replicate_kind=replicate_kind,
+            construct_id=str(construct_id),
+            study_id=str(study_id),
+            blinded_id=str(blinded_id),
+            raw_file_path=str(raw_file_path),
+            raw_file_sha256=str(raw_file_sha256),
         )
         self._assays.append(meas)
         self._append_record(meas.to_dict())
@@ -538,11 +646,18 @@ class DBTLLedger:
         model_version: str = "demotic",
     ) -> FrozenPredictionSnapshot:
         """Freeze pre-experiment predictions cryptographically BEFORE wet-lab outcomes arrive."""
-        clean_probs = {
-            str(k): float(np.clip(float(v), 0.0, 1.0))
-            for k, v in predicted_hit_probabilities.items()
-        }
-        digest = hash_payload({"round_id": round_id, "assay_name": assay_name, "preds": clean_probs})
+        clean_probs: dict[str, float] = {}
+        for k, v in predicted_hit_probabilities.items():
+            fv = float(v)
+            if not np.isfinite(fv):
+                raise ValueError(
+                    f"Frozen prediction probability for {k!r} must be finite, got {v!r}."
+                )
+            clean_probs[str(k)] = float(np.clip(fv, 0.0, 1.0))
+        digest = hash_payload(
+            {"round_id": round_id, "assay_name": assay_name, "preds": clean_probs},
+            length=None,
+        )
         sid = snapshot_id or f"snap_r{round_id}_{assay_name}_{digest[:8]}"
         if sid in self._frozen_snapshots:
             raise ValueError(f"FrozenPredictionSnapshot {sid!r} is immutable and already exists.")
@@ -622,26 +737,103 @@ class DBTLLedger:
             provenance=prov,
         )
 
-    def latest_assays(self, assay_name: str) -> dict[str, AssayMeasurement]:
-        """Return the latest measurement per ``design_id`` ordered by ``(round_id, timestamp_utc, append_index)``."""
-        best_key: dict[str, tuple[int, str, int]] = {}
+    def condition_grouped_assays(
+        self,
+        assay_name: str,
+        *,
+        aggregation: Literal["all_observations", "median", "mean"] = "all_observations",
+    ) -> dict[tuple[str, str, str], list[AssayMeasurement] | dict[str, object]]:
+        """Group every assay observation by ``(design_id, condition_fingerprint, lab_id)``.
+
+        Preserves every replicate, condition, and laboratory without accidental pooling or overwriting.
+        Numeric ``median``/``mean`` aggregates ONLY exact ``quantitative`` observations (never mixing
+        ``no_detected_binding`` ``0.0`` placeholders or censored bounds into quantitative averages!).
+        """
+        grouped: dict[tuple[str, str, str], list[AssayMeasurement]] = {}
+        for m in self._assays:
+            if m.assay_name != assay_name:
+                continue
+            key = (m.design_id, m.condition_fingerprint, m.lab_id or "unknown_lab")
+            grouped.setdefault(key, []).append(m)
+
+        if aggregation == "all_observations":
+            return dict(grouped)
+
+        out: dict[tuple[str, str, str], list[AssayMeasurement] | dict[str, object]] = {}
+        for key, obs in grouped.items():
+            quant_vals = [m.value for m in obs if m.resolved_outcome_status == "quantitative"]
+            n_cens = sum(1 for m in obs if m.resolved_outcome_status == "censored")
+            n_ndb = sum(1 for m in obs if m.resolved_outcome_status == "no_detected_binding")
+            agg_val: float | None = None
+            if quant_vals:
+                agg_val = float(np.median(quant_vals)) if aggregation == "median" else float(np.mean(quant_vals))
+            out[key] = {
+                "design_id": key[0],
+                "condition_fingerprint": key[1],
+                "lab_id": key[2],
+                "n_observations": len(obs),
+                "n_quantitative": len(quant_vals),
+                "n_censored": n_cens,
+                "n_no_detected_binding": n_ndb,
+                "aggregation": aggregation,
+                "aggregated_value": agg_val,
+                "unit": obs[-1].unit,
+                "replicate_ids": [m.replicate_id for m in obs],
+                "statuses": [m.resolved_outcome_status for m in obs],
+            }
+        return out
+
+    def latest_assays(
+        self,
+        assay_name: str,
+        *,
+        condition_fingerprint: str | None = None,
+        lab_id: str | None = None,
+        allow_cross_condition: bool = False,
+    ) -> dict[str, AssayMeasurement]:
+        """Return latest measurement per ``design_id`` ordered by ``(round_id, utc_timestamp, append_index)``.
+
+        Refuses (``CrossConditionPoolingError``) to silently flatten measurements recorded under
+        distinct conditions for ``assay_name`` (within OR across designs) unless filtered by
+        ``condition_fingerprint`` or explicitly opted in via ``allow_cross_condition=True``.
+        """
+        all_conds: set[str] = set()
+        best_key: dict[str, tuple[int, float, int]] = {}
         out: dict[str, AssayMeasurement] = {}
         for idx, m in enumerate(self._assays):
             if m.assay_name != assay_name:
                 continue
-            key = (int(m.round_id), str(m.timestamp_utc), idx)
+            if condition_fingerprint is not None and m.condition_fingerprint != condition_fingerprint:
+                continue
+            if lab_id is not None and m.lab_id != lab_id:
+                continue
+            all_conds.add(m.condition_fingerprint)
+            key = (int(m.round_id), _parse_utc_sort_key(m.timestamp_utc), idx)
             if m.design_id not in best_key or key >= best_key[m.design_id]:
                 best_key[m.design_id] = key
                 out[m.design_id] = m
+
+        if not allow_cross_condition and condition_fingerprint is None and len(all_conds) > 1:
+            raise CrossConditionPoolingError(
+                f"Cannot flatten `{assay_name}` across multiple distinct conditions: {sorted(all_conds)}. "
+                f"Use `condition_grouped_assays({assay_name!r})`, pass `condition_fingerprint=...`, "
+                "or set `allow_cross_condition=True` deliberately."
+            )
         return out
 
-    def untested_designs(self, assay_name: str) -> list[DesignRecord]:
-        """Return all registered designs lacking a completed measurement for ``assay_name``.
-
-        Designs whose latest record has ``outcome_status`` in ``('not_tested', 'assay_failed')``
-        remain eligible for testing.
-        """
-        latest = self.latest_assays(assay_name)
+    def untested_designs(
+        self,
+        assay_name: str,
+        *,
+        condition_fingerprint: str | None = None,
+        allow_cross_condition: bool = False,
+    ) -> list[DesignRecord]:
+        """Return all registered designs lacking a completed measurement for ``assay_name``."""
+        latest = self.latest_assays(
+            assay_name,
+            condition_fingerprint=condition_fingerprint,
+            allow_cross_condition=allow_cross_condition,
+        )
         completed = {
             did
             for did, m in latest.items()

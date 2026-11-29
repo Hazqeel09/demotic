@@ -24,6 +24,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.stats import chi2, norm
 
+from demotic.core.evidence import ClaimTier
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
 
 # ---------------------------------------------------------------------------
@@ -131,6 +132,8 @@ class CorrectedPrediction:
     mahalanobis_distance: float
     in_applicability_domain: bool
     used_baseline_fallback: bool
+    claim_tier: ClaimTier = "descriptive_score"
+    abstention_reason: str | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -140,6 +143,8 @@ class CorrectedPrediction:
             "mahalanobis_distance": round(self.mahalanobis_distance, 4),
             "in_applicability_domain": self.in_applicability_domain,
             "used_baseline_fallback": self.used_baseline_fallback,
+            "claim_tier": self.claim_tier,
+            "abstention_reason": self.abstention_reason,
         }
 
 
@@ -295,6 +300,17 @@ class BoundedPhysicsCorrection:
         in_domain = maha <= self._maha_cutoff
 
         if not self._promoted or not in_domain:
+            if not in_domain:
+                tier: ClaimTier = "no_supported_prediction"
+                ab_reason = (
+                    f"Query Mahalanobis distance ({maha:.2f}) exceeds applicability cutoff "
+                    f"({self._maha_cutoff:.2f}); baseline fallback does NOT carry calibrated support."
+                )
+            else:
+                tier = "descriptive_score"
+                ab_reason = (
+                    "Residual correction was not promoted by LOO-CV; baseline score is descriptive only."
+                )
             return CorrectedPrediction(
                 baseline_value=float(baseline_value),
                 correction_delta=0.0,
@@ -302,6 +318,8 @@ class BoundedPhysicsCorrection:
                 mahalanobis_distance=maha,
                 in_applicability_domain=in_domain,
                 used_baseline_fallback=True,
+                claim_tier=tier,
+                abstention_reason=ab_reason,
             )
 
         delta = float(
@@ -318,4 +336,6 @@ class BoundedPhysicsCorrection:
             mahalanobis_distance=maha,
             in_applicability_domain=True,
             used_baseline_fallback=False,
+            claim_tier="supported_prediction",
+            abstention_reason=None,
         )

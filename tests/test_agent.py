@@ -63,7 +63,7 @@ def test_workspace_handle_allocation_and_provenance_dag(tmp_path: Path) -> None:
 def test_toolbox_schema_exporters_all_providers() -> None:
     tb = dm.AgentToolbox()
     names = tb.tool_names
-    assert len(names) == 46
+    assert len(names) == 50
     assert {
         "load_pose",
         "diagnose_pose",
@@ -100,6 +100,10 @@ def test_toolbox_schema_exporters_all_providers() -> None:
         "audit_design_spec",
         "screen_and_confirm",
         "analyze_epitope_usage",
+        "run_reference_validation",
+        "build_candidate_evidence_report",
+        "preview_experimental_import",
+        "verify_reproduction_package",
     }.issubset(set(names))
 
     mcp = tb.mcp_tools()

@@ -117,20 +117,22 @@ def hash_poses(poses: Sequence[Pose]) -> str:
     return h.hexdigest()[:16]
 
 
-def hash_file(path: str | Path) -> str:
-    """Deterministic SHA-256 fingerprint of a file on disk."""
+def hash_file(path: str | Path, *, length: int | None = 16) -> str:
+    """Deterministic SHA-256 fingerprint of a file on disk (pass ``length=None`` for full 64-hex SHA-256)."""
     p = Path(path)
     h = hashlib.sha256()
     with p.open("rb") as fh:
         for chunk in iter(lambda: fh.read(65536), b""):
             h.update(chunk)
-    return h.hexdigest()[:16]
+    digest = h.hexdigest()
+    return digest if length is None else digest[:length]
 
 
-def hash_payload(obj: Any) -> str:
-    """Deterministic SHA-256 fingerprint of a JSON-serializable payload or string."""
+def hash_payload(obj: Any, *, length: int | None = 16) -> str:
+    """Deterministic SHA-256 fingerprint of a JSON-serializable payload (pass ``length=None`` for full 64-hex SHA-256)."""
     raw = json.dumps(obj, sort_keys=True, default=str).encode("utf-8")
-    return hashlib.sha256(raw).hexdigest()[:16]
+    digest = hashlib.sha256(raw).hexdigest()
+    return digest if length is None else digest[:length]
 
 
 @dataclass(frozen=True)

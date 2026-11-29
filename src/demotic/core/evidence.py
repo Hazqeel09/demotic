@@ -46,6 +46,125 @@ ClaimStatus = Literal[
     "outside_validated_scope",
 ]
 
+ClaimTier = Literal[
+    "supported_prediction",
+    "descriptive_score",
+    "no_supported_prediction",
+]
+
+
+@dataclass(frozen=True)
+class PredictionScope:
+    """Explicit domain, dataset, condition, and exclusion boundaries for a predictive claim."""
+
+    endpoint: str
+    validation_dataset: str = ""
+    target_classes: tuple[str, ...] = ()
+    model_version: str = ""
+    preparation_version: str = ""
+    validated_conditions: dict[str, object] = field(default_factory=dict)
+    exclusions: tuple[str, ...] = ()
+    missing_information: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "endpoint": self.endpoint,
+            "validation_dataset": self.validation_dataset,
+            "target_classes": list(self.target_classes),
+            "model_version": self.model_version,
+            "preparation_version": self.preparation_version,
+            "validated_conditions": dict(self.validated_conditions),
+            "exclusions": list(self.exclusions),
+            "missing_information": list(self.missing_information),
+        }
+
+
+@dataclass(frozen=True)
+class ScopedPredictionReport:
+    """Enforced three-tier prediction envelope preventing overclaiming outside validated scope."""
+
+    name: str
+    tier: ClaimTier
+    raw_value: float
+    unit: str
+    calibrated_probability: float | None  # Strictly None unless tier == 'supported_prediction'
+    abstention_reason: str | None
+    scope: PredictionScope | None
+    evidence_claim: EvidenceClaim
+    provenance: ProvenanceStamp | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "name": self.name,
+            "tier": self.tier,
+            "raw_value": round(float(self.raw_value), 5),
+            "unit": self.unit,
+            "calibrated_probability": (
+                None if self.calibrated_probability is None else round(float(self.calibrated_probability), 5)
+            ),
+            "abstention_reason": self.abstention_reason,
+            "scope": self.scope.to_dict() if self.scope is not None else None,
+            "evidence_claim": self.evidence_claim.to_dict(),
+            "provenance": self.provenance.to_dict() if self.provenance else None,
+        }
+
+
+def classify_claim_tier(
+    claim: EvidenceClaim,
+    *,
+    scope: PredictionScope | None = None,
+    in_applicability_domain: bool = True,
+    calibrated_probability: float | None = None,
+) -> ScopedPredictionReport:
+    """Classify any computational/calibrated claim into supported_prediction, descriptive_score, or no_supported_prediction.
+
+    Enforces the epistemic contract that fallback or out-of-domain predictions NEVER silently
+    retain a calibrated experimental probability.
+    """
+    reasons: list[str] = []
+    if not in_applicability_domain or claim.status == "outside_validated_scope":
+        reasons.append("Query lies outside the validated applicability domain.")
+    if claim.status == "contradicted":
+        reasons.append("Underlying evidence claim is contradicted.")
+    if scope is not None and scope.missing_information:
+        reasons.append(f"Missing required scope information: {list(scope.missing_information)}.")
+
+    if reasons:
+        tier: ClaimTier = "no_supported_prediction"
+        out_prob: float | None = None
+        reason_str: str | None = " ".join(reasons)
+    elif claim.supports_prospective_probability and (scope is None or bool(scope.validation_dataset)):
+        tier = "supported_prediction"
+        out_prob = (
+            float(calibrated_probability)
+            if calibrated_probability is not None
+            else (float(claim.value) if 0.0 <= float(claim.value) <= 1.0 else None)
+        )
+        reason_str = None
+    else:
+        tier = "descriptive_score"
+        out_prob = None
+        reason_str = (
+            "Calculation is available as a relative/descriptive score, but calibrated experimental "
+            f"probability is not established (kind={claim.kind}, validation_scope={claim.validation_scope})."
+        )
+
+    prov = capture_provenance(
+        input_sha256=hash_payload([claim.name, claim.value, tier, in_applicability_domain]),
+        parameters={"tier": tier, "in_applicability_domain": in_applicability_domain},
+    )
+    return ScopedPredictionReport(
+        name=claim.name,
+        tier=tier,
+        raw_value=float(claim.value),
+        unit=claim.unit,
+        calibrated_probability=out_prob,
+        abstention_reason=reason_str,
+        scope=scope,
+        evidence_claim=claim,
+        provenance=prov,
+    )
+
 
 @dataclass(frozen=True)
 class EvidenceClaim:

@@ -806,3 +806,62 @@ def audit_spec(
         f"required={len(rep.required_resolved)} -> reconciled={len(rep.reconciled_required)} | "
         f"conflicts={len(rep.conflicts)}"
     )
+
+
+@app.command("validate-ref")
+def validate_ref(
+    structure: Annotated[Path, typer.Argument(help="Reference complex PDB/mmCIF structure (e.g. 2PTC.pdb).")],
+    partners: Annotated[str, typer.Option("-i", "--interface", help="Interface split, e.g. 'E_I'.")] = "E_I",
+    repeats: Annotated[int, typer.Option("--repeats", help="Timing repeats.")] = 3,
+    device: Annotated[str, typer.Option("--device")] = "cpu",
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Run Demotic's independent reference-agreement validation suite (stats, ipSAE/pDockQ2, DockQ v2, S_c/SASA)."""
+    pose = dm.Pose.from_file(structure, device=device)
+    rep = dm.run_reference_validation_suite(pose, interface=partners, timing_repeats=repeats)
+    if json_out:
+        typer.echo(_dump_json(rep.to_dict()))
+        return
+    console.print(rep.to_markdown())
+
+
+@app.command("export-repro")
+def export_repro(
+    structure: Annotated[Path, typer.Argument(help="Input PDB/mmCIF structure to bundle.")],
+    out_dir: Annotated[Path, typer.Option("-o", "--out", help="Output directory for Workflow Run RO-Crate package.")],
+    partners: Annotated[str | None, typer.Option("-i", "--interface", help="Optional interface split, e.g. 'E_I'.")] = "E_I",
+    name: Annotated[str, typer.Option("--name", help="Reproduction package name.")] = "demotic_repro",
+    device: Annotated[str, typer.Option("--device")] = "cpu",
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Export an independently runnable Workflow Run RO-Crate reproduction package."""
+    rep = dm.export_reproduction_package(
+        out_dir,
+        structure_path=structure,
+        interface=partners,
+        device=device,
+        package_name=name,
+    )
+    if json_out:
+        typer.echo(_dump_json(rep.to_dict()))
+        return
+    console.print(
+        f"[bold green]Exported Workflow Run RO-Crate package:[/bold green] {rep.package_dir} "
+        f"(replay: `python {rep.replay_script_path}`)"
+    )
+
+
+@app.command("verify-repro")
+def verify_repro(
+    package_dir: Annotated[Path, typer.Argument(help="Exported reproduction package directory.")],
+    device: Annotated[str | None, typer.Option("--device")] = None,
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Independently replay and verify a Workflow Run RO-Crate reproduction package."""
+    rep = dm.verify_reproduction_package(package_dir, device_override=device)
+    if json_out:
+        typer.echo(_dump_json(rep.to_dict()))
+        return
+    console.print(rep.to_markdown())
+    if not rep.reproduced:
+        raise typer.Exit(code=1)

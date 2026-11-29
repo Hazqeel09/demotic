@@ -14,9 +14,18 @@ from .correction import (
     FailureHypothesis,
     update_hypotheses,
 )
+from .imports import (
+    ColumnMapping,
+    ImportCommitReport,
+    ImportPreviewReport,
+    ParsedAssayRow,
+    import_experimental_csv,
+    preview_experimental_csv,
+)
 from .ledger import (
     AssayMeasurement,
     CensoringKind,
+    CrossConditionPoolingError,
     DBTLLedger,
     DesignRecord,
     DesignRuleUpdate,
@@ -25,6 +34,17 @@ from .ledger import (
     JudgeWetLabAudit,
     OutcomeStatus,
     ProspectiveJudgeAuditReport,
+    ReplicateKind,
+)
+from .prospective import (
+    LabAcknowledgement,
+    ProspectiveStudyManager,
+    ProspectiveStudyProtocol,
+    ProspectiveStudyReport,
+    ProtocolDeviation,
+    ProtocolViolationError,
+    ReplicatePolicy,
+    StudyIntegrityError,
 )
 
 __all__ = [
@@ -34,8 +54,10 @@ __all__ = [
     "AssayMeasurement",
     "BoundedPhysicsCorrection",
     "CensoringKind",
+    "ColumnMapping",
     "CorrectedPrediction",
     "CorrectionFitReport",
+    "CrossConditionPoolingError",
     "DBTLLedger",
     "DesignRecord",
     "DesignRuleUpdate",
@@ -43,9 +65,23 @@ __all__ = [
     "FrozenEvaluationReport",
     "FrozenPredictionSnapshot",
     "GaussianProcessSurrogate",
+    "ImportCommitReport",
+    "ImportPreviewReport",
     "JudgeWetLabAudit",
+    "LabAcknowledgement",
     "NextRoundProposal",
     "OutcomeStatus",
+    "ParsedAssayRow",
     "ProspectiveJudgeAuditReport",
+    "ProspectiveStudyManager",
+    "ProspectiveStudyProtocol",
+    "ProspectiveStudyReport",
+    "ProtocolDeviation",
+    "ProtocolViolationError",
+    "ReplicateKind",
+    "ReplicatePolicy",
+    "StudyIntegrityError",
+    "import_experimental_csv",
+    "preview_experimental_csv",
     "update_hypotheses",
 ]

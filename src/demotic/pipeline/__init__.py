@@ -36,6 +36,13 @@ from .funnel import (
     plan_funnel,
     screen_and_confirm,
 )
+from .repro import (
+    ReproductionCheckDiff,
+    ReproductionPackageReport,
+    ReproductionVerificationReport,
+    export_reproduction_package,
+    verify_reproduction_package,
+)
 from .runner import BatchItemRecord, BatchRunner, BatchRunResult, IsolationMode, ItemStatus
 from .stages import ImmutableStageError, StageIntegrityError, StagePipeline, StageRecord
 
@@ -64,6 +71,9 @@ __all__ = [
     "MaxInflationReport",
     "MemorySnapshot",
     "PhysicsMutagenesisGenerator",
+    "ReproductionCheckDiff",
+    "ReproductionPackageReport",
+    "ReproductionVerificationReport",
     "ResourceBudget",
     "ResourceLimitExceededError",
     "RungPlanStats",
@@ -76,7 +86,9 @@ __all__ = [
     "SuccessiveHalvingFunnel",
     "UnsatisfiableDesignSpecError",
     "expected_max_inflation",
+    "export_reproduction_package",
     "get_memory_snapshot",
     "plan_funnel",
     "screen_and_confirm",
+    "verify_reproduction_package",
 ]

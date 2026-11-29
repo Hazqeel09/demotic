@@ -31,6 +31,7 @@ from demotic.validation.decoy_generator import (
 from demotic.validation.metrics_registry import MetricSpec
 
 BenchStratum = Literal["native_vs_native", "design_vs_design", "crystal_vs_generated", "default"]
+BenchPartition = Literal["development", "calibration", "evaluation", "unspecified"]
 
 
 def min_detectable_auc(
@@ -90,7 +91,7 @@ def min_detectable_auc(
 
 @dataclass(frozen=True)
 class BenchItem:
-    """Single labeled entry in a ``CalibrationBench`` with difficulty stratum tagging."""
+    """Single labeled entry in a ``CalibrationBench`` with lineage, family, study, lab & partition metadata."""
 
     item_id: str
     pose: Pose
@@ -98,11 +99,45 @@ class BenchItem:
     kind: str  # e.g. 'positive_control', 'greasy_interface', 'wet_lab_failure', 'cross_docked'
     sha256: str
     stratum: str = "default"  # e.g. 'native_vs_native', 'design_vs_design', 'crystal_vs_generated'
+    parent_id: str = ""  # parent structure / candidate lineage (so 100 variants from 2 parents stay visible!)
+    target_family: str = ""  # target or protein-family grouping for leak-free GroupKFold splitting
+    study_id: str = ""  # study / campaign identifier
+    lab_id: str = ""  # contributing laboratory identifier
+    endpoint: str = ""  # experimental endpoint (e.g. 'spr_kd_nm', 'skempi_ddg_kcal_mol')
+    condition_summary: str = ""  # experimental condition summary (e.g. 'pH 7.4, 298 K, PBS')
+    label_evidence: str = ""  # evidence supporting the positive/negative label
+    partition: BenchPartition = "unspecified"
+
+
+@dataclass(frozen=True)
+class GroupSplitReport:
+    """Leak-free group-based Development / Calibration / Evaluation partition of a CalibrationBench."""
+
+    group_by: str
+    n_total_items: int
+    n_unique_groups: int
+    development: CalibrationBench | None
+    calibration: CalibrationBench | None
+    evaluation: CalibrationBench | None
+    groups_by_partition: dict[str, tuple[str, ...]]
+    zero_group_overlap_verified: bool
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "group_by": self.group_by,
+            "n_total_items": self.n_total_items,
+            "n_unique_groups": self.n_unique_groups,
+            "n_development": len(self.development.items) if self.development else 0,
+            "n_calibration": len(self.calibration.items) if self.calibration else 0,
+            "n_evaluation": len(self.evaluation.items) if self.evaluation else 0,
+            "groups_by_partition": {k: list(v) for k, v in self.groups_by_partition.items()},
+            "zero_group_overlap_verified": self.zero_group_overlap_verified,
+        }
 
 
 @dataclass(frozen=True)
 class BenchEvaluationReport:
-    """Standardized small-sample-aware & difficulty-stratified benchmark evaluation report."""
+    """Standardized small-sample-aware, lineage-transparent & difficulty-stratified benchmark report."""
 
     bench_name: str
     bench_sha256: str
@@ -120,6 +155,11 @@ class BenchEvaluationReport:
     min_detectable_auc_80: float = 0.5
     is_underpowered: bool = False
     per_stratum: dict[str, dict[str, object]] = field(default_factory=dict)
+    n_unique_parents: int = 0
+    n_unique_families: int = 0
+    n_unique_studies: int = 0
+    n_unique_labs: int = 0
+    lineage_warnings: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -144,6 +184,14 @@ class BenchEvaluationReport:
             "precision_at_recall_80": round(self.precision_at_recall_80, 4),
             "recall_at_fpr_05": round(self.recall_at_fpr_05, 4),
             "top_k_hits": {str(k): v for k, v in self.top_k_hits.items()},
+            "lineage_summary": {
+                "n_items": self.certification.n_controls + self.certification.n_decoys,
+                "n_unique_parents": self.n_unique_parents,
+                "n_unique_families": self.n_unique_families,
+                "n_unique_studies": self.n_unique_studies,
+                "n_unique_labs": self.n_unique_labs,
+                "warnings": list(self.lineage_warnings),
+            },
             "per_stratum": dict(self.per_stratum),
             "per_decoy_kind": {k: v.to_dict() for k, v in self.certification.per_decoy_kind.items()},
             "provenance": self.certification.provenance.to_dict() if self.certification.provenance else None,
@@ -236,13 +284,16 @@ class CalibrationBench:
 
         items: list[BenchItem] = []
         for idx, cp in enumerate(ctrl_list):
+            parent_lbl = cp.name or f"control_{idx + 1}"
             items.append(
                 BenchItem(
-                    item_id=cp.name or f"control_{idx + 1}",
+                    item_id=parent_lbl,
                     pose=cp,
                     label=1,
                     kind="positive_control",
                     sha256=hash_pose(cp),
+                    parent_id=parent_lbl,
+                    label_evidence="experimental_crystal_complex",
                 )
             )
             generated = make_decoys(
@@ -261,6 +312,8 @@ class CalibrationBench:
                         label=0,
                         kind=dec.kind,
                         sha256=hash_pose(dec.pose),
+                        parent_id=parent_lbl,
+                        label_evidence=f"synthetic_decoy:{dec.kind}",
                     )
                 )
 
@@ -382,6 +435,30 @@ class CalibrationBench:
                 else scert.verdict,
             }
 
+        # Effective independent parent / family / study / lab accounting (prevents pseudoreplication!)
+        tracked_parents = {it.parent_id for it in self.items if it.parent_id}
+        untracked_parent_items = sum(1 for it in self.items if not it.parent_id)
+        n_eff_parents = len(tracked_parents) if tracked_parents else 0
+        families = {it.target_family for it in self.items if it.target_family}
+        studies = {it.study_id for it in self.items if it.study_id}
+        labs = {it.lab_id for it in self.items if it.lab_id}
+        lin_warns: list[str] = []
+        if untracked_parent_items > 0:
+            lin_warns.append(
+                f"{untracked_parent_items}/{len(self.items)} benchmark item(s) have no `parent_id` lineage recorded."
+            )
+        if n_eff_parents > 0 and len(self.items) >= 4 * n_eff_parents:
+            lin_warns.append(
+                f"Pseudoreplication / lineage clustering alert: {len(self.items)} benchmark items "
+                f"derive from only {n_eff_parents} unique parent structure(s). Report effective parent "
+                "count alongside total item count and use `group_split()` before calibration/evaluation."
+            )
+        if families and len(families) < 3:
+            lin_warns.append(
+                f"Narrow target-family breadth: only {len(families)} unique target family/families "
+                f"({sorted(families)}); generalization across unrelated protein families is not established."
+            )
+
         return BenchEvaluationReport(
             bench_name=self.name,
             bench_sha256=self.bench_sha256,
@@ -399,6 +476,156 @@ class CalibrationBench:
             min_detectable_auc_80=m_auc,
             is_underpowered=underpowered,
             per_stratum=per_stratum,
+            n_unique_parents=n_eff_parents,
+            n_unique_families=len(families),
+            n_unique_studies=len(studies),
+            n_unique_labs=len(labs),
+            lineage_warnings=tuple(lin_warns),
+        )
+
+    def group_split(
+        self,
+        *,
+        group_by: Literal["parent_id", "target_family", "study_id", "lab_id"] = "parent_id",
+        dev_frac: float = 0.50,
+        cal_frac: float = 0.25,
+        eval_frac: float = 0.25,
+        seed: int = 42,
+    ) -> GroupSplitReport:
+        """Partition items into strictly group-disjoint Development, Calibration, and Evaluation benches.
+
+        Prevents related variants from the same parent interface, target family, study, or lab from
+        leaking across training, probability-calibration, and final held-out evaluation splits,
+        while balancing positive/negative label coverage across partitions.
+        """
+        valid_group_fields = ("parent_id", "target_family", "study_id", "lab_id")
+        if group_by not in valid_group_fields:
+            raise ValueError(f"group_by must be one of {valid_group_fields}, got {group_by!r}.")
+        if dev_frac < 0.0 or cal_frac < 0.0 or eval_frac < 0.0 or (dev_frac + cal_frac + eval_frac) <= 0.0:
+            raise ValueError("Partition fractions must be non-negative and sum to > 0.")
+
+        by_group: dict[str, list[BenchItem]] = defaultdict(list)
+        missing_group_items: list[str] = []
+        for it in self.items:
+            raw_g = str(getattr(it, group_by, "")).strip()
+            if not raw_g:
+                missing_group_items.append(it.item_id)
+                continue
+            by_group[raw_g].append(it)
+
+        if missing_group_items:
+            raise ValueError(
+                f"Cannot perform leak-free group_split(group_by={group_by!r}): {len(missing_group_items)} "
+                f"item(s) lack `{group_by}` metadata ({missing_group_items[:5]}). Populate `{group_by}` "
+                "on every BenchItem before splitting."
+            )
+
+        groups = sorted(by_group.keys())
+        rng = np.random.default_rng(int(seed))
+        perm = [groups[i] for i in rng.permutation(len(groups))]
+
+        total_f = dev_frac + cal_frac + eval_frac
+        target_fracs = {
+            "development": dev_frac / total_f,
+            "calibration": cal_frac / total_f,
+            "evaluation": eval_frac / total_f,
+        }
+        active_parts = [p for p, f in target_fracs.items() if f > 0.0]
+        if len(groups) < len(active_parts):
+            raise ValueError(
+                f"Cannot form {len(active_parts)} group-disjoint partitions from only {len(groups)} "
+                f"unique `{group_by}` group(s): {groups}."
+            )
+
+        # Stratified greedy group assignment: prioritize groups containing positives/both classes first
+        def _has_pos(g: str) -> bool:
+            return any(it.label == 1 for it in by_group[g])
+
+        def _has_neg(g: str) -> bool:
+            return any(it.label == 0 for it in by_group[g])
+
+        ordered_groups = sorted(perm, key=lambda g: (not (_has_pos(g) and _has_neg(g)), not _has_pos(g)))
+        assigned_groups: dict[str, list[str]] = {p: [] for p in ("development", "calibration", "evaluation")}
+        assigned_counts: dict[str, int] = {p: 0 for p in ("development", "calibration", "evaluation")}
+        assigned_pos: dict[str, int] = {p: 0 for p in ("development", "calibration", "evaluation")}
+        assigned_neg: dict[str, int] = {p: 0 for p in ("development", "calibration", "evaluation")}
+        total_items = len(self.items)
+
+        # Seed each active partition with one group first
+        for p, g in zip(active_parts, ordered_groups[: len(active_parts)], strict=True):
+            assigned_groups[p].append(g)
+            assigned_counts[p] += len(by_group[g])
+            assigned_pos[p] += sum(1 for it in by_group[g] if it.label == 1)
+            assigned_neg[p] += sum(1 for it in by_group[g] if it.label == 0)
+
+        for g in ordered_groups[len(active_parts) :]:
+            g_pos = sum(1 for it in by_group[g] if it.label == 1)
+            g_neg = sum(1 for it in by_group[g] if it.label == 0)
+
+            def _part_score(p: str, _gp: int = g_pos, _gn: int = g_neg) -> tuple[int, float]:
+                # Strongly prefer giving a missing class to any partition lacking positives or negatives
+                need_class = int((_gp > 0 and assigned_pos[p] == 0) or (_gn > 0 and assigned_neg[p] == 0))
+                deficit = target_fracs[p] - (assigned_counts[p] / max(total_items, 1))
+                return (need_class, deficit)
+
+            best_p = max(active_parts, key=_part_score)
+            assigned_groups[best_p].append(g)
+            assigned_counts[best_p] += len(by_group[g])
+            assigned_pos[best_p] += g_pos
+            assigned_neg[best_p] += g_neg
+
+        def _make_sub(part_name: BenchPartition) -> CalibrationBench | None:
+            gs = assigned_groups[part_name]
+            if not gs:
+                return None
+            sub_items = [
+                BenchItem(
+                    item_id=it.item_id,
+                    pose=it.pose,
+                    label=it.label,
+                    kind=it.kind,
+                    sha256=it.sha256,
+                    stratum=it.stratum,
+                    parent_id=it.parent_id,
+                    target_family=it.target_family,
+                    study_id=it.study_id,
+                    lab_id=it.lab_id,
+                    endpoint=it.endpoint,
+                    condition_summary=it.condition_summary,
+                    label_evidence=it.label_evidence,
+                    partition=part_name,
+                )
+                for g in gs
+                for it in by_group[g]
+            ]
+            return CalibrationBench(name=f"{self.name}_{part_name}", items=sub_items)
+
+        dev_b = _make_sub("development")
+        cal_b = _make_sub("calibration")
+        eval_b = _make_sub("evaluation")
+
+        # Verify zero overlap across groups AND structure SHA-256 AND parent_id across partitions!
+        s_dev = set(assigned_groups["development"])
+        s_cal = set(assigned_groups["calibration"])
+        s_eval = set(assigned_groups["evaluation"])
+        groups_disjoint = not ((s_dev & s_cal) or (s_dev & s_eval) or (s_cal & s_eval))
+
+        def _item_shas(b: CalibrationBench | None) -> set[str]:
+            return {it.sha256 for it in b.items} if b is not None else set()
+
+        sh_dev, sh_cal, sh_eval = _item_shas(dev_b), _item_shas(cal_b), _item_shas(eval_b)
+        shas_disjoint = not ((sh_dev & sh_cal) or (sh_dev & sh_eval) or (sh_cal & sh_eval))
+        disjoint = bool(groups_disjoint and shas_disjoint)
+
+        return GroupSplitReport(
+            group_by=group_by,
+            n_total_items=total_items,
+            n_unique_groups=len(groups),
+            development=dev_b,
+            calibration=cal_b,
+            evaluation=eval_b,
+            groups_by_partition={k: tuple(sorted(v)) for k, v in assigned_groups.items()},
+            zero_group_overlap_verified=disjoint,
         )
 
     def compare(
@@ -426,6 +653,14 @@ class CalibrationBench:
                     "label": it.label,
                     "kind": it.kind,
                     "stratum": it.stratum,
+                    "parent_id": it.parent_id,
+                    "target_family": it.target_family,
+                    "study_id": it.study_id,
+                    "lab_id": it.lab_id,
+                    "endpoint": it.endpoint,
+                    "condition_summary": it.condition_summary,
+                    "label_evidence": it.label_evidence,
+                    "partition": it.partition,
                     "sha256": it.sha256,
                 }
                 for it in self.items

@@ -386,8 +386,11 @@ def analyze_epitope_usage(
         )
 
     # Resolve binary good/bad flags and optional continuous scores
+    # Only treat as boolean hits if strictly bools OR int {0,1} with higher_is_better=True & no threshold!
     is_bool_like = all(isinstance(v, (bool, np.bool_)) for v in raw_labels) or (
-        good_threshold is None and all(v in (0, 1, True, False) for v in raw_labels)
+        good_threshold is None
+        and higher_is_better
+        and all(isinstance(v, (int, np.integer)) and int(v) in (0, 1) for v in raw_labels)
     )
     continuous_scores: np.ndarray | None = None
     if is_bool_like:
@@ -400,10 +403,14 @@ def analyze_epitope_usage(
         thr = float(good_threshold) if good_threshold is not None else float(np.median(vals))
         good_flags = (vals >= thr) if higher_is_better else (vals <= thr)
 
-    # Resolve target vs binder chains from canonical interface parser
+    # Resolve target vs binder chains from canonical interface parser (validate EVERY pose!)
     side_a, side_b = parse_interface_spec(pose_list[0], interface)
+    for p in pose_list[1:]:
+        parse_interface_spec(p, interface)
     if target_chains is not None:
-        t_req = tuple(str(c).strip() for c in target_chains)
+        t_req = tuple(str(c).strip() for c in target_chains if str(c).strip())
+        if not t_req:
+            raise ValueError("target_chains cannot be empty when explicitly supplied.")
         if set(t_req).issubset(set(side_a)):
             t_chains, b_chains = side_a, side_b
         elif set(t_req).issubset(set(side_b)):
@@ -417,28 +424,27 @@ def analyze_epitope_usage(
 
     iface_str = f"{''.join(t_chains)}_{''.join(b_chains)}"
 
-    # Extract per-design contacted target residues & accumulate centroids
+    # Extract per-design contacted target residues; preserve reference frame (pose_list[0]) centroids
+    # so arbitrary rigid-body frames from Boltz/AF3/docking NEVER scramble 3D spatial clustering!
     per_design_contacts: list[set[str]] = []
     res_meta: dict[str, tuple[str, str]] = {}
-    res_coord_accum: dict[str, list[np.ndarray]] = defaultdict(list)
+    ref_centroids: dict[str, np.ndarray] = {}
 
-    for p in pose_list:
+    for p_idx, p in enumerate(pose_list):
         cset, cmeta = _extract_target_contact_residues(p, t_chains, b_chains, contact_cutoff_A)
         per_design_contacts.append(cset)
         for lbl, (ch, rn, xyz) in cmeta.items():
             if lbl not in res_meta:
                 res_meta[lbl] = (ch, rn)
-            res_coord_accum[lbl].append(xyz)
+            if p_idx == 0 or lbl not in ref_centroids:
+                ref_centroids[lbl] = xyz
 
     all_contacted_labels = sorted({lbl for s in per_design_contacts for lbl in s})
     n_designs = len(pose_list)
     n_good = int(np.sum(good_flags))
     n_bad = n_designs - n_good
 
-    mean_centroids: dict[str, np.ndarray] = {
-        lbl: np.mean(np.stack(res_coord_accum[lbl], axis=0), axis=0)
-        for lbl in all_contacted_labels
-    }
+    mean_centroids: dict[str, np.ndarray] = {lbl: ref_centroids[lbl] for lbl in all_contacted_labels}
 
     # Per-residue contingency table, Fisher's exact test, Haldane-Anscombe OR & Spearman
     raw_p: list[float] = []
@@ -481,9 +487,9 @@ def analyze_epitope_usage(
         ch, rn = res_meta[lbl]
         if (g_hit + b_hit) < max(2, int(0.05 * n_designs)):
             role: ResidueRole = "rare"
-        elif (qval <= 0.15 or pval_f <= 0.05) and (g_rate - b_rate) >= 0.20:
+        elif qval <= 0.15 and (g_rate - b_rate) >= 0.20:
             role = "enriched_good"
-        elif (qval <= 0.15 or pval_f <= 0.05) and (b_rate - g_rate) >= 0.20:
+        elif qval <= 0.15 and (b_rate - g_rate) >= 0.20:
             role = "enriched_bad"
         else:
             role = "shared"
@@ -558,7 +564,7 @@ def analyze_epitope_usage(
         rate_gap = pgr - pbr
         auc_p = _binary_auc(ov, good_flags)
         best_auc = max(best_auc, auc_p, 1.0 - auc_p)
-        is_disc = bool((pq <= 0.10 or pp_f <= 0.05) and abs(rate_gap) >= 0.25)
+        is_disc = bool(pq <= 0.10 and abs(rate_gap) >= 0.25)
         if is_disc and rate_gap > 0.0:
             drole: PatchRole = "productive_epitope"
         elif is_disc and rate_gap < 0.0:
@@ -584,8 +590,11 @@ def analyze_epitope_usage(
 
     patch_reports.sort(key=lambda p: (p.fisher_p_value, -abs(p.good_rate - p.bad_rate), p.patch_id))
 
-    # Determine separability verdict
-    if n_good < 2 or n_bad < 2:
+    # Determine separability verdict respecting exact Fisher's exact permutation power floor!
+    min_fisher_p = (
+        (2.0 / math.comb(n_good + n_bad, n_good)) if (n_good >= 1 and n_bad >= 1) else 1.0
+    )
+    if n_good < 2 or n_bad < 2 or min_fisher_p > 0.05 or not all_contacted_labels:
         separable = False
         verdict: EpitopeSeparabilityVerdict = "insufficient_samples"
     else:

@@ -72,6 +72,10 @@ class PredictorConsensusReport:
     explanation: str
     provenance: ProvenanceStamp | None = None
     warnings: list[str] = field(default_factory=list)
+    n_independent_families: int = 1
+    distinct_families: tuple[str, ...] = ()
+    shared_lineage_warning: bool = False
+    shared_data_notes: str = ""
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -87,6 +91,10 @@ class PredictorConsensusReport:
             "max_spread": round(self.max_spread, 4),
             "js_divergence": None if self.js_divergence is None else round(self.js_divergence, 4),
             "disagreement_flag": self.disagreement_flag,
+            "n_independent_families": self.n_independent_families,
+            "distinct_families": list(self.distinct_families),
+            "shared_lineage_warning": self.shared_lineage_warning,
+            "shared_data_notes": self.shared_data_notes,
             "verdict": self.verdict,
             "explanation": self.explanation,
             "warnings": list(self.warnings),
@@ -104,6 +112,8 @@ def aggregate_predictor_consensus(
     higher_is_better: bool = True,
     disagreement_spread_threshold: float = 0.35,
     design_name: str = "design",
+    predictor_families: Mapping[str, str] | None = None,
+    shared_data_notes: str = "",
 ) -> PredictorConsensusReport:
     """Aggregate scores from multiple predictors (e.g. Boltz-2, AF3, Chai-1) on a calibrated scale.
 
@@ -208,6 +218,25 @@ def aggregate_predictor_consensus(
         verdict = "consensus_moderate"
         expl = f"Uncalibrated weighted consensus across {len(names)} predictors = {cons_score:.3f}."
 
+    fam_map = {k: str(predictor_families[k]) for k in names if predictor_families and k in predictor_families}
+    distinct_fams = tuple(dict.fromkeys(fam_map.values())) if fam_map else tuple(names)
+    n_ind_fams = len(distinct_fams)
+    shared_lineage = (len(names) >= 2 and n_ind_fams < len(names)) or (
+        len(names) >= 2 and predictor_families is None
+    )
+    if len(names) >= 2 and n_ind_fams < len(names):
+        warnings.append(
+            f"Shared-lineage warning: {len(names)} predictors span only {n_ind_fams} distinct model "
+            f"family/families ({list(distinct_fams)}); agreement does NOT constitute fully independent evidence."
+        )
+    elif len(names) >= 2 and predictor_families is None:
+        warnings.append(
+            "Predictor family lineage not declared (`predictor_families=None`): verify predictors do not "
+            "share training datasets, MSA pipelines, or architecture checkpoints before claiming independence."
+        )
+    if shared_data_notes:
+        warnings.append(f"Correlated-error / shared-data note: {shared_data_notes}")
+
     return PredictorConsensusReport(
         design_name=design_name,
         mode=mode,
@@ -226,4 +255,8 @@ def aggregate_predictor_consensus(
             parameters={"mode": mode, "predictors": names, "prior_positive": prior_positive},
         ),
         warnings=warnings,
+        n_independent_families=n_ind_fams,
+        distinct_families=distinct_fams,
+        shared_lineage_warning=shared_lineage,
+        shared_data_notes=shared_data_notes,
     )

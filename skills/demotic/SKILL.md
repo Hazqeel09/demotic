@@ -1,13 +1,13 @@
 ---
 name: demotic
-description: Run GPU-native, Glass-Box protein & ligand modeling, pre-flight spec auditing, Winner's Curse guarded screening, epitope usage analysis, explicit-solvent OpenMM MD, fixed-backbone inverse folding, multi-family structure prediction verification, and Pareto DBTL campaign optimization with Demotic (46 MCP tools).
+description: Run GPU-native, Glass-Box protein & ligand modeling, independent reference validation, pre-flight spec auditing, Winner's Curse guarded screening, epitope usage analysis, candidate evidence reporting, prospective study workflows, Workflow Run RO-Crate reproduction packages, explicit-solvent OpenMM MD, inverse folding, and Pareto DBTL optimization with Demotic (50 MCP tools).
 ---
 
 # Demotic Scientific Agent Skill
 
-Use **Demotic** (`demotic==0.10.0`) whenever a task involves macromolecular structure scoring, relaxation, protein–protein or protein–ligand interface evaluation, hotspot discovery, pre-flight design spec auditing, Winner's Curse confirmation screening, epitope usage/separability analysis, developability/aggregation/cross-reactivity auditing, explicit-solvent MD stability, fixed-backbone inverse folding, cross-family structure verification, or closed-loop molecule optimization.
+Use **Demotic** (`demotic==0.10.0`) whenever a task involves macromolecular structure scoring, relaxation, protein–protein or protein–ligand interface evaluation, independent reference validation, pre-flight design spec auditing, Winner's Curse confirmation screening, epitope usage/separability analysis, consistent candidate evidence reporting, condition-preserving wet-lab imports, prospective validation studies, Workflow Run RO-Crate reproduction packages, developability/aggregation/cross-reactivity auditing, explicit-solvent MD stability, fixed-backbone inverse folding, cross-family structure verification, or closed-loop molecule optimization.
 
-## Standard Glass-Box Workflow (46 Typed Tools)
+## Standard Glass-Box Workflow (50 Typed Tools)
 
 Always audit specs and diagnose *before* spending GPU hours or mutating/relaxing so you catch impossible constraints early, preserve binding anchors, disulfide bonds, and ligands, and fix true root causes:
 
