@@ -569,8 +569,13 @@ def cross_family_verify(
             "Add an independent family (e.g. Protenix + Boltz) before trusting co-fold confidence."
         )
     if consensus is not None and consensus.disagreement_flag:
+        # js_divergence is None whenever per-family score distributions are unavailable (one score
+        # per predictor); formatting it directly crashed the whole verification exactly in the
+        # disagreement case the warning exists to report.
+        js = consensus.js_divergence
+        js_text = f"{js:.3f}" if isinstance(js, (int, float)) else "n/a"
         warnings.append(
-            f"Cross-family disagreement detected (JS={consensus.js_divergence:.3f}): "
+            f"Cross-family disagreement detected (JS={js_text}): "
             "predictions diverge across independent structure predictors."
         )
 
