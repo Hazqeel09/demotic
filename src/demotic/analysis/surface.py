@@ -359,9 +359,11 @@ def shape_complementarity_batch(
         return []
     if partner_b is None:
         if isinstance(partner_a, str) and "_" in partner_a:
-            lhs, rhs = partner_a.split("_", 1)
-            pa: str | Sequence[str] | ResidueSelector = list(lhs)
-            pb: str | Sequence[str] | ResidueSelector = list(rhs)
+            from demotic.core.utils import parse_interface_spec
+
+            pa_t, pb_t = parse_interface_spec(poses[0], partner_a)
+            pa: str | Sequence[str] | ResidueSelector = list(pa_t)
+            pb: str | Sequence[str] | ResidueSelector = list(pb_t)
         else:
             raise ValueError(
                 "Provide both partner_a and partner_b, or an interface spec string like 'E_I'."

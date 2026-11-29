@@ -16,6 +16,7 @@ measurement can declare:
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Literal
@@ -63,6 +64,16 @@ class EvidenceClaim:
     applicable_domain: str = "general"
     notes: str = ""
     provenance: ProvenanceStamp | None = None
+
+    def __post_init__(self) -> None:
+        if not math.isfinite(float(self.value)):
+            raise ValueError(f"EvidenceClaim {self.name!r} requires finite value; got {self.value!r}.")
+        if self.uncertainty is not None:
+            u = float(self.uncertainty)
+            if not math.isfinite(u) or u < 0.0:
+                raise ValueError(
+                    f"EvidenceClaim {self.name!r} requires finite non-negative uncertainty; got {self.uncertainty!r}."
+                )
 
     @property
     def is_independent_evidence(self) -> bool:
@@ -165,7 +176,10 @@ def audit_evidence_claims(claims: Sequence[EvidenceClaim]) -> EvidenceAuditRepor
         overall = "inconclusive"
 
     prov = capture_provenance(
-        input_sha256=hash_payload([c.name for c in claims]),
+        input_sha256=hash_payload([
+            (c.name, round(float(c.value), 6), c.unit, c.kind, c.validation_scope, c.status, c.optimized_by_generator)
+            for c in claims
+        ]),
         parameters={"n_claims": len(claims), "n_independent": n_ind, "n_optimized": n_opt},
     )
     return EvidenceAuditReport(

@@ -38,16 +38,15 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from demotic.analysis.interactions import find_disulfides, find_salt_bridges
-from demotic.analysis.metrics import compute_secondary_structure
+from demotic.analysis.metrics import compute_per_residue_secondary_structure
 from demotic.analysis.surface import compute_sasa
 from demotic.core.adapters import PredictedComplex
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_pose
+from demotic.core.utils import parse_epitope_spec, residue_charge_at_ph
 from demotic.design.developability import (
-    REF_SIDECHAIN_SASA,
     ChemicalLiability,
     compute_developability,
-    compute_net_charge,
 )
 from demotic.selectors.selectors import ResidueSelector
 from demotic.types import AA3_TO_AA1
@@ -81,8 +80,17 @@ _KYTE_DOOLITTLE: dict[str, float] = {
     "GLN": -3.5, "ASP": -3.5, "ASN": -3.5, "LYS": -3.9, "ARG": -4.5,
 }
 
-# J-motif at start of FR4 (IMGT 118-121): [WF]G.G (or occasional [WF]G.A/S in engineered VHH)
-_J_MOTIF_RE = re.compile(r"[WF]G[A-Z]G")
+# Tien et al. (2013, PLoS ONE) empirical max total (backbone + sidechain) SASA in Gly-X-Gly tripeptides (A^2)
+# Matches FreeSASA per-residue total SASA cleanly without inflating Glycine or small-sidechain RSAs.
+_REF_TOTAL_SASA_TIEN: dict[str, float] = {
+    "ALA": 129.0, "ARG": 274.0, "ASN": 195.0, "ASP": 193.0, "CYS": 167.0,
+    "GLN": 225.0, "GLU": 223.0, "GLY": 104.0, "HIS": 224.0, "ILE": 197.0,
+    "LEU": 201.0, "LYS": 236.0, "MET": 224.0, "PHE": 240.0, "PRO": 159.0,
+    "SER": 155.0, "THR": 172.0, "TRP": 285.0, "TYR": 263.0, "VAL": 174.0,
+}
+
+# J-motif at start of FR4 (IMGT 118-121): canonical [WF]G.G plus camelid/engineered [WFRY]G.[GAS]
+_J_MOTIF_RE = re.compile(r"[WFRY]G[A-Z][GAS]")
 
 
 def _pose_aa1_for_residue(res_name: str) -> str:
@@ -224,8 +232,8 @@ def annotate_antibody_chain(pose: Pose, chain_id: str) -> AntibodyChainAnnotatio
         disulfide_pairs.add((bond.res_j, bond.res_i))
     ca_coords = _ca_coords_by_res_idx(pose)
 
-    # Search for best valid (cys23, trp41, cys104, j118) anchor quartet within first 165 aa (V-domain)
-    v_limit = min(n, 165)
+    # Search for best valid (cys23, trp41, cys104, j118) anchor quartet within first 185 aa (accommodates N-tags)
+    v_limit = min(n, 185)
     cys_positions = [i for i in range(v_limit) if seq[i] == "C"]
     trp_positions = [i for i in range(v_limit) if seq[i] == "W"]
     j_positions = [m.start() for m in _J_MOTIF_RE.finditer(seq[:v_limit])]
@@ -234,7 +242,8 @@ def annotate_antibody_chain(pose: Pose, chain_id: str) -> AntibodyChainAnnotatio
     best_quad: tuple[int, int, int, int, bool] | None = None
 
     for c1 in cys_positions:
-        if not (14 <= c1 <= 30):
+        # Support N-terminally truncated crystals (c1 >= 5) AND N-terminal affinity tags (c1 <= 55)
+        if not (5 <= c1 <= 55):
             continue
         for w1 in trp_positions:
             dcw = w1 - c1
@@ -257,15 +266,30 @@ def annotate_antibody_chain(pose: Pose, chain_id: str) -> AntibodyChainAnnotatio
                     dcj = j1 - c2
                     if not (5 <= dcj <= 38):
                         continue
+                    j_motif = seq[j1 : j1 + 4]
                     score = 0.0
                     if is_ss:
                         score += 50.0
                     elif ca_dist <= 7.8:
                         score += 30.0
                     # Prefer canonical spacing: c1~21-23, w1-c1~13-16, c2-w1~52-60
-                    score -= 0.5 * abs(c1 - 22)
+                    score -= 0.4 * abs(c1 - 22)
                     score -= 0.4 * abs(dcw - 15)
                     score -= 0.25 * abs(dwc - 56)
+                    # Explicitly score FR4 J-motif so canonical terminal WGQG/FGQG beats an internal
+                    # CDR3 motif (e.g. WGPG inside a long CDR3)!
+                    if len(j_motif) == 4 and j_motif[0] in {"W", "F"} and j_motif[3] == "G":
+                        score += 14.0
+                        if j_motif[2] in {"Q", "K", "R", "A", "T", "S"}:
+                            score += 4.0
+                    # FR4 canonical beta-strand downstream residues (e.g. T.VTVSS / TKLTVL / TKVEIK)
+                    fr4_tail = seq[j1 + 4 : min(n, j1 + 12)]
+                    if "T" in fr4_tail[:3]:
+                        score += 6.0
+                    if any(tok in fr4_tail for tok in ("TVS", "VTV", "LEI", "VEI", "LTV", "KLE", "KVE")):
+                        score += 10.0
+                    # Slight preference for downstream terminal J-motif over early internal hit when tied
+                    score += 0.15 * min(dcj, 24)
                     # Bonus for canonical YY/YF before Cys104 (IMGT 102-103)
                     if c2 >= 2 and seq[c2 - 2] in {"Y", "F"} and seq[c2 - 1] in {"Y", "F", "H"}:
                         score += 12.0
@@ -496,31 +520,10 @@ def analyze_epitope_targeting(
     b_set = set(b_chains)
     t_set = set(t_chains)
 
-    # Expand range specifiers ('C:45-50') cleanly
-    requested_labels: list[str] = []
-    requested_indices: set[int] = set()
-    for spec in target_epitope:
-        s = str(spec).strip()
-        if ":" not in s:
-            raise ValueError(f"Epitope label {s!r} must include chain prefix, e.g. 'C:45'.")
-        ch, rest = s.split(":", 1)
-        ch, rest = ch.strip(), rest.strip()
-        if "-" in rest and not rest.startswith("-"):
-            lo, hi = (int(x) for x in rest.split("-", 1))
-            for r in actual_pose.residues:
-                if r.chain_id == ch and lo <= r.res_id <= hi:
-                    requested_labels.append(r.pdb_label)
-                    requested_indices.add(r.index)
-        else:
-            lbl = f"{ch}:{rest}"
-            matched = [r for r in actual_pose.residues if r.pdb_label == lbl]
-            if not matched:
-                raise ValueError(f"Requested epitope residue {lbl!r} not found in Pose.")
-            requested_labels.append(lbl)
-            requested_indices.add(matched[0].index)
-
-    # Deduplicate preserving order
-    requested_labels = list(dict.fromkeys(requested_labels))
+    # Expand range & insertion-code specifiers via shared Layer-1 parser ('C:45-50', 'H:100A-100E', 'H:-5-10')
+    ep_res_mask = parse_epitope_spec(actual_pose, target_epitope)
+    requested_indices = {int(i) for i in np.flatnonzero(ep_res_mask)}
+    requested_labels = [res_by_idx[i].pdb_label for i in sorted(requested_indices)]
 
     coords, atom_res = _heavy_atom_coords_and_res_idx(actual_pose)
     b_mask = np.array([res_by_idx[int(i)].chain_id in b_set for i in atom_res], dtype=bool)
@@ -810,13 +813,13 @@ def _compute_tap_profile(
         sb_res.add(sb.res_pos)
         sb_res.add(sb.res_neg)
 
-    # Surface-exposed residues (RSA >= 0.075 relative to Ala-X-Ala per Raybould et al. 2019)
+    # Surface-exposed residues (RSA >= 0.075 relative to Tien et al. 2013 Gly-X-Gly TOTAL SASA per Raybould 2019)
     exposed_indices: set[int] = set()
     res_base3: dict[int, str] = {}
     for r in ab_pose.residues:
         base3 = re.split(r"[:_]", r.res_name.strip().upper(), maxsplit=1)[0]
         res_base3[r.index] = base3
-        ref = REF_SIDECHAIN_SASA.get(base3, 120.0)
+        ref = _REF_TOTAL_SASA_TIEN.get(base3, 180.0)
         rsa = float(per_res_sasa[r.index]) / max(ref, 1.0)
         if rsa >= 0.075 and r.index in heavy_by_res:
             exposed_indices.add(r.index)
@@ -835,14 +838,12 @@ def _compute_tap_profile(
 
     # Exact Raybould et al. (2019, PNAS) PSH / PPC / PNC equations:
     #   H(R) in [1.0, 2.0] linearly normalized from Kyte-Doolittle [-4.5, +4.5]
-    #   Q(R): K/R = +1.0, H = +0.1 (Henderson-Hasselbalch at pH 7.4, pKa~6), D/E = -1.0
-    #   Salt-bridge residues -> H = H(GLY), Q = 0.0
+    #   Q(R): exact canonical Henderson-Hasselbalch charge at pH (salt-bridge residues -> H=H(GLY), Q=0.0)
     #   Sum over distinct surface-exposed pairs (R1 in CDR vicinity, R2 exposed) with r_12 <= 7.5 A:
     #     PSH = sum H(R1)*H(R2) / r_12^2
     #     PPC = sum |Q(R1)*Q(R2)| / r_12^2  (Q1>0, Q2>0)
     #     PNC = sum |Q(R1)*Q(R2)| / r_12^2  (Q1<0, Q2<0)
     h_gly = 1.0 + (_KYTE_DOOLITTLE["GLY"] + 4.5) / 9.0
-    his_pos = round(1.0 / (1.0 + 10.0 ** (ph - 6.0)), 2)
 
     def _tap_h(idx: int) -> float:
         if idx in sb_res:
@@ -854,12 +855,10 @@ def _compute_tap_profile(
         if idx in sb_res:
             return 0.0
         b3 = res_base3.get(idx, "")
-        if b3 in ("ARG", "LYS"):
-            return 1.0
-        if b3 in ("HIS", "HID", "HIE", "HIP"):
-            return his_pos
-        if b3 in ("ASP", "GLU"):
-            return -1.0
+        if b3 in ("HID", "HIE", "HIP"):
+            b3 = "HIS"
+        if b3 in ("ARG", "LYS", "HIS", "ASP", "GLU"):
+            return residue_charge_at_ph(b3, ph)
         return 0.0
 
     psh = 0.0
@@ -889,21 +888,44 @@ def _compute_tap_profile(
             elif q1 < 0.0 and q2 < 0.0:
                 pnc += (abs(q1) * abs(q2)) * inv_r2
 
-    # Modality-aware CDR length bounds (Fv has 6 CDRs; VHH has 3 CDRs)
+    # Normalize per biological antibody unit when a crystal asymmetric unit contains multiple
+    # identical/independent VHH or Fv copies (e.g. 1MEL ASU with 2 VHH chains A & B) so healthy
+    # multi-copy crystal structures never raise spurious RED flags against single-unit bounds!
     is_fv = bool(vh_chains and vl_chains)
+    n_bio_units = min(len(vh_chains), len(vl_chains)) if is_fv else max(1, len(vh_chains) + len(vl_chains))
+    norm_cdr_len = int(round(total_cdr_len / max(n_bio_units, 1)))
+    psh_norm = psh / max(n_bio_units, 1)
+    ppc_norm = ppc / max(n_bio_units, 1)
+    pnc_norm = pnc / max(n_bio_units, 1)
+
+    # Map Fv-only (FR1..FR4) indices in ab_pose so Fab CH1/CL constant domains & buried residues
+    # are excluded from SFvCSP per Raybould et al. (2019 PNAS)!
+    fv_indices_by_chain: dict[str, set[int]] = {}
+    for ch, ann in ab_annotations.items():
+        fv_set: set[int] = set()
+        for ridxs in ann.region_indices.values():
+            for orig_i in ridxs:
+                r = orig_by_idx[orig_i]
+                mapped = ab_lookup.get((r.chain_id, r.res_id, r.ins_code))
+                if mapped is not None:
+                    fv_set.add(mapped)
+        fv_indices_by_chain[ch] = fv_set
+
     if is_fv:
         # Raybould et al. (2019) CST Fv total CDR length bounds (IMGT 6-CDR sum)
-        len_flag = _tap_flag_two_sided(float(total_cdr_len), 36.0, 42.0, 56.0, 62.0)
-        q_vh = compute_net_charge(
-            [ab_annotations[ch].sequence for ch in vh_chains],
-            ph=ph,
-            disulfide_cys_count=2 * len(vh_chains),
-        )
-        q_vl = compute_net_charge(
-            [ab_annotations[ch].sequence for ch in vl_chains],
-            ph=ph,
-            disulfide_cys_count=2 * len(vl_chains),
-        )
+        len_flag = _tap_flag_two_sided(float(norm_cdr_len), 36.0, 42.0, 56.0, 62.0)
+        q_vh = sum(
+            _tap_q(idx)
+            for ch in vh_chains
+            for idx in fv_indices_by_chain.get(ch, set())
+            if idx in exposed_indices
+        ) / max(len(vh_chains), 1)
+        q_vl = sum(
+            _tap_q(idx)
+            for ch in vl_chains
+            for idx in fv_indices_by_chain.get(ch, set())
+            if idx in exposed_indices
+        ) / max(len(vl_chains), 1)
         sfvcsp: float | None = float(q_vh * q_vl)
         if sfvcsp < -20.4:
             sfvcsp_flag: TAPFlag | None = "red"
@@ -913,30 +935,30 @@ def _compute_tap_profile(
             sfvcsp_flag = "green"
     else:
         # Single-domain VHH (3 CDRs; clinical VHH CDR1+2+3 typically 22-42 aa)
-        len_flag = _tap_flag_two_sided(float(total_cdr_len), 18.0, 22.0, 42.0, 48.0)
+        len_flag = _tap_flag_two_sided(float(norm_cdr_len), 18.0, 22.0, 42.0, 48.0)
         sfvcsp = None
         sfvcsp_flag = None
 
     # Exact Raybould et al. (2019, PNAS) CST thresholds (scaled by 0.5x for single-domain 3-CDR VHH)
     psh_scale = 1.0 if is_fv else 0.50
     psh_flag = _tap_flag_two_sided(
-        psh, 83.84 * psh_scale, 100.71 * psh_scale, 156.20 * psh_scale, 173.85 * psh_scale
+        psh_norm, 83.84 * psh_scale, 100.71 * psh_scale, 156.20 * psh_scale, 173.85 * psh_scale
     )
-    ppc_flag = _tap_flag_upper(ppc, amber_hi=1.25, red_hi=3.16)
-    pnc_flag = _tap_flag_upper(pnc, amber_hi=1.84, red_hi=3.50)
+    ppc_flag = _tap_flag_upper(ppc_norm, amber_hi=1.25, red_hi=3.16)
+    pnc_flag = _tap_flag_upper(pnc_norm, amber_hi=1.84, red_hi=3.50)
 
     flags = [len_flag, psh_flag, ppc_flag, pnc_flag]
     if sfvcsp_flag is not None:
         flags.append(sfvcsp_flag)
 
     return TAPProfile(
-        total_cdr_length=total_cdr_len,
+        total_cdr_length=norm_cdr_len,
         total_cdr_length_flag=len_flag,
-        psh_cdr=float(psh),
+        psh_cdr=float(psh_norm),
         psh_flag=psh_flag,
-        ppc_cdr=float(ppc),
+        ppc_cdr=float(ppc_norm),
         ppc_flag=ppc_flag,
-        pnc_cdr=float(pnc),
+        pnc_cdr=float(pnc_norm),
         pnc_flag=pnc_flag,
         sfvcsp=sfvcsp,
         sfvcsp_flag=sfvcsp_flag,
@@ -1056,8 +1078,8 @@ def analyze_antibody_interface(
     )
     paratope_residues = tuple(res_by_idx[i].pdb_label for i in sorted(paratope_idx))
 
-    # 2. Germinal CDR secondary-structure collapse check (alpha-helix fraction in CDRs)
-    ss_codes = compute_secondary_structure(actual_pose)
+    # 2. Germinal CDR secondary-structure collapse check (per-residue P-SEA alpha-helix fraction in CDRs)
+    ss_codes = compute_per_residue_secondary_structure(actual_pose)
     cdr_helix_count = sum(1 for i in all_cdr_set if i < len(ss_codes) and ss_codes[i] == "H")
     cdr3_helix_count = sum(1 for i in all_cdr3_set if i < len(ss_codes) and ss_codes[i] == "H")
     cdr_helix_frac = cdr_helix_count / max(len(all_cdr_set), 1)

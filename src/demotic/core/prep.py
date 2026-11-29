@@ -103,8 +103,14 @@ def prepare_structure(
         if fixer.nonstandardResidues:
             fixer.replaceNonstandardResidues()
 
+    if keep_water:
+        raise ValueError(
+            "keep_water=True is not supported by tmol Pose construction (tmol canonical blocks exclude HOH). "
+            "Use keep_water=False for Pose construction or analyze crystallographic waters via demotic.analysis.solvation."
+        )
+
     if remove_heterogens:
-        fixer.removeHeterogens(keepWater=keep_water)
+        fixer.removeHeterogens(keepWater=False)
 
     fixer.findMissingResidues()
     n_missing_res = sum(len(v) for v in fixer.missingResidues.values())
@@ -113,24 +119,31 @@ def prepare_structure(
 
     n_heavy_added = 0
     n_term_added = 0
-    if add_missing_heavy_atoms:
+    did_model_missing = False
+    if add_missing_heavy_atoms or (add_missing_residues and n_missing_res > 0):
         fixer.findMissingAtoms()
+        if not add_missing_heavy_atoms:
+            fixer.missingAtoms = {}
+            fixer.missingTerminals = {}
         n_heavy_added = sum(len(v) for v in fixer.missingAtoms.values())
         n_term_added = sum(len(v) for v in fixer.missingTerminals.values())
         if n_heavy_added > 0 or n_term_added > 0 or (add_missing_residues and n_missing_res > 0):
             fixer.addMissingAtoms()
+            did_model_missing = bool(add_missing_residues and n_missing_res > 0)
 
     if add_hydrogens:
         fixer.addMissingHydrogens(ph)
 
     buf = io.StringIO()
     PDBFile.writeFile(fixer.topology, fixer.positions, buf, keepIds=True)
+    # Preserve PDBFixer's pH-specific protonation when add_hydrogens=True, and do NOT silently
+    # re-add hydrogens via tmol optH when add_hydrogens=False.
     pose = Pose.from_pdb_string(
         buf.getvalue(),
         device=device,
-        remove_waters=not keep_water,
+        remove_waters=True,
         remove_heterogens=remove_heterogens,
-        no_opt_h=False,
+        no_opt_h=True,
         name=name or default_name,
     )
     return StructurePrepReport(
@@ -138,7 +151,7 @@ def prepare_structure(
         ph=ph,
         nonstandard_replaced=nonstd_map,
         missing_residues_detected=n_missing_res,
-        missing_residues_modeled=bool(add_missing_residues and n_missing_res > 0),
+        missing_residues_modeled=did_model_missing,
         missing_heavy_atoms_added=n_heavy_added,
         missing_terminals_added=n_term_added,
         hydrogens_added=add_hydrogens,

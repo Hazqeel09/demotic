@@ -221,16 +221,26 @@ def load_boltz_complex(
             if cand.is_file():
                 confidence_json = cand
 
-    pose = Pose.from_file(
+    full_pose = Pose.from_file(
         struct_path,
-        chains=chains,
+        chains=None,
         prepare_ligands=prepare_ligands,
         device=device,
         name=name or struct_path.stem,
     )
-
     pae = _extract_pae_from_npz(Path(pae_path)) if pae_path is not None else None
     plddt = _extract_plddt_from_npz(Path(plddt_path)) if plddt_path is not None else None
+
+    if chains is not None:
+        keep_chains = set(chains)
+        keep_idx = [r.index for r in full_pose.residues if r.chain_id in keep_chains]
+        pose = full_pose.extract_chains(list(chains), name=name or struct_path.stem)
+        if pae is not None and pae.ndim == 2 and pae.shape[0] == full_pose.n_residues:
+            pae = pae[np.ix_(keep_idx, keep_idx)]
+        if plddt is not None and len(plddt) == full_pose.n_residues:
+            plddt = plddt[keep_idx]
+    else:
+        pose = full_pose
 
     iptm: float | None = None
     ptm: float | None = None
@@ -238,8 +248,11 @@ def load_boltz_complex(
     pair_iptm: dict[str, float] = {}
     meta: dict[str, object] = {"structure_path": str(struct_path)}
 
-    if confidence_json is not None and Path(confidence_json).is_file():
-        cdata: dict[str, Any] = json.loads(Path(confidence_json).read_text(encoding="utf-8"))
+    if confidence_json is not None:
+        cpath = Path(confidence_json)
+        if not cpath.is_file():
+            raise FileNotFoundError(f"Boltz confidence JSON file not found: {cpath}")
+        cdata: dict[str, Any] = json.loads(cpath.read_text(encoding="utf-8"))
         if "iptm" in cdata and cdata["iptm"] is not None:
             iptm = float(cdata["iptm"])
         if "ptm" in cdata and cdata["ptm"] is not None:
@@ -309,9 +322,9 @@ def load_alphafold_complex(
     else:
         struct_path = target
 
-    pose = Pose.from_file(
+    full_pose = Pose.from_file(
         struct_path,
-        chains=chains,
+        chains=None,
         prepare_ligands=prepare_ligands,
         device=device,
         name=name or struct_path.stem,
@@ -324,8 +337,11 @@ def load_alphafold_complex(
     conf_score: float | None = None
     meta: dict[str, object] = {"structure_path": str(struct_path)}
 
-    if full_data_json is not None and Path(full_data_json).is_file():
-        raw = json.loads(Path(full_data_json).read_text(encoding="utf-8"))
+    if full_data_json is not None:
+        fpath = Path(full_data_json)
+        if not fpath.is_file():
+            raise FileNotFoundError(f"AlphaFold full_data JSON file not found: {fpath}")
+        raw = json.loads(fpath.read_text(encoding="utf-8"))
         if isinstance(raw, list) and raw and isinstance(raw[0], dict):
             raw = raw[0]
         if isinstance(raw, dict):
@@ -345,8 +361,11 @@ def load_alphafold_complex(
                 conf_score = float(raw["ranking_score"])
         meta["full_data_json"] = str(full_data_json)
 
-    if summary_json is not None and Path(summary_json).is_file():
-        sdata = json.loads(Path(summary_json).read_text(encoding="utf-8"))
+    if summary_json is not None:
+        spath = Path(summary_json)
+        if not spath.is_file():
+            raise FileNotFoundError(f"AlphaFold summary JSON file not found: {spath}")
+        sdata = json.loads(spath.read_text(encoding="utf-8"))
         if isinstance(sdata, dict):
             if iptm is None and sdata.get("iptm") is not None:
                 iptm = float(sdata["iptm"])
@@ -355,6 +374,22 @@ def load_alphafold_complex(
             if conf_score is None and sdata.get("ranking_score") is not None:
                 conf_score = float(sdata["ranking_score"])
         meta["summary_json"] = str(summary_json)
+
+    if chains is not None:
+        keep_chains = set(chains)
+        keep_idx = [r.index for r in full_pose.residues if r.chain_id in keep_chains]
+        pose = full_pose.extract_chains(list(chains), name=name or struct_path.stem)
+        if pae is not None and pae.ndim == 2 and pae.shape[0] == full_pose.n_residues:
+            pae = pae[np.ix_(keep_idx, keep_idx)]
+        if plddt is not None:
+            if len(plddt) == full_pose.n_residues:
+                plddt = plddt[keep_idx]
+            else:
+                # Reduce per-atom pLDDT on full_pose first, then slice to kept residues
+                full_plddt = _reduce_atom_plddt_to_residue(full_pose, _normalize_plddt(plddt))
+                plddt = full_plddt[keep_idx]
+    else:
+        pose = full_pose
 
     pae, plddt = _validate_alignment(pose, pae, plddt)
     return PredictedComplex(

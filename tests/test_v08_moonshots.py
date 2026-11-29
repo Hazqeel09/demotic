@@ -166,7 +166,8 @@ class TestMultiStateLandscapePHSwitchAndEscape:
         )
         assert rep.verdict == "selective_positive"
         assert rep.positive_boltzmann_occupancy > 0.99
-        assert rep.positive_vs_negative_ddg == pytest.approx(-4.0)
+        # Exact Boltzmann ensemble selectivity gap F_pos - F_neg = -12.0 - (-8.0 - kT*ln(1 + exp(-0.5/kT)))
+        assert rep.positive_vs_negative_ddg == pytest.approx(-3.78807, abs=1e-3)
         assert rep.ensemble_free_energy <= -12.0
         assert rep.conformational_entropy_kcal_mol_k >= 0.0
         assert "Demotic Multi-State Thermodynamic Landscape" in rep.to_markdown()

@@ -8,6 +8,7 @@ and checking backend chemistry support before running expensive calculations.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Literal
@@ -53,6 +54,14 @@ class MolecularState:
     population_source: PopulationSource = "unknown"
     population_estimate: float | None = None
     metadata: dict[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if self.population_estimate is not None:
+            p = float(self.population_estimate)
+            if not math.isfinite(p) or p < 0.0 or p > 1.0:
+                raise ValueError(
+                    f"MolecularState {self.state_id!r} population_estimate must be in [0, 1]; got {self.population_estimate!r}."
+                )
 
     @property
     def raw_pose(self) -> Pose:
@@ -119,6 +128,17 @@ class MolecularSystem:
     ) -> None:
         if not states:
             raise ValueError("MolecularSystem requires at least one MolecularState.")
+        seen_ids: set[str] = set()
+        for s in states:
+            if s.state_id in seen_ids:
+                raise ValueError(f"Duplicate MolecularState state_id {s.state_id!r} in MolecularSystem {system_id!r}.")
+            seen_ids.add(s.state_id)
+        if all(s.is_thermodynamically_calibrated for s in states):
+            pop_sum = sum(float(s.population_estimate or 0.0) for s in states)
+            if abs(pop_sum - 1.0) > 1e-2:
+                raise ValueError(
+                    f"Experimentally constrained state populations must sum to ~1.0; got {pop_sum:.4f}."
+                )
         self.system_id = str(system_id)
         self.states: tuple[MolecularState, ...] = tuple(states)
         self.description = str(description)
@@ -127,10 +147,9 @@ class MolecularSystem:
     def distribution_status(
         self,
     ) -> Literal["uncalibrated_structure_collection", "model_estimated_ensemble", "validated_physical_distribution"]:
-        sources = {s.population_source for s in self.states}
         if all(s.is_thermodynamically_calibrated for s in self.states):
             return "validated_physical_distribution"
-        if "model_estimated" in sources:
+        if all(s.population_source in ("model_estimated", "experimental_constrained") for s in self.states):
             return "model_estimated_ensemble"
         return "uncalibrated_structure_collection"
 
@@ -167,7 +186,10 @@ class MolecularSystem:
         }
 
         prov = capture_provenance(
-            input_sha256=hash_payload([s.state_id for s in self.states]),
+            input_sha256=hash_payload([
+                (s.state_id, hash_pose(s.raw_pose), s.role, s.condition.to_dict(), s.population_source, s.population_estimate)
+                for s in self.states
+            ]),
             parameters={"system_id": self.system_id, "n_states": len(self.states)},
         )
         return MolecularSystemReport(

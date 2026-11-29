@@ -672,12 +672,39 @@ def compute_dockq(
     )
 
 
-def compute_secondary_structure(pose: Pose) -> dict[str, float]:
-    """Compute secondary structure percentages (H=helix, E=sheet, C=coil) via Biotite P-SEA."""
+def compute_per_residue_secondary_structure(pose: Pose) -> list[str]:
+    """Compute per-residue secondary structure codes (``'H'``, ``'E'``, ``'C'``) aligned to ``pose.residues``.
+
+    Uses Biotite P-SEA (CA geometry) mapped cleanly onto ``pose.residues`` indices, returning ``'C'``
+    for ligands or non-polymer residues lacking CA atoms.
+    """
     arr = pose.to_atom_array()
     sse_raw = struc.annotate_sse(arr)
     code_map: dict[object, str] = {1: "H", 2: "E", 0: "C", -1: "C", "a": "H", "b": "E", "c": "C"}
-    codes = [code_map.get(x.item() if hasattr(x, "item") else x, "C") for x in sse_raw]
+    raw_codes = [code_map.get(x.item() if hasattr(x, "item") else x, "C") for x in sse_raw]
+    # Biotite annotate_sse returns one code per amino-acid residue (in atom-array residue order).
+    aa_mask = struc.filter_amino_acids(arr)
+    aa_arr = arr[aa_mask]
+    if len(aa_arr) == 0 or len(raw_codes) == 0:
+        return ["C"] * pose.n_residues
+    starts = struc.get_residue_starts(aa_arr)
+    res_lookup = {(r.chain_id, r.res_id, r.ins_code): r.index for r in pose.residues}
+    out = ["C"] * pose.n_residues
+    for start, code in zip(starts, raw_codes, strict=False):
+        key = (
+            str(aa_arr.chain_id[start]).strip() or "A",
+            int(aa_arr.res_id[start]),
+            str(aa_arr.ins_code[start]).strip(),
+        )
+        idx = res_lookup.get(key)
+        if idx is not None:
+            out[idx] = code
+    return out
+
+
+def compute_secondary_structure(pose: Pose) -> dict[str, float]:
+    """Compute secondary structure percentages (H=helix, E=sheet, C=coil) via Biotite P-SEA."""
+    codes = compute_per_residue_secondary_structure(pose)
     n = max(len(codes), 1)
     return {
         "helix_pct": 100.0 * sum(1 for c in codes if c == "H") / n,

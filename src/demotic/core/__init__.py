@@ -11,8 +11,10 @@ from .evidence import (
     audit_evidence_claims,
 )
 from .io import (
+    atom_array_to_pdb_string,
     clean_atom_array,
     load_atom_array,
+    load_atom_array_from_string,
     write_atom_array,
 )
 from .pose import Pose
@@ -33,8 +35,25 @@ from .system import (
     MolecularSystemReport,
     PopulationSource,
 )
+from .utils import (
+    CANONICAL_PKA_ACIDIC,
+    CANONICAL_PKA_BASIC,
+    CANONICAL_PKA_CTERM,
+    CANONICAL_PKA_NTERM,
+    atomic_write_json,
+    atomic_write_text,
+    parse_epitope_spec,
+    parse_interface_spec,
+    residue_charge_at_ph,
+    sanitize_json_value,
+    wilson_ci95,
+)
 
 __all__ = [
+    "CANONICAL_PKA_ACIDIC",
+    "CANONICAL_PKA_BASIC",
+    "CANONICAL_PKA_CTERM",
+    "CANONICAL_PKA_NTERM",
     "AssayCondition",
     "ClaimStatus",
     "EvidenceAuditReport",
@@ -50,6 +69,9 @@ __all__ = [
     "ProvenanceStamp",
     "StructurePrepReport",
     "ValidationScope",
+    "atom_array_to_pdb_string",
+    "atomic_write_json",
+    "atomic_write_text",
     "audit_evidence_claims",
     "capture_provenance",
     "clean_atom_array",
@@ -60,7 +82,13 @@ __all__ = [
     "hash_poses",
     "load_alphafold_complex",
     "load_atom_array",
+    "load_atom_array_from_string",
     "load_boltz_complex",
+    "parse_epitope_spec",
+    "parse_interface_spec",
     "prepare_structure",
+    "residue_charge_at_ph",
+    "sanitize_json_value",
+    "wilson_ci95",
     "write_atom_array",
 ]

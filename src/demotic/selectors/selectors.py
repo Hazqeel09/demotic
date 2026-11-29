@@ -428,34 +428,10 @@ class EpitopeSelector(ResidueSelector):
         self.same_chain_only = bool(same_chain_only)
 
     def _seed_mask(self, pose: Pose) -> tuple[np.ndarray, set[str]]:
-        out = np.zeros(pose.n_residues, dtype=bool)
-        seed_chains: set[str] = set()
-        # Support exact PDB labels ('C:45', 'C:45A') and integer ranges ('C:45-52')
-        exact_labels: set[str] = set()
-        ranges: list[tuple[str, int, int]] = []
-        for spec in self.residues:
-            if ":" not in spec:
-                raise ValueError(
-                    f"Epitope residue specifier {spec!r} must include chain prefix, e.g. 'C:45' or 'C:45-52'."
-                )
-            ch, rest = spec.split(":", 1)
-            ch = ch.strip()
-            rest = rest.strip()
-            seed_chains.add(ch)
-            if "-" in rest and not rest.startswith("-"):
-                a_s, b_s = rest.split("-", 1)
-                ranges.append((ch, int(a_s), int(b_s)))
-            else:
-                exact_labels.add(f"{ch}:{rest}")
+        from demotic.core.utils import parse_epitope_spec
 
-        for r in pose.residues:
-            if r.pdb_label in exact_labels:
-                out[r.index] = True
-                continue
-            for ch, lo, hi in ranges:
-                if r.chain_id == ch and lo <= r.res_id <= hi:
-                    out[r.index] = True
-                    break
+        seed_chains = {spec.split(":", 1)[0].strip() for spec in self.residues if ":" in spec}
+        out = parse_epitope_spec(pose, self.residues, allow_missing=True)
         return out, seed_chains
 
     def apply(self, pose: Pose) -> np.ndarray:

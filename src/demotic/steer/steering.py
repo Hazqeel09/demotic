@@ -26,9 +26,12 @@ from dataclasses import dataclass
 
 import numpy as np
 import torch
+import torch.nn.functional as F
+from scipy.spatial import cKDTree
 
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_pose
+from demotic.core.utils import parse_epitope_spec, parse_interface_spec
 from demotic.types import DeviceLike, resolve_device
 
 _VDW_BY_EL: dict[str, float] = {
@@ -68,14 +71,17 @@ def differentiable_clash_loss(
     """Smooth quadratic soft-core steric clash penalty ``(B,)`` over non-excluded heavy-atom pairs."""
     x, _ = _ensure_batched(coords)
     b, n, _ = x.shape
+    if n < 2:
+        return (x * 0.0).sum(dim=(1, 2))
+    r_dev = radii.to(device=x.device, dtype=x.dtype)
     dists = _pairwise_distances(x)  # (B, N, N)
-    r_sum = radii.unsqueeze(1) + radii.unsqueeze(0) - float(overlap_tolerance)  # (N, N)
+    r_sum = r_dev.unsqueeze(1) + r_dev.unsqueeze(0) - float(overlap_tolerance)  # (N, N)
     overlap = torch.relu(r_sum.unsqueeze(0) - dists)
 
     eye = torch.eye(n, dtype=torch.bool, device=x.device).unsqueeze(0)
     valid = ~eye
     if exclusion_mask is not None:
-        valid = valid & (~exclusion_mask.unsqueeze(0))
+        valid = valid & (~exclusion_mask.to(device=x.device).unsqueeze(0))
 
     clash_e = torch.where(valid, overlap * overlap, torch.zeros_like(overlap))
     return 0.5 * torch.sum(clash_e, dim=(1, 2))
@@ -90,12 +96,14 @@ def differentiable_interface_contact_loss(
     contact_dist: float = 5.5,
     steepness: float = 1.2,
 ) -> torch.Tensor:
-    """Smooth attractive interface complementarity & optional epitope-targeting steering loss ``(B,)``."""
+    """Smooth attractive interface complementarity & unbiased Boltzmann-softmin epitope steering loss ``(B,)``."""
     x, _ = _ensure_batched(coords)
-    b_pts = x[:, binder_mask, :]  # (B, Nb, 3)
-    t_pts = x[:, target_mask, :]  # (B, Nt, 3)
+    b_mask = binder_mask.to(device=x.device)
+    t_mask = target_mask.to(device=x.device)
+    b_pts = x[:, b_mask, :]  # (B, Nb, 3)
+    t_pts = x[:, t_mask, :]  # (B, Nt, 3)
     if b_pts.shape[1] == 0 or t_pts.shape[1] == 0:
-        return torch.zeros(x.shape[0], dtype=x.dtype, device=x.device)
+        return (x * 0.0).sum(dim=(1, 2))
 
     diff = b_pts.unsqueeze(2) - t_pts.unsqueeze(1)
     d = torch.sqrt(torch.sum(diff * diff, dim=-1) + 1e-8)  # (B, Nb, Nt)
@@ -105,15 +113,19 @@ def differentiable_interface_contact_loss(
     per_atom_c = torch.tanh(torch.sum(contacts, dim=2) / 4.0)
     loss = -torch.mean(per_atom_c, dim=1)
 
-    if epitope_mask is not None and torch.any(epitope_mask):
-        e_pts = x[:, epitope_mask, :]  # (B, Ne, 3)
-        diff_e = b_pts.unsqueeze(2) - e_pts.unsqueeze(1)
-        d_e = torch.sqrt(torch.sum(diff_e * diff_e, dim=-1) + 1e-8)
-        # Smooth soft-min distance from binder to each requested epitope atom
-        tau = 1.0
-        soft_min_d = -tau * torch.logsumexp(-d_e / tau, dim=1)  # (B, Ne)
-        # Pull epitope atoms within 4.5 A of binder
-        loss = loss + 0.5 * torch.mean(torch.relu(soft_min_d - 4.5), dim=1)
+    if epitope_mask is not None:
+        e_mask = epitope_mask.to(device=x.device)
+        if torch.any(e_mask):
+            e_pts = x[:, e_mask, :]  # (B, Ne, 3)
+            diff_e = b_pts.unsqueeze(2) - e_pts.unsqueeze(1)
+            d_e = torch.sqrt(torch.sum(diff_e * diff_e, dim=-1) + 1e-8)  # (B, Nb, Ne)
+            # Unbiased Boltzmann-weighted softmin: ALWAYS bounded in [min(d_e), max(d_e)],
+            # never shifts down by -tau * ln(Nb) on large binders!
+            tau = 1.0
+            weights = torch.softmax(-d_e / tau, dim=1)
+            soft_min_d = torch.sum(weights * d_e, dim=1)  # (B, Ne)
+            # Smooth C^inf pull bringing epitope atoms within 4.5 A of binder
+            loss = loss + 0.5 * torch.mean(F.softplus(soft_min_d - 4.5, beta=4.0), dim=1)
     return loss
 
 
@@ -122,6 +134,8 @@ def differentiable_buns_loss(
     polar_mask: torch.Tensor,
     *,
     same_residue_mask: torch.Tensor | None = None,
+    donor_mask: torch.Tensor | None = None,
+    acceptor_mask: torch.Tensor | None = None,
     burial_cutoff: float = 6.5,
     burial_n0: float = 22.0,
     hbond_cutoff: float = 3.4,
@@ -130,32 +144,42 @@ def differentiable_buns_loss(
 
     For every polar heavy atom ``i`` (N/O):
     - ``burial(i) = sigmoid((n_heavy_neighbors(i) - burial_n0) / 4.0)``
-    - ``hbond_sat(i) = 1 - prod_{j in polar, res(j)!=res(i)} (1 - sigmoid((hbond_cutoff - d_ij) / 0.35))``
+    - ``hbond_sat(i) = 1 - prod_{j in compatible polar, non-excluded} (1 - sigmoid((hbond_cutoff - d_ij) / 0.35))``
     - ``dBUNS_loss = sum_i burial(i) * (1 - hbond_sat(i))``
+
+    When ``donor_mask`` and ``acceptor_mask`` are supplied, enforces donor–acceptor pairing so
+    pure acceptors (e.g. ``O...O``) cannot satisfy each other; passing ``same_residue_mask``
+    inclusive of adjacent peptide-bonded residues prevents ``O(i)...N(i+1)`` self-satisfaction.
     """
     x, _ = _ensure_batched(coords)
     n = x.shape[1]
-    if not torch.any(polar_mask):
-        return torch.zeros(x.shape[0], dtype=x.dtype, device=x.device)
+    p_mask = polar_mask.to(device=x.device)
+    if not torch.any(p_mask):
+        return (x * 0.0).sum(dim=(1, 2))
 
     dists = _pairwise_distances(x)  # (B, N, N)
     eye = torch.eye(n, dtype=torch.bool, device=x.device).unsqueeze(0)
 
     # Smooth neighbor count (burial proxy) for polar atoms
-    p_dists = dists[:, polar_mask, :]  # (B, Np, N)
-    p_eye = eye[:, polar_mask, :]
+    p_dists = dists[:, p_mask, :]  # (B, Np, N)
+    p_eye = eye[:, p_mask, :]
     nbr_w = torch.sigmoid((float(burial_cutoff) - p_dists) / 0.8)
     nbr_w = torch.where(p_eye, torch.zeros_like(nbr_w), nbr_w)
     n_nbrs = torch.sum(nbr_w, dim=-1)  # (B, Np)
     burial = torch.sigmoid((n_nbrs - float(burial_n0)) / 4.0)
 
-    # Polar-polar H-bond satisfaction probability (excluding same-residue polar atoms)
-    pp_dists = dists[:, polar_mask, :][:, :, polar_mask]  # (B, Np, Np)
+    # Polar-polar H-bond satisfaction probability (excluding same/peptide-linked & non-complementary pairs)
+    pp_dists = dists[:, p_mask, :][:, :, p_mask]  # (B, Np, Np)
     np_count = pp_dists.shape[1]
     pp_excl = torch.eye(np_count, dtype=torch.bool, device=x.device).unsqueeze(0)
     if same_residue_mask is not None:
-        pp_same = same_residue_mask[polar_mask][:, polar_mask].unsqueeze(0)
+        pp_same = same_residue_mask.to(device=x.device)[p_mask][:, p_mask].unsqueeze(0)
         pp_excl = pp_excl | pp_same
+    if donor_mask is not None and acceptor_mask is not None:
+        d_sub = donor_mask.to(device=x.device)[p_mask]
+        a_sub = acceptor_mask.to(device=x.device)[p_mask]
+        compatible = (d_sub.unsqueeze(1) & a_sub.unsqueeze(0)) | (a_sub.unsqueeze(1) & d_sub.unsqueeze(0))
+        pp_excl = pp_excl | (~compatible).unsqueeze(0)
 
     hb_prob = torch.sigmoid((float(hbond_cutoff) - pp_dists) / 0.35)
     hb_prob = torch.where(pp_excl, torch.zeros_like(hb_prob), hb_prob)
@@ -179,6 +203,9 @@ def differentiable_sap_loss(
     """
     x, _ = _ensure_batched(coords)
     n = x.shape[1]
+    if n < 2:
+        return (x * 0.0).sum(dim=(1, 2))
+    hw = hydro_weights.to(device=x.device, dtype=x.dtype)
     dists = _pairwise_distances(x)
     eye = torch.eye(n, dtype=torch.bool, device=x.device).unsqueeze(0)
 
@@ -188,11 +215,11 @@ def differentiable_sap_loss(
 
     # Smooth 5 A patch sum of exposure-weighted hydrophobicity
     patch_w = torch.sigmoid((float(patch_radius) - dists) / 0.6)
-    atom_contrib = exposure * hydro_weights.unsqueeze(0)  # (B, N)
+    atom_contrib = exposure * hw.unsqueeze(0)  # (B, N)
     patch_sap = torch.bmm(patch_w, atom_contrib.unsqueeze(-1)).squeeze(-1) / (
         torch.sum(patch_w, dim=-1) + 1e-6
     )
-    return torch.sum(torch.relu(patch_sap), dim=1)
+    return torch.sum(F.softplus(patch_sap, beta=6.0), dim=1)
 
 
 @dataclass(frozen=True)
@@ -264,6 +291,8 @@ class PhysicsSteeringGuide:
         hydro_weights: torch.Tensor,
         exclusion_mask: torch.Tensor,
         same_residue_mask: torch.Tensor,
+        donor_mask: torch.Tensor | None = None,
+        acceptor_mask: torch.Tensor | None = None,
         binder_mask: torch.Tensor | None = None,
         target_mask: torch.Tensor | None = None,
         epitope_mask: torch.Tensor | None = None,
@@ -274,6 +303,8 @@ class PhysicsSteeringGuide:
         self.hydro_weights = hydro_weights
         self.exclusion_mask = exclusion_mask
         self.same_residue_mask = same_residue_mask
+        self.donor_mask = donor_mask
+        self.acceptor_mask = acceptor_mask
         self.binder_mask = binder_mask
         self.target_mask = target_mask
         self.epitope_mask = epitope_mask
@@ -284,12 +315,12 @@ class PhysicsSteeringGuide:
         cls,
         pose: Pose,
         *,
-        interface: str | None = None,
+        interface: str | tuple[Sequence[str], Sequence[str]] | None = None,
         target_epitope: Sequence[str] | None = None,
         weights: SteeringWeights | None = None,
         device: DeviceLike = "auto",
     ) -> PhysicsSteeringGuide:
-        """Compile all heavy-atom steering masks & exclusion graphs once from a template ``Pose``."""
+        """Compile all heavy-atom steering masks & exact covalent exclusion graphs once from a template ``Pose``."""
         dev = resolve_device(device)
         arr = pose.to_atom_array()
         heavy = arr[~np.isin(arr.element, ["H", "D"])]
@@ -305,55 +336,100 @@ class PhysicsSteeringGuide:
                 res_id_ints[rk] = len(res_id_ints)
             atom_res_idx[i] = res_id_ints[rk]
 
-        radii_np = np.array(
-            [_VDW_BY_EL.get(str(el).strip().upper(), 1.70) for el in heavy.element],
-            dtype=np.float32,
-        )
-        polar_np = np.array(
-            [str(el).strip().upper() in {"N", "O"} for el in heavy.element], dtype=bool
-        )
-        hydro_np = np.array(
-            [_HYDRO_BY_RES.get(str(rn).split(":", 1)[0].strip().upper(), 0.0) for rn in heavy.res_name],
-            dtype=np.float32,
-        )
+        els = [str(el).strip().upper() for el in heavy.element]
+        anames = [str(a).strip().upper() for a in heavy.atom_name]
+        rnames = [str(rn).split(":", 1)[0].strip().upper() for rn in heavy.res_name]
 
-        # Exclude same-residue and adjacent-residue (|res_i - res_j| <= 1 on same chain) pairs from clash
+        radii_np = np.array([_VDW_BY_EL.get(el, 1.70) for el in els], dtype=np.float32)
+        polar_np = np.array([el in {"N", "O"} for el in els], dtype=bool)
+        # Chemistry-aware H-bond donor vs acceptor heavy-atom classification:
+        #   Donors: backbone N (except PRO), sidechain NH/OH (SER/THR OG/OG1, TYR OH, ASN/GLN ND2/NE2,
+        #           LYS NZ, ARG NE/NH1/NH2, HIS ND1/NE2, TRP NE1).
+        #   Acceptors: all O atoms + HIS ND1/NE2 (sp2 N).
+        donor_np = np.zeros(n, dtype=bool)
+        acceptor_np = np.zeros(n, dtype=bool)
+        for i, (el, an, rn) in enumerate(zip(els, anames, rnames, strict=True)):
+            if el == "O":
+                acceptor_np[i] = True
+                if (rn == "SER" and an == "OG") or (rn == "THR" and an == "OG1") or (rn == "TYR" and an == "OH"):
+                    donor_np[i] = True
+            elif el == "N":
+                if an == "N":
+                    if rn != "PRO":
+                        donor_np[i] = True
+                else:
+                    donor_np[i] = True
+                    if rn == "HIS" and an in {"ND1", "NE2"}:
+                        acceptor_np[i] = True
+
+        hydro_np = np.array([_HYDRO_BY_RES.get(rn, 0.0) for rn in rnames], dtype=np.float32)
+
+        # Build true topological covalent exclusions via O(N) cKDTree (never masks inter-chain <2.2 A clashes
+        # or chain-break gaps!).
         same_res = atom_res_idx[:, None] == atom_res_idx[None, :]
         chains_arr = np.array([str(c).strip() or "A" for c in heavy.chain_id])
-        same_chain = chains_arr[:, None] == chains_arr[None, :]
-        adj_res = same_chain & (np.abs(atom_res_idx[:, None] - atom_res_idx[None, :]) <= 1)
-        # Also exclude any initial disulfide/covalent close heavy pairs (< 2.2 A in template)
         xyz0 = np.asarray(heavy.coord, dtype=np.float64)
-        d0 = np.linalg.norm(xyz0[:, None, :] - xyz0[None, :, :], axis=-1)
-        excl = adj_res | (d0 < 2.2)
+
+        # Detect covalently linked peptide neighbors (C(i)-N(i+1) < 2.0 A on same chain)
+        bonded_adj_res: set[tuple[int, int]] = set()
+        tree0 = cKDTree(xyz0)
+        for i, j in tree0.query_pairs(r=2.5):
+            ri, rj = int(atom_res_idx[i]), int(atom_res_idx[j])
+            if ri == rj:
+                continue
+            d = float(np.linalg.norm(xyz0[i] - xyz0[j]))
+            if chains_arr[i] == chains_arr[j] and abs(ri - rj) == 1:
+                pair_names = {anames[i], anames[j]}
+                if pair_names == {"C", "N"} and d < 2.0:
+                    a, b = (ri, rj) if ri < rj else (rj, ri)
+                    bonded_adj_res.add((a, b))
+
+        excl = same_res.copy()
+        buns_excl = same_res.copy()
+        for ra, rb in bonded_adj_res:
+            ma = atom_res_idx == ra
+            mb = atom_res_idx == rb
+            excl[np.ix_(ma, mb)] = True
+            excl[np.ix_(mb, ma)] = True
+            buns_excl[np.ix_(ma, mb)] = True
+            buns_excl[np.ix_(mb, ma)] = True
+
+        # Also exclude genuine disulfide SG-SG bonds (< 2.5 A) from clash loss (never arbitrary clashes!)
+        for i, j in tree0.query_pairs(r=2.5):
+            if anames[i] == "SG" and anames[j] == "SG":
+                excl[i, j] = True
+                excl[j, i] = True
 
         binder_t: torch.Tensor | None = None
         target_t: torch.Tensor | None = None
         epitope_t: torch.Tensor | None = None
-        if interface is not None:
-            if "_" not in interface:
-                raise ValueError(f"Interface must be '<chains_A>_<chains_B>', got {interface!r}.")
-            lhs, rhs = interface.split("_", 1)
-            set_a, set_b = set(lhs), set(rhs)
-            binder_t = torch.tensor(
-                [c in set_b for c in chains_arr], dtype=torch.bool, device=dev
-            )
-            target_t = torch.tensor(
-                [c in set_a for c in chains_arr], dtype=torch.bool, device=dev
+        if target_epitope:
+            ep_res_mask = parse_epitope_spec(pose, target_epitope)
+            ep_labels = {r.pdb_label for r in pose.residues if ep_res_mask[r.index]}
+            epitope_t = torch.tensor(
+                [rk in ep_labels for rk in res_keys], dtype=torch.bool, device=dev
             )
 
-        if target_epitope:
-            ep_set = {str(s).strip() for s in target_epitope}
-            epitope_t = torch.tensor(
-                [rk in ep_set for rk in res_keys], dtype=torch.bool, device=dev
-            )
+        if interface is not None:
+            chains_a, chains_b = parse_interface_spec(pose, interface)
+            set_a, set_b = set(chains_a), set(chains_b)
+            mask_a = torch.tensor([c in set_a for c in chains_arr], dtype=torch.bool, device=dev)
+            mask_b = torch.tensor([c in set_b for c in chains_arr], dtype=torch.bool, device=dev)
+            # Auto-orient target vs binder when target_epitope is provided (supports both "Target_Binder"
+            # and antibody-antigen "HL_A" conventions seamlessly!).
+            if epitope_t is not None and torch.any(epitope_t & mask_b) and not torch.any(epitope_t & mask_a):
+                target_t, binder_t = mask_b, mask_a
+            else:
+                target_t, binder_t = mask_a, mask_b
 
         return cls(
             radii=torch.tensor(radii_np, dtype=torch.float32, device=dev),
             polar_mask=torch.tensor(polar_np, dtype=torch.bool, device=dev),
             hydro_weights=torch.tensor(hydro_np, dtype=torch.float32, device=dev),
             exclusion_mask=torch.tensor(excl, dtype=torch.bool, device=dev),
-            same_residue_mask=torch.tensor(same_res, dtype=torch.bool, device=dev),
+            same_residue_mask=torch.tensor(buns_excl, dtype=torch.bool, device=dev),
+            donor_mask=torch.tensor(donor_np, dtype=torch.bool, device=dev),
+            acceptor_mask=torch.tensor(acceptor_np, dtype=torch.bool, device=dev),
             binder_mask=binder_t,
             target_mask=target_t,
             epitope_mask=epitope_t,
@@ -368,11 +444,13 @@ class PhysicsSteeringGuide:
         max_grad_norm: float = 5.0,
     ) -> SteeringStepReport:
         """Compute batched differentiable physics losses, clipped gradients & Feynman-Kac log-weights."""
+        in_device = coords.device
         x_in, was_unbatched = _ensure_batched(coords)
         x = x_in.detach().to(self.radii.device, dtype=torch.float32).requires_grad_(True)
 
         terms: dict[str, torch.Tensor] = {}
-        total = torch.zeros(x.shape[0], dtype=x.dtype, device=x.device)
+        # Differentiable zero anchor ensures torch.autograd.grad never crashes even if all weights are 0
+        total = (x * 0.0).sum(dim=(1, 2))
 
         if self.weights.clash > 0.0:
             l_clash = differentiable_clash_loss(
@@ -394,7 +472,11 @@ class PhysicsSteeringGuide:
 
         if self.weights.buns > 0.0:
             l_buns = differentiable_buns_loss(
-                x, self.polar_mask, same_residue_mask=self.same_residue_mask
+                x,
+                self.polar_mask,
+                same_residue_mask=self.same_residue_mask,
+                donor_mask=self.donor_mask,
+                acceptor_mask=self.acceptor_mask,
             )
             terms["buns"] = l_buns
             total = total + self.weights.buns * l_buns
@@ -420,7 +502,7 @@ class PhysicsSteeringGuide:
             term_losses=terms_np,
             fk_log_weight=fk_np,
             grad_norm=g_norms.detach().cpu().numpy().astype(np.float64),
-            coords_grad=out_grad.detach(),
+            coords_grad=out_grad.detach().to(in_device),
         )
 
     def steer_pose(
@@ -432,12 +514,12 @@ class PhysicsSteeringGuide:
         tether_weight: float = 0.5,
         max_grad_norm: float = 5.0,
     ) -> SteeredPoseReport:
-        """Apply differentiable physics steering steps directly to ``pose`` heavy-atom coordinates."""
+        """Apply differentiable physics steering steps directly to ``pose`` coordinates (co-moving H atoms)."""
         arr = pose.to_atom_array().copy()
         heavy_mask = ~np.isin(arr.element, ["H", "D"])
-        x0 = torch.tensor(
-            arr.coord[heavy_mask], dtype=torch.float32, device=self.radii.device
-        )
+        h_mask = ~heavy_mask
+        orig_heavy = np.asarray(arr.coord[heavy_mask], dtype=np.float64).copy()
+        x0 = torch.tensor(orig_heavy, dtype=torch.float32, device=self.radii.device)
         x = x0.clone()
 
         first_step = self.step(x, max_grad_norm=max_grad_norm)
@@ -453,7 +535,14 @@ class PhysicsSteeringGuide:
         final_loss = float(cur_step.total_loss[0])
         final_terms = {k: float(v[0]) for k, v in cur_step.term_losses.items()}
         x_np = x.detach().cpu().numpy()
-        max_disp = float(np.max(np.linalg.norm(x_np - arr.coord[heavy_mask], axis=1)))
+        heavy_delta = x_np - orig_heavy
+        max_disp = float(np.max(np.linalg.norm(heavy_delta, axis=1))) if len(heavy_delta) else 0.0
+
+        # Co-move each hydrogen atom by its nearest parent heavy atom's displacement so X-H bonds stay intact
+        if np.any(h_mask) and len(orig_heavy) > 0:
+            tree_orig = cKDTree(orig_heavy)
+            _, parent_idx = tree_orig.query(arr.coord[h_mask], k=1)
+            arr.coord[h_mask] = arr.coord[h_mask] + heavy_delta[parent_idx]
 
         arr.coord[heavy_mask] = x_np
         steered = Pose.from_atom_array(

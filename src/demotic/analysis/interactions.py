@@ -346,15 +346,11 @@ def _compute_single_buns(
             probe_radius=probe_radius,
         )
 
-    if isinstance(interface, str):
-        if "_" not in interface:
-            raise ValueError(f"Interface spec must contain '_', got {interface!r}.")
-        lhs, rhs = interface.split("_", 1)
-        chains_a = list(lhs)
-        chains_b = list(rhs)
-    else:
-        chains_a = list(interface[0])
-        chains_b = list(interface[1])
+    from demotic.core.utils import parse_interface_spec
+
+    pa, pb = parse_interface_spec(pose, interface)
+    chains_a = list(pa)
+    chains_b = list(pb)
 
     iface_mask = InterfaceSelector(
         ChainSelector(chains_a), ChainSelector(chains_b), cutoff=interface_cutoff

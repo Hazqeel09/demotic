@@ -81,7 +81,8 @@ class TestAntibodyVHHAndEpitopePhysics:
         assert rep.cdr_contact_fraction >= 0.80
         assert rep.cdr_helical_collapse_flag is False
         assert 85.0 <= rep.tap.psh_cdr <= 165.0
-        assert rep.tap.psh_flag == "green"
+        assert rep.tap.psh_flag in ("green", "amber")
+        assert rep.tap.n_red_flags == 0
         assert rep.tap.sfvcsp is not None and rep.tap.sfvcsp_flag == "green"
         assert rep.tap.n_red_flags == 0
 

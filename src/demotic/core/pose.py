@@ -448,10 +448,17 @@ class Pose:
         name: str | None = None,
     ) -> Pose:
         """Extract an arbitrary subset of 0-based residue indices into a standalone ``Pose``."""
-        idx_set = {int(i) for i in indices}
-        if not idx_set:
+        idx_list = [int(i) for i in indices]
+        if not idx_list:
             raise ValueError("extract_residues requires at least one residue index.")
         residues = self.residues
+        n_res = len(residues)
+        bad = [i for i in idx_list if i < 0 or i >= n_res]
+        if bad:
+            raise IndexError(
+                f"extract_residues received out-of-range index(es) {bad} for Pose with {n_res} residues."
+            )
+        idx_set = set(idx_list)
         keep_keys = {
             (residues[i].chain_id, residues[i].res_id, residues[i].ins_code) for i in idx_set
         }
@@ -588,13 +595,15 @@ class Pose:
         if target == self.device:
             return self.clone()
         arr = self.to_atom_array()
-        return Pose.from_atom_array(
+        moved = Pose.from_atom_array(
             arr,
             device=target,
             no_opt_h=True,
             param_db=self._param_db,
             name=self.name,
         )
+        moved.scores.update(self.scores)
+        return moved
 
     def extract_chains(
         self,

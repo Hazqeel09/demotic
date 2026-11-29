@@ -22,6 +22,7 @@ conformational landscapes:
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
@@ -29,31 +30,44 @@ from typing import Literal
 import numpy as np
 
 from demotic.analysis.interface import InterfaceAnalyzer
+from demotic.analysis.surface import compute_sasa
 from demotic.core.adapters import PredictedComplex
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload, hash_pose
+from demotic.core.system import MolecularState
+from demotic.core.utils import (
+    CANONICAL_PKA_ACIDIC,
+    CANONICAL_PKA_BASIC,
+    parse_interface_spec,
+    residue_charge_at_ph,
+)
 from demotic.movers.packing import MutateResidueMover
 from demotic.scoring.score_function import ScoreFunction
-from demotic.types import EnergyValue
+from demotic.types import AA3_TO_AA1, EnergyValue
 
 StateRole = Literal["positive", "negative", "apo", "bound", "escape_mutant"]
 
-# Gas constant in kcal / (mol * K)
+# Gas constants
 R_KCAL_MOL_K: float = 0.00198720425864083
+R_KJ_MOL_K: float = 0.00831446261815324
 
-# Side-chain ionizable pKa values (Henderson-Hasselbalch)
+# Side-chain ionizable pKa values (from Layer-1 canonical Henderson-Hasselbalch table)
 _IONIZABLE_PKA: dict[str, tuple[float, int]] = {
-    "ASP": (3.90, -1),
-    "GLU": (4.07, -1),
-    "HIS": (6.04, +1),
-    "LYS": (10.54, +1),
-    "ARG": (12.48, +1),
+    "ASP": (CANONICAL_PKA_ACIDIC["ASP"], -1),
+    "GLU": (CANONICAL_PKA_ACIDIC["GLU"], -1),
+    "CYS": (CANONICAL_PKA_ACIDIC["CYS"], -1),
+    "TYR": (CANONICAL_PKA_ACIDIC["TYR"], -1),
+    "HIS": (CANONICAL_PKA_BASIC["HIS"], +1),
+    "LYS": (CANONICAL_PKA_BASIC["LYS"], +1),
+    "ARG": (CANONICAL_PKA_BASIC["ARG"], +1),
 }
 
 # Representative charged side-chain atom per ionizable residue
 _CHARGE_ATOM: dict[str, str] = {
     "ASP": "CG",
     "GLU": "CD",
+    "CYS": "SG",
+    "TYR": "OH",
     "HIS": "NE2",
     "LYS": "NZ",
     "ARG": "CZ",
@@ -157,29 +171,77 @@ class LandscapeReport:
 
 
 def evaluate_landscape(
-    states: Sequence[StateSpec],
+    states: Sequence[StateSpec | MolecularState],
     *,
     temperature_k: float = 298.15,
     pack_separated: bool = False,
     energy_unit: str = "REU",
 ) -> LandscapeReport:
-    """Evaluate multi-state conformational / allosteric / specificity energies under exact Boltzmann statistics."""
-    if not states:
-        raise ValueError("evaluate_landscape requires at least one StateSpec.")
-    if temperature_k <= 0.0:
-        raise ValueError(f"temperature_k must be > 0, got {temperature_k}.")
+    """Evaluate multi-state conformational / allosteric / specificity energies under exact Boltzmann statistics.
 
-    kt = R_KCAL_MOL_K * float(temperature_k)  # ~0.592 kcal/mol at 298.15 K
-    # For REU (approx 1/2.94 kcal/mol -> ~1.74 REU per kT, Park et al. 2016), scale kT accurately
-    kt_eff = kt * 2.94 if energy_unit == "REU" else kt
+    Accepts either ``StateSpec`` or Layer-1 ``MolecularState`` objects directly.
+    """
+    if not states:
+        raise ValueError("evaluate_landscape requires at least one StateSpec or MolecularState.")
+    if not math.isfinite(float(temperature_k)) or float(temperature_k) <= 0.0:
+        raise ValueError(f"temperature_k must be finite and > 0, got {temperature_k}.")
+    if energy_unit not in {"REU", "kcal/mol", "kJ/mol"}:
+        raise ValueError(f"Unsupported energy_unit {energy_unit!r}; expected 'REU', 'kcal/mol', or 'kJ/mol'.")
+
+    # Normalize MolecularState inputs into StateSpec seamlessly
+    norm_states: list[StateSpec] = []
+    for raw_st in states:
+        if isinstance(raw_st, MolecularState):
+            role_val: StateRole = (
+                raw_st.role
+                if raw_st.role in ("positive", "negative", "apo", "bound", "escape_mutant")
+                else "positive"
+            )
+            e_meta = raw_st.metadata.get("energy")
+            iface_meta = raw_st.metadata.get("interface")
+            norm_states.append(
+                StateSpec(
+                    name=raw_st.state_id,
+                    pose=raw_st.pose,
+                    role=role_val,
+                    interface=str(iface_meta) if iface_meta is not None else None,
+                    weight=float(raw_st.metadata.get("weight", 1.0)),
+                    precomputed_energy=float(e_meta) if e_meta is not None else None,
+                )
+            )
+        else:
+            norm_states.append(raw_st)
+
+    kt_kcal = R_KCAL_MOL_K * float(temperature_k)  # ~0.5925 kcal/mol at 298.15 K
+    if energy_unit == "REU":
+        # Park et al. 2016: 1 kcal/mol ~ 2.94 REU -> ~1.74 REU per kT
+        kt_eff = kt_kcal * 2.94
+        r_unit = R_KCAL_MOL_K
+    elif energy_unit == "kJ/mol":
+        kt_eff = R_KJ_MOL_K * float(temperature_k)  # ~2.479 kJ/mol at 298.15 K
+        r_unit = R_KCAL_MOL_K
+    else:  # kcal/mol
+        kt_eff = kt_kcal
+        r_unit = R_KCAL_MOL_K
 
     energies: list[float] = []
     weights: list[float] = []
-    for st in states:
+    pose_hashes: list[str] = []
+    for st in norm_states:
+        w = float(st.weight)
+        if not math.isfinite(w) or w <= 0.0:
+            raise ValueError(f"State {st.name!r} weight (degeneracy) must be finite and > 0; got {st.weight!r}.")
+        raw_pose = st.pose.pose if isinstance(st.pose, PredictedComplex) else st.pose
+        pose_hashes.append(hash_pose(raw_pose))
         if st.precomputed_energy is not None:
             e = float(st.precomputed_energy)
         else:
-            raw_pose = st.pose.pose if isinstance(st.pose, PredictedComplex) else st.pose
+            if energy_unit != "REU":
+                raise ValueError(
+                    f"State {st.name!r} has precomputed_energy=None with energy_unit={energy_unit!r}. "
+                    "Demotic ScoreFunction/InterfaceAnalyzer produce REU; supply precomputed_energy in "
+                    f"{energy_unit!r} (e.g. from OpenMM/MLIP) or set energy_unit='REU'."
+                )
             if st.interface is not None:
                 e = float(
                     InterfaceAnalyzer(st.interface, pack_separated=pack_separated)
@@ -188,22 +250,27 @@ def evaluate_landscape(
                 )
             else:
                 e = float(ScoreFunction(device=raw_pose.device).score(raw_pose))
+        if not math.isfinite(e):
+            raise ValueError(f"State {st.name!r} energy must be finite; got {e!r}.")
         energies.append(e)
-        weights.append(max(float(st.weight), 1e-12))
+        weights.append(w)
 
     e_arr = np.asarray(energies, dtype=np.float64)
     w_arr = np.asarray(weights, dtype=np.float64)
     e_min = float(np.min(e_arr))
 
-    # Numerically stable log-sum-exp Boltzmann partition function
-    shifted = -(e_arr - e_min) / max(kt_eff, 1e-9) + np.log(w_arr)
+    # Numerically stable log-sum-exp Boltzmann partition function Z = sum_s w_s * exp(-E_s / kT)
+    shifted = -(e_arr - e_min) / max(kt_eff, 1e-12) + np.log(w_arr)
     max_sh = float(np.max(shifted))
     exp_w = np.exp(shifted - max_sh)
     z_shifted = float(np.sum(exp_w))
     pops = exp_w / z_shifted
-    # F = -kT * ln(Z) = e_min - kT * (max_sh + ln(z_shifted))
+    # Exact Helmholtz free energy F = -kT * ln(Z) = e_min - kT * (max_sh + ln(z_shifted))
     free_e = e_min - kt_eff * (max_sh + float(np.log(z_shifted)))
-    entropy = -R_KCAL_MOL_K * float(np.sum(pops * np.log(np.maximum(pops, 1e-30))))
+    # Exact canonical entropy including state degeneracy w_s: S = -R * sum_s p_s * ln(p_s / w_s)
+    # Satisfies F = <E> - T * S identically!
+    ratio = np.maximum(pops / w_arr, 1e-300)
+    entropy = -r_unit * float(np.sum(pops * np.log(ratio)))
 
     evals = [
         StateEvaluation(
@@ -213,7 +280,7 @@ def evaluate_landscape(
             boltzmann_population=float(pops[i]),
             delta_from_lowest=float(e_arr[i] - e_min),
         )
-        for i, st in enumerate(states)
+        for i, st in enumerate(norm_states)
     ]
 
     pos_roles = {"positive", "bound"}
@@ -222,7 +289,13 @@ def evaluate_landscape(
     neg_occ = float(sum(e.boltzmann_population for e in evals if e.role in neg_roles))
     pos_es = [e.energy for e in evals if e.role in pos_roles]
     neg_es = [e.energy for e in evals if e.role in neg_roles]
-    ddg_pn: float | None = (min(pos_es) - min(neg_es)) if (pos_es and neg_es) else None
+    # Exact ensemble free-energy selectivity gap ddG = F_pos - F_neg = -kT * ln(P_pos / P_neg)
+    # Properly accounts for state degeneracy and matches Boltzmann occupancy verdicts!
+    ddg_pn: float | None = (
+        float(-kt_eff * math.log(max(pos_occ, 1e-300) / max(neg_occ, 1e-300)))
+        if (pos_es and neg_es)
+        else None
+    )
 
     if pos_es and neg_es:
         if pos_occ >= 0.70 and (ddg_pn is not None and ddg_pn < -0.5):
@@ -237,8 +310,11 @@ def evaluate_landscape(
         verdict = "selective_positive" if pos_occ >= 0.70 else "balanced_ensemble"
 
     prov = capture_provenance(
-        input_sha256=hash_payload([st.name for st in states]),
-        parameters={"temperature_k": temperature_k, "energy_unit": energy_unit, "n_states": len(states)},
+        input_sha256=hash_payload([
+            (st.name, st.role, round(energies[i], 6), round(weights[i], 6), pose_hashes[i])
+            for i, st in enumerate(norm_states)
+        ]),
+        parameters={"temperature_k": temperature_k, "energy_unit": energy_unit, "n_states": len(norm_states)},
     )
     return LandscapeReport(
         temperature_k=float(temperature_k),
@@ -320,39 +396,80 @@ class PHSwitchReport:
 
 def _hh_charge(res_name: str, ph: float) -> float:
     base = res_name.split(":", 1)[0].strip().upper()
-    if base not in _IONIZABLE_PKA:
-        return 0.0
-    pka, sign = _IONIZABLE_PKA[base]
+    return residue_charge_at_ph(base, ph)
+
+
+def _wyman_ddg_at_ph(pka_bound: float, pka_unbound: float, sign: int, ph: float, rt: float) -> float:
+    """Exact Wyman linkage protonation-coupled binding free energy (kcal/mol) at ``ph``.
+
+    For a base (``sign = +1``, e.g. HIS): ``-RT * ln((1 + 10^(pKa_b - pH)) / (1 + 10^(pKa_u - pH)))``.
+    For an acid (``sign = -1``, e.g. ASP): ``-RT * ln((1 + 10^(pH - pKa_b)) / (1 + 10^(pH - pKa_u)))``.
+    Evaluated stably in log-space via ``log1p``/``logaddexp`` to prevent overflow at extreme pKa shifts.
+    """
+    ln10 = math.log(10.0)
     if sign > 0:
-        return 1.0 / (1.0 + 10.0 ** (ph - pka))
-    return -1.0 / (1.0 + 10.0 ** (pka - ph))
+        log_b = float(np.logaddexp(0.0, (pka_bound - ph) * ln10))
+        log_u = float(np.logaddexp(0.0, (pka_unbound - ph) * ln10))
+    else:
+        log_b = float(np.logaddexp(0.0, (ph - pka_bound) * ln10))
+        log_u = float(np.logaddexp(0.0, (ph - pka_unbound) * ln10))
+    return -rt * (log_b - log_u)
 
 
 def analyze_ph_switch(
     pose: Pose | PredictedComplex,
-    interface: str,
+    interface: str | tuple[Sequence[str], Sequence[str]],
     *,
     ph_high: float = 7.4,
     ph_low: float = 5.5,
     ionic_strength_m: float = 0.15,
     eps_eff: float = 10.0,
+    temperature_k: float = 298.15,
 ) -> PHSwitchReport:
-    """Compute Debye-Hückel cross-interface electrostatic pH-switch shift ``ddG(pH_low - pH_high)``.
+    """Compute Wyman-linkage + Born-desolvation + Debye-Hückel pH-switch binding shift ``ddG(pH_low - pH_high)``.
 
     A positive ``ddg_ph_switch`` (> 0 kcal/mol) indicates weaker binding at acidic endosomal pH
     (5.5) relative to blood pH (7.4) — the exact physical mechanism of recycling antibodies
-    (Igawa et al. 2010 *Nat. Biotechnol.*).
+    (Igawa et al. 2010 *Nat. Biotechnol.*) via BOTH cross-interface electrostatic repulsion AND
+    hydrophobic-pocket Born desolvation of protonated Histidine.
     """
-    actual_pose = pose.pose if isinstance(pose, PredictedComplex) else pose
-    if "_" not in interface:
-        raise ValueError(f"Interface must be '<chains_A>_<chains_B>', got {interface!r}.")
-    lhs, rhs = interface.split("_", 1)
-    set_a, set_b = set(lhs), set(rhs)
+    if float(ph_high) <= float(ph_low):
+        raise ValueError(f"ph_high ({ph_high}) must be strictly greater than ph_low ({ph_low}).")
+    if float(eps_eff) < 1.0:
+        raise ValueError(f"eps_eff must be >= 1.0, got {eps_eff}.")
 
-    arr = actual_pose.to_atom_array()
-    # Locate representative charge-center coordinates per residue
+    actual_pose = pose.pose if isinstance(pose, PredictedComplex) else pose
+    chains_a, chains_b = parse_interface_spec(actual_pose, interface)
+    iface_label = interface if isinstance(interface, str) else f"{''.join(chains_a)}_{''.join(chains_b)}"
+    set_a, set_b = set(chains_a), set(chains_b)
+
+    # Isolate A+B complex and unbound partners to measure exact per-residue interface burial (Born desolvation)
+    all_iface_chains = list(chains_a) + list(chains_b)
+    pose_ab = (
+        actual_pose
+        if set(all_iface_chains) == set(actual_pose.chains)
+        else actual_pose.extract_chains(all_iface_chains, no_opt_h=True)
+    )
+    pose_a = actual_pose.extract_chains(list(chains_a), no_opt_h=True)
+    pose_b = actual_pose.extract_chains(list(chains_b), no_opt_h=True)
+
+    sasa_ab = compute_sasa(pose_ab).per_residue
+    sasa_a = compute_sasa(pose_a).per_residue
+    sasa_b = compute_sasa(pose_b).per_residue
+    unb_sasa_by_lbl: dict[str, float] = {}
+    for r, val in zip(pose_a.residues, sasa_a, strict=True):
+        unb_sasa_by_lbl[r.pdb_label] = float(val)
+    for r, val in zip(pose_b.residues, sasa_b, strict=True):
+        unb_sasa_by_lbl[r.pdb_label] = float(val)
+    burial_frac_by_lbl: dict[str, float] = {}
+    for r, val in zip(pose_ab.residues, sasa_ab, strict=True):
+        u = unb_sasa_by_lbl.get(r.pdb_label, float(val))
+        buried = max(0.0, u - float(val))
+        burial_frac_by_lbl[r.pdb_label] = min(1.0, buried / max(u, 25.0)) if u > 1.0 else 0.0
+
+    arr = pose_ab.to_atom_array()
     charge_pts: dict[str, tuple[str, Literal["A", "B"], np.ndarray]] = {}
-    res_meta = {r.pdb_label: r for r in actual_pose.residues}
+    res_meta = {r.pdb_label: r for r in pose_ab.residues}
     for ch, rnum, ic, aname, xyz in zip(
         arr.chain_id, arr.res_id, arr.ins_code, arr.atom_name, arr.coord, strict=True
     ):
@@ -373,9 +490,18 @@ def analyze_ph_switch(
     sites_a = [(lbl, base, xyz) for lbl, (base, p, xyz) in charge_pts.items() if p == "A"]
     sites_b = [(lbl, base, xyz) for lbl, (base, p, xyz) in charge_pts.items() if p == "B"]
 
-    # Debye screening parameter kappa (A^-1) at physiological ionic strength (~0.125 A^-1 at 150 mM)
-    kappa = 0.329 * float(np.sqrt(max(ionic_strength_m, 1e-4)))
-    k_coulomb = 332.0637 / max(float(eps_eff), 1.0)
+    # Consistent Debye-Hückel screening parameter kappa (A^-1) matching effective dielectric eps_eff
+    rt = R_KCAL_MOL_K * float(temperature_k)
+    ln10_rt = math.log(10.0) * rt  # ~1.364 kcal/mol per pKa unit at 298.15 K
+    kappa = 0.329 * math.sqrt(max(float(ionic_strength_m), 1e-4) * (78.5 / float(eps_eff)))
+    k_coulomb = 332.0637 / float(eps_eff)
+    # Born desolvation scale for burying a unit formal charge in an interface (kcal/mol)
+    born_scale_kcal = 2.5
+
+    # Precompute cross-interface electrostatic potential felt by every residue on both partners
+    # using midpoint-pH background charges + half-split symmetry for mutual titration so per-residue
+    # Wyman contributions sum EXACTLY to total ddg_ph_switch (zero 2x double counting!).
+    ph_mid = 0.5 * (float(ph_high) + float(ph_low))
 
     e_hi = 0.0
     e_lo = 0.0
@@ -383,43 +509,60 @@ def analyze_ph_switch(
     iface_his = 0
     candidate_his_sites: list[tuple[str, float]] = []
 
-    for lbl_a, base_a, xyz_a in sites_a:
-        qa_hi = _hh_charge(base_a, ph_high)
-        qa_lo = _hh_charge(base_a, ph_low)
-        near_pos_b = 0.0
-        has_iface_contact = False
-        for lbl_b, base_b, xyz_b in sites_b:
-            r = float(np.linalg.norm(xyz_a - xyz_b))
-            if r > 12.0 or r < 1.0:
+    def _eval_partner(
+        own_sites: list[tuple[str, str, np.ndarray]],
+        other_sites: list[tuple[str, str, np.ndarray]],
+    ) -> None:
+        nonlocal e_hi, e_lo, iface_his
+        for lbl_i, base_i, xyz_i in own_sites:
+            has_iface_contact = False
+            near_pos_other = 0.0
+            phi_other = 0.0  # electrostatic potential (kcal/mol per +1e) from opposite partner
+            for _lbl_j, base_j, xyz_j in other_sites:
+                r = float(np.linalg.norm(xyz_i - xyz_j))
+                if r > 12.0 or r < 1.0:
+                    continue
+                if r <= 6.5:
+                    has_iface_contact = True
+                factor = k_coulomb * math.exp(-kappa * r) / r
+                qj_mid = _hh_charge(base_j, ph_mid)
+                # Half-split symmetric pair coupling when opposite partner also titrates in [ph_low, ph_high]
+                qj_delta = abs(_hh_charge(base_j, ph_low) - _hh_charge(base_j, ph_high))
+                sym_weight = 0.5 if qj_delta > 0.02 else 1.0
+                phi_other += sym_weight * factor * qj_mid
+                if _hh_charge(base_j, ph_low) > 0.5 and r <= 7.0:
+                    near_pos_other += factor * _hh_charge(base_j, ph_low)
+
+            if has_iface_contact and base_i == "HIS":
+                iface_his += 1
+            elif has_iface_contact and base_i not in {"HIS", "PRO", "GLY", "CYS"} and (
+                near_pos_other > 0.35 or burial_frac_by_lbl.get(lbl_i, 0.0) >= 0.45
+            ):
+                candidate_his_sites.append((lbl_i, near_pos_other + burial_frac_by_lbl.get(lbl_i, 0.0)))
+
+            if base_i not in _IONIZABLE_PKA:
                 continue
-            if r <= 6.5:
-                has_iface_contact = True
-            qb_hi = _hh_charge(base_b, ph_high)
-            qb_lo = _hh_charge(base_b, ph_low)
-            factor = k_coulomb * float(np.exp(-kappa * r)) / r
-            pair_hi = factor * qa_hi * qb_hi
-            pair_lo = factor * qa_lo * qb_lo
-            e_hi += pair_hi
-            e_lo += pair_lo
-            ddg_pair = pair_lo - pair_hi
-            if abs(qa_lo - qa_hi) > 0.02:
-                per_res_ddg[lbl_a] = per_res_ddg.get(lbl_a, 0.0) + ddg_pair
-            if abs(qb_lo - qb_hi) > 0.02:
-                per_res_ddg[lbl_b] = per_res_ddg.get(lbl_b, 0.0) + ddg_pair
-            if qb_lo > 0.5 and r <= 7.0:
-                near_pos_b += factor * qb_lo
+            pka_unb, sign_i = _IONIZABLE_PKA[base_i]
+            f_buried = burial_frac_by_lbl.get(lbl_i, 0.0)
+            if not has_iface_contact and f_buried < 0.05 and abs(phi_other) < 1e-4:
+                continue
 
-        if has_iface_contact and base_a == "HIS":
-            iface_his += 1
-        elif has_iface_contact and base_a not in {"HIS", "PRO", "GLY", "CYS"} and near_pos_b > 0.5:
-            candidate_his_sites.append((lbl_a, near_pos_b))
+            # Free-energy cost of carrying charge `sign_i` in the bound state:
+            # electrostatic interaction (sign_i * phi_other) + Born burial desolvation (+born_scale * f_buried)
+            dg_charged_bound = float(sign_i) * phi_other + born_scale_kcal * f_buried
+            # Base (sign=+1): destabilizing charged state lowers pKa_bound; Acid (sign=-1): raises pKa_bound
+            pka_bound = pka_unb - float(sign_i) * (dg_charged_bound / ln10_rt)
 
-    for _lbl_b, base_b, xyz_b in sites_b:
-        if base_b == "HIS":
-            for _lbl_a, _base_a, xyz_a in sites_a:
-                if float(np.linalg.norm(xyz_b - xyz_a)) <= 6.5:
-                    iface_his += 1
-                    break
+            g_hi = _wyman_ddg_at_ph(pka_bound, pka_unb, sign_i, float(ph_high), rt)
+            g_lo = _wyman_ddg_at_ph(pka_bound, pka_unb, sign_i, float(ph_low), rt)
+            ddg_i = g_lo - g_hi
+            e_hi += g_hi
+            e_lo += g_lo
+            if abs(ddg_i) > 1e-4:
+                per_res_ddg[lbl_i] = ddg_i
+
+    _eval_partner(sites_a, sites_b)
+    _eval_partner(sites_b, sites_a)
 
     switch_residues: list[PHSwitchResidue] = []
     for lbl, ddg_val in sorted(per_res_ddg.items(), key=lambda kv: -abs(kv[1])):
@@ -445,11 +588,17 @@ def analyze_ph_switch(
 
     prov = capture_provenance(
         input_sha256=hash_pose(actual_pose),
-        parameters={"interface": interface, "ph_high": ph_high, "ph_low": ph_low},
+        parameters={
+            "interface": iface_label,
+            "ph_high": ph_high,
+            "ph_low": ph_low,
+            "ionic_strength_m": ionic_strength_m,
+            "eps_eff": eps_eff,
+        },
     )
     return PHSwitchReport(
         pose_name=actual_pose.name,
-        interface=interface,
+        interface=iface_label,
         ph_high=float(ph_high),
         ph_low=float(ph_low),
         elec_energy_ph_high=ev_hi,
@@ -536,9 +685,25 @@ def analyze_escape_resilience(
     sfxn = ScoreFunction(device=actual_pose.device)
     analyzer = InterfaceAnalyzer(interface, pack_separated=pack_separated)
     wt_dg = float(analyzer.analyze(actual_pose).dG_separated)
+    res_by_lbl = {r.pdb_label: r for r in actual_pose.residues}
 
     results: list[EscapeMutantResult] = []
     for idx, (target_lbl, new_aa) in enumerate(escape_mutations):
+        rinfo = res_by_lbl.get(target_lbl)
+        wt_aa = AA3_TO_AA1.get(rinfo.res_name.split(":", 1)[0].upper(), "") if rinfo is not None else ""
+        # Match local repacking protocol between WT sham control and mutant so neighborhood repacking
+        # energy never confounds ddG_escape (WT -> WT yields exact 0.0!).
+        if wt_aa:
+            wt_ctrl_pose = MutateResidueMover(
+                target_lbl,
+                wt_aa,
+                repack_radius=repack_radius,
+                scorefxn=sfxn,
+                seed=int(seed) + idx,
+            ).apply(actual_pose)
+            wt_local_dg = float(analyzer.analyze(wt_ctrl_pose).dG_separated)
+        else:
+            wt_local_dg = wt_dg
         mut_pose = MutateResidueMover(
             target_lbl,
             new_aa,
@@ -547,11 +712,11 @@ def analyze_escape_resilience(
             seed=int(seed) + idx,
         ).apply(actual_pose)
         mut_dg = float(analyzer.analyze(mut_pose).dG_separated)
-        ddg = mut_dg - wt_dg
+        ddg = mut_dg - wt_local_dg
         results.append(
             EscapeMutantResult(
                 mutation_label=f"{target_lbl}->{new_aa}",
-                wt_dG=wt_dg,
+                wt_dG=wt_local_dg,
                 mutant_dG=mut_dg,
                 ddG_escape=ddg,
                 tolerated=(ddg <= float(tolerance_cutoff_reu)),

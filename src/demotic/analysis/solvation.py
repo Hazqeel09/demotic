@@ -39,6 +39,7 @@ from scipy.spatial import cKDTree
 from demotic.core.adapters import PredictedComplex
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_pose
+from demotic.core.utils import parse_interface_spec
 from demotic.types import EnergyValue
 
 WaterSiteClass = Literal["bridging_favorable", "polar_satisfied", "frustrated_apolar_cavity"]
@@ -49,19 +50,39 @@ WaterSiteClass = Literal["bridging_favorable", "polar_satisfied", "frustrated_ap
 _ASP_CAL_MOL_A2: dict[str, float] = {
     "C": 12.0,
     "S": -18.0,
+    "P": -116.0,
     "N": -116.0,
     "O": -116.0,
+    "F": -20.0,
+    "CL": 8.0,
+    "BR": 8.0,
+    "I": 10.0,
     "N_POS": -186.0,  # Lys NZ, Arg NH1/NH2/NE
     "O_NEG": -175.0,  # Asp OD1/OD2, Glu OE1/OE2
 }
 
 _VDW_RADII: dict[str, float] = {
-    "C": 1.70, "N": 1.55, "O": 1.52, "S": 1.80, "P": 1.80, "F": 1.47, "CL": 1.75,
+    "C": 1.70, "N": 1.55, "O": 1.52, "S": 1.80, "P": 1.80, "F": 1.47, "CL": 1.75, "BR": 1.85, "I": 1.98,
 }
+
+# 14 unit rays (6 octahedral axes + 8 cubic diagonals) for solid-angle cavity enclosure verification
+_INV_SQRT3 = 1.0 / np.sqrt(3.0)
+_ENCLOSURE_RAYS = np.array(
+    [
+        [1.0, 0.0, 0.0], [-1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0], [0.0, -1.0, 0.0],
+        [0.0, 0.0, 1.0], [0.0, 0.0, -1.0],
+        [_INV_SQRT3, _INV_SQRT3, _INV_SQRT3], [_INV_SQRT3, _INV_SQRT3, -_INV_SQRT3],
+        [_INV_SQRT3, -_INV_SQRT3, _INV_SQRT3], [_INV_SQRT3, -_INV_SQRT3, -_INV_SQRT3],
+        [-_INV_SQRT3, _INV_SQRT3, _INV_SQRT3], [-_INV_SQRT3, _INV_SQRT3, -_INV_SQRT3],
+        [-_INV_SQRT3, -_INV_SQRT3, _INV_SQRT3], [-_INV_SQRT3, -_INV_SQRT3, -_INV_SQRT3],
+    ],
+    dtype=np.float64,
+)
 
 
 def _asp_for_atom(res_name: str, atom_name: str, element: str) -> tuple[float, bool]:
-    """Return ``(asp_cal_per_mol_A2, is_polar)`` for a heavy atom."""
+    """Return ``(asp_cal_per_mol_A2, is_polar)`` for a heavy atom (is_polar iff ASP < 0)."""
     el = element.strip().upper()
     rn = res_name.split(":", 1)[0].strip().upper()
     an = atom_name.strip().upper()
@@ -73,9 +94,10 @@ def _asp_for_atom(res_name: str, atom_name: str, element: str) -> tuple[float, b
         if (rn == "LYS" and an == "NZ") or (rn == "ARG" and an in {"NE", "NH1", "NH2"}):
             return _ASP_CAL_MOL_A2["N_POS"], True
         return _ASP_CAL_MOL_A2["N"], True
-    if el == "S":
-        return _ASP_CAL_MOL_A2["S"], False
-    return _ASP_CAL_MOL_A2.get(el, 12.0), False
+    if el in {"S", "P", "F"}:
+        return _ASP_CAL_MOL_A2[el], True
+    asp = _ASP_CAL_MOL_A2.get(el, 12.0)
+    return asp, (asp < 0.0)
 
 
 def _pdb_atom_fmt(name: str) -> str:
@@ -90,6 +112,9 @@ def _per_heavy_atom_sasa(pose: Pose, probe_radius: float = 1.4) -> tuple[np.ndar
     heavy = arr[~np.isin(arr.element, ["H", "D"])]
     struct = freesasa.Structure()
     meta: list[tuple[str, str, str, str, np.ndarray]] = []
+    # Map arbitrary (including multi-char mmCIF) chain IDs uniquely to single-char FreeSASA slots
+    chain_slot_chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyz"
+    chain_slot_map: dict[str, str] = {}
     for ch, rnum, ic, rname, aname, el, xyz in zip(
         heavy.chain_id,
         heavy.res_id,
@@ -101,6 +126,9 @@ def _per_heavy_atom_sasa(pose: Pose, probe_radius: float = 1.4) -> tuple[np.ndar
         strict=True,
     ):
         ch_s = str(ch).strip() or "A"
+        if ch_s not in chain_slot_map:
+            slot = ch_s if len(ch_s) == 1 else chain_slot_chars[len(chain_slot_map) % len(chain_slot_chars)]
+            chain_slot_map[ch_s] = slot
         ic_s = str(ic).strip()
         rn_s = str(rname).strip()
         an_s = str(aname).strip()
@@ -109,7 +137,7 @@ def _per_heavy_atom_sasa(pose: Pose, probe_radius: float = 1.4) -> tuple[np.ndar
             _pdb_atom_fmt(an_s),
             rn_s,
             f"{int(rnum)}{ic_s}",
-            ch_s[0],
+            chain_slot_map[ch_s],
             float(xyz[0]),
             float(xyz[1]),
             float(xyz[2]),
@@ -243,21 +271,28 @@ def analyze_interface_solvation(
     probe_radius: float = 1.4,
 ) -> SolvationReport:
     """Compute Wesson-Eisenberg ASP desolvation decomposition and 3D interfacial cavity-water sites."""
-    actual_pose = pose.pose if isinstance(pose, PredictedComplex) else pose
-    if isinstance(interface, str):
-        if "_" not in interface:
-            raise ValueError(f"Interface must be '<chains_A>_<chains_B>', got {interface!r}.")
-        lhs, rhs = interface.split("_", 1)
-        chains_a, chains_b = list(lhs), list(rhs)
-        iface_label = interface
-    else:
-        chains_a, chains_b = list(interface[0]), list(interface[1])
-        iface_label = f"{''.join(chains_a)}_{''.join(chains_b)}"
+    if float(grid_spacing) <= 0.0:
+        raise ValueError(f"grid_spacing must be > 0, got {grid_spacing}.")
+    if float(probe_radius) <= 0.0:
+        raise ValueError(f"probe_radius must be > 0, got {probe_radius}.")
 
+    actual_pose = pose.pose if isinstance(pose, PredictedComplex) else pose
+    pa, pb = parse_interface_spec(actual_pose, interface)
+    chains_a, chains_b = list(pa), list(pb)
+    iface_label = interface if isinstance(interface, str) else f"{''.join(chains_a)}_{''.join(chains_b)}"
+
+    # Isolate strictly the A+B complex for bound SASA so spectator chains in multi-chain ASUs
+    # never contaminate buried SASA or ASP desolvation energies!
+    all_iface_chains = chains_a + chains_b
+    pose_ab = (
+        actual_pose
+        if set(all_iface_chains) == set(actual_pose.chains)
+        else actual_pose.extract_chains(all_iface_chains, no_opt_h=True)
+    )
     pose_a = actual_pose.extract_chains(chains_a, no_opt_h=True)
     pose_b = actual_pose.extract_chains(chains_b, no_opt_h=True)
 
-    sasa_ab, meta_ab = _per_heavy_atom_sasa(actual_pose, probe_radius=probe_radius)
+    sasa_ab, meta_ab = _per_heavy_atom_sasa(pose_ab, probe_radius=probe_radius)
     sasa_a, meta_a = _per_heavy_atom_sasa(pose_a, probe_radius=probe_radius)
     sasa_b, meta_b = _per_heavy_atom_sasa(pose_b, probe_radius=probe_radius)
 
@@ -279,23 +314,17 @@ def analyze_interface_solvation(
     coords_b_list: list[np.ndarray] = []
     polar_a_list: list[np.ndarray] = []
     polar_b_list: list[np.ndarray] = []
-    all_coords_list: list[np.ndarray] = []
-    all_vdw_list: list[float] = []
 
     for s_bound, (lbl, rn, an, el, xyz) in zip(sasa_ab, meta_ab, strict=True):
         ch = lbl.split(":", 1)[0]
-        if ch not in set_a and ch not in set_b:
-            continue
-        all_coords_list.append(xyz)
-        all_vdw_list.append(_VDW_RADII.get(el, 1.70))
         asp, is_polar = _asp_for_atom(rn, an, el)
         if ch in set_a:
             coords_a_list.append(xyz)
-            if is_polar:
+            if is_polar and el in {"N", "O"}:
                 polar_a_list.append(xyz)
-        else:
+        elif ch in set_b:
             coords_b_list.append(xyz)
-            if is_polar:
+            if is_polar and el in {"N", "O"}:
                 polar_b_list.append(xyz)
 
         s_unb = unbound_sasa.get((lbl, an), float(s_bound))
@@ -310,18 +339,28 @@ def analyze_interface_solvation(
                 apolar_kcal += dg_atom
                 buried_apolar += -dsasa
 
+    # Include ALL heavy atoms from the full complex (including any spectator chains) for steric void clearance
+    full_arr = actual_pose.to_atom_array()
+    full_heavy = full_arr[~np.isin(full_arr.element, ["H", "D"])]
+    all_pts = np.asarray(full_heavy.coord, dtype=np.float64)
+    all_r = np.array(
+        [_VDW_RADII.get(str(el).strip().upper(), 1.70) for el in full_heavy.element],
+        dtype=np.float64,
+    )
+
     top_penalties = sorted(
         [(lbl, val) for lbl, val in res_polar_pen.items() if val > 0.25],
         key=lambda kv: -kv[1],
     )[:10]
 
-    # 2. 3D Grid Interfacial Cavity & Water-Site Detection
+    # 2. 3D Grid Interfacial Cavity & Water-Site Detection (with solid-angle burial verification!)
     water_sites: list[InterfacialWaterSite] = []
-    if coords_a_list and coords_b_list:
+    if coords_a_list and coords_b_list and len(all_pts) > 0:
         pts_a = np.asarray(coords_a_list, dtype=np.float64)
         pts_b = np.asarray(coords_b_list, dtype=np.float64)
         tree_a = cKDTree(pts_a)
         tree_b = cKDTree(pts_b)
+        tree_all = cKDTree(all_pts)
 
         # Restrict grid strictly to the interface contact slab (atoms within 7.5 A of partner)
         da_to_b, _ = tree_b.query(pts_a, k=1)
@@ -332,26 +371,49 @@ def analyze_interface_solvation(
             lo = np.min(iface_pts, axis=0) - 1.5
             hi = np.max(iface_pts, axis=0) + 1.5
             step = max(float(grid_spacing), 0.5)
+            # Guard against huge disjoint bounding boxes (> 250k voxels) by coarsening only when needed
+            span = np.maximum(hi - lo, step)
+            est_voxels = float(np.prod(np.ceil(span / step) + 1.0))
+            if est_voxels > 250_000:
+                step = float(step * (est_voxels / 250_000) ** (1.0 / 3.0))
+
             xs = np.arange(lo[0], hi[0] + step * 0.5, step)
             ys = np.arange(lo[1], hi[1] + step * 0.5, step)
             zs = np.arange(lo[2], hi[2] + step * 0.5, step)
             gx, gy, gz = np.meshgrid(xs, ys, zs, indexing="ij")
             grid = np.column_stack([gx.ravel(), gy.ravel(), gz.ravel()])
 
-            # Keep only voxels enclosed by BOTH partners (within 5.2 A of A AND 5.2 A of B)
+            # Step 2a: Candidate voxels near BOTH partners (<= 5.2 A of A AND <= 5.2 A of B)
             d_ga, _ = tree_a.query(grid, k=1)
             d_gb, _ = tree_b.query(grid, k=1)
-            enclosed = (d_ga <= 5.2) & (d_gb <= 5.2)
-            cand_grid = grid[enclosed]
+            cand_grid = grid[(d_ga <= 5.2) & (d_gb <= 5.2)]
 
             if len(cand_grid) > 0:
-                all_pts = np.asarray(all_coords_list, dtype=np.float64)
-                all_r = np.asarray(all_vdw_list, dtype=np.float64)
-                tree_all = cKDTree(all_pts)
-                d_all, idx_all = tree_all.query(cand_grid, k=1)
-                # Water-sized clearance: distance >= VdW + 1.15 A (~2.85 A from C, ~2.67 A from O/N)
-                void_mask = d_all >= (all_r[idx_all] + 1.15)
-                void_pts = cand_grid[void_mask]
+                # Step 2b: Multi-neighbor VdW clearance check (k=min(8, N) prevents missing larger-VdW atoms like S)
+                k_nbr = min(8, len(all_pts))
+                d_k, idx_k = tree_all.query(cand_grid, k=k_nbr)
+                if k_nbr == 1:
+                    d_k = d_k[:, None]
+                    idx_k = idx_k[:, None]
+                void_mask = np.all(d_k >= (all_r[idx_k] + 1.15), axis=1)
+                void_cand = cand_grid[void_mask]
+
+                # Step 2c: Solid-angle ray-occlusion burial filter — rejects the open exterior bulk-solvent
+                # rim so ONLY genuine enclosed interfacial pockets remain!
+                if len(void_cand) > 0:
+                    ray_steps = np.array([2.2, 3.8, 5.4], dtype=np.float64)
+                    # Shape: (M, 14, 3, 3)
+                    probes = (
+                        void_cand[:, None, None, :]
+                        + _ENCLOSURE_RAYS[None, :, None, :] * ray_steps[None, None, :, None]
+                    )
+                    d_probes, _ = tree_all.query(probes.reshape(-1, 3), k=1)
+                    d_probes = d_probes.reshape(len(void_cand), len(_ENCLOSURE_RAYS), len(ray_steps))
+                    ray_hit = np.any(d_probes <= 2.35, axis=2)  # (M, 14)
+                    buried_mask = np.sum(ray_hit, axis=1) >= 9  # >= 64% of 4*pi solid angle enclosed
+                    void_pts = void_cand[buried_mask]
+                else:
+                    void_pts = void_cand
 
                 clusters = _cluster_void_points(void_pts, cluster_cutoff=step * 1.85)
                 tree_pol_a = cKDTree(np.asarray(polar_a_list)) if polar_a_list else None
@@ -365,17 +427,26 @@ def analyze_interface_solvation(
                         continue
                     site_id += 1
                     center = np.mean(comp, axis=0)
+                    # Ensure center_xyz actually resides inside the physical void (never inside protein core!)
+                    d_c, idx_c = tree_all.query(center, k=1)
+                    if float(d_c) < float(all_r[int(idx_c)]) + 1.0:
+                        # Snap to the medoid void voxel closest to centroid
+                        med_i = int(np.argmin(np.linalg.norm(comp - center, axis=1)))
+                        center = comp[med_i]
+
+                    # Scale energy by effective water count in multi-water cavities (~29.9 A^3 per bulk water)
+                    n_waters_est = max(1, int(round(vol / 29.9)))
                     na = len(tree_pol_a.query_ball_point(center, r=3.6)) if tree_pol_a else 0
                     nb = len(tree_pol_b.query_ball_point(center, r=3.6)) if tree_pol_b else 0
                     if na >= 1 and nb >= 1:
                         wclass: WaterSiteClass = "bridging_favorable"
-                        pen = -1.25  # stabilizing H-bond bridge across interface
+                        pen = -1.25 * min(n_waters_est, 3)  # stabilizing H-bond bridge across interface
                     elif (na + nb) >= 2:
                         wclass = "polar_satisfied"
-                        pen = -0.25
+                        pen = -0.25 * min(n_waters_est, 3)
                     else:
                         wclass = "frustrated_apolar_cavity"
-                        pen = +1.85  # WaterMap-style frustrated hydrophobic enclosure penalty
+                        pen = +1.85 * min(n_waters_est, 4)  # WaterMap-style frustrated hydrophobic enclosure penalty
                     water_sites.append(
                         InterfacialWaterSite(
                             site_id=site_id,
@@ -385,7 +456,7 @@ def analyze_interface_solvation(
                             n_polar_contacts_a=na,
                             n_polar_contacts_b=nb,
                             classification=wclass,
-                            estimated_penalty_kcal_mol=pen,
+                            estimated_penalty_kcal_mol=float(pen),
                         )
                     )
 

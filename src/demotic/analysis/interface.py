@@ -14,7 +14,6 @@ Computes:
 
 from __future__ import annotations
 
-import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
@@ -142,31 +141,10 @@ def _parse_interface_spec(
     pose: Pose,
     interface: str | tuple[Sequence[str], Sequence[str]],
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """Parse PyRosetta-style ``'A_B'`` / ``'HL_A'`` or explicit ``(['A'], ['B'])``."""
-    if isinstance(interface, str):
-        if "_" not in interface:
-            raise ValueError(
-                f"Interface string {interface!r} must contain '_' separating partners (e.g. 'A_B' or 'HL_A')."
-            )
-        left, right = interface.split("_", 1)
-        pa = tuple(c for c in left.strip() if c)
-        pb = tuple(c for c in right.strip() if c)
-    else:
-        pa = tuple(interface[0])
-        pb = tuple(interface[1])
+    """Delegate to canonical Layer-1 ``demotic.core.utils.parse_interface_spec``."""
+    from demotic.core.utils import parse_interface_spec
 
-    if not pa or not pb:
-        raise ValueError(f"Both interface partners must be non-empty; got {pa} vs {pb}.")
-    if set(pa) & set(pb):
-        raise ValueError(f"Interface partners must be disjoint; overlap: {set(pa) & set(pb)}.")
-
-    present = set(pose.chains)
-    missing = (set(pa) | set(pb)) - present
-    if missing:
-        raise ValueError(
-            f"Interface chain(s) {sorted(missing)} not found in Pose (available: {pose.chains})."
-        )
-    return pa, pb
+    return parse_interface_spec(pose, interface)
 
 
 class InterfaceAnalyzer:
@@ -445,14 +423,9 @@ class InterfaceAnalyzer:
 
 
 def _wilson_ci95_iface(k: int, n: int) -> tuple[float, float]:
-    if n <= 0:
-        return (0.0, 1.0)
-    z = 1.959963984540054
-    p = k / n
-    denom = 1.0 + z * z / n
-    center = (p + z * z / (2.0 * n)) / denom
-    half = (z * math.sqrt((p * (1.0 - p) + z * z / (4.0 * n)) / n)) / denom
-    return (max(0.0, center - half), min(1.0, center + half))
+    from demotic.core.utils import wilson_ci95
+
+    return wilson_ci95(k, n)
 
 
 DEFAULT_INTERFACE_FLOORS: dict[str, tuple[Literal[">=", "<="], float]] = {
