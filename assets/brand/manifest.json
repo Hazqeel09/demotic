@@ -1,0 +1,39 @@
+{
+  "bytes": 323135,
+  "copy": {
+    "callout": [
+      "Sc = 0.77  \u00b7  \u0394G = \u221224.9 REU",
+      "23 Lean-4 proofs  \u00b7  70 MCP tools"
+    ],
+    "headline": [
+      "Design proteins.",
+      "Prove every step."
+    ],
+    "support": [
+      "GPU-native, differentiable, glass-box",
+      "macromolecular modeling & interface design."
+    ],
+    "wordmark": "demotic"
+  },
+  "height": 640,
+  "inputs": {
+    "font": {
+      "license": "SIL OFL 1.1",
+      "path": "assets/fonts/InterVariable.ttf",
+      "sha256": "4989b125924991b90d05b2d16e0e388c48f7d5bb8b30539bbf9c755278d0ccaf"
+    },
+    "renderer": {
+      "path": "scripts/render_banner.py",
+      "sha256": "896d2867e76f3165f1b77fc4e958972dc4a84935946f23cf503a4f9ec5757165"
+    },
+    "sculpture": {
+      "path": "assets/brand/demotic-sculpture.png",
+      "sha256": "c5cd473068455275277d343e82493d819bd712f6e1cd7065a66109d066daf578"
+    }
+  },
+  "output": "assets/brand/demotic-social.png",
+  "pillow": "13.0.0",
+  "sha256": "0129fd7b9f7756feac83df7d99254b25faf1667de8a3b0415aefb50848c696a8",
+  "supersample": 3,
+  "width": 1280
+}

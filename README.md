@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/brand/demotic-social.png" alt="demotic: Design proteins. Prove every step. GPU-native, differentiable, glass-box macromolecular modeling &amp; interface design." width="100%">
+</p>
+
 # Demotic
 
 **Open-source, GPU-native, differentiable macromolecular modeling, protein & ligand design, molecular dynamics, and interface analysis — built to surpass PyRosetta.**
