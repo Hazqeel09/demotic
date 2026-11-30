@@ -305,10 +305,45 @@ class ProtenixBackend:
         cli_path: str = "protenix",
         extra_args: tuple[str, ...] = (),
         timeout_s: float | None = None,
+        subcommand: str | None = None,
+        use_msa: bool = False,
     ) -> None:
         self.cli_path = cli_path
         self.extra_args = extra_args
         self.timeout_s = _validate_timeout(timeout_s)
+        self.subcommand = subcommand
+        self.use_msa = bool(use_msa)
+
+    def _resolve_subcommand(self) -> str:
+        """Pick the inference subcommand this CLI build actually exposes.
+
+        Protenix CLI renamed ``predict`` to ``pred`` between releases. Hardcoding either name breaks
+        the other version, which is why the adapter probes ``--help`` once and caches the answer.
+        """
+        if self.subcommand:
+            return self.subcommand
+        import re as _re
+        import subprocess as _subprocess
+
+        try:
+            probe = _subprocess.run(
+                [self.cli_path, "--help"],
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+        except (OSError, _subprocess.SubprocessError):
+            return "predict"
+        help_text = f"{probe.stdout}\n{probe.stderr}"
+        commands = set(_re.findall(r"^\s{2}([a-z][a-z0-9_]*)\s{2,}", help_text, _re.MULTILINE))
+        if "pred" in commands:
+            self.subcommand = "pred"
+        elif "predict" in commands:
+            self.subcommand = "predict"
+        else:
+            self.subcommand = "predict"
+        return self.subcommand
 
     @property
     def name(self) -> str:
@@ -356,14 +391,18 @@ class ProtenixBackend:
                 }
             ]
             inp_json.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            subcommand = self._resolve_subcommand()
             cmd = [
                 self.cli_path,
-                "predict",
+                subcommand,
                 "--input", str(inp_json),
                 "--out_dir", str(out_dir),
                 "--seeds", str(int(seed)),
-                *self.extra_args,
             ]
+            if subcommand == "pred":
+                # Protenix 2.x: the JSON carries only sequences, so MSA support must be explicit.
+                cmd.extend(["--use_msa", str(bool(self.use_msa))])
+            cmd.extend(self.extra_args)
             rc, _out, err = _run_cli_with_pg_cleanup(cmd, timeout_s=self.timeout_s, label="Protenix")
             if rc != 0:
                 raise RuntimeError(f"Protenix failed (exit {rc}): {err[:400]}")
