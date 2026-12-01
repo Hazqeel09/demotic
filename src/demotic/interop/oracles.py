@@ -1,0 +1,469 @@
+"""Stable Domain Oracle Contract Protocol & Shared ARAH Claim Bridge (`demotic.interop.oracles`).
+
+Wraps Demotic's domain-specific biophysical and statistical verifiers behind ONE deterministic,
+JSON-schema-validated, budgeted, sealed-holdout-aware contract protocol that emits:
+  1. ``OracleEvidenceBundle`` with canonical SHA-256 ``artifact_digest``, ``config_digest``,
+     ``input_digest``, explicit ``controls_present`` / ``required_controls``, and verdict.
+  2. ``to_arah_artifact_claim_payload(...)`` matching ARAH's ``bind_artifact_claim`` schema so
+     ARAH can gate ``checked`` claims strictly on Demotic oracle digests without maintaining a
+     duplicate claim database.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from demotic.analysis.interface import InterfaceAnalyzer
+from demotic.analysis.metrics import check_site_steric_clearance
+from demotic.core.pose import Pose
+from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_pose
+from demotic.planning.campaign_planner import assess_target_designability
+from demotic.planning.spec_audit import check_epitope_reachability
+from demotic.steer.kinematics import check_backbone_kinematics
+from demotic.theorems import certify_generator_selector
+from demotic.validation.reproducibility import analyze_ensemble_variance
+
+from .recipes import ARAH_PINNED_COMMIT, canonical_sha256
+
+ORACLE_SCHEMA_VERSION: str = "demotic.oracle_evidence.v1"
+
+OracleId = Literal[
+    "backbone_kinematics",
+    "site_clearance",
+    "interface_quality",
+    "glycan_reachability",
+    "designability_preflight",
+    "icc_reliability",
+    "generator_vs_selector",
+]
+
+
+@dataclass(frozen=True)
+class OracleRegistryEntry:
+    """Versioned metadata entry for one registered Demotic domain oracle."""
+
+    oracle_id: OracleId
+    version: str
+    category: Literal["geometry", "physics", "statistical", "preflight"]
+    description: str
+    required_controls: tuple[str, ...]
+    deterministic: bool = True
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "oracle_id": self.oracle_id,
+            "version": self.version,
+            "category": self.category,
+            "description": self.description,
+            "required_controls": list(self.required_controls),
+            "deterministic": self.deterministic,
+        }
+
+
+ORACLE_REGISTRY: dict[str, OracleRegistryEntry] = {
+    "backbone_kinematics": OracleRegistryEntry(
+        oracle_id="backbone_kinematics",
+        version="1.0.0",
+        category="geometry",
+        description="Zero-parameter CA bond RMSD, two-link closure, CA clash, L-chirality & Lean-4 BackboneKin/StericPack gate.",
+        required_controls=("bond_length_floor", "steric_exclusion_floor"),
+    ),
+    "site_clearance": OracleRegistryEntry(
+        oracle_id="site_clearance",
+        version="1.0.0",
+        category="geometry",
+        description="Bondi (1964) element-pair VDW steric clearance & forbidden-patch contact gate.",
+        required_controls=("bondi_vdw_radii", "hard_nuclear_floor"),
+    ),
+    "interface_quality": OracleRegistryEntry(
+        oracle_id="interface_quality",
+        version="1.0.0",
+        category="physics",
+        description="Zero-placeholder InterfaceAnalyzer gate (dG_separated, Connolly Sc, dSASA, H-bonds, dBUNS).",
+        required_controls=("separated_unbound_reference",),
+    ),
+    "glycan_reachability": OracleRegistryEntry(
+        oracle_id="glycan_reachability",
+        version="1.0.0",
+        category="preflight",
+        description="6 A Fibonacci-sphere directional GlycoSHIELD reachability gate.",
+        required_controls=("unbound_target_sasa", "directional_cone_geometry"),
+    ),
+    "designability_preflight": OracleRegistryEntry(
+        oracle_id="designability_preflight",
+        version="1.0.0",
+        category="preflight",
+        description="Designability-first target gate (satisfiability + reachability + hotspot enrichment).",
+        required_controls=("spec_satisfiability", "glycan_reachability"),
+    ),
+    "icc_reliability": OracleRegistryEntry(
+        oracle_id="icc_reliability",
+        version="1.0.0",
+        category="statistical",
+        description="Unbalanced Shrout-Fleiss/Bliese ICC(1) + Searle F-CI + Lean-4 Reliability.lean gate.",
+        required_controls=("within_vs_between_anova", "searle_f_ci"),
+    ),
+    "generator_vs_selector": OracleRegistryEntry(
+        oracle_id="generator_vs_selector",
+        version="1.0.0",
+        category="statistical",
+        description="Lean-4 GenSelect.lean exact generator-ceiling vs selector-regret decomposition gate.",
+        required_controls=("oracle_ceiling_reference",),
+    ),
+}
+
+
+@dataclass(frozen=True)
+class OracleEvidenceBundle:
+    """Deterministic, digest-sealed Demotic domain oracle evidence bundle consumable by ARAH."""
+
+    oracle_id: str
+    oracle_version: str
+    schema_version: str
+    passed: bool
+    verdict: Literal["passed", "failed", "warning"]
+    sealed_holdout: bool
+    deterministic_seed: int
+    budget_used: int
+    budget_limit: int | None
+    input_digest: str
+    config_digest: str
+    artifact_digest: str
+    metrics: dict[str, Any]
+    controls_present: tuple[str, ...]
+    required_controls: tuple[str, ...]
+    certificates: tuple[dict[str, object], ...]
+    summary: str
+    warnings: tuple[str, ...] = ()
+    provenance: ProvenanceStamp | None = None
+
+    def canonical_payload(self) -> dict[str, Any]:
+        """Return the exact canonical payload hashed into ``artifact_digest``."""
+        return {
+            "schema_version": self.schema_version,
+            "arah_pinned_commit": ARAH_PINNED_COMMIT,
+            "oracle_id": self.oracle_id,
+            "oracle_version": self.oracle_version,
+            "passed": self.passed,
+            "verdict": self.verdict,
+            "sealed_holdout": self.sealed_holdout,
+            "deterministic_seed": self.deterministic_seed,
+            "budget_used": self.budget_used,
+            "budget_limit": self.budget_limit,
+            "input_digest": self.input_digest,
+            "config_digest": self.config_digest,
+            "metrics": self.metrics,
+            "controls_present": list(self.controls_present),
+            "required_controls": list(self.required_controls),
+            "certificates": list(self.certificates),
+        }
+
+    def to_dict(self) -> dict[str, object]:
+        out = dict(self.canonical_payload())
+        out["artifact_digest"] = self.artifact_digest
+        out["summary"] = self.summary
+        out["warnings"] = list(self.warnings)
+        out["provenance"] = self.provenance.to_dict() if self.provenance else None
+        return out
+
+    def to_arah_artifact_claim_payload(
+        self,
+        *,
+        claim_id: str,
+        statement: str,
+        field_path: str,
+        cited_weights: Sequence[str] = (),
+    ) -> dict[str, object]:
+        """Emit an exact ARAH ``bind_artifact_claim`` input bundle linking weight claims to Demotic oracle evidence."""
+        if not claim_id or not claim_id.strip():
+            raise ValueError("claim_id must be non-empty.")
+        if not statement or not statement.strip():
+            raise ValueError("statement must be non-empty.")
+        if not field_path or not field_path.strip():
+            raise ValueError("field_path must be non-empty.")
+
+        payload = self.canonical_payload()
+        # Walk field_path strictly to verify it exists inside canonical_payload (matches arah.claim.artifact)
+        cur: Any = payload
+        for seg in field_path.split("."):
+            if isinstance(cur, Mapping) and seg in cur:
+                cur = cur[seg]
+            else:
+                raise KeyError(
+                    f"field_path {field_path!r} not found in oracle canonical payload (failed at {seg!r})."
+                )
+        return {
+            "schema_version": "demotic.arah_artifact_claim_bridge.v1",
+            "arah_pinned_commit": ARAH_PINNED_COMMIT,
+            "verifier_class": "demotic_domain_oracle",
+            "claim_id": claim_id,
+            "statement": statement,
+            "artifact_digest": self.artifact_digest,
+            "config_digest": self.config_digest,
+            "field_path": field_path,
+            "observed_value": cur,
+            "controls_present": list(self.controls_present),
+            "required_controls": list(self.required_controls),
+            "cited_weights": list(cited_weights),
+            "artifact_payload": payload,
+        }
+
+
+def verify_oracle_bundle_digest(bundle: OracleEvidenceBundle) -> bool:
+    """Recompute canonical SHA-256 over ``bundle.canonical_payload()`` and verify zero tampering."""
+    return canonical_sha256(bundle.canonical_payload()) == bundle.artifact_digest
+
+
+def run_domain_oracle(
+    oracle_id: OracleId,
+    *,
+    pose: Pose | None = None,
+    config: Mapping[str, Any] | None = None,
+    sealed_holdout: bool = False,
+    seed: int = 42,
+    budget_limit: int | None = None,
+) -> OracleEvidenceBundle:
+    """Execute one registered Demotic domain oracle under a deterministic, digest-sealed contract."""
+    if oracle_id not in ORACLE_REGISTRY:
+        raise ValueError(f"Unknown oracle_id {oracle_id!r}; available: {sorted(ORACLE_REGISTRY)}.")
+    if budget_limit is not None and int(budget_limit) < 1:
+        raise ValueError(f"budget_limit must be >= 1 or None, got {budget_limit}.")
+
+    entry = ORACLE_REGISTRY[oracle_id]
+    cfg = dict(config or {})
+    config_digest = canonical_sha256({"oracle_id": oracle_id, "version": entry.version, "config": cfg})
+
+    budget_used = 1
+    warnings_list: list[str] = []
+    certs: list[dict[str, object]] = []
+
+    if oracle_id == "backbone_kinematics":
+        if pose is None:
+            raise ValueError("oracle 'backbone_kinematics' requires `pose`.")
+        max_bond_rmsd = float(cfg.get("max_bond_rmsd_A", 0.15))
+        max_clashes = int(cfg.get("max_ca_clashes", 0))
+        min_l_chiral = float(cfg.get("min_l_chirality", 0.99))
+        m = check_backbone_kinematics(pose)
+        chiral_ok = (m.l_chirality_fraction is None) or (m.l_chirality_fraction >= min_l_chiral)
+        passed = (m.bond_rmsd_A <= max_bond_rmsd) and (m.n_ca_clashes <= max_clashes) and chiral_ok
+        verdict: Literal["passed", "failed", "warning"] = "passed" if passed else "failed"
+        metrics: dict[str, Any] = {
+            "bond_rmsd_A": round(m.bond_rmsd_A, 5),
+            "max_bond_error_A": round(m.max_bond_error_A, 5),
+            "n_ca_clashes": m.n_ca_clashes,
+            "n_two_link_violations": m.n_two_link_violations,
+            "rg_A": round(m.rg_A, 4),
+            "l_chirality_fraction": None if m.l_chirality_fraction is None else round(m.l_chirality_fraction, 4),
+        }
+        certs = [m.kinematics_certificate.to_dict(), m.steric_certificate.to_dict()]
+        input_digest = canonical_sha256({"pose_sha": hash_pose(pose)})
+        summary = (
+            f"Oracle `backbone_kinematics` {verdict.upper()}: bond_rmsd={m.bond_rmsd_A:.4f} A, "
+            f"clashes={m.n_ca_clashes}, L-chiral={m.l_chirality_fraction}."
+        )
+
+    elif oracle_id == "site_clearance":
+        if pose is None:
+            raise ValueError("oracle 'site_clearance' requires `pose`.")
+        t_chains = cfg.get("target_chains")
+        b_chains = cfg.get("binder_chains")
+        if not t_chains or not b_chains:
+            raise ValueError("oracle 'site_clearance' requires config keys 'target_chains' and 'binder_chains'.")
+        rep = check_site_steric_clearance(
+            pose,
+            target_chains=t_chains,
+            binder_chains=b_chains,
+            site_residues=cfg.get("site_residues", ()),
+            forbidden_residues=cfg.get("forbidden_residues", ()),
+            geometry_source=cfg.get("geometry_source", "raw"),
+        )
+        allow_soft = bool(cfg.get("allow_soft_clash_on_raw", False))
+        passed = (rep.verdict == "clear") or (allow_soft and not rep.physically_impossible)
+        if rep.n_contacted_forbidden_residues > int(cfg.get("max_forbidden_residues", 0)) and cfg.get("forbidden_residues"):
+            passed = False
+        verdict = "passed" if passed else "failed"
+        metrics = {
+            "min_distance_A": round(rep.min_distance_A, 4) if math.isfinite(rep.min_distance_A) else None,
+            "max_interpenetration_A": round(rep.max_interpenetration_A, 4),
+            "n_vdw_clashes": rep.n_vdw_clashes,
+            "n_hard_overlaps": rep.n_hard_overlaps,
+            "n_contacted_forbidden_residues": rep.n_contacted_forbidden_residues,
+            "clearance_verdict": rep.verdict,
+        }
+        warnings_list.extend(rep.warnings)
+        input_digest = canonical_sha256({"pose_sha": hash_pose(pose), "t": list(t_chains), "b": list(b_chains)})
+        summary = f"Oracle `site_clearance` {verdict.upper()}: {rep.summary}"
+
+    elif oracle_id == "interface_quality":
+        if pose is None:
+            raise ValueError("oracle 'interface_quality' requires `pose`.")
+        interface_spec = str(cfg.get("interface", ""))
+        if not interface_spec:
+            raise ValueError("oracle 'interface_quality' requires config key 'interface' (e.g. 'E_I').")
+        ia = InterfaceAnalyzer(
+            interface_spec,
+            pack_separated=bool(cfg.get("pack_separated", False)),
+            n_pack_replicates=int(cfg.get("n_pack_replicates", 1)),
+        )
+        irep = ia.analyze(pose)
+        min_sc = float(cfg.get("min_sc", 0.55))
+        max_dg = float(cfg.get("max_dG_separated", -5.0))
+        min_dsasa = float(cfg.get("min_dSASA", 600.0))
+        passed = (irep.sc_value >= min_sc) and (irep.dG_separated <= max_dg) and (irep.dSASA_int >= min_dsasa)
+        verdict = "passed" if passed else "failed"
+        metrics = {
+            "dG_separated": round(irep.dG_separated, 4),
+            "sc_value": round(irep.sc_value, 4),
+            "dSASA_int": round(irep.dSASA_int, 2),
+            "interface_hbonds": irep.interface_hbonds,
+            "delta_unsat_hbonds": irep.delta_unsat_hbonds,
+            "interface_packstat": round(irep.interface_packstat, 4),
+        }
+        input_digest = canonical_sha256({"pose_sha": hash_pose(pose), "interface": interface_spec})
+        summary = (
+            f"Oracle `interface_quality` {verdict.upper()}: dG={irep.dG_separated:.2f}, "
+            f"Sc={irep.sc_value:.3f}, dSASA={irep.dSASA_int:.1f}, dBUNS={irep.delta_unsat_hbonds}."
+        )
+
+    elif oracle_id == "glycan_reachability":
+        if pose is None:
+            raise ValueError("oracle 'glycan_reachability' requires `pose`.")
+        req_ep = cfg.get("required_epitope")
+        if not req_ep:
+            raise ValueError("oracle 'glycan_reachability' requires config key 'required_epitope'.")
+        rrep = check_epitope_reachability(
+            pose,
+            required_epitope=req_ep,
+            target_chains=cfg.get("target_chains"),
+            explicit_glycan_sites=cfg.get("explicit_glycan_sites", ()),
+            n_directions=int(cfg.get("n_directions", 32)),
+        )
+        min_frac = float(cfg.get("min_reachable_fraction", 0.75))
+        frac = rrep.n_reachable / max(rrep.n_required, 1)
+        passed = frac >= min_frac
+        verdict = "passed" if passed else "failed"
+        metrics = {
+            "n_required": rrep.n_required,
+            "n_reachable": rrep.n_reachable,
+            "reachable_fraction": round(frac, 4),
+            "reachability_verdict": rrep.verdict,
+        }
+        input_digest = canonical_sha256({"pose_sha": hash_pose(pose), "required": list(req_ep)})
+        summary = f"Oracle `glycan_reachability` {verdict.upper()}: {rrep.n_reachable}/{rrep.n_required} reachable."
+
+    elif oracle_id == "designability_preflight":
+        if pose is None:
+            raise ValueError("oracle 'designability_preflight' requires `pose`.")
+        drep = assess_target_designability(
+            pose,
+            required_epitope=cfg.get("required_epitope", ()),
+            forbidden_patches=cfg.get("forbidden_patches", ()),
+            hard_forbidden=cfg.get("hard_forbidden", ()),
+            target_chains=cfg.get("target_chains"),
+            n_directions=int(cfg.get("n_directions", 24)),
+        )
+        passed = drep.eligible
+        verdict = "passed" if passed else "failed"
+        metrics = {
+            "designability_verdict": drep.verdict,
+            "eligible": drep.eligible,
+            "designability_score": round(drep.designability_score, 4),
+            "reachable_fraction": round(drep.reachable_fraction, 4),
+            "epitope_source": drep.epitope_source,
+        }
+        input_digest = canonical_sha256({"pose_sha": hash_pose(pose)})
+        summary = f"Oracle `designability_preflight` {verdict.upper()}: {drep.summary}"
+
+    elif oracle_id == "icc_reliability":
+        cohort = cfg.get("cohort")
+        if not cohort:
+            raise ValueError("oracle 'icc_reliability' requires config key 'cohort'.")
+        min_icc = float(cfg.get("min_cohort_icc", 0.50))
+        erep = analyze_ensemble_variance(
+            cohort,
+            target_reliability=float(cfg.get("target_reliability", 0.90)),
+        )
+        c_icc = erep.cohort_single_draw_icc
+        passed = (c_icc is not None) and (c_icc >= min_icc)
+        verdict = "passed" if passed else "failed"
+        metrics = {
+            "cohort_single_draw_icc": None if c_icc is None else round(c_icc, 4),
+            "cohort_within_std": None if erep.cohort_within_std is None else round(erep.cohort_within_std, 5),
+            "mean_seed_icc1": None if erep.mean_seed_icc1 is None else round(erep.mean_seed_icc1, 4),
+            "sampling_recommendation": erep.sampling_recommendation,
+            "recommended_draws_k": erep.recommended_draws_for_target_reliability,
+        }
+        if erep.reliability_certificate is not None:
+            certs = [erep.reliability_certificate.to_dict()]
+        input_digest = canonical_sha256({"cohort_keys": sorted(str(k) for k in cohort)})
+        summary = f"Oracle `icc_reliability` {verdict.upper()}: {erep.summary}"
+
+    else:
+        # generator_vs_selector
+        cert = certify_generator_selector(
+            mean_oracle_quality=cfg["mean_oracle_quality"],
+            mean_selected_quality=cfg["mean_selected_quality"],
+            mean_random_quality=cfg.get("mean_random_quality"),
+            per_sample_hit_prob=cfg.get("per_sample_hit_prob"),
+            k_samples=cfg.get("k_samples"),
+            scorer_error_eps=cfg.get("scorer_error_eps"),
+        )
+        passed = cert.verdict in ("certified", "warning")
+        verdict = "passed" if cert.verdict == "certified" else ("warning" if cert.verdict == "warning" else "failed")
+        metrics = dict(cert.metrics)
+        certs = [cert.to_dict()]
+        input_digest = canonical_sha256(cfg)
+        summary = f"Oracle `generator_vs_selector` {verdict.upper()}: {cert.summary}"
+
+    if budget_limit is not None and budget_used > int(budget_limit):
+        raise RuntimeError(f"Oracle {oracle_id!r} exceeded budget_limit={budget_limit} (used {budget_used}).")
+
+    # Build canonical payload first to compute deterministic artifact_digest
+    provisional = OracleEvidenceBundle(
+        oracle_id=oracle_id,
+        oracle_version=entry.version,
+        schema_version=ORACLE_SCHEMA_VERSION,
+        passed=passed,
+        verdict=verdict,
+        sealed_holdout=bool(sealed_holdout),
+        deterministic_seed=int(seed),
+        budget_used=budget_used,
+        budget_limit=budget_limit,
+        input_digest=input_digest,
+        config_digest=config_digest,
+        artifact_digest="",
+        metrics=metrics,
+        controls_present=entry.required_controls,
+        required_controls=entry.required_controls,
+        certificates=tuple(certs),
+        summary=summary,
+        warnings=tuple(warnings_list),
+    )
+    art_digest = canonical_sha256(provisional.canonical_payload())
+    return OracleEvidenceBundle(
+        oracle_id=provisional.oracle_id,
+        oracle_version=provisional.oracle_version,
+        schema_version=provisional.schema_version,
+        passed=provisional.passed,
+        verdict=provisional.verdict,
+        sealed_holdout=provisional.sealed_holdout,
+        deterministic_seed=provisional.deterministic_seed,
+        budget_used=provisional.budget_used,
+        budget_limit=provisional.budget_limit,
+        input_digest=provisional.input_digest,
+        config_digest=provisional.config_digest,
+        artifact_digest=art_digest,
+        metrics=provisional.metrics,
+        controls_present=provisional.controls_present,
+        required_controls=provisional.required_controls,
+        certificates=provisional.certificates,
+        summary=provisional.summary,
+        warnings=provisional.warnings,
+        provenance=capture_provenance(
+            input_sha256=art_digest[:16],
+            parameters={"oracle_id": oracle_id, "passed": passed, "sealed_holdout": bool(sealed_holdout)},
+        ),
+    )

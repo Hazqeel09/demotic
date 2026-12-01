@@ -1267,3 +1267,74 @@ def confirm_subset_cmd(
         typer.echo(_dump_json(plan.to_dict()))
         return
     console.print(plan.to_markdown())
+
+
+@app.command("capabilities")
+def capabilities_cmd(
+    include_schemas: Annotated[bool, typer.Option("--include-schemas", help="Include full JSON schemas for all 75 MCP tools.")] = False,
+) -> None:
+    """Emit Demotic's SHA-256-fingerprinted machine-readable capability manifest (for DeepSeek & ARAH)."""
+    tb = dm.AgentToolbox(dm.AgentWorkspace(default_device="cpu"))
+    typer.echo(_dump_json(tb.capability_manifest(include_tool_schemas=include_schemas)))
+
+
+@app.command("project-kinematics")
+def project_kinematics_cmd(
+    structure: Annotated[Path, typer.Argument(help="Input PDB or mmCIF structure.")],
+    output: Annotated[Path | None, typer.Option("-o", "--output", help="Optional output PDB/mmCIF path.")] = None,
+    n_iters: Annotated[int, typer.Option("--iters", help="POCS/SHAKE-RATTLE iterations.")] = 12,
+    device: Annotated[str, typer.Option("--device")] = "cpu",
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Run zero-parameter differentiable SE(3) POCS backbone projection + Lean-4 BackboneKin/StericPack certificates."""
+    pose = dm.Pose.from_file(structure, device=device)
+    rep = dm.project_pose_backbone(pose, n_iters=n_iters)
+    if output is not None:
+        rep.projected_pose.save(output)
+    if json_out:
+        typer.echo(_dump_json(rep.to_dict()))
+        return
+    console.print(f"[bold green]SE(3) Kinematics Projection:[/bold green] {rep.summary}")
+
+
+@app.command("run-oracle")
+def run_oracle_cmd(
+    oracle_id: Annotated[str, typer.Argument(help="Oracle ID (backbone_kinematics, site_clearance, interface_quality, glycan_reachability, designability_preflight, icc_reliability, generator_vs_selector).")],
+    structure: Annotated[Path | None, typer.Option("--structure", help="Optional PDB/mmCIF structure.")] = None,
+    config_json: Annotated[str, typer.Option("--config", help="Optional JSON object with oracle parameters.")] = "{}",
+    sealed_holdout: Annotated[bool, typer.Option("--sealed-holdout")] = False,
+    seed: Annotated[int, typer.Option("--seed")] = 42,
+    device: Annotated[str, typer.Option("--device")] = "cpu",
+) -> None:
+    """Execute a registered Demotic domain oracle and emit a SHA-256-sealed ARAH-compatible JSON evidence bundle."""
+    if oracle_id not in dm.ORACLE_REGISTRY:
+        raise typer.BadParameter(f"Unknown oracle_id {oracle_id!r}; expected one of {sorted(dm.ORACLE_REGISTRY)}.")
+    cfg = json.loads(config_json)
+    if not isinstance(cfg, dict):
+        raise typer.BadParameter("--config must be a JSON object.")
+    pose = dm.Pose.from_file(structure, device=device) if structure is not None else None
+    bundle = dm.run_domain_oracle(
+        oracle_id,  # type: ignore[arg-type]
+        pose=pose,
+        config=cfg,
+        sealed_holdout=sealed_holdout,
+        seed=seed,
+    )
+    typer.echo(_dump_json(bundle.to_dict()))
+
+
+@app.command("counterfactuals")
+def counterfactuals_cmd(
+    structure: Annotated[Path, typer.Argument(help="Complex PDB or mmCIF structure.")],
+    partners: Annotated[str, typer.Option("-i", "--interface", help="Interface split spec, e.g. 'E_I'.")],
+    top_k: Annotated[int, typer.Option("--top-k")] = 8,
+    device: Annotated[str, typer.Option("--device")] = "cpu",
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Run causal interface counterfactual residue attribution with matched surface controls."""
+    pose = dm.Pose.from_file(structure, device=device)
+    rep = dm.probe_interface_counterfactuals(pose, partners, top_k=top_k)
+    if json_out:
+        typer.echo(_dump_json(rep.to_dict()))
+        return
+    console.print(f"[bold cyan]Causal Interface Counterfactuals:[/bold cyan] {rep.summary}")

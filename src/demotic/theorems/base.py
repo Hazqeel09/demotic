@@ -287,6 +287,42 @@ THEOREM_REGISTRY: dict[str, LeanTheoremRef] = {
         title="Pareto scalarization completeness, hypervolume monotonicity, and sharp dRMSD-Procrustes geometry",
         domain="geometry",
     ),
+    "backbone_kinematics_barriers": LeanTheoremRef(
+        theorem_id="backbone_kinematics_barriers",
+        lean_module="Formal/Geometry/BackboneKin.lean",
+        title="Discrete kinematic chain reachability, two-link closure, Fenchel turning curvature, and torsion lever-arm bounds",
+        domain="geometry",
+    ),
+    "se3_frame_equivariance": LeanTheoremRef(
+        theorem_id="se3_frame_equivariance",
+        lean_module="Formal/Geometry/SE3Frames.lean",
+        title="SE(3) local-frame equivariance, FAPE invariance, chiral reflection sign flip, and 1D-vs-2D Monge obstruction",
+        domain="geometry",
+    ),
+    "steric_packing_barriers": LeanTheoremRef(
+        theorem_id="steric_packing_barriers",
+        lean_module="Formal/Geometry/StericPack.lean",
+        title="Clash-free Rg lower floor, excluded-volume packing wall, minimal clash-repair displacement, and Rankin coordination ceiling",
+        domain="geometry",
+    ),
+    "structural_metric_barriers": LeanTheoremRef(
+        theorem_id="structural_metric_barriers",
+        lean_module="Formal/Geometry/StructMetric.lean",
+        title="Multi-threshold GDT-to-TM layer-cake sandwich, 85/256 GDT-RMSD Markov floor, and superposition conflict barriers",
+        domain="geometry",
+    ),
+    "generator_selector_barriers": LeanTheoremRef(
+        theorem_id="generator_selector_barriers",
+        lean_module="Formal/Stats/GenSelect.lean",
+        title="Generator-ceiling vs selector-regret decomposition, Best-of-K sample sandwich, 1/(K+1) diminishing returns, and 2*eps scorer margin",
+        domain="statistics",
+    ),
+    "precision_diffusion_barriers": LeanTheoremRef(
+        theorem_id="precision_diffusion_barriers",
+        lean_module="Formal/Stats/PrecisionDrift.lean",
+        title="Higham gamma_K multiplicative rounding, hybrid trunk-denoiser precision drift, sub-ULP stagnation, and double-rounding bounds",
+        domain="statistics",
+    ),
 }
 
 

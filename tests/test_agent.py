@@ -63,7 +63,7 @@ def test_workspace_handle_allocation_and_provenance_dag(tmp_path: Path) -> None:
 def test_toolbox_schema_exporters_all_providers() -> None:
     tb = dm.AgentToolbox()
     names = tb.tool_names
-    assert len(names) == 70
+    assert len(names) == 75
     assert {
         "load_pose",
         "diagnose_pose",

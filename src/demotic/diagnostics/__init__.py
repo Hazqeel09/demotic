@@ -23,6 +23,12 @@ from .campaign_schema import (
     MetricDraws,
     merge_campaign_artifacts,
 )
+from .counterfactual import (
+    CausalResidueEffect,
+    CausalRole,
+    InterfaceCounterfactualReport,
+    probe_interface_counterfactuals,
+)
 from .diagnosis import (
     DefectFinding,
     DesignDoctor,
@@ -81,6 +87,8 @@ __all__ = [
     "CandidateCheckResult",
     "CandidateEvidenceReport",
     "CanonicalCampaignArtifact",
+    "CausalResidueEffect",
+    "CausalRole",
     "CertifiedRankReport",
     "CheckStatus",
     "CohortFailureAttributionReport",
@@ -103,6 +111,7 @@ __all__ = [
     "GateBottleneck",
     "GateCheck",
     "GateOutcome",
+    "InterfaceCounterfactualReport",
     "LOAOAxisStability",
     "MetricDraws",
     "PortfolioCandidate",
@@ -128,6 +137,7 @@ __all__ = [
     "explain_diff",
     "export_campaign_dossier",
     "merge_campaign_artifacts",
+    "probe_interface_counterfactuals",
     "reconcile_cohort_summaries",
     "select_diverse_shortlist",
     "select_hit_portfolio",

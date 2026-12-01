@@ -6,6 +6,13 @@ differentiable buried-unsatisfied-polar dBUNS surrogate, and differentiable 3D h
 with exact clipped coordinate gradients and Feynman-Kac / SMC log-weights.
 """
 
+from .kinematics import (
+    BackboneKinematicsMetrics,
+    BackboneKinematicsProjector,
+    KinematicsProjectionReport,
+    check_backbone_kinematics,
+    project_pose_backbone,
+)
 from .steering import (
     PhysicsSteeringGuide,
     SteeredPoseReport,
@@ -18,12 +25,17 @@ from .steering import (
 )
 
 __all__ = [
+    "BackboneKinematicsMetrics",
+    "BackboneKinematicsProjector",
+    "KinematicsProjectionReport",
     "PhysicsSteeringGuide",
     "SteeredPoseReport",
     "SteeringStepReport",
     "SteeringWeights",
+    "check_backbone_kinematics",
     "differentiable_buns_loss",
     "differentiable_clash_loss",
     "differentiable_interface_contact_loss",
     "differentiable_sap_loss",
+    "project_pose_backbone",
 ]

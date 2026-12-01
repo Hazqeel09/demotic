@@ -45,6 +45,7 @@ from demotic.diagnostics.campaign import (
     select_diverse_shortlist,
 )
 from demotic.diagnostics.campaign_schema import CanonicalCampaignArtifact
+from demotic.diagnostics.counterfactual import probe_interface_counterfactuals
 from demotic.diagnostics.diagnosis import DesignDoctor
 from demotic.diagnostics.dossier import export_campaign_dossier
 from demotic.diagnostics.evidence_report import (
@@ -57,6 +58,16 @@ from demotic.diagnostics.failure_modes import attribute_failures
 from demotic.diagnostics.portfolio import select_hit_portfolio
 from demotic.diagnostics.repair import DesignRepairer
 from demotic.dynamics.md import MDSolventModel, md_stability
+from demotic.interop import (
+    ARAH_PINNED_COMMIT,
+    ARAH_RECIPE_FORMAT,
+    CANONICAL_DONOR_CATALOG,
+    ORACLE_REGISTRY,
+    ORACLE_SCHEMA_VERSION,
+    PROVEN_CLAIM_BUNDLE_SCHEMA,
+    canonical_sha256,
+    run_domain_oracle,
+)
 from demotic.landscape.multistate import analyze_ph_switch
 from demotic.ligand.analyzer import LigandInterfaceAnalyzer
 from demotic.movers.packing import MutateResidueMover
@@ -97,15 +108,20 @@ from demotic.predict.workflows import SubsetCandidateSpec, select_confirmation_s
 from demotic.scoring.mlip import AnalyticalNonbondedBackend, MLIPScoreFunction
 from demotic.scoring.openmm_scoring import OpenMMScoreFunction
 from demotic.scoring.score_function import ScoreFunction
+from demotic.steer.kinematics import project_pose_backbone
 from demotic.steer.steering import PhysicsSteeringGuide, SteeringWeights
 from demotic.theorems import (
+    THEOREM_REGISTRY,
     certify_distribution_shift,
     certify_drug_resistance,
     certify_epistasis,
     certify_fwer_draws,
+    certify_generator_selector,
     certify_goodhart_risk,
+    certify_precision_drift,
     certify_reliability_and_evalue,
     certify_selectivity_barrier,
+    certify_structural_metrics,
 )
 from demotic.validation.bench import BenchItem, CalibrationBench
 from demotic.validation.certification import certify
@@ -892,6 +908,62 @@ class PlanConfirmationSubsetInput(BaseModel):
     manifest_output_path: str | None = Field(default=None, description="Optional path to write portable Stage-2 JSON manifest.")
 
 
+class ProjectBackboneKinematicsInput(BaseModel):
+    pose_id: str = Field(description="Pose handle in workspace to project via zero-parameter SE(3) POCS kinematics.")
+    output_pose_id: str | None = Field(default=None, description="Optional workspace handle name for projected pose.")
+    n_iters: int = Field(default=12, ge=1, le=64, description="Number of POCS/SHAKE-RATTLE projection iterations.")
+    ca_bond_A: float = Field(default=3.804, gt=1.0, le=6.0, description="Target intra-chain CA-CA bond length (A).")
+    steric_min_A: float = Field(default=3.70, gt=1.0, le=6.0, description="Minimum non-adjacent CA-CA steric clearance (A).")
+
+
+class RunDomainOracleInput(BaseModel):
+    oracle_id: Literal[
+        "backbone_kinematics",
+        "site_clearance",
+        "interface_quality",
+        "glycan_reachability",
+        "designability_preflight",
+        "icc_reliability",
+        "generator_vs_selector",
+    ] = Field(description="Registered Demotic domain oracle ID.")
+    pose_id: str | None = Field(default=None, description="Optional workspace pose handle for structure-based oracles.")
+    config: dict[str, Any] = Field(default_factory=dict, description="Oracle-specific configuration dictionary.")
+    sealed_holdout: bool = Field(default=False, description="Mark evaluation as sealed holdout in the ARAH evidence bundle.")
+    seed: int = Field(default=42, description="Deterministic replay seed.")
+    claim_id: str | None = Field(default=None, description="Optional ARAH claim_id to also emit a bind_artifact_claim bridge payload.")
+    claim_statement: str | None = Field(default=None, description="Optional ARAH claim statement.")
+    claim_field_path: str | None = Field(default=None, description="Dotted path inside oracle canonical payload (e.g. 'metrics.bond_rmsd_A').")
+
+
+class ProbeInterfaceCounterfactualsInput(BaseModel):
+    pose_id: str = Field(description="Complex pose handle in workspace.")
+    interface: str = Field(description="Interface split spec (e.g. 'E_I' or 'HL_A').")
+    contact_cutoff_A: float = Field(default=4.5, gt=1.0, le=10.0, description="Heavy-atom cross-chain contact cutoff (A).")
+    top_k: int = Field(default=8, ge=1, le=30, description="Number of top causal hotspot/defect levers to return.")
+    n_controls: int = Field(default=4, ge=0, le=20, description="Number of matched non-interface surface controls.")
+    ph: float = Field(default=7.4, ge=1.0, le=14.0, description="Physiological pH for sidechain charge evaluation.")
+
+
+class CertifyGeneratorVsSelectorInput(BaseModel):
+    mean_oracle_quality: float = Field(ge=0.0, le=1.0, description="Mean Best-of-K oracle ceiling quality in [0, 1].")
+    mean_selected_quality: float = Field(ge=0.0, le=1.0, description="Mean selector-chosen quality in [0, 1].")
+    mean_random_quality: float | None = Field(default=None, ge=0.0, le=1.0, description="Optional mean random-draw quality.")
+    per_sample_hit_prob: float | None = Field(default=None, gt=0.0, lt=1.0, description="Optional per-sample success probability p for Best-of-K sample wall.")
+    k_samples: int | None = Field(default=None, ge=1, description="Optional sample budget K.")
+    scorer_error_eps: float | None = Field(default=None, ge=0.0, description="Optional uniform scorer error bound eps for 2*eps top-1 margin.")
+    unit_roundoff: float | None = Field(default=None, ge=0.0, description="Optional floating-point unit roundoff u (e.g. 2^-8 for BF16) to also certify PrecisionDrift.lean.")
+    n_ops: int = Field(default=1, ge=1, description="Number of sequential operations for Higham gamma_K.")
+    proposed_update_abs: float | None = Field(default=None, ge=0.0, description="Optional update magnitude to check sub-ULP stagnation.")
+    gdt_fractions: tuple[float, float, float, float] | None = Field(default=None, description="Optional (f1, f2, f4, f8) GDT cutoff fractions to certify StructMetric.lean.")
+    d0_A: float | None = Field(default=None, gt=0.0, description="TM-score length scale d0 (A) when gdt_fractions is provided.")
+    observed_tm: float | None = Field(default=None, ge=0.0, le=1.0, description="Optional observed TM-score for layer-cake sandwich check.")
+    observed_rmsd_A: float | None = Field(default=None, ge=0.0, description="Optional observed RMSD (A) for 85/256 Markov floor check.")
+
+
+class GetCapabilityManifestInput(BaseModel):
+    include_tool_schemas: bool = Field(default=False, description="Include full JSON input schemas for all registered tools (False keeps payload compact for LLMs).")
+
+
 # ---------------------------------------------------------------------------
 # Tool Response & Tool Spec
 # ---------------------------------------------------------------------------
@@ -1483,6 +1555,36 @@ class AgentToolbox:
             "Two-stage confirmation subset planner & manifest exporter: selects the exact chosen/provisional/top-k subset of candidates for Stage-2 co-folding, allocates disjoint seeds, quantifies compute saved vs full cohort, and optionally writes a portable JSON manifest for external runners (Boltz-2/Chai-1/Protenix/prep-ortho).",
             PlanConfirmationSubsetInput,
             self._handle_plan_confirmation_subset,
+        )
+        self._register(
+            "project_backbone_kinematics",
+            "Zero-parameter differentiable SE(3)-equivariant POCS/SHAKE-RATTLE backbone projection circuit backed by Lean-4 BackboneKin.lean & StericPack.lean: fixes CA bond distortion & CA clashes while preserving L-chirality.",
+            ProjectBackboneKinematicsInput,
+            self._handle_project_backbone_kinematics,
+        )
+        self._register(
+            "run_domain_oracle",
+            "Execute any registered Demotic domain oracle under a deterministic, SHA-256-sealed contract protocol (backbone_kinematics, site_clearance, interface_quality, glycan_reachability, designability_preflight, icc_reliability, generator_vs_selector) with optional ARAH bind_artifact_claim bridge payload.",
+            RunDomainOracleInput,
+            self._handle_run_domain_oracle,
+        )
+        self._register(
+            "probe_interface_counterfactuals",
+            "Causal interface counterfactual probe with matched non-interface surface controls: ranks stabilizing hotspots, polar anchors, and destabilizing steric clashes with disulfide DO-NOT-MUTATE vetoes (compact JSON, zero raw tensors — built for DeepSeek & ARAH FB).",
+            ProbeInterfaceCounterfactualsInput,
+            self._handle_probe_interface_counterfactuals,
+        )
+        self._register(
+            "certify_generator_vs_selector",
+            "Lean-4 GenSelect.lean generator-ceiling vs selector-regret decomposition + optional PrecisionDrift.lean (Higham gamma_K / sub-ULP) and StructMetric.lean (GDT-to-TM layer-cake sandwich & 85/256 Markov floor) certifier.",
+            CertifyGeneratorVsSelectorInput,
+            self._handle_certify_generator_vs_selector,
+        )
+        self._register(
+            "get_capability_manifest",
+            "Emit Demotic's SHA-256-fingerprinted machine-readable capability manifest (version, ARAH pinned commit, all 29 Lean-4 theorems, registered domain oracles, canonical donor catalog, and all 75 MCP tools).",
+            GetCapabilityManifestInput,
+            self._handle_get_capability_manifest,
         )
 
     def _handle_load_pose(self, inp: LoadPoseInput) -> ToolResponse:
@@ -3684,4 +3786,178 @@ class AgentToolbox:
                 if plan.n_selected == 0
                 else ()
             ),
+        )
+
+    def capability_manifest(self, *, include_tool_schemas: bool = False) -> dict[str, object]:
+        """Build a deterministic, SHA-256-fingerprinted machine-readable capability manifest for agents & ARAH."""
+        import demotic as dm
+
+        core: dict[str, Any] = {
+            "schema_version": "demotic.capability_manifest.v1",
+            "demotic_version": dm.__version__,
+            "arah_interop": {
+                "pinned_commit": ARAH_PINNED_COMMIT,
+                "recipe_format": ARAH_RECIPE_FORMAT,
+                "oracle_schema": ORACLE_SCHEMA_VERSION,
+                "proven_claim_bundle_schema": PROVEN_CLAIM_BUNDLE_SCHEMA,
+            },
+            "n_tools": len(self.tool_names),
+            "tools": sorted(self.tool_names),
+            "n_lean4_theorems": len(THEOREM_REGISTRY),
+            "lean4_theorems": {k: v.to_dict() for k, v in sorted(THEOREM_REGISTRY.items())},
+            "n_domain_oracles": len(ORACLE_REGISTRY),
+            "domain_oracles": {k: v.to_dict() for k, v in sorted(ORACLE_REGISTRY.items())},
+            "canonical_donors": {k: v.to_dict() for k, v in sorted(CANONICAL_DONOR_CATALOG.items())},
+        }
+        if include_tool_schemas:
+            core["mcp_tool_schemas"] = self.mcp_tools()
+        manifest_sha = canonical_sha256(core)
+        out: dict[str, object] = dict(core)
+        out["manifest_sha256"] = manifest_sha
+        return out
+
+    def _handle_project_backbone_kinematics(self, inp: ProjectBackboneKinematicsInput) -> ToolResponse:
+        pose = self.workspace.get(inp.pose_id)
+        rep = project_pose_backbone(
+            pose,
+            n_iters=inp.n_iters,
+            ca_bond_A=inp.ca_bond_A,
+            steric_min_A=inp.steric_min_A,
+        )
+        out_id = inp.output_pose_id or f"{inp.pose_id}_kinproj"
+        self.workspace.register(
+            rep.projected_pose,
+            pose_id=out_id,
+            parent_id=inp.pose_id,
+            operation="project_backbone_kinematics",
+            params={"n_iters": inp.n_iters, "ca_bond_A": inp.ca_bond_A, "steric_min_A": inp.steric_min_A},
+        )
+        return ToolResponse(
+            ok=True,
+            tool="project_backbone_kinematics",
+            pose_id=out_id,
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("run_domain_oracle", "relax_pose"),
+            guardrails=(
+                ("Projected backbone still has CA clashes; increase n_iters or follow with relax_pose.",)
+                if rep.after.n_ca_clashes > 0
+                else ()
+            ),
+        )
+
+    def _handle_run_domain_oracle(self, inp: RunDomainOracleInput) -> ToolResponse:
+        pose = self.workspace.get(inp.pose_id) if inp.pose_id else None
+        bundle = run_domain_oracle(
+            inp.oracle_id,
+            pose=pose,
+            config=inp.config,
+            sealed_holdout=inp.sealed_holdout,
+            seed=inp.seed,
+        )
+        data = bundle.to_dict()
+        if inp.claim_id and inp.claim_statement and inp.claim_field_path:
+            data["arah_artifact_claim"] = bundle.to_arah_artifact_claim_payload(
+                claim_id=inp.claim_id,
+                statement=inp.claim_statement,
+                field_path=inp.claim_field_path,
+            )
+        return ToolResponse(
+            ok=True,
+            tool="run_domain_oracle",
+            pose_id=inp.pose_id,
+            summary=bundle.summary,
+            data=data,
+            next_suggested_tools=("proof_carrying_audit", "get_capability_manifest"),
+            guardrails=bundle.warnings,
+        )
+
+    def _handle_probe_interface_counterfactuals(self, inp: ProbeInterfaceCounterfactualsInput) -> ToolResponse:
+        pose = self.workspace.get(inp.pose_id)
+        rep = probe_interface_counterfactuals(
+            pose,
+            inp.interface,
+            contact_cutoff_A=inp.contact_cutoff_A,
+            top_k=inp.top_k,
+            n_controls=inp.n_controls,
+            ph=inp.ph,
+        )
+        guards: list[str] = []
+        if not rep.controls_separated:
+            guards.append(
+                "Hotspot signal did not clearly separate from matched non-interface controls; "
+                "verify interface definition or complex docking geometry."
+            )
+        if rep.top_destabilizing_defects:
+            guards.append(
+                f"Detected {len(rep.top_destabilizing_defects)} destabilizing steric clash residue(s) at the interface."
+            )
+        return ToolResponse(
+            ok=True,
+            tool="probe_interface_counterfactuals",
+            pose_id=inp.pose_id,
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("repair_pose", "mutate_pose"),
+            guardrails=tuple(guards),
+        )
+
+    def _handle_certify_generator_vs_selector(self, inp: CertifyGeneratorVsSelectorInput) -> ToolResponse:
+        gcert = certify_generator_selector(
+            mean_oracle_quality=inp.mean_oracle_quality,
+            mean_selected_quality=inp.mean_selected_quality,
+            mean_random_quality=inp.mean_random_quality,
+            per_sample_hit_prob=inp.per_sample_hit_prob,
+            k_samples=inp.k_samples,
+            scorer_error_eps=inp.scorer_error_eps,
+        )
+        data: dict[str, Any] = {"generator_selector_certificate": gcert.to_dict()}
+        parts = [gcert.summary]
+        guards: list[str] = [gcert.actionable_fix] if gcert.verdict != "certified" else []
+        if inp.unit_roundoff is not None:
+            pcert = certify_precision_drift(
+                unit_roundoff=inp.unit_roundoff,
+                n_ops=inp.n_ops,
+                proposed_update_abs=inp.proposed_update_abs,
+            )
+            data["precision_drift_certificate"] = pcert.to_dict()
+            parts.append(pcert.summary)
+            if pcert.verdict != "certified":
+                guards.append(pcert.actionable_fix)
+        if inp.gdt_fractions is not None and inp.d0_A is not None:
+            f1, f2, f4, f8 = inp.gdt_fractions
+            scert = certify_structural_metrics(
+                f1=f1,
+                f2=f2,
+                f4=f4,
+                f8=f8,
+                d0_A=inp.d0_A,
+                observed_tm=inp.observed_tm,
+                observed_rmsd_A=inp.observed_rmsd_A,
+            )
+            data["structural_metrics_certificate"] = scert.to_dict()
+            parts.append(scert.summary)
+            if scert.verdict != "certified":
+                guards.append(scert.actionable_fix)
+        return ToolResponse(
+            ok=True,
+            tool="certify_generator_vs_selector",
+            summary=" | ".join(parts),
+            data=data,
+            next_suggested_tools=("optimize_draw_schedule", "proof_carrying_audit"),
+            guardrails=tuple(guards),
+        )
+
+    def _handle_get_capability_manifest(self, inp: GetCapabilityManifestInput) -> ToolResponse:
+        manifest = self.capability_manifest(include_tool_schemas=inp.include_tool_schemas)
+        return ToolResponse(
+            ok=True,
+            tool="get_capability_manifest",
+            summary=(
+                f"Demotic v{manifest['demotic_version']} capability manifest: "
+                f"{manifest['n_tools']} MCP tools, {manifest['n_lean4_theorems']} Lean-4 theorems, "
+                f"{manifest['n_domain_oracles']} domain oracles (ARAH pinned {ARAH_PINNED_COMMIT})."
+            ),
+            data=manifest,
+            next_suggested_tools=("plan_design_campaign", "run_domain_oracle"),
         )

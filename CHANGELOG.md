@@ -3,6 +3,28 @@
 All notable changes to **Demotic** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [0.13.0] - 2026-12-01
+
+### Added
+- **6 New Lean 4.34.1 / Mathlib Structural-Biology & ML Barrier Theorem Families (`demotic.theorems.geometry_ml`, 23 -> 29 total)**:
+  - `certify_backbone_kinematics` (`Formal/Geometry/BackboneKin.lean`): exact `Fraction` chain reachability annulus, two-link cosine closure, discrete Fenchel curvature (`>= 2*pi`), and dihedral torsion lever-arm bounds.
+  - `certify_se3_frames` (`Formal/Geometry/SE3Frames.lean`): reflection/improper-rotation (`det = -1`) chirality guard and Monge transport floor for rigid-frame perturbation.
+  - `certify_steric_packing` (`Formal/Geometry/StericPack.lean`): excluded-volume Flory/sphere-packing radius-of-gyration floor and steric overlap repair energy lower bound.
+  - `certify_structural_metrics` (`Formal/Geometry/StructMetric.lean`): exact rational GDT-TS-to-TM-score sandwich and `85/256` Markov-floor certificate.
+  - `certify_generator_selector` (`Formal/Stats/GenSelect.lean`): exact generator-ceiling vs selector-regret bottleneck decomposition, Best-of-$K$ hit probability, and bounded-error selector optimality gap.
+  - `certify_precision_drift` (`Formal/Stats/PrecisionDrift.lean`): Higham $\gamma_K$ rounding accumulation, hybrid BF16/FP32 residual drift, and sub-ULP Adam/SGD stagnation barrier.
+- **Zero-Parameter Differentiable SE(3) Backbone Kinematics Circuit (`demotic.steer.kinematics`)**:
+  - `BackboneKinematicsProjector(nn.Module)`: zero learned parameters, autocast-disabled FP32/FP64 internal precision, exact SE(3)-equivariant iterative POCS/SHAKE-RATTLE projection enforcing CA-CA peptide bond (`3.804 A`), two-link closure (`[5.00, 7.20] A`), and non-bonded CA steric exclusion (`>= 3.70 A`), with `measure_se3_equivariance_error`, `check_backbone_kinematics`, and `project_pose_backbone` (rigid per-residue shift preserving internal covalent chemistry, L-chirality, and attaching Lean-4 `BackboneKin.lean` + `StericPack.lean` certificates; `demotic project-kinematics`).
+- **DeepSeek + ARAH + Demotic Proven-Claim Substrate (`demotic.interop`, pinned to ARAH `dc5a2b5`)**:
+  - **Weight/Circuit <-> ARAH Recipe Interop (`demotic.interop.recipes`)**: `ParameterProvenanceSpec` (strict ARAH `Basis` triple enforcement), `audit_provenance_coverage` (100% circuit coverage check failing loud on unnamed/OOB/nonfinite parameters), `export_module_to_arah_recipes` (bit-identical `arah-recipe-v1` JSON + exact ARAH `{"$f": float.hex()}` SHA-256 digests verified directly against `arah.recipe.Recipe.from_json`), `import_arah_checkpoint` + `FrozenCheckpointSnapshot` + `verify_no_weight_drift`, and `compile_theorem_to_arah_recipe` (Theorem -> Circuit -> ARAH Recipe with two-layer `RealLayer` + `FloatLayer`).
+  - **Stable Domain Oracle Contract Protocol (`demotic.interop.oracles`)**: `ORACLE_REGISTRY` (7 deterministic versioned oracles: `backbone_kinematics`, `site_clearance`, `interface_quality`, `glycan_reachability`, `designability_preflight`, `icc_reliability`, `generator_vs_selector`), digest-sealed `OracleEvidenceBundle`, `run_domain_oracle`, `verify_oracle_bundle_digest`, and `to_arah_artifact_claim_payload` emitting bit-identical SHA-256 digests directly consumable by `arah.claim.artifact.bind_artifact_claim` (`demotic run-oracle`).
+  - **Non-Written Model Provenance & Frozen Feature-Donor Contract (`demotic.interop.donors`)**: `DonorProvenanceRecord` (`written`/`imported`/`fitted`/`trained`), `CANONICAL_DONOR_CATALOG`, `CachedFeatureDonor` (disk/memory cached, SHA-256 hashed, call-budgeted), and `audit_feature_leakage` (holdout contamination guard).
+  - **Declarative Architecture Spec & Tamper-Evident Proven-Claim Bundle (`demotic.interop.arch`, `demotic.interop.bundle`)**: `ProteinArchSpec` + `compare_arch_specs` (honest accounting of `active`, `train_only`, `external_teacher`, and `zero_teacher_standalone` parameter counts) and `export_proven_claim_bundle` / `verify_proven_claim_bundle`.
+- **Causal Interface Counterfactual Probe Engine (`demotic.diagnostics.counterfactual`)**:
+  - `probe_interface_counterfactuals` (`InterfaceCounterfactualReport`, `CausalResidueEffect`, `demotic counterfactuals`): compact structured JSON counterfactuals scoring interface residues via exact `find_disulfides`, `find_hbonds`, `find_salt_bridges`, Bondi VDW interpenetration, and matched non-interface surface controls (`controls_separated`) for autonomous LLM/ARAH feedback loops.
+- **75 Strictly Typed MCP Tools & Machine-Readable Capability Manifest (`demotic.agent.toolbox`, `demotic.cli`)**:
+  - Added `AgentToolbox.capability_manifest()`, 5 new MCP tools (`project_backbone_kinematics`, `run_domain_oracle`, `probe_interface_counterfactuals`, `certify_generator_vs_selector`, `get_capability_manifest`), and 4 new CLI commands (`demotic capabilities`, `demotic project-kinematics`, `demotic run-oracle`, `demotic counterfactuals`).
+
 ## [0.12.0] - 2026-11-29
 
 ### Added
