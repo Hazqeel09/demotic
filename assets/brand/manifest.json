@@ -1,21 +1,24 @@
 {
-  "bytes": 323106,
   "copy": {
-    "callout": [
-      "Sc = 0.77  \u00b7  \u0394G = \u221224.9 REU",
-      "40 Lean-4 proofs  \u00b7  85 MCP tools"
+    "callout_bottom": [
+      "Lean-4 + SHA-256",
+      "L-chiral 1.00  \u00b7  bond 0.04 \u00c5"
     ],
+    "callout_top": [
+      "2PTC interface",
+      "Sc 0.77  \u00b7  \u0394G \u221224.9 REU"
+    ],
+    "footer_meta": "v0.14  \u00b7  PyTorch  \u00b7  OpenMM  \u00b7  C++17  \u00b7  MCP",
     "headline": [
-      "Design proteins.",
-      "Prove every step."
+      "Model molecules.",
+      "Verify the physics."
     ],
     "support": [
-      "GPU-native, differentiable, glass-box",
-      "macromolecular modeling & interface design."
+      "PyTorch physics and Lean-4 checks for",
+      "proteins, ligands, RNA, and ensembles."
     ],
     "wordmark": "demotic"
   },
-  "height": 640,
   "inputs": {
     "font": {
       "license": "SIL OFL 1.1",
@@ -24,16 +27,43 @@
     },
     "renderer": {
       "path": "scripts/render_banner.py",
-      "sha256": "6b9f5fe3695b612679eaf085adaccfb189fd8106d6359a836d72aaddc5bf0719"
+      "sha256": "4bb067ab514f5f52a5432e9847a027f1144410cde7ddb0db3ac0bdb6351a39cc"
     },
     "sculpture": {
       "path": "assets/brand/demotic-sculpture.png",
       "sha256": "c5cd473068455275277d343e82493d819bd712f6e1cd7065a66109d066daf578"
     }
   },
-  "output": "assets/brand/demotic-social.png",
   "pillow": "13.0.0",
-  "sha256": "a7d09f2c2a5c2218dfa994d21bb7730c4ebdb4bc0e598aa21d2704e54ea525f8",
   "supersample": 3,
-  "width": 1280
+  "variants": {
+    "dark": {
+      "apca_lc": {
+        "footer_meta_lc": -68.5,
+        "headline_accent_lc": -69.0,
+        "headline_ink_lc": -100.6,
+        "support_lc": -78.1
+      },
+      "bytes": 271918,
+      "height": 640,
+      "output": "assets/brand/demotic-social-dark.png",
+      "sha256": "303a9e56301ef442efe252bffd79d2a2d1ae5bf9b22116ee97c56944cae680b5",
+      "theme": "dark",
+      "width": 1280
+    },
+    "light": {
+      "apca_lc": {
+        "footer_meta_lc": 81.1,
+        "headline_accent_lc": 81.6,
+        "headline_ink_lc": 99.3,
+        "support_lc": 86.6
+      },
+      "bytes": 258627,
+      "height": 640,
+      "output": "assets/brand/demotic-social.png",
+      "sha256": "fbc61bf3819b95b091321b93a2b0f802273a25e701d8b4b912977f98a0e28ad6",
+      "theme": "light",
+      "width": 1280
+    }
+  }
 }
