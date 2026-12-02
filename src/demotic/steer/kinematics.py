@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 import torch
@@ -474,17 +475,23 @@ def project_pose_backbone(
     disp_rmsd = float(np.sqrt(np.mean(disp_norms ** 2)))
     max_disp = float(np.max(disp_norms))
 
-    # Apply per-residue rigid translation to full AtomArray to preserve internal chemistry & L-chirality
+    # Apply per-residue rigid translation directly onto Pose.coords (sub-ms, preserves topology,
+    # hydrogens, ligands, L-chirality, and avoids tmol 2.4 A bond-gap rejection on broken backbones!)
     disp_by_res = {ridx: disps[k] for k, ridx in enumerate(res_indices)}
-    arr = pose.to_atom_array().copy()
-    res_lookup = {(r.chain_id, r.res_id, r.ins_code): r.index for r in pose.residues}
-    coords_new = arr.coord.astype(np.float64).copy()
-    for i_atom, (ch, rnum, ic) in enumerate(zip(arr.chain_id, arr.res_id, arr.ins_code, strict=True)):
-        ridx = res_lookup.get((str(ch).strip() or "A", int(rnum), str(ic).strip()))
-        if ridx is not None and ridx in disp_by_res:
-            coords_new[i_atom] += disp_by_res[ridx]
-    arr.coord = coords_new.astype(np.float32)
-    projected_pose = Pose.from_atom_array(arr, name=f"{pose.name}_kinproj", device=pose.device)
+    new_coords = pose.coords.detach().clone()
+    block_offset = pose.pose_stack.block_coord_offset[0]
+    n_res_total = int(pose.n_residues)
+    n_atoms_total = int(new_coords.shape[0])
+    for ridx, disp_np in disp_by_res.items():
+        if ridx < 0 or ridx >= n_res_total:
+            continue
+        start = int(block_offset[ridx].item())
+        end = int(block_offset[ridx + 1].item()) if (ridx + 1) < n_res_total else n_atoms_total
+        if end > start:
+            disp_t = torch.as_tensor(disp_np, device=new_coords.device, dtype=new_coords.dtype)
+            new_coords[start:end] = new_coords[start:end] + disp_t
+    projected_pose = pose.with_coords(new_coords)
+    projected_pose.name = f"{pose.name}_kinproj"
 
     after_ca, after_ch, _, after_l, after_nc = _extract_ca_and_chirality(projected_pose)
     after = _compute_kinematics_metrics(
@@ -519,3 +526,115 @@ def project_pose_backbone(
             parameters={"n_iters": int(n_iters), "ca_bond_A": ca_bond_A, "steric_min_A": steric_min_A},
         ),
     )
+
+
+def project_atom_array_backbone(
+    atom_array: Any,
+    *,
+    n_iters: int = 16,
+    ca_bond_A: float = 3.804,
+    two_link_min_A: float = 5.00,
+    two_link_max_A: float = 7.20,
+    steric_min_A: float = 3.70,
+    step_bond: float = 0.75,
+    step_clash: float = 0.65,
+) -> tuple[Any, BackboneKinematicsMetrics, BackboneKinematicsMetrics]:
+    """Project a raw Biotite ``AtomArray`` through SE(3) POCS before ``Pose`` construction.
+
+    Accepts severely distorted or broken backbones (including ``sigma >= 0.20..1.50 A`` noise that
+    would otherwise trip ``tmol``'s 2.4 A polymer-gap check) and shifts each residue rigidly to
+    restore CA-CA bond lengths and clear steric clashes while preserving L-chirality.
+    """
+    arr = atom_array.copy()
+    if len(arr) == 0:
+        raise ValueError("Input AtomArray contains zero atoms.")
+
+    res_order: list[tuple[str, int, str]] = []
+    res_to_atoms: dict[tuple[str, int, str], dict[str, np.ndarray]] = {}
+    chain_to_int: dict[str, int] = {}
+    atom_keys: list[tuple[str, int, str]] = []
+    for ch, rnum, ic, aname, xyz in zip(
+        arr.chain_id, arr.res_id, arr.ins_code, arr.atom_name, arr.coord, strict=True
+    ):
+        ch_s = str(ch).strip() or "A"
+        key = (ch_s, int(rnum), str(ic).strip())
+        atom_keys.append(key)
+        if key not in res_to_atoms:
+            res_order.append(key)
+            res_to_atoms[key] = {}
+        if ch_s not in chain_to_int:
+            chain_to_int[ch_s] = len(chain_to_int)
+        an = str(aname).strip().upper()
+        if an in {"N", "CA", "C", "CB"}:
+            res_to_atoms[key][an] = np.asarray(xyz, dtype=np.float64)
+
+    ca_pts: list[np.ndarray] = []
+    ch_ids: list[int] = []
+    ca_keys: list[tuple[str, int, str]] = []
+    n_l = 0
+    n_chiral = 0
+    for key in res_order:
+        ad = res_to_atoms[key]
+        if "CA" not in ad:
+            continue
+        ca_pts.append(ad["CA"])
+        ch_ids.append(chain_to_int[key[0]])
+        ca_keys.append(key)
+        if {"N", "CA", "C", "CB"}.issubset(ad.keys()):
+            vol = float(np.dot(np.cross(ad["N"] - ad["CA"], ad["C"] - ad["CA"]), ad["CB"] - ad["CA"]))
+            n_chiral += 1
+            if vol > 0.0:
+                n_l += 1
+
+    if not ca_pts:
+        raise ValueError("Input AtomArray contains zero CA atoms for backbone kinematics projection.")
+
+    ca_np = np.asarray(ca_pts, dtype=np.float64)
+    ch_np = np.asarray(ch_ids, dtype=np.int64)
+    l_frac = (n_l / n_chiral) if n_chiral > 0 else None
+    before = _compute_kinematics_metrics(
+        ca_np,
+        ch_np,
+        ca_bond_A=ca_bond_A,
+        two_link_min_A=two_link_min_A,
+        two_link_max_A=two_link_max_A,
+        steric_min_A=steric_min_A,
+        l_chirality_fraction=l_frac,
+        n_chiral_checked=n_chiral,
+    )
+
+    projector = BackboneKinematicsProjector(
+        n_iters=n_iters,
+        ca_bond_A=ca_bond_A,
+        two_link_min_A=two_link_min_A,
+        two_link_max_A=two_link_max_A,
+        steric_min_A=steric_min_A,
+        step_bond=step_bond,
+        step_clash=step_clash,
+        internal_dtype=torch.float64,
+    )
+    with torch.no_grad():
+        ca_proj = projector(
+            torch.from_numpy(ca_np).to(torch.float64),
+            torch.from_numpy(ch_np).to(torch.long),
+        ).cpu().numpy()
+
+    disp_by_key = {k: ca_proj[i] - ca_np[i] for i, k in enumerate(ca_keys)}
+    coords_new = arr.coord.astype(np.float64).copy()
+    for i_atom, key in enumerate(atom_keys):
+        disp = disp_by_key.get(key)
+        if disp is not None:
+            coords_new[i_atom] += disp
+    arr.coord = coords_new.astype(np.float32)
+
+    after = _compute_kinematics_metrics(
+        ca_proj,
+        ch_np,
+        ca_bond_A=ca_bond_A,
+        two_link_min_A=two_link_min_A,
+        two_link_max_A=two_link_max_A,
+        steric_min_A=steric_min_A,
+        l_chirality_fraction=l_frac,
+        n_chiral_checked=n_chiral,
+    )
+    return arr, before, after

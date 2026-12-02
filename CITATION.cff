@@ -6,8 +6,8 @@ authors:
   - name: "Demotic Contributors"
 repository-code: "https://github.com/Hazqeel09/demotic"
 url: "https://github.com/Hazqeel09/demotic"
-version: "0.13.0"
-date-released: "2026-12-01"
+version: "0.14.0"
+date-released: "2026-12-02"
 license-url: "https://github.com/Hazqeel09/demotic/blob/main/LICENSE"
 keywords:
   - protein-design

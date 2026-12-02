@@ -11,6 +11,7 @@ from .kinematics import (
     BackboneKinematicsProjector,
     KinematicsProjectionReport,
     check_backbone_kinematics,
+    project_atom_array_backbone,
     project_pose_backbone,
 )
 from .steering import (
@@ -37,5 +38,6 @@ __all__ = [
     "differentiable_clash_loss",
     "differentiable_interface_contact_loss",
     "differentiable_sap_loss",
+    "project_atom_array_backbone",
     "project_pose_backbone",
 ]

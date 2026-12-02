@@ -39,6 +39,7 @@ from demotic.design.docking import DockingRefiner
 from demotic.design.inverse_fold import evaluate_sequence_vs_backbone, inverse_fold
 from demotic.design.safety import screen_self_similarity
 from demotic.design.scanning import AlanineScanner
+from demotic.design.translational import analyze_clinical_pk_window, screen_hla_immunogenicity
 from demotic.diagnostics.campaign import (
     DEFAULT_HARD_VETOES,
     CampaignAnalyzer,
@@ -55,6 +56,12 @@ from demotic.diagnostics.evidence_report import (
 )
 from demotic.diagnostics.explain import explain_diff
 from demotic.diagnostics.failure_modes import attribute_failures
+from demotic.diagnostics.mintfig import (
+    FigureKind,
+    JournalStyle,
+    mint_publication_figure,
+    verify_minted_figure,
+)
 from demotic.diagnostics.portfolio import select_hit_portfolio
 from demotic.diagnostics.repair import DesignRepairer
 from demotic.dynamics.md import MDSolventModel, md_stability
@@ -68,6 +75,7 @@ from demotic.interop import (
     canonical_sha256,
     run_domain_oracle,
 )
+from demotic.landscape.boltzmann import reweight_boltzmann_ensemble
 from demotic.landscape.multistate import analyze_ph_switch
 from demotic.ligand.analyzer import LigandInterfaceAnalyzer
 from demotic.movers.packing import MutateResidueMover
@@ -79,6 +87,7 @@ from demotic.pipeline.funnel import (
     plan_funnel,
     screen_and_confirm,
 )
+from demotic.pipeline.portfolio_refine import PortfolioArmName, refine_structure_portfolio
 from demotic.pipeline.repro import verify_reproduction_package
 from demotic.planning.campaign_planner import (
     compile_campaign_plan,
@@ -88,6 +97,7 @@ from demotic.planning.campaign_planner import (
 from demotic.planning.decision import CampaignDecisionState, recommend_campaign_action
 from demotic.planning.policy import MetricRule, SelectionPolicy, VetoRule, accept_improvement
 from demotic.planning.proof_audit import proof_carrying_audit
+from demotic.planning.protocols import BindCraftPresetName, evaluate_bindcraft_filters
 from demotic.planning.spec_audit import (
     audit_design_spec,
     check_binder_glycan_clash,
@@ -112,20 +122,35 @@ from demotic.steer.kinematics import project_pose_backbone
 from demotic.steer.steering import PhysicsSteeringGuide, SteeringWeights
 from demotic.theorems import (
     THEOREM_REGISTRY,
+    certify_diffusion_snr,
+    certify_distance_geometry,
     certify_distribution_shift,
+    certify_docking_funnel,
     certify_drug_resistance,
+    certify_ensemble_diversity,
     certify_epistasis,
+    certify_flow_matching,
     certify_fwer_draws,
     certify_generator_selector,
     certify_goodhart_risk,
+    certify_hessian_quantization,
+    certify_kabsch_rigidity,
+    certify_multifidelity_surrogate,
+    certify_pk_compartment,
     certify_precision_drift,
+    certify_proper_calibration,
     certify_reliability_and_evalue,
     certify_selectivity_barrier,
+    certify_split_leakage,
     certify_structural_metrics,
 )
 from demotic.validation.bench import BenchItem, CalibrationBench
 from demotic.validation.certification import certify
 from demotic.validation.decoy_generator import DecoyKind, make_decoys
+from demotic.validation.multimodal import (
+    evaluate_ligand_posebusters,
+    evaluate_nucleic_acid_structure,
+)
 from demotic.validation.reference import run_reference_validation_suite
 from demotic.validation.reproducibility import (
     AnytimeSequentialMonitor,
@@ -925,6 +950,9 @@ class RunDomainOracleInput(BaseModel):
         "designability_preflight",
         "icc_reliability",
         "generator_vs_selector",
+        "bindcraft_filters",
+        "clinical_pk_window",
+        "boltzmann_ensemble",
     ] = Field(description="Registered Demotic domain oracle ID.")
     pose_id: str | None = Field(default=None, description="Optional workspace pose handle for structure-based oracles.")
     config: dict[str, Any] = Field(default_factory=dict, description="Oracle-specific configuration dictionary.")
@@ -962,6 +990,103 @@ class CertifyGeneratorVsSelectorInput(BaseModel):
 
 class GetCapabilityManifestInput(BaseModel):
     include_tool_schemas: bool = Field(default=False, description="Include full JSON input schemas for all registered tools (False keeps payload compact for LLMs).")
+
+
+class RefineStructurePortfolioInput(BaseModel):
+    pose_id: str = Field(description="Workspace pose handle to refine via zero-training deterministic physics portfolio.")
+    output_pose_id: str | None = Field(default=None, description="Optional handle name for selected best feasible pose.")
+    arms: list[PortfolioArmName] = Field(default=["raw", "pocs", "pack", "pocs_pack"], description="Deterministic refinement arms to evaluate.")
+    include_openmm: bool = Field(default=False, description="Also include AMBER ff14SB/GBn2 heavy-atom restrained OpenMM minimization.")
+    max_bond_rmsd_A: float = Field(default=0.10, gt=0.0, le=2.0, description="Hard G4 CA bond RMSD feasibility ceiling (A).")
+    max_severe_clashes: int = Field(default=1, ge=0, description="Hard G4 severe clash count (>= 1.0 A overlap) ceiling.")
+    pocs_iters: int = Field(default=16, ge=1, le=64, description="SE(3) POCS iterations.")
+    pack_trajectories: int = Field(default=32, ge=4, le=256, description="Rotamer packing trajectories.")
+
+
+class EvaluateLigandPoseBustersInput(BaseModel):
+    smiles: str = Field(description="Ligand SMILES string for RDKit graph automorphism & PoseBusters chemical checks.")
+    pred_lig_coords: list[list[float]] = Field(description="Predicted ligand heavy-atom coordinates [N, 3] (A).")
+    ref_lig_coords: list[list[float]] = Field(description="Reference native ligand heavy-atom coordinates [N, 3] (A).")
+    pred_prot_ca: list[list[float]] = Field(description="Predicted receptor CA coordinates [M, 3] (A).")
+    ref_prot_ca: list[list[float]] = Field(description="Reference receptor CA coordinates [M, 3] (A).")
+    pocket_cutoff_A: float = Field(default=10.0, gt=2.0, le=25.0, description="Binding-pocket alignment radius around native ligand (A).")
+    rmsd_success_threshold_A: float = Field(default=2.0, gt=0.1, le=10.0, description="PoseBusters pose-accuracy RMSD threshold (A).")
+
+
+class EvaluateNucleicAcidInput(BaseModel):
+    pred_c1p: list[list[float]] = Field(description="Predicted C1' nucleotide coordinates [L, 3] (A).")
+    ref_c1p: list[list[float]] = Field(description="Reference native C1' nucleotide coordinates [L, 3] (A).")
+    modality: Literal["rna", "dna"] = Field(default="rna", description="Nucleic acid modality ('rna' or 'dna').")
+    pred_partner_coords: list[list[float]] | None = Field(default=None, description="Optional predicted partner coordinates for contact recall.")
+    ref_partner_coords: list[list[float]] | None = Field(default=None, description="Optional reference partner coordinates for contact recall.")
+
+
+class ReweightBoltzmannEnsembleInput(BaseModel):
+    energies_kcal_mol: list[float] | None = Field(default=None, description="Pre-computed target physics energies (kcal/mol) for each state.")
+    pose_ids: list[str] | None = Field(default=None, description="Optional list of workspace pose_ids to score with beta2016 when energies are omitted.")
+    log_proposal_densities: list[float] | None = Field(default=None, description="Optional log q(x_i) proposal densities from a Boltzmann generator / flow model.")
+    temperature_K: float = Field(default=300.0, gt=1.0, le=2000.0, description="Thermodynamic temperature (K).")
+    min_ess_fraction: float = Field(default=0.10, gt=0.0, le=1.0, description="Minimum Kish ESS / N fraction before flagging weight collapse.")
+    observables: dict[str, list[float]] | None = Field(default=None, description="Optional dict of observable arrays to Boltzmann-reweight.")
+
+
+class ScreenHLAImmunogenicityInput(BaseModel):
+    pose_id: str | None = Field(default=None, description="Workspace pose handle (optional if sequence is provided).")
+    chain: str | None = Field(default=None, description="Optional chain ID when screening a workspace pose.")
+    sequence: str | None = Field(default=None, description="1-letter amino acid sequence (>= 9 aa).")
+    alleles: list[str] | None = Field(default=None, description="Optional HLA allele whitelist (defaults to all 11 global supertypes).")
+    strong_threshold: float = Field(default=0.65, gt=0.0, lt=1.0, description="Strong presentation cutoff in (0, 1).")
+    protected_positions_1based: list[int] = Field(default_factory=list, description="1-based hotspot positions protected from de-immunization mutations.")
+
+
+class AnalyzeClinicalPKWindowInput(BaseModel):
+    dose_mg: float = Field(gt=0.0, description="Maintenance dose D (mg).")
+    volume_L: float = Field(gt=0.0, description="Apparent volume of distribution V (L).")
+    half_life_h: float = Field(gt=0.0, description="Elimination half-life t_{1/2} (hours).")
+    dosing_interval_h: float = Field(gt=0.0, description="Dosing interval tau (hours).")
+    c_eff_mg_L: float = Field(gt=0.0, description="Minimum effective trough concentration C_eff (mg/L).")
+    c_tox_mg_L: float = Field(gt=0.0, description="Maximum tolerated peak concentration C_tox (mg/L).")
+    use_loading_dose: bool = Field(default=False, description="Simulate exact day-1 loading dose D_L = D / (1 - r).")
+
+
+class EvaluateBindCraftFiltersInput(BaseModel):
+    pose_id: str | None = Field(default=None, description="Optional workspace complex pose handle.")
+    interface: str | None = Field(default=None, description="Interface split (e.g. 'E_I') when pose_id is given.")
+    metrics: dict[str, float] | None = Field(default=None, description="Optional pre-computed metrics dict (plddt, i_ptm, i_pae, dG_separated, sc_value, etc.).")
+    preset: BindCraftPresetName = Field(default="miniprotein_default", description="BindCraft-compatible preset profile.")
+    pack_separated: bool = Field(default=False, description="Repack unbound partners inside InterfaceAnalyzer.")
+
+
+class MintPublicationFigureInput(BaseModel):
+    data: dict[str, Any] = Field(description="Source numeric artifact dictionary to plot.")
+    output_dir: str = Field(description="Directory path to write <figure_id>.svg, .png, and .mint.json.")
+    figure_id: str = Field(description="Unique filename stem for the minted figure.")
+    kind: FigureKind = Field(description="Figure chart type.")
+    title: str = Field(description="Publication figure title.")
+    subtitle: str = Field(default="Demotic Proof-Carrying Scientific Figure", description="Figure subtitle.")
+    journal_style: JournalStyle = Field(default="nature_single", description="Journal column sizing preset.")
+    caption_claims: dict[str, float] = Field(default_factory=dict, description="Numeric caption claims verified against source data before minting.")
+
+
+class VerifyMintedFigureInput(BaseModel):
+    sidecar_path: str = Field(description="Path to the <figure_id>.mint.json sidecar file to verify cryptographically.")
+
+
+class CertifyFrontierBarrierInput(BaseModel):
+    family: Literal[
+        "flow_matching",
+        "pk_compartment",
+        "kabsch_rigidity",
+        "distance_geometry",
+        "docking_funnel",
+        "proper_calibration",
+        "ensemble_diversity",
+        "split_leakage",
+        "multifidelity_surrogate",
+        "diffusion_snr",
+        "hessian_quantization",
+    ] = Field(description="Frontier Lean-4 theorem family to certify.")
+    params: dict[str, Any] = Field(description="Keyword arguments for the selected certifier.")
 
 
 # ---------------------------------------------------------------------------
@@ -1564,7 +1689,7 @@ class AgentToolbox:
         )
         self._register(
             "run_domain_oracle",
-            "Execute any registered Demotic domain oracle under a deterministic, SHA-256-sealed contract protocol (backbone_kinematics, site_clearance, interface_quality, glycan_reachability, designability_preflight, icc_reliability, generator_vs_selector) with optional ARAH bind_artifact_claim bridge payload.",
+            "Execute any registered Demotic domain oracle under a deterministic, SHA-256-sealed contract protocol (backbone_kinematics, site_clearance, interface_quality, glycan_reachability, designability_preflight, icc_reliability, generator_vs_selector, bindcraft_filters, clinical_pk_window, boltzmann_ensemble) with optional ARAH bind_artifact_claim bridge payload.",
             RunDomainOracleInput,
             self._handle_run_domain_oracle,
         )
@@ -1582,9 +1707,69 @@ class AgentToolbox:
         )
         self._register(
             "get_capability_manifest",
-            "Emit Demotic's SHA-256-fingerprinted machine-readable capability manifest (version, ARAH pinned commit, all 29 Lean-4 theorems, registered domain oracles, canonical donor catalog, and all 75 MCP tools).",
+            "Emit Demotic's SHA-256-fingerprinted machine-readable capability manifest (version, ARAH pinned commit, all 40 Lean-4 theorems, 10 domain oracles, canonical donor catalog, and all 85 MCP tools).",
             GetCapabilityManifestInput,
             self._handle_get_capability_manifest,
+        )
+        self._register(
+            "refine_structure_portfolio",
+            "Zero-training deterministic physics refinement portfolio (raw, SE(3) POCS, PackRotamers, POCS+Pack, optional OpenMM heavy-atom relax) with hard G4 feasibility gating (L-chirality, CA bond RMSD, severe clashes) & Lean-4 BackboneKin/StericPack/KabschRigid certificates.",
+            RefineStructurePortfolioInput,
+            self._handle_refine_structure_portfolio,
+        )
+        self._register(
+            "evaluate_ligand_posebusters",
+            "PoseBusters 2024 symmetry-corrected protein-ligand evaluator: exact RDKit graph-automorphism pocket-aligned RMSD + all 9 chemical/steric checks strictly separating pb_chemical_valid, rmsd_le_2A, and joint posebusters_pose_success.",
+            EvaluateLigandPoseBustersInput,
+            self._handle_evaluate_ligand_posebusters,
+        )
+        self._register(
+            "evaluate_nucleic_acid",
+            "All-atom RNA / DNA structural evaluator: C1' Kabsch RMSD, superposition-free C1' lDDT, US-align RNA TM-score, optional partner contact recall, and Lean-4 KabschRigid certificate.",
+            EvaluateNucleicAcidInput,
+            self._handle_evaluate_nucleic_acid,
+        )
+        self._register(
+            "reweight_boltzmann_ensemble",
+            "Boltzmann importance-sampling reweighting for Gibbs / PBG / Boltz / MD conformational ensembles: exact F(T), <E>, entropy S(T), Cv(T), Kish ESS collapse detection, and Lean-4 FeynmanKacSMC + EnsembleBlend certificates.",
+            ReweightBoltzmannEnsembleInput,
+            self._handle_reweight_boltzmann_ensemble,
+        )
+        self._register(
+            "screen_hla_immunogenicity",
+            "Population-scale MHC-I (9-mer) & MHC-II (15-mer core) T-cell immunogenicity screen across 11 global HLA supertypes with hotspot-preserving de-immunization mutation proposals.",
+            ScreenHLAImmunogenicityInput,
+            self._handle_screen_hla_immunogenicity,
+        )
+        self._register(
+            "analyze_clinical_pk_window",
+            "Multi-dose 1-compartment clinical PK regimen simulator & Lean-4 PKCompartment.lean certifier: exact steady-state peak/trough, day-1 loading dose D_L, clearance AUC, and therapeutic window tau_max wall.",
+            AnalyzeClinicalPKWindowInput,
+            self._handle_analyze_clinical_pk_window,
+        )
+        self._register(
+            "evaluate_bindcraft_filters",
+            "Zero-PyRosetta Glass-Box BindCraft-compatible binder filter evaluator (miniprotein_default, peptide_strict, peptide_relaxed, challenging_glycoprotein, antibody_vhh) with sole-blocker rescue routing & Lean-4 FunnelDocking certificate.",
+            EvaluateBindCraftFiltersInput,
+            self._handle_evaluate_bindcraft_filters,
+        )
+        self._register(
+            "mint_publication_figure",
+            "Proof-carrying publication figure minter: generates deterministic journal-grade SVG + PNG (Okabe-Ito palette) cryptographically bound via SHA-256 sidecar (*.mint.json) to source data and verified caption claims.",
+            MintPublicationFigureInput,
+            self._handle_mint_publication_figure,
+        )
+        self._register(
+            "verify_minted_figure",
+            "Independently re-hash SVG/PNG/source data and audit every caption claim inside a minted figure's *.mint.json sidecar to detect silent number drift or tampering.",
+            VerifyMintedFigureInput,
+            self._handle_verify_minted_figure,
+        )
+        self._register(
+            "certify_frontier_barrier",
+            "Unified dispatcher over Demotic's 11 frontier Lean-4 theorem families (flow_matching, pk_compartment, kabsch_rigidity, distance_geometry, docking_funnel, proper_calibration, ensemble_diversity, split_leakage, multifidelity_surrogate, diffusion_snr, hessian_quantization).",
+            CertifyFrontierBarrierInput,
+            self._handle_certify_frontier_barrier,
         )
 
     def _handle_load_pose(self, inp: LoadPoseInput) -> ToolResponse:
@@ -3960,4 +4145,224 @@ class AgentToolbox:
             ),
             data=manifest,
             next_suggested_tools=("plan_design_campaign", "run_domain_oracle"),
+        )
+
+    def _handle_refine_structure_portfolio(self, inp: RefineStructurePortfolioInput) -> ToolResponse:
+        pose = self.workspace.get(inp.pose_id)
+        rep = refine_structure_portfolio(
+            pose,
+            arms=inp.arms,
+            include_openmm=inp.include_openmm,
+            max_bond_rmsd_A=inp.max_bond_rmsd_A,
+            max_severe_clashes=inp.max_severe_clashes,
+            pocs_iters=inp.pocs_iters,
+            pack_trajectories=inp.pack_trajectories,
+        )
+        out_id = inp.output_pose_id or f"{inp.pose_id}_{rep.selected_arm}"
+        self.workspace.register(
+            rep.selected_pose,
+            pose_id=out_id,
+            parent_id=inp.pose_id,
+            operation="refine_structure_portfolio",
+            params={"selected_arm": rep.selected_arm, "arms": list(inp.arms)},
+        )
+        return ToolResponse(
+            ok=True,
+            tool="refine_structure_portfolio",
+            pose_id=out_id,
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("evaluate_bindcraft_filters", "run_domain_oracle"),
+            guardrails=(
+                ("No portfolio arm cleared all hard G4 feasibility thresholds; enable include_openmm=True.",)
+                if not rep.selected_feasible
+                else ()
+            ),
+        )
+
+    def _handle_evaluate_ligand_posebusters(self, inp: EvaluateLigandPoseBustersInput) -> ToolResponse:
+        import numpy as np
+
+        rep = evaluate_ligand_posebusters(
+            inp.smiles,
+            np.asarray(inp.pred_lig_coords, dtype=np.float64),
+            np.asarray(inp.ref_lig_coords, dtype=np.float64),
+            np.asarray(inp.pred_prot_ca, dtype=np.float64),
+            np.asarray(inp.ref_prot_ca, dtype=np.float64),
+            pocket_cutoff_A=inp.pocket_cutoff_A,
+            rmsd_success_threshold_A=inp.rmsd_success_threshold_A,
+        )
+        return ToolResponse(
+            ok=True,
+            tool="evaluate_ligand_posebusters",
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("mint_publication_figure",),
+            guardrails=(
+                ("Chemical validity passed but ligand pocket RMSD exceeded threshold (do NOT report as PoseBusters success).",)
+                if rep.pb_chemical_valid and not rep.rmsd_le_2A
+                else ()
+            ),
+        )
+
+    def _handle_evaluate_nucleic_acid(self, inp: EvaluateNucleicAcidInput) -> ToolResponse:
+        import numpy as np
+
+        rep = evaluate_nucleic_acid_structure(
+            np.asarray(inp.pred_c1p, dtype=np.float64),
+            np.asarray(inp.ref_c1p, dtype=np.float64),
+            modality=inp.modality,
+            pred_partner_coords=None if inp.pred_partner_coords is None else np.asarray(inp.pred_partner_coords, dtype=np.float64),
+            ref_partner_coords=None if inp.ref_partner_coords is None else np.asarray(inp.ref_partner_coords, dtype=np.float64),
+        )
+        return ToolResponse(
+            ok=True,
+            tool="evaluate_nucleic_acid",
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("mint_publication_figure",),
+        )
+
+    def _handle_reweight_boltzmann_ensemble(self, inp: ReweightBoltzmannEnsembleInput) -> ToolResponse:
+        poses = [self.workspace.get(pid) for pid in inp.pose_ids] if inp.pose_ids else None
+        rep = reweight_boltzmann_ensemble(
+            inp.energies_kcal_mol,
+            poses=poses,
+            log_proposal_densities=inp.log_proposal_densities,
+            observables=inp.observables,
+            temperature_K=inp.temperature_K,
+            min_ess_fraction=inp.min_ess_fraction,
+        )
+        return ToolResponse(
+            ok=True,
+            tool="reweight_boltzmann_ensemble",
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("mint_publication_figure", "run_domain_oracle"),
+            guardrails=(
+                ("Boltzmann importance weights collapsed (Kish ESS below threshold); sample more states or improve proposal.",)
+                if rep.weight_collapsed
+                else ()
+            ),
+        )
+
+    def _handle_screen_hla_immunogenicity(self, inp: ScreenHLAImmunogenicityInput) -> ToolResponse:
+        src: str | Pose
+        if inp.pose_id is not None:
+            src = self.workspace.get(inp.pose_id)
+        elif inp.sequence is not None:
+            src = inp.sequence
+        else:
+            raise ValueError("Provide either `pose_id` or `sequence` to screen_hla_immunogenicity.")
+        rep = screen_hla_immunogenicity(
+            src,
+            chain=inp.chain,
+            alleles=inp.alleles,
+            strong_threshold=inp.strong_threshold,
+            protected_positions_1based=inp.protected_positions_1based,
+        )
+        return ToolResponse(
+            ok=True,
+            tool="screen_hla_immunogenicity",
+            pose_id=inp.pose_id,
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("mutate_pose", "mint_publication_figure"),
+            guardrails=(
+                ("High MHC-I/II epitope burden detected; apply hotspot-preserving deimmunization_proposals.",)
+                if rep.risk == "high_immunogenicity_risk"
+                else ()
+            ),
+        )
+
+    def _handle_analyze_clinical_pk_window(self, inp: AnalyzeClinicalPKWindowInput) -> ToolResponse:
+        rep = analyze_clinical_pk_window(
+            dose_mg=inp.dose_mg,
+            volume_L=inp.volume_L,
+            half_life_h=inp.half_life_h,
+            dosing_interval_h=inp.dosing_interval_h,
+            c_eff_mg_L=inp.c_eff_mg_L,
+            c_tox_mg_L=inp.c_tox_mg_L,
+            use_loading_dose=inp.use_loading_dose,
+        )
+        return ToolResponse(
+            ok=True,
+            tool="analyze_clinical_pk_window",
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("mint_publication_figure", "run_domain_oracle"),
+            guardrails=(rep.pk_certificate.actionable_fix,) if not rep.regimen_feasible else (),
+        )
+
+    def _handle_evaluate_bindcraft_filters(self, inp: EvaluateBindCraftFiltersInput) -> ToolResponse:
+        pose = self.workspace.get(inp.pose_id) if inp.pose_id else None
+        rep = evaluate_bindcraft_filters(
+            pose=pose,
+            interface=inp.interface,
+            metrics=inp.metrics,
+            preset=inp.preset,
+            pack_separated=inp.pack_separated,
+        )
+        nxt = (rep.recommended_next_tool,) if rep.recommended_next_tool else ("screen_hla_immunogenicity",)
+        return ToolResponse(
+            ok=True,
+            tool="evaluate_bindcraft_filters",
+            pose_id=inp.pose_id,
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=nxt,
+            guardrails=(f"Failed BindCraft gates: {list(rep.failed_gates)}",) if not rep.passed else (),
+        )
+
+    def _handle_mint_publication_figure(self, inp: MintPublicationFigureInput) -> ToolResponse:
+        rep = mint_publication_figure(
+            inp.data,
+            inp.output_dir,
+            figure_id=inp.figure_id,
+            kind=inp.kind,
+            title=inp.title,
+            subtitle=inp.subtitle,
+            journal_style=inp.journal_style,
+            caption_claims=inp.caption_claims,
+        )
+        return ToolResponse(
+            ok=True,
+            tool="mint_publication_figure",
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("verify_minted_figure",),
+        )
+
+    def _handle_verify_minted_figure(self, inp: VerifyMintedFigureInput) -> ToolResponse:
+        rep = verify_minted_figure(inp.sidecar_path)
+        return ToolResponse(
+            ok=True,
+            tool="verify_minted_figure",
+            summary=rep.summary,
+            data=rep.to_dict(),
+            guardrails=rep.failed_checks if not rep.verified else (),
+        )
+
+    def _handle_certify_frontier_barrier(self, inp: CertifyFrontierBarrierInput) -> ToolResponse:
+        dispatch: dict[str, Callable[..., Any]] = {
+            "flow_matching": certify_flow_matching,
+            "pk_compartment": certify_pk_compartment,
+            "kabsch_rigidity": certify_kabsch_rigidity,
+            "distance_geometry": certify_distance_geometry,
+            "docking_funnel": certify_docking_funnel,
+            "proper_calibration": certify_proper_calibration,
+            "ensemble_diversity": certify_ensemble_diversity,
+            "split_leakage": certify_split_leakage,
+            "multifidelity_surrogate": certify_multifidelity_surrogate,
+            "diffusion_snr": certify_diffusion_snr,
+            "hessian_quantization": certify_hessian_quantization,
+        }
+        fn = dispatch[inp.family]
+        cert = fn(**inp.params)
+        return ToolResponse(
+            ok=True,
+            tool="certify_frontier_barrier",
+            summary=cert.summary,
+            data=cert.to_dict(),
+            guardrails=(cert.actionable_fix,) if cert.verdict != "certified" else (),
         )

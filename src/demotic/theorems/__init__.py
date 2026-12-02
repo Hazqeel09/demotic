@@ -1,6 +1,6 @@
 """Proof-Carrying Obstruction & Certificate Engine (`demotic.theorems`, Layer 1).
 
-Native, zero-dependency implementation of ALL 23 Lean 4.34.1 / Mathlib kernel-verified theorem
+Native, zero-dependency implementation of ALL 40 Lean 4.34.1 / Mathlib kernel-verified theorem
 families covering statistical certification, cohort FWER screening, TV ranking ceilings,
 correlated portfolio saturation, variational Goodhart bounds, Kiefer-Wolfowitz D-optimal
 design, distribution-shift & active anchoring, spherical epitope separation, Hopfield
@@ -9,7 +9,12 @@ overlap, Feynman-Kac / SMC steering collapse, Wyman pH-switch barriers, conforma
 pre-organization & CS/IF kinetics, allosteric coupling, Walsh-Hadamard epistasis,
 multi-drug resistance & broad-spectrum minimax, discrete-time TUR, weighted conformal
 prediction under covariate shift, probabilistic consensus scoring, reliability attenuation &
-anytime-valid e-values, and Pareto scalarization & Procrustes geometry.
+anytime-valid e-values, Pareto scalarization & Procrustes geometry, backbone kinematics,
+SE(3) local-frame equivariance, steric packing, structural metrics, generator-vs-selector,
+precision drift, flow-matching straightness, clinical PK dosing windows, Kabsch chiral
+rigidity, distance-geometry closure, docking funnel barriers, strictly proper calibration,
+Krogh-Vedelsby ensemble diversity, scaffold split leakage, multi-fidelity & surrogate-paradox
+barriers, diffusion log-SNR schedules, and Hessian/GPTQ quantization barriers.
 """
 
 from .base import (
@@ -34,6 +39,19 @@ from .biophysics_extended import (
     certify_epistasis,
     certify_preorganization,
     certify_wyman_ph_switch,
+)
+from .frontier_ml import (
+    certify_diffusion_snr,
+    certify_distance_geometry,
+    certify_docking_funnel,
+    certify_ensemble_diversity,
+    certify_flow_matching,
+    certify_hessian_quantization,
+    certify_kabsch_rigidity,
+    certify_multifidelity_surrogate,
+    certify_pk_compartment,
+    certify_proper_calibration,
+    certify_split_leakage,
 )
 from .geometry_ml import (
     certify_backbone_kinematics,
@@ -70,18 +88,28 @@ __all__ = [
     "certify_conformal_shift",
     "certify_consensus_scoring",
     "certify_d_optimal_batch",
+    "certify_diffusion_snr",
     "certify_discrete_tur",
+    "certify_distance_geometry",
     "certify_distribution_shift",
+    "certify_docking_funnel",
     "certify_drug_resistance",
+    "certify_ensemble_diversity",
     "certify_epistasis",
     "certify_fep_bar_overlap",
+    "certify_flow_matching",
     "certify_fwer_draws",
     "certify_generator_selector",
     "certify_goodhart_risk",
+    "certify_hessian_quantization",
+    "certify_kabsch_rigidity",
+    "certify_multifidelity_surrogate",
     "certify_pareto_and_procrustes",
+    "certify_pk_compartment",
     "certify_portfolio_correlation",
     "certify_precision_drift",
     "certify_preorganization",
+    "certify_proper_calibration",
     "certify_reliability_and_evalue",
     "certify_sample_complexity",
     "certify_se3_frames",
@@ -89,6 +117,7 @@ __all__ = [
     "certify_separability_ceiling",
     "certify_smc_steering",
     "certify_spherical_separation",
+    "certify_split_leakage",
     "certify_steric_packing",
     "certify_structural_metrics",
     "certify_wyman_ph_switch",

@@ -1,9 +1,9 @@
 {
-  "bytes": 323494,
+  "bytes": 323106,
   "copy": {
     "callout": [
       "Sc = 0.77  \u00b7  \u0394G = \u221224.9 REU",
-      "29 Lean-4 proofs  \u00b7  75 MCP tools"
+      "40 Lean-4 proofs  \u00b7  85 MCP tools"
     ],
     "headline": [
       "Design proteins.",
@@ -24,7 +24,7 @@
     },
     "renderer": {
       "path": "scripts/render_banner.py",
-      "sha256": "639f7413ecf106362d29413098b4a993da4dc7fd4574c608e9abd89473e9ab0c"
+      "sha256": "6b9f5fe3695b612679eaf085adaccfb189fd8106d6359a836d72aaddc5bf0719"
     },
     "sculpture": {
       "path": "assets/brand/demotic-sculpture.png",
@@ -33,7 +33,7 @@
   },
   "output": "assets/brand/demotic-social.png",
   "pillow": "13.0.0",
-  "sha256": "7dbbffe7c8160d886b0a34fc636b19284313d96de7944690b8de8310a512df89",
+  "sha256": "a7d09f2c2a5c2218dfa994d21bb7730c4ebdb4bc0e598aa21d2704e54ea525f8",
   "supersample": 3,
   "width": 1280
 }

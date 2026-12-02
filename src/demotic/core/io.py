@@ -11,6 +11,7 @@ Handles real-world crystal structure edge cases proactively:
 
 from __future__ import annotations
 
+import gzip
 import io
 from collections.abc import Sequence
 from pathlib import Path
@@ -25,17 +26,33 @@ from demotic.types import CANONICAL_AA3, WATER_RESNAMES
 
 StructureFormat = Literal["pdb", "cif"]
 
+_GZIP_MAGIC = b"\x1f\x8b"
+
+
+def is_gzip_file(path: str | Path) -> bool:
+    """Sniff gzip magic bytes (``0x1f 0x8b``) or ``.gz`` suffix cleanly."""
+    p = Path(path)
+    if p.is_file():
+        with p.open("rb") as fh:
+            if fh.read(2) == _GZIP_MAGIC:
+                return True
+    return p.suffix.lower() == ".gz"
+
 
 def _infer_format(source: str | Path, fmt: StructureFormat | None = None) -> StructureFormat:
     if fmt is not None:
         return fmt
-    suffix = Path(source).suffix.lower()
+    p = Path(source)
+    suffixes = [s.lower() for s in p.suffixes]
+    if suffixes and suffixes[-1] == ".gz":
+        suffixes = suffixes[:-1]
+    suffix = suffixes[-1] if suffixes else ""
     if suffix in {".cif", ".mmcif"}:
         return "cif"
     if suffix in {".pdb", ".ent"}:
         return "pdb"
     raise ValueError(
-        f"Cannot infer structure format from extension {suffix!r} for {source!r}; "
+        f"Cannot infer structure format from extension {p.suffix!r} for {source!r}; "
         "pass format='pdb' or format='cif'."
     )
 
@@ -83,15 +100,23 @@ def load_atom_array(
         raise FileNotFoundError(f"Structure file not found: {path}")
 
     resolved_fmt = _infer_format(path, format)
+    gz = is_gzip_file(path)
+    if gz:
+        with gzip.open(path, "rt", encoding="utf-8", errors="replace") as fh:
+            raw_text = fh.read()
+        source_handle: str | io.StringIO = io.StringIO(raw_text)
+    else:
+        source_handle = str(path)
+
     if resolved_fmt == "pdb":
-        pdb_file = pdb_io.PDBFile.read(str(path))
+        pdb_file = pdb_io.PDBFile.read(source_handle)
         arr = pdb_file.get_structure(
             model=model,
             altloc=altloc,
             extra_fields=["b_factor", "occupancy", "charge"],
         )
     else:
-        cif_file = pdbx_io.CIFFile.read(str(path))
+        cif_file = pdbx_io.CIFFile.read(source_handle)
         arr = pdbx_io.get_structure(
             cif_file,
             model=model,
@@ -228,10 +253,25 @@ def write_atom_array(
     *,
     format: StructureFormat | None = None,
 ) -> Path:
-    """Write an ``AtomArray`` to PDB or mmCIF format."""
+    """Write an ``AtomArray`` to PDB, mmCIF, ``.pdb.gz``, or ``.cif.gz`` format."""
     out_path = Path(path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     resolved_fmt = _infer_format(out_path, format)
+    want_gz = out_path.suffix.lower() == ".gz"
+
+    if want_gz:
+        buf = io.StringIO()
+        if resolved_fmt == "pdb":
+            pdb_file = pdb_io.PDBFile()
+            pdb_file.set_structure(arr)
+            pdb_file.write(buf)
+        else:
+            cif_file = pdbx_io.CIFFile()
+            pdbx_io.set_structure(cif_file, arr)
+            cif_file.write(buf)
+        with gzip.open(out_path, "wt", encoding="utf-8") as fh:
+            fh.write(buf.getvalue())
+        return out_path
 
     if resolved_fmt == "pdb":
         pdb_file = pdb_io.PDBFile()

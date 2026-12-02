@@ -1271,7 +1271,7 @@ def confirm_subset_cmd(
 
 @app.command("capabilities")
 def capabilities_cmd(
-    include_schemas: Annotated[bool, typer.Option("--include-schemas", help="Include full JSON schemas for all 75 MCP tools.")] = False,
+    include_schemas: Annotated[bool, typer.Option("--include-schemas", help="Include full JSON schemas for all 85 MCP tools.")] = False,
 ) -> None:
     """Emit Demotic's SHA-256-fingerprinted machine-readable capability manifest (for DeepSeek & ARAH)."""
     tb = dm.AgentToolbox(dm.AgentWorkspace(default_device="cpu"))
@@ -1338,3 +1338,119 @@ def counterfactuals_cmd(
         typer.echo(_dump_json(rep.to_dict()))
         return
     console.print(f"[bold cyan]Causal Interface Counterfactuals:[/bold cyan] {rep.summary}")
+
+
+@app.command("refine-portfolio")
+def refine_portfolio_cmd(
+    structure: Annotated[Path, typer.Argument(help="Input PDB/mmCIF/.cif.gz structure.")],
+    output: Annotated[Path | None, typer.Option("-o", "--output", help="Optional output structure path.")] = None,
+    include_openmm: Annotated[bool, typer.Option("--openmm", help="Include AMBER ff14SB/GBn2 heavy-atom restrained arm.")] = False,
+    allow_breaks: Annotated[bool, typer.Option("--allow-breaks", help="Allow loading severely distorted backbones prior to repair.")] = False,
+    device: Annotated[str, typer.Option("--device")] = "cpu",
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Run zero-training deterministic physics portfolio refinement & G4 feasibility selection."""
+    pose = dm.Pose.from_file(structure, device=device, allow_chain_breaks=allow_breaks)
+    rep = dm.refine_structure_portfolio(pose, include_openmm=include_openmm)
+    if output is not None:
+        rep.selected_pose.save(output)
+    if json_out:
+        typer.echo(_dump_json(rep.to_dict()))
+        return
+    console.print(f"[bold green]Physics Portfolio Refiner:[/bold green] {rep.summary}")
+
+
+@app.command("hla-screen")
+def hla_screen_cmd(
+    sequence_or_path: Annotated[str, typer.Argument(help="1-letter sequence OR path to PDB/mmCIF structure.")],
+    chain: Annotated[str | None, typer.Option("--chain", help="Optional chain ID when screening a structure file.")] = None,
+    protected: Annotated[str, typer.Option("--protected", help="Comma-separated 1-based protected hotspot positions.")] = "",
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Screen a designed binder across 11 global MHC-I/II HLA supertypes with de-immunization proposals."""
+    p = Path(sequence_or_path)
+    src: str | dm.Pose = dm.Pose.from_file(p, device="cpu") if p.is_file() else sequence_or_path
+    prot = [int(x.strip()) for x in protected.split(",") if x.strip()]
+    rep = dm.screen_hla_immunogenicity(src, chain=chain, protected_positions_1based=prot)
+    if json_out:
+        typer.echo(_dump_json(rep.to_dict()))
+        return
+    console.print(f"[bold cyan]HLA Immunogenicity Screen:[/bold cyan] {rep.summary}")
+
+
+@app.command("pk-window")
+def pk_window_cmd(
+    dose_mg: Annotated[float, typer.Option("--dose", help="Maintenance dose D (mg).")],
+    volume_L: Annotated[float, typer.Option("--volume", help="Distribution volume V (L).")],
+    half_life_h: Annotated[float, typer.Option("--half-life", help="Elimination half-life t_1/2 (h).")],
+    tau_h: Annotated[float, typer.Option("--tau", help="Dosing interval tau (h).")],
+    c_eff: Annotated[float, typer.Option("--c-eff", help="Minimum effective trough concentration (mg/L).")],
+    c_tox: Annotated[float, typer.Option("--c-tox", help="Maximum tolerated peak concentration (mg/L).")],
+    loading: Annotated[bool, typer.Option("--loading-dose", help="Apply exact day-1 loading dose.")] = False,
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Simulate multi-dose 1-compartment clinical PK window & Lean-4 PKCompartment.lean tau_max wall."""
+    rep = dm.analyze_clinical_pk_window(
+        dose_mg=dose_mg,
+        volume_L=volume_L,
+        half_life_h=half_life_h,
+        dosing_interval_h=tau_h,
+        c_eff_mg_L=c_eff,
+        c_tox_mg_L=c_tox,
+        use_loading_dose=loading,
+    )
+    if json_out:
+        typer.echo(_dump_json(rep.to_dict()))
+        return
+    console.print(f"[bold magenta]Clinical PK Window:[/bold magenta] {rep.summary}")
+
+
+@app.command("bindcraft-eval")
+def bindcraft_eval_cmd(
+    structure: Annotated[Path, typer.Argument(help="Complex PDB/mmCIF structure.")],
+    partners: Annotated[str, typer.Option("-i", "--interface", help="Interface split spec, e.g. 'E_I'.")],
+    preset: Annotated[str, typer.Option("--preset", help="Preset: miniprotein_default, peptide_strict, peptide_relaxed, challenging_glycoprotein, antibody_vhh.")] = "miniprotein_default",
+    device: Annotated[str, typer.Option("--device")] = "cpu",
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Evaluate a complex against zero-PyRosetta Glass-Box BindCraft-compatible filter presets."""
+    pose = dm.Pose.from_file(structure, device=device)
+    rep = dm.evaluate_bindcraft_filters(pose=pose, interface=partners, preset=preset)  # type: ignore[arg-type]
+    if json_out:
+        typer.echo(_dump_json(rep.to_dict()))
+        return
+    console.print(f"[bold green]BindCraft Filter Eval:[/bold green] {rep.summary}")
+
+
+@app.command("mint-figure")
+def mint_figure_cmd(
+    data_json: Annotated[Path, typer.Argument(help="Input JSON artifact file to plot.")],
+    output_dir: Annotated[Path, typer.Option("-o", "--output-dir", help="Output directory for SVG, PNG, and .mint.json.")],
+    figure_id: Annotated[str, typer.Option("--id", help="Figure stem ID.")],
+    kind: Annotated[str, typer.Option("--kind", help="Chart type: pareto_front, calibration_reliability, boltzmann_landscape, pk_dosing_window, benchmark_shootout, hla_immunogenicity_profile.")],
+    title: Annotated[str, typer.Option("--title", help="Figure title.")],
+    style: Annotated[str, typer.Option("--style")] = "nature_single",
+) -> None:
+    """Mint a cryptographically verifiable journal-grade SVG + PNG publication figure."""
+    payload = json.loads(data_json.read_text(encoding="utf-8"))
+    rep = dm.mint_publication_figure(
+        payload,
+        output_dir,
+        figure_id=figure_id,
+        kind=kind,  # type: ignore[arg-type]
+        title=title,
+        journal_style=style,  # type: ignore[arg-type]
+        source_artifact_path=data_json,
+    )
+    typer.echo(_dump_json(rep.to_dict()))
+
+
+@app.command("verify-figure")
+def verify_figure_cmd(
+    sidecar: Annotated[Path, typer.Argument(help="Path to <figure_id>.mint.json sidecar file.")],
+) -> None:
+    """Verify SHA-256 hashes and numeric caption claims of a minted publication figure."""
+    rep = dm.verify_minted_figure(sidecar)
+    typer.echo(_dump_json(rep.to_dict()))
+    if not rep.verified:
+        raise typer.Exit(code=1)

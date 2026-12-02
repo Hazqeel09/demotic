@@ -19,6 +19,7 @@ Provides a zero-lock-in, units-safe (``EnergyValue`` in ``kcal/mol``) bridge bet
 from __future__ import annotations
 
 import importlib.util
+import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
@@ -30,17 +31,23 @@ from scipy.spatial import cKDTree
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_pose
 from demotic.core.utils import parse_interface_spec
+from demotic.theorems import TheoremCertificate, certify_multifidelity_surrogate
 from demotic.types import DeviceLike, EnergyValue, resolve_device
 
 # Exact CODATA 2018 conversion factor: 1 eV = 23.06054783061903 kcal/mol
 EV_TO_KCAL_MOL: float = 23.06054783061903
 
-# Standard atomic numbers for biomolecular elements (proteins, nucleic acids, ligands, metals)
+# Full 83-element OMol25 / HyFF periodic table (H..Bi, plus D=1) for proteins, nucleic acids, ligands & metals
 ELEMENT_TO_Z: dict[str, int] = {
-    "H": 1, "D": 1, "LI": 3, "B": 5, "C": 6, "N": 7, "O": 8, "F": 9,
-    "NA": 11, "MG": 12, "SI": 14, "P": 15, "S": 16, "CL": 17, "K": 19,
-    "CA": 20, "MN": 25, "FE": 26, "CO": 27, "NI": 28, "CU": 29, "ZN": 30,
-    "SE": 34, "BR": 35, "I": 53, "PT": 78, "AU": 79,
+    "H": 1, "D": 1, "HE": 2, "LI": 3, "BE": 4, "B": 5, "C": 6, "N": 7, "O": 8, "F": 9, "NE": 10,
+    "NA": 11, "MG": 12, "AL": 13, "SI": 14, "P": 15, "S": 16, "CL": 17, "AR": 18, "K": 19, "CA": 20,
+    "SC": 21, "TI": 22, "V": 23, "CR": 24, "MN": 25, "FE": 26, "CO": 27, "NI": 28, "CU": 29, "ZN": 30,
+    "GA": 31, "GE": 32, "AS": 33, "SE": 34, "BR": 35, "KR": 36, "RB": 37, "SR": 38, "Y": 39, "ZR": 40,
+    "NB": 41, "MO": 42, "TC": 43, "RU": 44, "RH": 45, "PD": 46, "AG": 47, "CD": 48, "IN": 49, "SN": 50,
+    "SB": 51, "TE": 52, "I": 53, "XE": 54, "CS": 55, "BA": 56, "LA": 57, "CE": 58, "PR": 59, "ND": 60,
+    "PM": 61, "SM": 62, "EU": 63, "GD": 64, "TB": 65, "DY": 66, "HO": 67, "ER": 68, "TM": 69, "YB": 70,
+    "LU": 71, "HF": 72, "TA": 73, "W": 74, "RE": 75, "OS": 76, "IR": 77, "PT": 78, "AU": 79, "HG": 80,
+    "TL": 81, "PB": 82, "BI": 83,
 }
 
 # Single-bond covalent radii (A, Cordero et al. 2008) for topological 1-2/1-3 exclusions
@@ -74,6 +81,7 @@ def discover_mlip_backends() -> dict[str, bool]:
     """Report which optional universal MLIP libraries are installed in the current environment."""
     pkgs = {
         "ase": "ase",
+        "hyff": "hyff",
         "mace": "mace",
         "fairchem": "fairchem",
         "orb_models": "orb_models",
@@ -533,3 +541,244 @@ class MLIPScoreFunction:
             partner_b_energy=rep_b.energy,
             provenance=prov,
         )
+
+
+# ---------------------------------------------------------------------------
+# HyFF (83-Element OMol25 MLFF) Adapter, Conservative-Force Audit & Multi-Fidelity CV
+# ---------------------------------------------------------------------------
+
+
+class HyFFBackend:
+    """Charge- and spin-aware bridge for Tencent Hunyuan HyFF / first-principles OMol25 MLFFs.
+
+    Supports all 83 OMol25 elements (H..Bi) with explicit ``total_charge`` and
+    ``spin_multiplicity``. Accepts either an injected ASE-compatible/callable evaluator
+    (returning ``(energy_eV, forces_eV_A)`` or ``MLIPRawOutput``) or loads an installed
+    ``hyff`` package checkpoint cleanly, failing loud with actionable install guidance
+    when neither is present.
+    """
+
+    def __init__(
+        self,
+        *,
+        variant: str = "andante",
+        spin_multiplicity: int = 1,
+        evaluator: Callable[[np.ndarray, np.ndarray, int, int], tuple[float, np.ndarray]] | None = None,
+        units: str = "eV",
+    ) -> None:
+        if int(spin_multiplicity) < 1:
+            raise ValueError(f"spin_multiplicity must be >= 1, got {spin_multiplicity}.")
+        if units not in ("eV", "kcal/mol"):
+            raise ValueError(f"units must be 'eV' or 'kcal/mol', got {units!r}.")
+        self.variant = variant
+        self.spin_multiplicity = int(spin_multiplicity)
+        self._evaluator = evaluator
+        self._units = units
+
+    @property
+    def name(self) -> str:
+        return f"hyff:{self.variant}(spin={self.spin_multiplicity})"
+
+    def evaluate(
+        self,
+        atomic_numbers: np.ndarray,
+        coords_A: np.ndarray,
+        *,
+        total_charge: int = 0,
+        spin_multiplicity: int | None = None,
+    ) -> MLIPRawOutput:
+        zs = np.asarray(atomic_numbers, dtype=np.int64)
+        xyz = np.asarray(coords_A, dtype=np.float64)
+        if np.any((zs < 1) | (zs > 83)):
+            bad = sorted(set(zs[(zs < 1) | (zs > 83)].tolist()))
+            raise ValueError(f"HyFF supports 83 OMol25 elements (1 <= Z <= 83); got unsupported Z={bad}.")
+        spin = self.spin_multiplicity if spin_multiplicity is None else int(spin_multiplicity)
+        if self._evaluator is not None:
+            e_raw, f_raw = self._evaluator(zs, xyz, int(total_charge), spin)
+            scale = EV_TO_KCAL_MOL if self._units == "eV" else 1.0
+            return MLIPRawOutput(
+                energy_kcal_mol=float(e_raw) * scale,
+                forces_kcal_mol_A=np.asarray(f_raw, dtype=np.float64) * scale,
+            )
+        if importlib.util.find_spec("hyff") is None:
+            raise ImportError(
+                "Tencent Hunyuan `hyff` is not installed in this environment. "
+                "Install from https://github.com/Tencent-Hunyuan/Hyra-results/tree/main/AI4Science/hyff "
+                "or pass an explicit `evaluator=` callable to HyFFBackend."
+            )
+        import hyff  # type: ignore[import-not-found]
+
+        calc = hyff.load_calculator(self.variant)
+        e_ev, f_ev = calc.predict(zs, xyz, charge=int(total_charge), spin=spin)
+        return MLIPRawOutput(
+            energy_kcal_mol=float(e_ev) * EV_TO_KCAL_MOL,
+            forces_kcal_mol_A=np.asarray(f_ev, dtype=np.float64) * EV_TO_KCAL_MOL,
+        )
+
+
+@dataclass(frozen=True)
+class ConservativeForceAuditReport:
+    """Finite-difference verification of exact force conservativeness ``F == -dE/dx``."""
+
+    backend_name: str
+    passed: bool
+    step_A: float
+    n_components_checked: int
+    max_abs_error_kcal_mol_A: float
+    rms_error_kcal_mol_A: float
+    tolerance_kcal_mol_A: float
+    summary: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "backend_name": self.backend_name,
+            "passed": self.passed,
+            "step_A": self.step_A,
+            "n_components_checked": self.n_components_checked,
+            "max_abs_error_kcal_mol_A": round(self.max_abs_error_kcal_mol_A, 6),
+            "rms_error_kcal_mol_A": round(self.rms_error_kcal_mol_A, 6),
+            "tolerance_kcal_mol_A": self.tolerance_kcal_mol_A,
+            "summary": self.summary,
+        }
+
+
+def audit_conservative_forces(
+    backend: MLIPBackend,
+    atomic_numbers: np.ndarray,
+    coords_A: np.ndarray,
+    *,
+    total_charge: int = 0,
+    step_A: float = 1e-4,
+    tolerance_kcal_mol_A: float = 1e-2,
+    max_atoms_to_check: int = 6,
+) -> ConservativeForceAuditReport:
+    """Verify via central finite differences that MLIP forces satisfy ``F == -grad E(x)``.
+
+    Catches non-conservative direct-force neural force fields that drift in NVE/NVT MD
+    (first-principles consistency gate inspired by arXiv:2611.41399 & HyFF).
+    """
+    zs = np.asarray(atomic_numbers, dtype=np.int64)
+    xyz = np.asarray(coords_A, dtype=np.float64)
+    if step_A <= 0.0:
+        raise ValueError(f"step_A must be > 0, got {step_A}.")
+    if xyz.ndim != 2 or xyz.shape[1] != 3 or len(zs) != xyz.shape[0] or len(zs) == 0:
+        raise ValueError("Expected non-empty matching atomic_numbers [N] and coords_A [N, 3].")
+
+    base = backend.evaluate(zs, xyz, total_charge=total_charge)
+    f_analytic = np.asarray(base.forces_kcal_mol_A, dtype=np.float64)
+    n_check = min(len(zs), max(1, int(max_atoms_to_check)))
+    errs: list[float] = []
+    for i in range(n_check):
+        for axis in range(3):
+            xp = xyz.copy()
+            xm = xyz.copy()
+            xp[i, axis] += step_A
+            xm[i, axis] -= step_A
+            ep = backend.evaluate(zs, xp, total_charge=total_charge).energy_kcal_mol
+            em = backend.evaluate(zs, xm, total_charge=total_charge).energy_kcal_mol
+            f_fd = -(ep - em) / (2.0 * step_A)
+            errs.append(float(abs(f_analytic[i, axis] - f_fd)))
+
+    max_err = max(errs)
+    rms_err = float(np.sqrt(np.mean(np.square(errs))))
+    passed = max_err <= float(tolerance_kcal_mol_A)
+    summary = (
+        f"Conservative-force audit ({backend.name}): {'PASSED' if passed else 'FAILED'} — "
+        f"max|F + grad E| = {max_err:.5f} kcal/(mol*A) (tol={tolerance_kcal_mol_A:.4g}, checked {len(errs)} components)."
+    )
+    return ConservativeForceAuditReport(
+        backend_name=backend.name,
+        passed=passed,
+        step_A=float(step_A),
+        n_components_checked=len(errs),
+        max_abs_error_kcal_mol_A=max_err,
+        rms_error_kcal_mol_A=rms_err,
+        tolerance_kcal_mol_A=float(tolerance_kcal_mol_A),
+        summary=summary,
+    )
+
+
+@dataclass(frozen=True)
+class MultiFidelityMLIPReport:
+    """Peherstorfer-Willcox multi-fidelity control-variate estimate with Lean-4 Surrogate-Paradox guard."""
+
+    n_paired: int
+    n_low_total: int
+    pearson_r: float
+    control_variate_alpha: float
+    high_fidelity_naive_mean: float
+    multifidelity_cv_mean: float
+    estimated_variance_reduction: float
+    certificate: TheoremCertificate
+    summary: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "n_paired": self.n_paired,
+            "n_low_total": self.n_low_total,
+            "pearson_r": round(self.pearson_r, 5),
+            "control_variate_alpha": round(self.control_variate_alpha, 5),
+            "high_fidelity_naive_mean": round(self.high_fidelity_naive_mean, 5),
+            "multifidelity_cv_mean": round(self.multifidelity_cv_mean, 5),
+            "estimated_variance_reduction": round(self.estimated_variance_reduction, 4),
+            "certificate": self.certificate.to_dict(),
+            "summary": self.summary,
+        }
+
+
+def evaluate_multifidelity_mlip(
+    low_paired: Sequence[float],
+    high_paired: Sequence[float],
+    *,
+    cost_low: float,
+    cost_high: float,
+    low_all: Sequence[float] | None = None,
+    corr_treatment_surrogate: float | None = None,
+) -> MultiFidelityMLIPReport:
+    """Combine fast surrogate (HyFF/beta2016) + slow reference (QM/OpenMM) via optimal control variates.
+
+    Attaches Lean-4 ``MultiFidelity.lean`` + ``SurrogateParadox.lean`` certificate so low-correlation
+    surrogates or paradox-prone surrogates are caught before corrupting design decisions.
+    """
+    lo = np.asarray(low_paired, dtype=np.float64)
+    hi = np.asarray(high_paired, dtype=np.float64)
+    if lo.ndim != 1 or hi.ndim != 1 or lo.size != hi.size or lo.size < 3:
+        raise ValueError("low_paired and high_paired must be 1D sequences of equal length >= 3.")
+    if not (np.all(np.isfinite(lo)) and np.all(np.isfinite(hi))):
+        raise ValueError("low_paired and high_paired must contain only finite values.")
+
+    var_lo = float(np.var(lo, ddof=1))
+    var_hi = float(np.var(hi, ddof=1))
+    cov = float(np.cov(lo, hi, ddof=1)[0, 1])
+    rho = (cov / math.sqrt(var_lo * var_hi)) if (var_lo > 0.0 and var_hi > 0.0) else 0.0
+    rho = max(-1.0, min(1.0, rho))
+    alpha_opt = (cov / var_lo) if var_lo > 0.0 else 0.0
+
+    lo_full = np.asarray(low_all, dtype=np.float64) if low_all is not None else lo
+    hf_mean = float(np.mean(hi))
+    cv_mean = hf_mean + alpha_opt * (float(np.mean(lo_full)) - float(np.mean(lo)))
+
+    cert = certify_multifidelity_surrogate(
+        corr_surrogate_truth=round(rho, 6),
+        cost_high_fidelity=cost_high,
+        cost_low_fidelity=cost_low,
+        corr_treatment_surrogate=round(float(corr_treatment_surrogate), 6)
+        if corr_treatment_surrogate is not None
+        else None,
+    )
+    vr = float(cert.metrics["mf_effective_speedup"])
+    summary = (
+        f"Multi-fidelity CV (n_paired={lo.size}, n_low={lo_full.size}, r={rho:.3f}, alpha*={alpha_opt:.3f}): "
+        f"HF mean={hf_mean:.4f} -> CV mean={cv_mean:.4f} ({vr:.2f}x speedup; cert={cert.verdict})."
+    )
+    return MultiFidelityMLIPReport(
+        n_paired=int(lo.size),
+        n_low_total=int(lo_full.size),
+        pearson_r=rho,
+        control_variate_alpha=alpha_opt,
+        high_fidelity_naive_mean=hf_mean,
+        multifidelity_cv_mean=cv_mean,
+        estimated_variance_reduction=vr,
+        certificate=cert,
+        summary=summary,
+    )

@@ -20,7 +20,10 @@ from demotic.analysis.interface import InterfaceAnalyzer
 from demotic.analysis.metrics import check_site_steric_clearance
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_pose
+from demotic.design.translational import analyze_clinical_pk_window
+from demotic.landscape.boltzmann import reweight_boltzmann_ensemble
 from demotic.planning.campaign_planner import assess_target_designability
+from demotic.planning.protocols import evaluate_bindcraft_filters
 from demotic.planning.spec_audit import check_epitope_reachability
 from demotic.steer.kinematics import check_backbone_kinematics
 from demotic.theorems import certify_generator_selector
@@ -38,6 +41,9 @@ OracleId = Literal[
     "designability_preflight",
     "icc_reliability",
     "generator_vs_selector",
+    "bindcraft_filters",
+    "clinical_pk_window",
+    "boltzmann_ensemble",
 ]
 
 
@@ -112,6 +118,27 @@ ORACLE_REGISTRY: dict[str, OracleRegistryEntry] = {
         category="statistical",
         description="Lean-4 GenSelect.lean exact generator-ceiling vs selector-regret decomposition gate.",
         required_controls=("oracle_ceiling_reference",),
+    ),
+    "bindcraft_filters": OracleRegistryEntry(
+        oracle_id="bindcraft_filters",
+        version="1.0.0",
+        category="physics",
+        description="Zero-PyRosetta BindCraft-compatible binder filter preset & Lean-4 FunnelDocking gate.",
+        required_controls=("interface_physics_bounds", "funnel_capture_margin"),
+    ),
+    "clinical_pk_window": OracleRegistryEntry(
+        oracle_id="clinical_pk_window",
+        version="1.0.0",
+        category="physics",
+        description="Multi-dose 1-compartment PK therapeutic window & Lean-4 PKCompartment.lean tau_max gate.",
+        required_controls=("therapeutic_tau_wall", "steady_state_peak_trough"),
+    ),
+    "boltzmann_ensemble": OracleRegistryEntry(
+        oracle_id="boltzmann_ensemble",
+        version="1.0.0",
+        category="statistical",
+        description="Boltzmann importance reweighting, Kish ESS collapse wall, and Lean-4 FeynmanKacSMC/EnsembleBlend gate.",
+        required_controls=("kish_ess_floor", "boltzmann_normalization"),
     ),
 }
 
@@ -401,8 +428,7 @@ def run_domain_oracle(
         input_digest = canonical_sha256({"cohort_keys": sorted(str(k) for k in cohort)})
         summary = f"Oracle `icc_reliability` {verdict.upper()}: {erep.summary}"
 
-    else:
-        # generator_vs_selector
+    elif oracle_id == "generator_vs_selector":
         cert = certify_generator_selector(
             mean_oracle_quality=cfg["mean_oracle_quality"],
             mean_selected_quality=cfg["mean_selected_quality"],
@@ -417,6 +443,70 @@ def run_domain_oracle(
         certs = [cert.to_dict()]
         input_digest = canonical_sha256(cfg)
         summary = f"Oracle `generator_vs_selector` {verdict.upper()}: {cert.summary}"
+
+    elif oracle_id == "bindcraft_filters":
+        brep = evaluate_bindcraft_filters(
+            pose=pose,
+            interface=cfg.get("interface"),
+            metrics=cfg.get("metrics"),
+            preset=cfg.get("preset", "miniprotein_default"),
+            pack_separated=bool(cfg.get("pack_separated", False)),
+        )
+        passed = brep.passed
+        verdict = "passed" if passed else "failed"
+        metrics = {
+            "n_passed": brep.n_passed,
+            "n_failed": brep.n_failed,
+            "sole_blocker": brep.sole_blocker,
+            **{k: round(v, 4) for k, v in brep.metrics_evaluated.items()},
+        }
+        certs = [brep.funnel_certificate.to_dict()]
+        input_digest = canonical_sha256({"pose_sha": hash_pose(pose) if pose is not None else None, "cfg": cfg})
+        summary = f"Oracle `bindcraft_filters` {verdict.upper()}: {brep.summary}"
+
+    elif oracle_id == "clinical_pk_window":
+        pkrep = analyze_clinical_pk_window(
+            dose_mg=float(cfg["dose_mg"]),
+            volume_L=float(cfg["volume_L"]),
+            half_life_h=float(cfg["half_life_h"]),
+            dosing_interval_h=float(cfg["dosing_interval_h"]),
+            c_eff_mg_L=float(cfg["c_eff_mg_L"]),
+            c_tox_mg_L=float(cfg["c_tox_mg_L"]),
+        )
+        passed = pkrep.regimen_feasible
+        verdict = "passed" if passed else "failed"
+        metrics = {
+            "tau_max_h": round(pkrep.tau_max_h, 4),
+            "loading_dose_mg": round(pkrep.loading_dose_mg, 4),
+            "c_ss_trough_mg_L": round(pkrep.c_ss_trough_mg_L, 5),
+            "c_ss_peak_mg_L": round(pkrep.c_ss_peak_mg_L, 5),
+            "auc_ss_mg_h_per_L": round(pkrep.auc_ss_mg_h_per_L, 5),
+        }
+        certs = [pkrep.pk_certificate.to_dict()]
+        input_digest = canonical_sha256(cfg)
+        summary = f"Oracle `clinical_pk_window` {verdict.upper()}: {pkrep.summary}"
+
+    else:
+        # boltzmann_ensemble
+        brep_b = reweight_boltzmann_ensemble(
+            energies_kcal_mol=cfg["energies_kcal_mol"],
+            log_proposal_densities=cfg.get("log_proposal_densities"),
+            temperature_K=float(cfg.get("temperature_K", 300.0)),
+            min_ess_fraction=float(cfg.get("min_ess_fraction", 0.10)),
+        )
+        passed = not brep_b.weight_collapsed
+        verdict = "passed" if passed else "failed"
+        metrics = {
+            "n_states": brep_b.n_states,
+            "free_energy_F_kcal_mol": round(brep_b.free_energy_F_kcal_mol, 5),
+            "mean_energy_kcal_mol": round(brep_b.mean_energy_kcal_mol, 5),
+            "kish_ess": round(brep_b.kish_ess, 4),
+            "ess_fraction": round(brep_b.ess_fraction, 5),
+            "heat_capacity_Cv_kcal_mol_K": round(brep_b.heat_capacity_Cv_kcal_mol_K, 6),
+        }
+        certs = [brep_b.smc_ess_certificate.to_dict(), brep_b.diversity_certificate.to_dict()]
+        input_digest = canonical_sha256(cfg)
+        summary = f"Oracle `boltzmann_ensemble` {verdict.upper()}: {brep_b.summary}"
 
     if budget_limit is not None and budget_used > int(budget_limit):
         raise RuntimeError(f"Oracle {oracle_id!r} exceeded budget_limit={budget_limit} (used {budget_used}).")

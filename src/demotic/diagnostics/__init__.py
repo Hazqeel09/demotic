@@ -62,6 +62,17 @@ from .failure_modes import (
     diagnose_failure_bucket,
     summarize_cohort_buckets,
 )
+from .mintfig import (
+    JOURNAL_DIMENSIONS_PX,
+    MINTFIG_SCHEMA_VERSION,
+    OKABE_ITO_HEX,
+    FigureKind,
+    FigureVerificationReport,
+    JournalStyle,
+    MintedFigureReport,
+    mint_publication_figure,
+    verify_minted_figure,
+)
 from .portfolio import (
     PortfolioCandidate,
     PortfolioSelectionReport,
@@ -79,6 +90,9 @@ from .repair import AppliedRepair, DesignRepairer, RepairReport
 
 __all__ = [
     "DEFAULT_HARD_VETOES",
+    "JOURNAL_DIMENSIONS_PX",
+    "MINTFIG_SCHEMA_VERSION",
+    "OKABE_ITO_HEX",
     "AppliedRepair",
     "CampaignAnalyzer",
     "CampaignDossierReport",
@@ -108,12 +122,16 @@ __all__ = [
     "FailureCauseAttribution",
     "FailurePillar",
     "FailureRegime",
+    "FigureKind",
+    "FigureVerificationReport",
     "GateBottleneck",
     "GateCheck",
     "GateOutcome",
     "InterfaceCounterfactualReport",
+    "JournalStyle",
     "LOAOAxisStability",
     "MetricDraws",
+    "MintedFigureReport",
     "PortfolioCandidate",
     "PortfolioSelectionReport",
     "RankAxis",
@@ -137,9 +155,11 @@ __all__ = [
     "explain_diff",
     "export_campaign_dossier",
     "merge_campaign_artifacts",
+    "mint_publication_figure",
     "probe_interface_counterfactuals",
     "reconcile_cohort_summaries",
     "select_diverse_shortlist",
     "select_hit_portfolio",
     "summarize_cohort_buckets",
+    "verify_minted_figure",
 ]

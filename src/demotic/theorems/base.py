@@ -323,6 +323,72 @@ THEOREM_REGISTRY: dict[str, LeanTheoremRef] = {
         title="Higham gamma_K multiplicative rounding, hybrid trunk-denoiser precision drift, sub-ULP stagnation, and double-rounding bounds",
         domain="statistics",
     ),
+    "flow_matching_straightness": LeanTheoremRef(
+        theorem_id="flow_matching_straightness",
+        lean_module="Formal/Physics/FlowMatching.lean",
+        title="Discrete Benamou-Brenier kinetic action floor, rectified-flow contraction, 1-step Euler straightness, and CFM equivalence",
+        domain="physics",
+    ),
+    "pk_compartment_dosing": LeanTheoremRef(
+        theorem_id="pk_compartment_dosing",
+        lean_module="Formal/Biophysics/PKCompartment.lean",
+        title="Multi-dose pharmacokinetic steady-state accumulation, exact loading dose, therapeutic window tau wall, and clearance AUC invariance",
+        domain="biophysics",
+    ),
+    "kabsch_chiral_rigidity": LeanTheoremRef(
+        theorem_id="kabsch_chiral_rigidity",
+        lean_module="Formal/Geometry/KabschRigid.lean",
+        title="Kabsch-Umeyama SO(3) chiral reflection 4*sigma_min gap, Von Neumann trace ceiling, and centroid Pythagorean decoupling",
+        domain="geometry",
+    ),
+    "distance_geometry_closure": LeanTheoremRef(
+        theorem_id="distance_geometry_closure",
+        lean_module="Formal/Geometry/TriangleClosure.lean",
+        title="Schoenberg Gram PSD realizability, Cayley-Menger 3-point/4-point closure, triangle-repair floor, and rank-1 expressivity separation",
+        domain="geometry",
+    ),
+    "docking_funnel_barriers": LeanTheoremRef(
+        theorem_id="docking_funnel_barriers",
+        lean_module="Formal/Geometry/FunnelDocking.lean",
+        title="Conical funnel self-jamming wall, aperture ballistic capture, and inelastic bounce-out energy ceiling",
+        domain="geometry",
+    ),
+    "proper_scoring_calibration": LeanTheoremRef(
+        theorem_id="proper_scoring_calibration",
+        lean_module="Formal/Stats/ProperScoring.lean",
+        title="Strictly proper Brier calibration-refinement decomposition, ECE^2 <= Cal <= ECE sandwich, log-loss clipping, and temperature rank invariance",
+        domain="statistics",
+    ),
+    "ensemble_diversity_barriers": LeanTheoremRef(
+        theorem_id="ensemble_diversity_barriers",
+        lean_module="Formal/Stats/EnsembleBlend.lean",
+        title="Krogh-Vedelsby ambiguity decomposition, equicorrelated variance floor rho*sigma^2, optimal weak-model blending, and negative-weight blowup",
+        domain="statistics",
+    ),
+    "split_leakage_barriers": LeanTheoremRef(
+        theorem_id="split_leakage_barriers",
+        lean_module="Formal/Stats/SplitLeakage.lean",
+        title="Scaffold/cluster-split leakage collision floor, Kish cluster design effect, Y-randomization null R^2, and LOO leverage identity",
+        domain="statistics",
+    ),
+    "multifidelity_surrogate_barriers": LeanTheoremRef(
+        theorem_id="multifidelity_surrogate_barriers",
+        lean_module="Formal/Stats/MultiFidelity.lean",
+        title="Smith-rule screening cascade optimality, Peherstorfer-Willcox multi-fidelity control-variate threshold, and Surrogate-Paradox rho_TS^2 + rho_SY^2 > 1 barrier",
+        domain="statistics",
+    ),
+    "diffusion_snr_barriers": LeanTheoremRef(
+        theorem_id="diffusion_snr_barriers",
+        lean_module="Formal/Physics/DiffusionSNR.lean",
+        title="VP/VE log-SNR monotonicity, Tweedie posterior-mean identity, Wiener MMSE ceiling, Guo-Shamai-Verdu I-MMSE, and uniform log-SNR optimality",
+        domain="physics",
+    ),
+    "hessian_quantization_barriers": LeanTheoremRef(
+        theorem_id="hessian_quantization_barriers",
+        lean_module="Formal/Stats/HessianQuant.lean",
+        title="Diagonal Hessian 1/4-per-bit quantization law, GPTQ Schur compensation, AM-GM water-filling bit allocation, and outlier (M/sigma)^2 MSE blowup",
+        domain="statistics",
+    ),
 }
 
 

@@ -439,7 +439,7 @@ def certify_smc_steering(
     kl_emp = max(0.0, math.log(float(n)) + float(np.sum(pos * np.log(pos))))
     # Chatterjee-Diaconis exponential sample barrier exp(KL)
     cd_min_particles = math.exp(min(kl_emp, 50.0))
-    should_resample = rel_ess < min_rel
+    should_resample = (rel_ess < min_rel) or (n >= 2 and ess <= 1.01)
 
     metrics: dict[str, object] = {
         "n_particles": n,

@@ -42,7 +42,7 @@ SUPPORT: Final = (
 )
 CALLOUT: Final = (
     "Sc = 0.77  \u00b7  \u0394G = \u221224.9 REU",
-    "29 Lean-4 proofs  \u00b7  75 MCP tools",
+    "40 Lean-4 proofs  \u00b7  85 MCP tools",
 )
 
 # Palette: warm museum paper, near-black ink, deep Prussian cobalt-teal, quiet terracotta hotspot.

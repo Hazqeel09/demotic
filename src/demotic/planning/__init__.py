@@ -37,6 +37,16 @@ from .proof_audit import (
     ProofCarryingAuditReport,
     proof_carrying_audit,
 )
+from .protocols import (
+    BINDCRAFT_FILTER_PRESETS,
+    BindCraftFilterReport,
+    BindCraftPresetName,
+    FilterGateRule,
+    GateEvaluationRow,
+    evaluate_bindcraft_filters,
+    export_bindcraft_filter_json,
+    load_bindcraft_filter_json,
+)
 from .requirements import (
     BehavioralRequirement,
     CandidateRequirementEval,
@@ -83,10 +93,13 @@ from .voi import (
 )
 
 __all__ = [
+    "BINDCRAFT_FILTER_PRESETS",
     "AcceptanceDecisionReport",
     "ActionKind",
     "ActionSpec",
     "BehavioralRequirement",
+    "BindCraftFilterReport",
+    "BindCraftPresetName",
     "BinderGlycanClashReport",
     "CampaignAction",
     "CampaignDecisionOption",
@@ -109,7 +122,9 @@ __all__ = [
     "EpitopeDiscoveryReport",
     "EpitopeReachabilityReport",
     "EvaluatedDrawSchedule",
+    "FilterGateRule",
     "FragilityReport",
+    "GateEvaluationRow",
     "GlycanConeSite",
     "GlycanSensitivityReport",
     "GlycanShieldReport",
@@ -140,6 +155,9 @@ __all__ = [
     "compile_requirements",
     "compute_glycan_cone_mask",
     "discover_designable_epitopes",
+    "evaluate_bindcraft_filters",
+    "export_bindcraft_filter_json",
+    "load_bindcraft_filter_json",
     "next_action",
     "optimize_draw_schedule",
     "plan_next_action",

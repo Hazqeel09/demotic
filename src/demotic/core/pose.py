@@ -13,7 +13,10 @@ Unlike legacy PyRosetta, ``Pose`` has:
 from __future__ import annotations
 
 import contextlib
+import gzip
 import logging
+import tempfile
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -28,6 +31,7 @@ from demotic.core.io import (
     StructureFormat,
     atom_array_to_pdb_string,
     clean_atom_array,
+    is_gzip_file,
     load_atom_array,
     load_atom_array_from_string,
     write_atom_array,
@@ -37,14 +41,20 @@ from demotic.types import AA3_TO_AA1, CANONICAL_AA3, DeviceLike, ResidueInfo, re
 
 @contextlib.contextmanager
 def _quiet_atomworks():
-    """Suppress noisy non-actionable atomworks environment-variable warnings."""
-    logger_names = ("atomworks", "atomworks.io", "atomworks.constants")
+    """Suppress noisy non-actionable atomworks environment-variable and protonation warnings."""
+    logger_names = (
+        "atomworks",
+        "atomworks.io",
+        "atomworks.constants",
+        "atomworks.experimental",
+        "atomworks.experimental.protonation",
+        "atomworks.experimental.protonation._assign",
+    )
     prev_levels: dict[str, int] = {}
     for name in logger_names:
         lg = logging.getLogger(name)
         prev_levels[name] = lg.level
         lg.setLevel(logging.ERROR)
-    # Also ensure env defaults don't trigger repeated print chatter if already handled
     try:
         yield
     finally:
@@ -119,21 +129,42 @@ class Pose:
         prepare_ligands: bool = False,
         ligand_ph: float = 7.4,
         no_opt_h: bool = False,
+        allow_chain_breaks: bool = False,
         seed: int | None = 42,
         name: str | None = None,
     ) -> Pose:
-        """Load a PDB or mmCIF file into an Demotic ``Pose``.
+        """Load a PDB, mmCIF, ``.pdb.gz``, or ``.cif.gz`` file into a Demotic ``Pose``.
 
-        Automatically cleans waters/altlocs/heterogens as requested, adds/optimizes
-        explicit hydrogens via ``tmol`` (deterministically seeded by default), and
-        places tensors on the target device (CUDA if available when ``device='auto'``).
+        Automatically cleans waters/altlocs/heterogens as requested, handles gzipped
+        RCSB containers transparently, adds/optimizes explicit hydrogens via ``tmol``
+        (deterministically seeded by default), and places tensors on the target device
+        (CUDA if available when ``device='auto'``). Set ``allow_chain_breaks=True`` when
+        loading severely distorted or broken backbones prior to geometric repair.
         """
         file_path = Path(path)
+        if not file_path.is_file():
+            raise FileNotFoundError(f"Structure file not found: {file_path}")
         if prepare_ligands:
             # tmol.atom_array_from_file preserves mmCIF/SDF/MOL2 covalent bond tables
-            # required by RosettaGenFF ligand parameterization.
-            with _quiet_atomworks():
-                raw_arr = tmol.atom_array_from_file(str(file_path), model=model)
+            # required by RosettaGenFF ligand parameterization. Decompress .gz transparently.
+            tmp_decomp: Path | None = None
+            try:
+                read_path = file_path
+                if is_gzip_file(file_path):
+                    inner_suffixes = [s for s in file_path.suffixes if s.lower() != ".gz"]
+                    inner_ext = inner_suffixes[-1] if inner_suffixes else (f".{format}" if format else ".cif")
+                    with (
+                        gzip.open(file_path, "rb") as gz_in,
+                        tempfile.NamedTemporaryFile(suffix=inner_ext, delete=False) as tf,
+                    ):
+                        tf.write(gz_in.read())
+                        tmp_decomp = Path(tf.name)
+                    read_path = tmp_decomp
+                with _quiet_atomworks():
+                    raw_arr = tmol.atom_array_from_file(str(read_path), model=model)
+            finally:
+                if tmp_decomp is not None:
+                    tmp_decomp.unlink(missing_ok=True)
             arr = clean_atom_array(
                 raw_arr,
                 chains=chains,
@@ -151,14 +182,19 @@ class Pose:
                 remove_waters=remove_waters,
                 remove_heterogens=remove_heterogens,
             )
+        default_name = file_path.name
+        for sfx in (".gz", ".cif", ".mmcif", ".pdb", ".ent"):
+            if default_name.lower().endswith(sfx):
+                default_name = default_name[: -len(sfx)]
         return cls.from_atom_array(
             arr,
             device=device,
             prepare_ligands=prepare_ligands,
             ligand_ph=ligand_ph,
             no_opt_h=no_opt_h,
+            allow_chain_breaks=allow_chain_breaks,
             seed=seed,
-            name=name or file_path.stem,
+            name=name or default_name or file_path.stem,
         )
 
     @classmethod
@@ -284,19 +320,32 @@ class Pose:
         prepare_ligands: bool = False,
         ligand_ph: float = 7.4,
         no_opt_h: bool = False,
+        allow_chain_breaks: bool = False,
+        missing_density_distance_threshold: float | None = None,
         seed: int | None = 42,
         param_db: ParameterDatabase | None = None,
         name: str = "pose",
     ) -> Pose:
-        """Construct a ``Pose`` from a Biotite ``AtomArray``."""
+        """Construct a ``Pose`` from a Biotite ``AtomArray``.
+
+        Set ``allow_chain_breaks=True`` (equivalent to ``missing_density_distance_threshold=0.0``)
+        when loading severely distorted or broken backbones so ``tmol`` retains declared polymer
+        topology prior to geometric repair.
+        """
         dev = resolve_device(device)
         db = param_db if param_db is not None else ParameterDatabase.get_default()
+        gap_thresh = (
+            0.0
+            if allow_chain_breaks
+            else (2.4 if missing_density_distance_threshold is None else float(missing_density_distance_threshold))
+        )
 
         with _quiet_atomworks():
             res = tmol.pose_stack_from_atom_array(
                 atom_array,
                 dev,
                 param_db=db,
+                missing_density_distance_threshold=gap_thresh,
                 no_optH=no_opt_h,
                 prepare_ligands=prepare_ligands,
                 ligand_ph=ligand_ph,
@@ -704,3 +753,26 @@ class Pose:
             f"Pose(name={self.name!r}, chains={self.chains}, "
             f"n_residues={self.n_residues}, device={str(self.device)!r})"
         )
+
+
+def warmup_demotic(
+    *,
+    device: DeviceLike = "auto",
+) -> dict[str, object]:
+    """Pre-initialize ``tmol`` parameter database and PyTorch/CUDA kernels once per process.
+
+    Eliminates the ~5 s first-call cold-start latency observed when launching per-structure
+    loaders (addresses ``DEMOTIC-0003``). Returns exact initialization timing telemetry.
+    """
+    t0 = time.perf_counter()
+    dev = resolve_device(device)
+    with _quiet_atomworks():
+        db = ParameterDatabase.get_default()
+        warm_pose = Pose.from_sequence("ACDEF", device=dev, name="_demotic_warmup")
+        _ = warm_pose.to_atom_array()
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    return {
+        "device": str(dev),
+        "n_block_types": len(db.chemical.residues),
+        "elapsed_ms": round(elapsed_ms, 2),
+    }

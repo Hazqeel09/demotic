@@ -1,6 +1,6 @@
 [project]
 name = "demotic"
-version = "0.13.0"
+version = "0.14.0"
 description = "Open-source, GPU-native, differentiable macromolecular modeling, design, relaxation, and interface analysis platform — beyond PyRosetta"
 readme = "README.md"
 license = { file = "LICENSE" }

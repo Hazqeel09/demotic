@@ -38,6 +38,13 @@ from .funnel import (
     plan_funnel,
     screen_and_confirm,
 )
+from .portfolio_refine import (
+    PhysicsPortfolioRefiner,
+    PhysicsPortfolioReport,
+    PortfolioArmName,
+    PortfolioArmResult,
+    refine_structure_portfolio,
+)
 from .repro import (
     ReproductionCheckDiff,
     ReproductionPackageReport,
@@ -75,6 +82,10 @@ __all__ = [
     "MaxInflationReport",
     "MemorySnapshot",
     "PhysicsMutagenesisGenerator",
+    "PhysicsPortfolioRefiner",
+    "PhysicsPortfolioReport",
+    "PortfolioArmName",
+    "PortfolioArmResult",
     "ReproductionCheckDiff",
     "ReproductionPackageReport",
     "ReproductionVerificationReport",
@@ -93,6 +104,7 @@ __all__ = [
     "export_reproduction_package",
     "get_memory_snapshot",
     "plan_funnel",
+    "refine_structure_portfolio",
     "screen_and_confirm",
     "verify_reproduction_package",
 ]

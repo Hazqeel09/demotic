@@ -22,11 +22,12 @@ from .evidence import (
 from .io import (
     atom_array_to_pdb_string,
     clean_atom_array,
+    is_gzip_file,
     load_atom_array,
     load_atom_array_from_string,
     write_atom_array,
 )
-from .pose import Pose
+from .pose import Pose, warmup_demotic
 from .prep import StructurePrepReport, prepare_structure
 from .provenance import (
     ProvenanceStamp,
@@ -93,6 +94,7 @@ __all__ = [
     "hash_payload",
     "hash_pose",
     "hash_poses",
+    "is_gzip_file",
     "load_alphafold_complex",
     "load_atom_array",
     "load_atom_array_from_string",
@@ -103,6 +105,7 @@ __all__ = [
     "prepare_structure",
     "residue_charge_at_ph",
     "sanitize_json_value",
+    "warmup_demotic",
     "wilson_ci95",
     "write_atom_array",
 ]

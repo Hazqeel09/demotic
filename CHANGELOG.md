@@ -3,6 +3,50 @@
 All notable changes to **Demotic** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [0.14.0] - 2026-12-02
+
+### Added
+- **11 New Frontier Lean 4.34.1 / Mathlib Kernel-Verified Theorem Families (`demotic.theorems.frontier_ml`, 29 -> 40 total)**:
+  - `certify_flow_matching` (`Formal/Stats/FlowMatch.lean`): Benamou-Brenier kinetic energy floor, Jensen path-straightness ratio, and exact Lipschitz midpoint truncation bound.
+  - `certify_pk_compartment` (`Formal/Biophysics/PKCompartment.lean`): 1-compartment multi-dose exact steady-state accumulation factor, day-1 loading dose $D_L$, clearance AUC, and therapeutic-window $\tau_{\max}$ wall.
+  - `certify_kabsch_rigidity` (`Formal/Geometry/KabschRigid.lean`): SVD proper-rotation chirality guard ($\det(VU^T) = +1$ vs reflection penalty $2\sigma_3$) and exact RMSD rigidity invariant.
+  - `certify_distance_geometry` (`Formal/Geometry/DistGeom.lean`): triangle inequality & Gram matrix positive-semidefiniteness (Euclidean embeddability) gate.
+  - `certify_docking_funnel` (`Formal/Biophysics/FunnelDocking.lean`): funnel slope $\tan\beta$ vs energy-landscape roughness friction $\mu$ capture barrier.
+  - `certify_proper_calibration` (`Formal/Stats/ProperScore.lean`): Murphy Brier-score decomposition (uncertainty - resolution + reliability) and strict calibration excess check.
+  - `certify_ensemble_diversity` (`Formal/Stats/EnsembleBlend.lean`): Krogh-Vedelsby ambiguity decomposition guaranteeing convex ensemble variance reduction.
+  - `certify_split_leakage` (`Formal/Stats/LeakageBound.lean`): homology-cluster effective sample size $N_{\text{eff}}$ and contaminated-split optimistic-bias upper bound.
+  - `certify_multifidelity_surrogate` (`Formal/Stats/MultiFidelity.lean`, `SurrogateParadox.lean`): Peherstorfer-Willcox control-variate optimal $\alpha^*$ variance reduction and strict Surrogate-Paradox reversal guard ($r_{xy}^2 + r_{yz}^2 > 1$).
+  - `certify_diffusion_snr` (`Formal/Stats/DiffusionSNR.lean`): exact log-SNR $\lambda(t)$ monotonicity, DDIM/DDPM signal-to-noise wall, and low-SNR step-schedule certification.
+  - `certify_hessian_quantization` (`Formal/Stats/HessianQuant.lean`): Hessian trace $\text{Tr}(H)\Delta^2/24$ quantization loss floor for FP8/INT8/INT4 macromolecular model deployment.
+- **83-Element OMol25 / HyFF MLIP Bridge, Conservative-Force Audit & Multi-Fidelity Control Variates (`demotic.scoring.mlip`)**:
+  - Expanded `ELEMENT_TO_Z` to all 83 OMol25 elements (`H` through `Bi`), registered `"hyff"` in `discover_mlip_backends()`, and added `HyFFBackend` with explicit net charge and spin multiplicity support.
+  - Added `audit_conservative_forces` (central finite-difference $-\nabla E$ curl/consistency audit catching non-conservative MLFF force heads) and `evaluate_multifidelity_mlip` (Peherstorfer-Willcox control-variate energy estimator with Lean-4 `MultiFidelity.lean` + `SurrogateParadox.lean` certificates).
+- **Zero-Training Deterministic Proof-Carrying Physics Refinement Portfolio (`demotic.pipeline.portfolio_refine`)**:
+  - `PhysicsPortfolioRefiner` & `refine_structure_portfolio`: evaluates deterministic arms (`raw`, SE(3) `pocs`, fixed-backbone `pack`, `pocs_pack`, optional `openmm_heavy`), enforces hard G4 physical-validity feasibility gates (`L-chirality == 1.0`, CA bond RMSD, severe clash cap, CA drift), selects the lowest-energy feasible pose, and attaches Lean-4 `BackboneKin.lean` + `StericPack.lean` + `KabschRigid.lean` certificates (`demotic refine-portfolio`).
+- **Unified All-Atom Multimodal Evaluator (`demotic.validation.multimodal`)**:
+  - `evaluate_ligand_posebusters` & `symmetry_corrected_ligand_rmsd`: exact PoseBusters 2024 RDKit graph-automorphism pocket-aligned ligand RMSD + all 9 chemical/steric checks strictly separating `pb_chemical_valid`, `rmsd_le_2A`, and joint `posebusters_pose_success`.
+  - `evaluate_nucleic_acid_structure` (RNA/DNA C1' Kabsch RMSD, superposition-free C1' lDDT, exact US-align length-scaled RNA TM-score, optional partner contact recall), `evaluate_ion_coordination` (valence shell recovery & mean distance error), `exact_paired_t_power_delta`, and `summarize_clean_vs_contaminated` (homology-leakage split hygiene with Lean-4 `LeakageBound.lean`).
+- **Boltzmann Ensemble Reweighting & Conformational Thermodynamics (`demotic.landscape.boltzmann`)**:
+  - `reweight_boltzmann_ensemble` (`BoltzmannEnsembleReport`): importance-reweights Gibbs / Prefix-Conditioned Boltzmann Generator / Boltz / MD conformational ensembles onto the exact Boltzmann distribution at temperature $T$, computing $F(T)$, $\langle E \rangle$, Shannon entropy $S(T)$, heat capacity $C_v(T)$, reweighted observables, Kish ESS weight-collapse detection (including single-state collapse guard `ess <= 1.01`), and Lean-4 `FeynmanKacSMC.lean` + `EnsembleBlend.lean` certificates.
+- **Zero-PyRosetta Glass-Box BindCraft Filter Presets & JSON Interop (`demotic.planning.protocols`)**:
+  - `BINDCRAFT_FILTER_PRESETS` (`miniprotein_default`, `peptide_strict`, `peptide_relaxed`, `challenging_glycoprotein`, `antibody_vhh`), `evaluate_bindcraft_filters` (live GPU `InterfaceAnalyzer` + C++17 clashscore + optional confidence metrics, sole-blocker rescue routing, Lean-4 `FunnelDocking.lean`), plus lossless `export_bindcraft_filter_json` / `load_bindcraft_filter_json` (`demotic bindcraft-eval`).
+- **Translational Immunogenicity, Cellular/TME Selectivity & Clinical PK Suite (`demotic.design.translational`)**:
+  - `screen_hla_immunogenicity`: 11 global HLA Class-I (9-mer) & Class-II (15-mer core) supertype PSSM engine + pluggable `EPICBackend` protocol + hotspot-preserving de-immunization mutation proposals (`demotic hla-screen`).
+  - `evaluate_cellular_tissue_context` (+ pluggable `CellGemmaBackend` protocol): tumor-vs-healthy expression selectivity ratio, critical-organ off-tumor risk, and spatial TME infiltration scoring.
+  - `analyze_clinical_pk_window`: multi-dose 1-compartment clinical PK simulator with exact day-1 loading dose $D_L$, steady-state peak/trough trajectory, clearance AUC, and Lean-4 `PKCompartment.lean` therapeutic-window certification (`demotic pk-window`).
+- **Proof-Carrying Publication Figure Minter (`demotic.diagnostics.mintfig`)**:
+  - `mint_publication_figure` & `verify_minted_figure`: zero-matplotlib deterministic journal-grade vector SVG + Pillow PNG renderer (Okabe-Ito colorblind-safe palette; `nature_single`, `nature_double`, `science_single`, `cell_double`) cryptographically bound via SHA-256 `*.mint.json` sidecar to source data and verified caption claims — refusing to mint drifted numbers and flagging any post-mint SVG/PNG/data tampering (`demotic mint-figure`, `demotic verify-figure`).
+- **10 Domain Oracles, 85 Strictly Typed MCP Tools & 6 New CLI Commands**:
+  - Expanded `ORACLE_REGISTRY` from 7 to 10 (`bindcraft_filters`, `clinical_pk_window`, `boltzmann_ensemble`).
+  - Expanded `AgentToolbox` from 75 to 85 strictly typed MCP tools (`refine_structure_portfolio`, `evaluate_ligand_posebusters`, `evaluate_nucleic_acid`, `reweight_boltzmann_ensemble`, `screen_hla_immunogenicity`, `analyze_clinical_pk_window`, `evaluate_bindcraft_filters`, `mint_publication_figure`, `verify_minted_figure`, `certify_frontier_barrier`).
+  - Added 6 CLI commands: `demotic refine-portfolio`, `demotic hla-screen`, `demotic pk-window`, `demotic bindcraft-eval`, `demotic mint-figure`, `demotic verify-figure`.
+
+### Fixed
+- **`DEMOTIC-0001` Transparent Gzip Structure I/O (`demotic.core.io`, `demotic.core.pose`)**: Added `is_gzip_file` magic-byte/extension sniffing and transparent `.pdb.gz` / `.cif.gz` / `.mmcif.gz` / `.ent.gz` reading and writing across `load_atom_array`, `write_atom_array`, and `Pose.from_file(..., prepare_ligands=True)`.
+- **`DEMOTIC-0002` Gap-Safe Sub-Millisecond SE(3) Backbone Projection (`demotic.steer.kinematics`, `demotic.core.pose`)**: Rewrote `project_pose_backbone` to apply rigid per-residue coordinate shifts directly via `pose.pose_stack.block_coord_offset[0]` and `pose.with_coords(...)` (eliminating `tmol`'s 2.4 Å bond-gap rejection on severely distorted ML-generated backbones even at $\sigma = 1.50$ Å), added `project_atom_array_backbone` for raw `AtomArray`s, and exposed `allow_chain_breaks=True` on `Pose.from_file`/`Pose.from_atom_array`.
+- **`DEMOTIC-0003` Deterministic Warmup & Clean Protonation Logging (`demotic.core.pose`)**: Added Layer-1 `warmup_demotic()` helper and silenced noisy `atomworks.experimental.protonation` warnings on structure load.
+- **Single-Particle Kish-ESS Collapse Boundary (`demotic.landscape.boltzmann`, `demotic.theorems.biophysics`)**: Guarded `reweight_boltzmann_ensemble` and `certify_smc_steering` against degenerate single-state weight collapse (`kish_ess <= 1.01` for `n >= 2`) when `1 / n >= min_ess_fraction`.
+
 ## [0.13.0] - 2026-12-01
 
 ### Added
