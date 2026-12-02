@@ -1019,7 +1019,7 @@ def proof_audit_cmd(
     device: Annotated[str, typer.Option("--device")] = "cpu",
     json_out: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
-    """Run Demotic's 23-Theorem Proof-Carrying Causal Design Audit (Lean-4 certificates + GlycoSHIELD + DO-NOT-DO vetoes)."""
+    """Run Demotic's 40-Theorem Proof-Carrying Causal Design Audit (Lean-4 certificates + GlycoSHIELD + DO-NOT-DO vetoes)."""
     pose = dm.Pose.from_file(structure, device=device) if structure is not None else None
     rep = dm.proof_carrying_audit(
         target_pose=pose,
