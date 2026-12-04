@@ -20,6 +20,12 @@ from demotic.analysis.interface import InterfaceAnalyzer
 from demotic.analysis.metrics import check_site_steric_clearance
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_pose
+from demotic.design.cellgemma import (
+    PerturbationSpec,
+    codesign_virtual_cell_to_structure,
+    encode_cell_sentence,
+    evaluate_perturbation_benchmark,
+)
 from demotic.design.translational import analyze_clinical_pk_window
 from demotic.diagnostics.mintfig import audit_manuscript_claims
 from demotic.landscape.boltzmann import reweight_boltzmann_ensemble
@@ -54,6 +60,7 @@ OracleId = Literal[
     "orthogonal_selector",
     "preregistered_comparison",
     "manuscript_claim_audit",
+    "virtual_cell_codesign",
 ]
 
 
@@ -170,6 +177,13 @@ ORACLE_REGISTRY: dict[str, OracleRegistryEntry] = {
         category="statistical",
         description="Mintmatter-style automated numeric claim-drift & hallucination audit over sealed Demotic JSON artifacts.",
         required_controls=("sealed_artifact_fact_table",),
+    ),
+    "virtual_cell_codesign": OracleRegistryEntry(
+        oracle_id="virtual_cell_codesign",
+        version="1.0.0",
+        category="physics",
+        description="CellGemma closed-loop virtual-cell-to-structure co-design (Trojan-horse safety, BSB penetration, escape interception) & Pearson-Delta benchmark gate.",
+        required_controls=("population_average_baseline", "healthy_vital_organ_counterfactual", "bsb_transport_ceiling"),
     ),
 }
 
@@ -606,8 +620,7 @@ def run_domain_oracle(
         input_digest = canonical_sha256({"protocol_sha256": prep.protocol_sha256, "n": prep.n_paired})
         summary = f"Oracle `preregistered_comparison` {verdict.upper()}: {prep.summary}"
 
-    else:
-        # manuscript_claim_audit
+    elif oracle_id == "manuscript_claim_audit":
         mrep = audit_manuscript_claims(
             report_text=cfg.get("report_text"),
             explicit_claims=cfg.get("explicit_claims"),
@@ -627,6 +640,101 @@ def run_domain_oracle(
         certs = []
         input_digest = canonical_sha256({"n": mrep.n_claims_checked, "ok": mrep.all_verified})
         summary = f"Oracle `manuscript_claim_audit` {verdict.upper()}: {mrep.summary}"
+
+    else:
+        # virtual_cell_codesign: either Pearson-Delta benchmark mode or closed-loop co-design mode
+        if "observed_deltas" in cfg and "predicted_deltas" in cfg:
+            brep = evaluate_perturbation_benchmark(
+                observed_deltas=cfg["observed_deltas"],
+                predicted_deltas=cfg["predicted_deltas"],
+                population_mean_delta=cfg.get("population_mean_delta"),
+                donor_or_cellline_cluster_sizes=cfg.get("donor_or_cellline_cluster_sizes"),
+                top_k=int(cfg.get("top_k", 20)),
+            )
+            passed = brep.beats_population_baseline
+            verdict = "passed" if passed else "failed"
+            metrics = {
+                "mode": "pearson_delta_benchmark",
+                "n_perturbations": brep.n_perturbations,
+                "n_genes": brep.n_genes,
+                "mean_pearson_delta": round(brep.mean_pearson_delta, 4),
+                "baseline_mean_pearson_delta": round(brep.baseline_mean_pearson_delta, 4),
+                "pearson_delta_lift": round(brep.pearson_delta_lift, 4),
+                "topk_sign_accuracy": round(brep.topk_sign_accuracy, 4),
+                "beats_population_baseline": brep.beats_population_baseline,
+            }
+            certs = [
+                c.to_dict()
+                for c in (brep.split_leakage_certificate, brep.minimax_certificate, brep.fidelity_certificate)
+                if c is not None
+            ]
+            input_digest = canonical_sha256({"mode": "benchmark", "n_p": brep.n_perturbations, "n_g": brep.n_genes})
+            summary = f"Oracle `virtual_cell_codesign` {verdict.upper()}: {brep.summary}"
+        else:
+            tumor_cs = encode_cell_sentence(
+                cfg["tumor_expression_tpm"],
+                cell_type=str(cfg.get("tumor_cell_type", "solid_tumor")),
+                tissue="tumor",
+            )
+            healthy_map = {
+                str(org): encode_cell_sentence(expr, cell_type=f"healthy_{org}", tissue=str(org))
+                for org, expr in cfg["healthy_vital_expression_tpm"].items()
+            }
+            priming_cfg = cfg.get("priming_perturbation")
+            priming_spec = (
+                PerturbationSpec(
+                    name=str(priming_cfg["name"]),
+                    perturbation_class=priming_cfg.get("perturbation_class", "small_molecule"),
+                    smiles=priming_cfg.get("smiles"),
+                    target_genes=tuple(priming_cfg.get("target_genes", ())),
+                    edit_mode=priming_cfg.get("edit_mode", "inhibition"),
+                    dose_uM=priming_cfg.get("dose_uM"),
+                    duration_h=float(priming_cfg.get("duration_h", 24.0)),
+                )
+                if priming_cfg is not None
+                else None
+            )
+            vessel_um = float(cfg.get("median_vessel_distance_um", 110.0))
+            min_tpm = float(cfg.get("min_engageable_tpm", 15.0))
+            crep = codesign_virtual_cell_to_structure(
+                target_gene=str(cfg["target_gene"]),
+                tumor_cell=tumor_cs,
+                healthy_vital_cells=healthy_map,
+                priming_perturbation=priming_spec,
+                pose=pose,
+                interface=cfg.get("interface"),
+                preferred_modality=cfg.get("preferred_modality", "igg_antibody"),
+                median_vessel_distance_um=vessel_um,
+                min_engageable_tpm=min_tpm,
+            )
+            pen_ok = crep.post_penetration_um_by_modality[crep.recommended_modality] >= vessel_um
+            passed = (not crep.trojan_horse_off_tumor_flag) and pen_ok and (crep.post_tumor_tpm >= min_tpm)
+            verdict = "passed" if passed else "failed"
+            metrics = {
+                "mode": "codesign_loop",
+                "target_gene": crep.target_gene,
+                "strategy": crep.strategy,
+                "post_tumor_tpm": round(crep.post_tumor_tpm, 3),
+                "target_fold_lift": round(crep.target_fold_lift, 3),
+                "post_selectivity_ratio": round(crep.post_selectivity_ratio, 3),
+                "trojan_horse_off_tumor_flag": crep.trojan_horse_off_tumor_flag,
+                "bsb_collapse_detected": crep.bsb_collapse_detected,
+                "recommended_modality": crep.recommended_modality,
+                "preemptive_bispecific_partners": list(crep.preemptive_bispecific_partners),
+                "immunogenicity_amplification_factor": round(crep.immunogenicity_amplification_factor, 3),
+            }
+            certs = [
+                c.to_dict()
+                for c in (
+                    crep.turing_fisher_certificate,
+                    crep.epistasis_certificate,
+                    crep.resistance_certificate,
+                    crep.selectivity_certificate,
+                )
+                if c is not None
+            ]
+            input_digest = canonical_sha256({"mode": "codesign", "target": crep.target_gene, "strategy": crep.strategy})
+            summary = f"Oracle `virtual_cell_codesign` {verdict.upper()}: {crep.summary}"
 
     if budget_limit is not None and budget_used > int(budget_limit):
         raise RuntimeError(f"Oracle {oracle_id!r} exceeded budget_limit={budget_limit} (used {budget_used}).")

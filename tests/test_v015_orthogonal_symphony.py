@@ -404,8 +404,8 @@ class TestFrontierAnalysisAndClaimAudit:
 
 
 class TestV015OraclesMCPAndCLI:
-    def test_13_oracles_95_mcp_tools_and_autopilot_brief(self) -> None:
-        assert len(dm.ORACLE_REGISTRY) == 13
+    def test_14_oracles_98_mcp_tools_and_autopilot_brief(self) -> None:
+        assert len(dm.ORACLE_REGISTRY) == 14
         ob_claim = dm.run_domain_oracle(
             "manuscript_claim_audit",
             config={
@@ -418,14 +418,14 @@ class TestV015OraclesMCPAndCLI:
 
         ws = dm.AgentWorkspace(default_device="cpu")
         tb = dm.AgentToolbox(ws)
-        assert len(tb.tool_names) == 95
+        assert len(tb.tool_names) == 98
 
         man = tb.call("get_capability_manifest", {})
         assert man.ok is True
         assert man.data["demotic_version"] == "0.15.0"
-        assert man.data["n_tools"] == 95
+        assert man.data["n_tools"] == 98
         assert man.data["n_lean4_theorems"] == 56
-        assert man.data["n_domain_oracles"] == 13
+        assert man.data["n_domain_oracles"] == 14
 
         assert tb.call("load_pose", {"path": str(PTC_PDB), "pose_id": "ptc"}).ok
         assert tb.call("load_pose", {"path": str(UBQ_PDB), "pose_id": "ubq"}).ok
@@ -484,3 +484,274 @@ class TestV015OraclesMCPAndCLI:
         r_tme = runner.invoke(app, ["spatial-tme", str(tme_p)])
         assert r_tme.exit_code == 0, r_tme.output
         assert json.loads(r_tme.output)["phenotype"] == "immune_inflamed"
+
+        vc_p = tmp_path / "vc.json"
+        vc_p.write_text(
+            json.dumps({
+                "target_gene": "GPNMB",
+                "tumor_expression_tpm": {"GPNMB": 2.0, "BRAF": 40.0, "MAP2K1": 35.0, "MAPK1": 45.0, "MITF": 18.0, "TFEB": 15.0},
+                "healthy_vital_expression_tpm": {
+                    "heart": {"GPNMB": 0.5, "BRAF": 2.0, "MAP2K1": 4.0, "MAPK1": 5.0, "MITF": 0.0, "TFEB": 0.1},
+                    "liver": {"GPNMB": 0.6, "BRAF": 2.0, "MAP2K1": 4.0, "MAPK1": 5.0, "MITF": 0.0, "TFEB": 0.1},
+                },
+                "priming_perturbation": {"name": "trametinib", "perturbation_class": "small_molecule", "dose_uM": 1.0},
+                "preferred_modality": "igg_antibody",
+                "median_vessel_distance_um": 140.0,
+            }),
+            encoding="utf-8",
+        )
+        r_vc = runner.invoke(app, ["virtual-cell", str(vc_p), "-s", str(PTC_PDB), "-i", "E_I"])
+        assert r_vc.exit_code == 0, r_vc.output
+        vc_out = json.loads(r_vc.output)
+        assert vc_out["target_fold_lift"] > 2.0
+        assert vc_out["acidic_tme_electrostatic_shift_kcal_mol"] is not None
+
+
+# ---------------------------------------------------------------------------
+# 7. Closed-Loop CellGemma Virtual-Cell-to-Structure Co-Design & Benchmark
+# ---------------------------------------------------------------------------
+
+
+class TestCellGemmaVirtualCellCoDesign:
+    def test_cell_sentence_encoding_decoding_and_hf_prompt_parser(self) -> None:
+        cs = dm.encode_cell_sentence(
+            {"gpnmb": 2.0, "BRAF": 50.0, "MITF": 20.0, "HLA-A": 20.0},
+            cell_type="thyroid_carcinoma",
+            tissue="thyroid",
+            donor_id="PT01",
+        )
+        # Expression descending; equal-TPM tie broken lexicographically (HLA-A < MITF)
+        assert cs.ordered_genes == ("BRAF", "HLA-A", "MITF", "GPNMB")
+        ct, ti, genes = dm.decode_cell_sentence(cs.as_text())
+        assert ct == "thyroid_carcinoma" and ti == "thyroid" and genes == cs.ordered_genes
+
+        pert = dm.PerturbationSpec(
+            name="trametinib",
+            perturbation_class="small_molecule",
+            smiles="CC1=C2C(=C(N(C1=O)C)NC3=C(C=C(C=C3)I)F)C(=O)N(C(=O)N2C4=CC(=CC=C4)NC(=O)C)C5CC5",
+            dose_uM=1.0,
+            ppi_neighbors={"MAP2K1": ("MAPK1", "MITF")},
+        )
+        prompt = dm.HuggingFaceCellGemmaBackend.format_prompt(cs, pert)
+        assert "CELL_SENTENCE:" in prompt and "SMILES:" in prompt and "PPI_CONTEXT:" in prompt
+        parsed = dm.HuggingFaceCellGemmaBackend.parse_residual_tokens("+GPNMB +MITF -MAPK1 +HLA-A")
+        assert parsed["GPNMB"] > parsed["MITF"] > 0.0 and parsed["MAPK1"] < 0.0
+
+        disc = dm.discover_cellgemma_backend()
+        assert disc["model_id"] == "google/cellgemma-e4b"
+
+        # Backward compatibility with translational.evaluate_cellular_tissue_context
+        vc = dm.MechanisticPathwayVirtualCell()
+        assert isinstance(vc, dm.CellGemmaBackend)
+        tctx = dm.evaluate_cellular_tissue_context(
+            target_gene="EGFR",
+            tumor_expression_tpm=80.0,
+            healthy_tissue_tpm={"heart": 2.0, "liver": 3.0},
+            cellgemma_backend=vc,
+        )
+        assert "efficacy_score" in tctx.perturbation_metrics
+        assert tctx.perturbation_metrics["bypass_escape_pressure_lfc"] > 0.0
+
+    def test_antigen_sensitization_vs_bsb_paradox_gpnmb_thyroid(self) -> None:
+        # Antigen-low thyroid tumor (GPNMB=2.5 TPM) vs healthy vital organs (zero MITF/TFEB!)
+        tumor = dm.encode_cell_sentence(
+            {"GPNMB": 2.5, "BRAF": 45.0, "MAP2K1": 40.0, "MAPK1": 50.0, "MITF": 22.0, "TFEB": 18.0, "HLA-A": 15.0},
+            cell_type="thyroid_tumor",
+            tissue="thyroid",
+        )
+        healthy = {
+            "heart": dm.encode_cell_sentence(
+                {"GPNMB": 0.4, "BRAF": 2.0, "MAP2K1": 4.0, "MAPK1": 5.0, "MITF": 0.0, "TFEB": 0.0},
+                cell_type="cardiomyocyte",
+                tissue="heart",
+            ),
+            "brain": dm.encode_cell_sentence(
+                {"GPNMB": 0.5, "BRAF": 2.0, "MAP2K1": 3.0, "MAPK1": 4.0, "MITF": 0.0, "TFEB": 0.0},
+                cell_type="neuron",
+                tissue="brain",
+            ),
+            "liver": dm.encode_cell_sentence(
+                {"GPNMB": 0.6, "BRAF": 1.5, "MAP2K1": 3.0, "MAPK1": 4.0, "MITF": 0.0, "TFEB": 0.0},
+                cell_type="hepatocyte",
+                tissue="liver",
+            ),
+        }
+        tram = dm.PerturbationSpec(name="trametinib", perturbation_class="small_molecule", dose_uM=1.0)
+        rep = dm.codesign_virtual_cell_to_structure(
+            target_gene="GPNMB",
+            tumor_cell=tumor,
+            healthy_vital_cells=healthy,
+            priming_perturbation=tram,
+            preferred_modality="igg_antibody",
+            median_vessel_distance_um=145.0,
+        )
+        # Selective tumor antigen sensitization achieved without Trojan-horse vital organ lift
+        assert rep.post_tumor_tpm > rep.pre_tumor_tpm * 3.0
+        assert rep.post_selectivity_ratio > rep.pre_selectivity_ratio
+        assert rep.trojan_horse_off_tumor_flag is False
+        # BSB PARADOX CAUGHT: priming lifted GPNMB density -> trapped IgG (<145 um) -> auto-switched modality!
+        assert rep.bsb_collapse_detected is True
+        assert rep.post_penetration_um_by_modality["igg_antibody"] < 145.0
+        assert rep.recommended_modality in ("vhh_nanobody", "miniprotein", "small_molecule")
+        assert rep.post_penetration_um_by_modality[rep.recommended_modality] >= 145.0
+        assert rep.epistasis_certificate is not None
+        assert rep.turing_fisher_certificate is not None
+
+    def test_preemptive_bispecific_escape_hla_amplification_and_trojan_horse(self) -> None:
+        ptc = dm.Pose.from_file(PTC_PDB, device="cpu")
+        tumor = dm.encode_cell_sentence(
+            {"EGFR": 60.0, "MET": 8.0, "AXL": 6.0, "ERBB3": 7.0, "STAT1": 25.0, "JAK1": 25.0, "JAK2": 20.0, "HLA-A": 20.0, "B2M": 25.0, "CD274": 4.0},
+            cell_type="nsclc_tumor",
+            tissue="lung_tumor",
+        )
+        healthy = {
+            "heart": dm.encode_cell_sentence({"EGFR": 1.0, "STAT1": 5.0, "HLA-A": 10.0}, cell_type="heart", tissue="heart"),
+            "liver": dm.encode_cell_sentence({"EGFR": 2.0, "STAT1": 5.0, "HLA-A": 10.0}, cell_type="liver", tissue="liver"),
+        }
+        ifng = dm.PerturbationSpec(name="IFNG", perturbation_class="cytokine", edit_mode="stimulation")
+        rep = dm.codesign_virtual_cell_to_structure(
+            target_gene="EGFR",
+            tumor_cell=tumor,
+            healthy_vital_cells=healthy,
+            priming_perturbation=ifng,
+            pose=ptc,
+            interface="E_I",
+            preferred_modality="miniprotein",
+            median_vessel_distance_um=110.0,
+        )
+        # Pre-emptive bispecific catches MET / AXL / ERBB3 / CD274 escape receptors!
+        assert rep.strategy == "preemptive_bispecific_interception"
+        assert len(rep.preemptive_bispecific_partners) >= 1
+        assert any(g in ("MET", "AXL", "ERBB3", "CD274") for g in rep.preemptive_bispecific_partners)
+        # Priming-amplified immunogenicity coupling + real acidic-TME electrostatic shift on 2PTC
+        assert rep.mhc1_presentation_lift_lfc > 0.5
+        assert rep.immunogenicity_amplification_factor > 1.4
+        assert rep.hla_report is not None and rep.effective_amplified_hla_burden is not None
+        assert rep.effective_amplified_hla_burden >= rep.hla_report.population_weighted_burden
+        assert rep.acidic_tme_electrostatic_shift_kcal_mol is not None
+
+        # Trojan-horse rejection when healthy heart expresses high target (off-tumor toxicity!)
+        toxic_healthy = {
+            "heart": dm.encode_cell_sentence({"EGFR": 35.0, "STAT1": 20.0}, cell_type="heart", tissue="heart"),
+        }
+        rep_tox = dm.codesign_virtual_cell_to_structure(
+            target_gene="EGFR",
+            tumor_cell=tumor,
+            healthy_vital_cells=toxic_healthy,
+            preferred_modality="miniprotein",
+        )
+        assert rep_tox.trojan_horse_off_tumor_flag is True
+        assert rep_tox.strategy == "abort_off_tumor_toxicity"
+
+        # Combinatorial screen ranks single + pairwise combinations
+        cands = dm.screen_combinatorial_perturbations(
+            target_gene="GPNMB",
+            tumor_cell=dm.encode_cell_sentence({"GPNMB": 2.0, "MAP2K1": 40.0, "MAPK1": 45.0, "MITF": 20.0, "HDAC1": 35.0}),
+            healthy_vital_cells={"heart": dm.encode_cell_sentence({"GPNMB": 0.4, "MITF": 0.0, "HDAC1": 5.0})},
+            candidate_perturbations=[
+                dm.PerturbationSpec(name="trametinib", perturbation_class="small_molecule"),
+                dm.PerturbationSpec(name="vorinostat", perturbation_class="small_molecule"),
+            ],
+            include_pairwise_combinations=True,
+        )
+        assert len(cands) == 3  # 2 singles + 1 pairwise combination
+        assert cands[0].target_fold_lift > 2.0
+
+    def test_pearson_delta_benchmark_oracle_and_mcp_tools(self) -> None:
+        rng = np.random.default_rng(19)
+        genes = [f"G{i:02d}" for i in range(40)]
+        pop_mean = rng.normal(0.0, 0.3, size=40)
+        obs: dict[str, dict[str, float]] = {}
+        pred_good: dict[str, dict[str, float]] = {}
+        pred_pop_only: dict[str, dict[str, float]] = {}
+        for k in range(12):
+            spec_delta = rng.normal(0.0, 1.0, size=40)
+            y = pop_mean + spec_delta
+            p_good = pop_mean + 0.85 * spec_delta + rng.normal(0.0, 0.2, size=40)
+            p_base = pop_mean + rng.normal(0.0, 0.02, size=40)
+            obs[f"pert_{k}"] = dict(zip(genes, y.tolist(), strict=True))
+            pred_good[f"pert_{k}"] = dict(zip(genes, p_good.tolist(), strict=True))
+            pred_pop_only[f"pert_{k}"] = dict(zip(genes, p_base.tolist(), strict=True))
+
+        # 1. Strong model clears Pearson-Delta benchmark & Lean-4 minimax/fidelity proofs
+        b_good = dm.evaluate_perturbation_benchmark(
+            observed_deltas=obs,
+            predicted_deltas=pred_good,
+            donor_or_cellline_cluster_sizes=[1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+        )
+        assert b_good.beats_population_baseline is True
+        assert b_good.mean_pearson_delta > 0.80
+        assert b_good.pearson_delta_lift > 0.30
+        assert b_good.split_leakage_certificate is not None
+        assert b_good.split_leakage_certificate.verdict == "certified"
+
+        # 2. Population-average-only model fails to beat baseline
+        b_pop = dm.evaluate_perturbation_benchmark(observed_deltas=obs, predicted_deltas=pred_pop_only)
+        assert b_pop.beats_population_baseline is False
+
+        # 3. Leaked donor/cell-line cluster sizes REFUSED by Lean-4 SplitLeakage.lean!
+        b_leak = dm.evaluate_perturbation_benchmark(
+            observed_deltas=obs,
+            predicted_deltas=pred_good,
+            donor_or_cellline_cluster_sizes=[10, 10, 10],
+        )
+        assert b_leak.split_leakage_certificate is not None
+        assert b_leak.split_leakage_certificate.verdict == "refused"
+        assert b_leak.beats_population_baseline is False
+
+        # 4. 14th Domain Oracle (`virtual_cell_codesign`) in BOTH benchmark & codesign modes + digest verification
+        ob_bench = dm.run_domain_oracle(
+            "virtual_cell_codesign",
+            config={"observed_deltas": obs, "predicted_deltas": pred_good},
+        )
+        assert ob_bench.passed is True and dm.verify_oracle_bundle_digest(ob_bench) is True
+
+        ob_code = dm.run_domain_oracle(
+            "virtual_cell_codesign",
+            config={
+                "target_gene": "GPNMB",
+                "tumor_expression_tpm": {"GPNMB": 4.5, "BRAF": 45.0, "MAP2K1": 40.0, "MAPK1": 50.0, "MITF": 22.0, "TFEB": 18.0},
+                "healthy_vital_expression_tpm": {"heart": {"GPNMB": 0.4, "MITF": 0.0, "TFEB": 0.0}},
+                "priming_perturbation": {"name": "trametinib", "perturbation_class": "small_molecule", "dose_uM": 1.0},
+                "preferred_modality": "igg_antibody",
+                "median_vessel_distance_um": 145.0,
+                "min_engageable_tpm": 15.0,
+            },
+        )
+        assert ob_code.passed is True and dm.verify_oracle_bundle_digest(ob_code) is True
+        assert ob_code.metrics["bsb_collapse_detected"] is True
+
+        # 5. All 3 new MCP tools work end-to-end
+        ws = dm.AgentWorkspace(default_device="cpu")
+        tb = dm.AgentToolbox(ws)
+        assert tb.call("load_pose", {"path": str(PTC_PDB), "pose_id": "ptc"}).ok
+        r_sh = tb.call(
+            "predict_virtual_cell_shift",
+            {
+                "expression_tpm": {"GPNMB": 2.0, "MAP2K1": 40.0, "MAPK1": 45.0, "MITF": 20.0},
+                "perturbation_name": "trametinib",
+                "perturbation_class": "small_molecule",
+            },
+        )
+        assert r_sh.ok is True and r_sh.data["residual_lfc"]["GPNMB"] > 0.5
+
+        r_cd = tb.call(
+            "codesign_virtual_cell_to_structure",
+            {
+                "target_gene": "GPNMB",
+                "tumor_expression_tpm": {"GPNMB": 2.5, "MAP2K1": 40.0, "MAPK1": 45.0, "MITF": 20.0, "TFEB": 15.0},
+                "healthy_vital_expression_tpm": {"heart": {"GPNMB": 0.4, "MITF": 0.0, "TFEB": 0.0}},
+                "priming_name": "trametinib",
+                "pose_id": "ptc",
+                "interface": "E_I",
+                "preferred_modality": "igg_antibody",
+                "median_vessel_distance_um": 145.0,
+            },
+        )
+        assert r_cd.ok is True and r_cd.data["bsb_collapse_detected"] is True
+
+        r_bm = tb.call(
+            "evaluate_perturbation_benchmark",
+            {"observed_deltas": obs, "predicted_deltas": pred_good},
+        )
+        assert r_bm.ok is True and r_bm.data["beats_population_baseline"] is True

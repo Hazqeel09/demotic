@@ -1562,3 +1562,61 @@ def autopilot_brief_cmd(
         raise typer.BadParameter(str(r_load.error_message))
     resp = tb.call("openbox_autopilot_brief", {"pose_id": "target", "interface": interface, "preset": preset})
     typer.echo(_dump_json(resp.to_dict()))
+
+
+@app.command("virtual-cell")
+def virtual_cell_cmd(
+    spec_json: Annotated[Path, typer.Argument(help="JSON spec for CellGemma closed-loop co-design or Pearson-Delta benchmark.")],
+    structure: Annotated[Path | None, typer.Option("-s", "--structure", help="Optional PDB/mmCIF structure for 3D HLA & acidic-TME coupling.")] = None,
+    interface: Annotated[str | None, typer.Option("-i", "--interface", help="Optional interface split when --structure is given.")] = None,
+    device: Annotated[str, typer.Option("--device")] = "cpu",
+) -> None:
+    """Run CellGemma virtual-cell-to-structure co-design or Pearson-Delta benchmark audit."""
+    raw = json.loads(spec_json.read_text(encoding="utf-8"))
+    if "observed_deltas" in raw and "predicted_deltas" in raw:
+        brep = dm.evaluate_perturbation_benchmark(
+            observed_deltas=raw["observed_deltas"],
+            predicted_deltas=raw["predicted_deltas"],
+            population_mean_delta=raw.get("population_mean_delta"),
+            donor_or_cellline_cluster_sizes=raw.get("donor_or_cellline_cluster_sizes"),
+            top_k=int(raw.get("top_k", 20)),
+        )
+        typer.echo(_dump_json(brep.to_dict()))
+        return
+
+    tumor_cs = dm.encode_cell_sentence(
+        raw["tumor_expression_tpm"],
+        cell_type=str(raw.get("tumor_cell_type", "solid_tumor")),
+        tissue="tumor",
+    )
+    healthy_map = {
+        str(org): dm.encode_cell_sentence(expr, cell_type=f"healthy_{org}", tissue=str(org))
+        for org, expr in raw["healthy_vital_expression_tpm"].items()
+    }
+    priming_cfg = raw.get("priming_perturbation")
+    priming_spec = (
+        dm.PerturbationSpec(
+            name=str(priming_cfg["name"]),
+            perturbation_class=priming_cfg.get("perturbation_class", "small_molecule"),
+            smiles=priming_cfg.get("smiles"),
+            target_genes=tuple(priming_cfg.get("target_genes", ())),
+            edit_mode=priming_cfg.get("edit_mode", "inhibition"),
+            dose_uM=priming_cfg.get("dose_uM"),
+            duration_h=float(priming_cfg.get("duration_h", 24.0)),
+        )
+        if priming_cfg is not None
+        else None
+    )
+    pose = dm.Pose.from_file(structure, device=device) if structure is not None else None
+    crep = dm.codesign_virtual_cell_to_structure(
+        target_gene=str(raw["target_gene"]),
+        tumor_cell=tumor_cs,
+        healthy_vital_cells=healthy_map,
+        priming_perturbation=priming_spec,
+        pose=pose,
+        interface=interface,
+        preferred_modality=raw.get("preferred_modality", "igg_antibody"),
+        median_vessel_distance_um=float(raw.get("median_vessel_distance_um", 110.0)),
+        min_engageable_tpm=float(raw.get("min_engageable_tpm", 15.0)),
+    )
+    typer.echo(_dump_json(crep.to_dict()))

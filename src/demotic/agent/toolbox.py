@@ -35,6 +35,16 @@ from demotic.dbtl.active_learning import AcquisitionKind, ActiveLearningAdvisor
 from demotic.dbtl.imports import ColumnMapping, preview_experimental_csv
 from demotic.dbtl.ledger import CensoringKind, DBTLLedger, OutcomeStatus
 from demotic.design.antibody import analyze_antibody_interface, annotate_antibody
+from demotic.design.cellgemma import (
+    EditMode,
+    MechanisticPathwayVirtualCell,
+    PerturbationClass,
+    PerturbationSpec,
+    codesign_virtual_cell_to_structure,
+    discover_cellgemma_backend,
+    encode_cell_sentence,
+    evaluate_perturbation_benchmark,
+)
 from demotic.design.developability import (
     compute_aggregation_propensity,
     compute_developability,
@@ -1225,6 +1235,47 @@ class OpenBoxAutopilotBriefInput(BaseModel):
     ph: float = Field(default=7.4, ge=1.0, le=14.0, description="Solution pH for electrostatics audit.")
 
 
+class PredictVirtualCellShiftInput(BaseModel):
+    expression_tpm: dict[str, float] = Field(description="Baseline single-cell / bulk gene expression map (gene -> TPM >= 0).")
+    perturbation_name: str = Field(description="Drug, cytokine, CRISPR, or regimen identifier (e.g. 'trametinib', 'IFNG', 'osimertinib').")
+    perturbation_class: PerturbationClass = Field(default="small_molecule", description="CellGemma perturbation class.")
+    smiles: str | None = Field(default=None, description="Optional small-molecule SMILES string.")
+    target_genes: list[str] = Field(default_factory=list, description="Target gene symbol(s) for CRISPR or targeted blockade.")
+    edit_mode: EditMode = Field(default="inhibition", description="Perturbation mode (knockout, knockdown, inhibition, activation, stimulation).")
+    dose_uM: float | None = Field(default=None, ge=0.0, description="Optional drug dose in uM.")
+    duration_h: float = Field(default=24.0, gt=0.0, description="Perturbation exposure duration in hours.")
+    cell_type: str = Field(default="solid_tumor", description="Cell-type annotation for the CellSentence header.")
+    tissue: str = Field(default="tumor", description="Tissue annotation for the CellSentence header.")
+    ppi_neighbors: dict[str, list[str]] = Field(default_factory=dict, description="Optional local STRING PPI neighborhood context.")
+
+
+class CoDesignVirtualCellToStructureInput(BaseModel):
+    target_gene: str = Field(description="Surface target gene symbol (e.g. 'GPNMB', 'EGFR', 'ERBB2').")
+    tumor_expression_tpm: dict[str, float] = Field(description="Baseline tumor cell gene expression map (TPM).")
+    healthy_vital_expression_tpm: dict[str, dict[str, float]] = Field(
+        description="Healthy vital-organ baseline expression maps (e.g. {'heart': {...}, 'brain': {...}, 'lung': {...}, 'liver': {...}})."
+    )
+    priming_name: str | None = Field(default=None, description="Optional priming drug/cytokine name (e.g. 'trametinib', 'IFNG', 'vorinostat').")
+    priming_class: PerturbationClass = Field(default="small_molecule", description="Priming perturbation class.")
+    priming_smiles: str | None = Field(default=None, description="Optional priming drug SMILES.")
+    priming_target_genes: list[str] = Field(default_factory=list, description="Optional priming target genes (for CRISPR priming).")
+    priming_dose_uM: float | None = Field(default=None, ge=0.0, description="Optional priming dose in uM.")
+    pose_id: str | None = Field(default=None, description="Optional loaded workspace Pose handle for 3D HLA + acidic-TME electrostatics coupling.")
+    interface: str | None = Field(default=None, description="Optional complex interface split (e.g. 'E_I') when pose_id is supplied.")
+    binder_chain: str | None = Field(default=None, description="Optional binder chain ID for priming-amplified HLA screening.")
+    preferred_modality: ModalityTransport = Field(default="igg_antibody", description="Initial biologic modality before BSB paradox audit.")
+    median_vessel_distance_um: float = Field(default=110.0, gt=0.0, description="Median tumor-to-vessel Krogh distance in um.")
+    min_engageable_tpm: float = Field(default=15.0, ge=0.0, description="Minimum post-priming tumor target TPM required for effective engagement.")
+
+
+class EvaluatePerturbationBenchmarkInput(BaseModel):
+    observed_deltas: dict[str, dict[str, float]] = Field(description="Ground-truth observed per-perturbation gene LFC deltas.")
+    predicted_deltas: dict[str, dict[str, float]] = Field(description="Model-predicted per-perturbation gene LFC deltas.")
+    population_mean_delta: dict[str, float] | None = Field(default=None, description="Optional fixed population-average baseline shift vector.")
+    donor_or_cellline_cluster_sizes: list[int] | None = Field(default=None, description="Optional cluster sizes for Lean-4 SplitLeakage.lean audit.")
+    top_k: int = Field(default=20, ge=1, le=500, description="Top-k residual DEG count for directional sign accuracy and Jaccard.")
+
+
 # ---------------------------------------------------------------------------
 # Tool Response & Tool Spec
 # ---------------------------------------------------------------------------
@@ -1966,6 +2017,24 @@ class AgentToolbox:
             "Compact (<800-token) OpenBox autopilot brief designed so even small/weak LLMs stay valid: summarizes geometry, clashes, electrostatics, BindCraft/counterfactuals, DO-NOT-MUTATE disulfides/ligands, vetoes, and the exact single next JSON tool call.",
             OpenBoxAutopilotBriefInput,
             self._handle_openbox_autopilot_brief,
+        )
+        self._register(
+            "predict_virtual_cell_shift",
+            "CellGemma two-stage virtual-cell perturbation predictor: encodes expression into a whole-gene CellSentence, predicts Stage-1 ranked residual +GENE/-GENE tokens and Stage-2 continuous LFC/TPM shifts relative to population-average baseline, and flags resistance & MHC-I shifts.",
+            PredictVirtualCellShiftInput,
+            self._handle_predict_virtual_cell_shift,
+        )
+        self._register(
+            "codesign_virtual_cell_to_structure",
+            "Closed-loop CellGemma Virtual-Cell <-> 3D Structure <-> Spatial TME co-design: solves the Antigen-Sensitization vs. Binding-Site Barrier paradox, flags Trojan-horse off-tumor priming, synthesizes pre-emptive bispecific escape partners, amplifies HLA burden on MHC-I lift, and attaches Lean-4 proofs.",
+            CoDesignVirtualCellToStructureInput,
+            self._handle_codesign_virtual_cell_to_structure,
+        )
+        self._register(
+            "evaluate_perturbation_benchmark",
+            "CellGemma Pearson-Delta perturbation generalization auditor vs population-average baseline, certified by Lean-4 SplitLeakage.lean, FanoLeCam.lean, and ContrastiveInfo.lean.",
+            EvaluatePerturbationBenchmarkInput,
+            self._handle_evaluate_perturbation_benchmark,
         )
 
     def _handle_load_pose(self, inp: LoadPoseInput) -> ToolResponse:
@@ -4888,4 +4957,104 @@ class AgentToolbox:
             data=brief,
             next_suggested_tools=(str(next_call["tool"]),),
             guardrails=tuple(do_not_do),
+        )
+
+    def _handle_predict_virtual_cell_shift(self, inp: PredictVirtualCellShiftInput) -> ToolResponse:
+        cs = encode_cell_sentence(inp.expression_tpm, cell_type=inp.cell_type, tissue=inp.tissue)
+        ppi = {k: tuple(v) for k, v in inp.ppi_neighbors.items()}
+        pert = PerturbationSpec(
+            name=inp.perturbation_name,
+            perturbation_class=inp.perturbation_class,
+            smiles=inp.smiles,
+            target_genes=tuple(inp.target_genes),
+            edit_mode=inp.edit_mode,
+            dose_uM=inp.dose_uM,
+            duration_h=inp.duration_h,
+            ppi_neighbors=ppi,
+        )
+        vc = MechanisticPathwayVirtualCell()
+        shift = vc.predict_shift(cs, pert)
+        data = shift.to_dict()
+        data["cell_sentence"] = cs.to_dict()
+        data["backend_discovery"] = discover_cellgemma_backend()
+        guards = [
+            f"Resistance pathway activated: {flag}" for flag in shift.activated_resistance_pathways[:4]
+        ]
+        if shift.antigen_presentation_delta_lfc >= 0.4:
+            guards.append(
+                f"MHC-I machinery elevated ({shift.antigen_presentation_delta_lfc:+.2f} LFC): "
+                "audit binder T-cell immunogenicity via `screen_hla_immunogenicity`."
+            )
+        return ToolResponse(
+            ok=True,
+            tool="predict_virtual_cell_shift",
+            summary=shift.summary,
+            data=data,
+            next_suggested_tools=("codesign_virtual_cell_to_structure", "evaluate_perturbation_benchmark"),
+            guardrails=tuple(guards),
+        )
+
+    def _handle_codesign_virtual_cell_to_structure(self, inp: CoDesignVirtualCellToStructureInput) -> ToolResponse:
+        tumor_cs = encode_cell_sentence(inp.tumor_expression_tpm, cell_type="solid_tumor", tissue="tumor")
+        healthy_map = {
+            org: encode_cell_sentence(expr, cell_type=f"healthy_{org}", tissue=org)
+            for org, expr in inp.healthy_vital_expression_tpm.items()
+        }
+        priming = (
+            PerturbationSpec(
+                name=inp.priming_name,
+                perturbation_class=inp.priming_class,
+                smiles=inp.priming_smiles,
+                target_genes=tuple(inp.priming_target_genes),
+                dose_uM=inp.priming_dose_uM,
+            )
+            if inp.priming_name is not None
+            else None
+        )
+        pose = self.workspace.get(inp.pose_id) if inp.pose_id is not None else None
+        rep = codesign_virtual_cell_to_structure(
+            target_gene=inp.target_gene,
+            tumor_cell=tumor_cs,
+            healthy_vital_cells=healthy_map,
+            priming_perturbation=priming,
+            pose=pose,
+            interface=inp.interface,
+            binder_chain=inp.binder_chain,
+            preferred_modality=inp.preferred_modality,
+            median_vessel_distance_um=inp.median_vessel_distance_um,
+            min_engageable_tpm=inp.min_engageable_tpm,
+        )
+        next_tools = tuple(
+            dict.fromkeys(str(c["tool"]) for c in rep.recommended_next_calls if "tool" in c)
+        ) or ("plan_design_campaign",)
+        return ToolResponse(
+            ok=True,
+            tool="codesign_virtual_cell_to_structure",
+            pose_id=inp.pose_id,
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=next_tools,
+            guardrails=rep.do_not_do,
+        )
+
+    def _handle_evaluate_perturbation_benchmark(self, inp: EvaluatePerturbationBenchmarkInput) -> ToolResponse:
+        rep = evaluate_perturbation_benchmark(
+            observed_deltas=inp.observed_deltas,
+            predicted_deltas=inp.predicted_deltas,
+            population_mean_delta=inp.population_mean_delta,
+            donor_or_cellline_cluster_sizes=inp.donor_or_cellline_cluster_sizes,
+            top_k=inp.top_k,
+        )
+        guards: list[str] = []
+        if not rep.beats_population_baseline:
+            guards.append("Model did NOT certify a statistically distinguishable lift over the population-average baseline.")
+        if rep.split_leakage_certificate is not None and rep.split_leakage_certificate.verdict != "certified":
+            guards.append(rep.split_leakage_certificate.summary)
+        return ToolResponse(
+            ok=True,
+            tool="evaluate_perturbation_benchmark",
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("codesign_virtual_cell_to_structure", "run_domain_oracle"),
+            guardrails=tuple(guards),
         )
