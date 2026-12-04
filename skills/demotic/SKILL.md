@@ -1,33 +1,35 @@
 ---
 name: demotic
-description: Run GPU-native, Glass-Box & Proof-Carrying macromolecular modeling, protein/ligand/RNA/ion evaluation, zero-training SE(3) physics refinement, 83-element MLIPs, Boltzmann ensemble reweighting, BindCraft filtering, HLA/PK translational checks, ARAH interop, and verified publication figure minting with Demotic (40 Lean-4 proofs, 10 Domain Oracles, 85 MCP tools).
+description: Run GPU-native, Glass-Box & Proof-Carrying macromolecular modeling, orthogonal physics reranking, pre-registered parity audits, closed-loop CellGemma virtual-cell-to-structure co-design, protein/ligand/RNA/ion evaluation, zero-training SE(3) refinement, 83-element MLIPs, Boltzmann/Markov ensembles, BindCraft filtering, electrostatics, spatial TME, HLA/PK safety, ARAH interop, and verified figure/claim auditing with Demotic (56 Lean-4 proofs, 14 Domain Oracles, 98 MCP tools).
 ---
 
 # Demotic Scientific Agent Skill
 
-Use **Demotic** (`demotic==0.14.0`) whenever a task involves macromolecular structure scoring, relaxation, zero-training SE(3) physics refinement, protein–protein / protein–ligand / RNA / DNA / ion evaluation, BindCraft-compatible binder filtering, Boltzmann ensemble reweighting, 11-supertype HLA immunogenicity & clinical PK window checks, ARAH proven-claim oracle execution, proof-carrying publication figure minting, pre-flight designability compilation, explicit-solvent OpenMM MD, inverse folding, cross-family structure verification, or closed-loop DBTL optimization.
+Use **Demotic** (`demotic==0.15.0`) whenever a task involves macromolecular structure scoring, relaxation, zero-training SE(3) physics refinement, orthogonal all-atom reranking of multi-model predictions (AF3/OpenDDE/Protenix), pre-registered condition-parity benchmark verification, closed-loop CellGemma (`google/cellgemma-e4b`) virtual-cell-to-structure co-design, protein–protein / protein–ligand / RNA / DNA / ion evaluation, BindCraft-compatible binder filtering, screened Debye-Huckel/Thole electrostatics, spatial TME penetration, Boltzmann & Markov ensemble checks, 11-supertype HLA immunogenicity & clinical PK windows, ARAH proven-claim oracle execution, proof-carrying figure minting & numeric claim-drift auditing, explicit-solvent OpenMM MD, inverse folding, or closed-loop DBTL optimization.
 
-## Standard Glass-Box Workflow (85 Typed Tools · 40 Lean-4 Proofs · 10 Oracles)
+## Standard Glass-Box Workflow (98 Typed Tools · 56 Lean-4 Proofs · 14 Oracles)
 
-Always compile designability and audit specs *before* spending GPU hours or mutating/relaxing so you catch impossible constraints early, preserve binding anchors, disulfide bonds, and ligands, and prove every step:
+Always start weak or strong agent loops with `openbox_autopilot_brief` (or `plan_design_campaign` + `proof_carrying_audit`) *before* spending GPU hours or mutating/relaxing so you catch impossible specs early, preserve binding anchors, disulfide bonds, and ligands, and prove every step:
 
-1. **Designability-First Pre-Flight Compilation & Triage (`plan_design_campaign` + `proof_carrying_audit` + `guided_triage`)**:
-   - Run `plan_design_campaign` or `discover_epitopes` + `audit_design_spec` BEFORE spending GPU hours to gate target designability, auto-rescue blanket-glycan spec collapses, discover exposed/GlycoSHIELD-free/6 Å reachable patches, pick attractor-safe binder lengths (avoiding 73–76 aa ubiquitin), and select the optimal SNR-regime draw schedule.
-   - Use `proof_carrying_audit` and `certify_frontier_barrier` to check all 40 Lean-4 / Mathlib theorem barriers with exact rational arithmetic and explicit `do_not_do` vetoes.
-2. **Deep Audit, BindCraft Filtering & Translational Safety**:
-   - `diagnose_pose`, `evaluate_bindcraft_filters` (zero-PyRosetta BindCraft presets + sole-blocker routing), `probe_interface_counterfactuals` (matched-control hotspots/clashes), `analyze_antibody`, `analyze_stability`, `analyze_solvation`, `check_specificity`, `analyze_ph_switch`, `evaluate_ligand_posebusters` (PoseBusters 2024 symmetry RMSD + 9 chemical checks), `evaluate_nucleic_acid`.
-   - Biologics & clinical translation: `developability`, `aggregation_propensity`, `self_similarity_screen`, `screen_hla_immunogenicity` (11 global HLA supertypes + hotspot-preserving de-immunization), `analyze_clinical_pk_window` (Lean-4 `PKCompartment.lean` multi-dose PK window), and `route_assay`.
-3. **Zero-Training Physics Refinement, Design, Inverse Fold & Repair**:
-   - Deterministic physics portfolio refinement: `refine_structure_portfolio(pose_id=..., arms=["raw", "pocs", "pack", "pocs_pack"])` or `project_backbone_kinematics` (gap-safe SE(3) POCS fixing distorted ML backbones without 2.4 Å rejection).
-   - Fixed-backbone sequence design: `inverse_fold(pose_id=..., design_chains=["B"])`.
-   - Automated GPU bottleneck fixing: `repair_pose`, `mutate_pose` (refuses ligands & disulfides by default), `relax_pose`, `steer_pose`, `dock_pose`.
-4. **Verify Ensembles, Stability, Oracles & Break Predictor Echo Chambers**:
-   - Conformational thermodynamics: `reweight_boltzmann_ensemble` (exact $F$, $\langle E \rangle$, $S$, $C_v$ + Kish ESS collapse guard).
-   - Explicit-solvent MD check: `run_md_stability(pose_id=..., interface="A_B", solvent_model="explicit_tip3p")`.
-   - Cross-family verification & SHA-256 oracles: `discover_predictors()`, `run_domain_oracle` (10 deterministic ARAH-compatible oracles), and `get_capability_manifest`.
-5. **Explain, Certify, Mint Figures & Close the Wet-Lab DBTL Loop**:
-   - Call `explain_diff(pose_before, pose_after)` + `accept_improvement` to guard against Goodharting, `optimize_draw_schedule` + `screen_and_confirm` against Winner's Curse, and `mint_publication_figure` + `verify_minted_figure` for cryptographically tamper-evident SVG+PNG figures.
-   - Persist sessions with `save_workspace` / `load_workspace`, and close the wet-lab loop via `dbtl_advise`.
+1. **OpenBox Autopilot & Designability-First Pre-Flight (`openbox_autopilot_brief` + `plan_design_campaign` + `proof_carrying_audit`)**:
+   - Call `openbox_autopilot_brief(pose_id=..., interface=...)` for a `<800`-token summary of geometry, clashes, electrostatics, BindCraft/counterfactuals, DO-NOT-MUTATE disulfides/ligands, vetoes, and the exact single next JSON tool call.
+   - Run `plan_design_campaign` or `discover_epitopes` + `audit_design_spec` before generation to gate designability, auto-rescue blanket-glycan collapses, pick attractor-safe binder lengths, and price SNR-regime draw schedules.
+   - Use `proof_carrying_audit`, `certify_frontier_barrier`, `certify_biophysics_barrier`, `certify_metrology_barrier`, and `diagnose_scaling_and_msa` to enforce all 56 Lean-4 / Mathlib theorem barriers with exact rational arithmetic and explicit `do_not_do` vetoes.
+2. **Closed-Loop CellGemma Virtual-Cell-to-Structure Co-Design & Spatial TME**:
+   - Run `predict_virtual_cell_shift` and `codesign_virtual_cell_to_structure` to couple CellGemma differential shifts (`google/cellgemma-e4b` or zero-dependency signed-PPI propagator) directly into off-tumor Trojan-horse screening, the Antigen-Sensitization vs. Binding-Site Barrier modality switcher, pre-emptive bispecific escape interception (`MET`/`AXL`/`ERBB3`/`CD274`), priming-amplified HLA burden, and acidic-TME pH 6.5 vs 7.4 electrostatics.
+   - Audit perturbation predictors with `evaluate_perturbation_benchmark` (double-centered Pearson Delta vs population-average baseline + Lean-4 `SplitLeakage.lean`, `FanoLeCam.lean`, `ContrastiveInfo.lean`).
+   - Run `analyze_spatial_tme` for 2D/3D immune infiltration and Krogh/Thiele drug penetration.
+3. **Deep Structural Audit, Screened Electrostatics, BindCraft & Translational Safety**:
+   - `diagnose_pose`, `analyze_electrostatics`, `evaluate_bindcraft_filters`, `probe_interface_counterfactuals`, `analyze_antibody`, `analyze_stability`, `analyze_solvation`, `check_specificity`, `analyze_ph_switch`, `evaluate_ligand_posebusters`, `evaluate_nucleic_acid`.
+   - Biologics & clinical translation: `developability`, `aggregation_propensity`, `self_similarity_screen`, `screen_hla_immunogenicity`, `analyze_clinical_pk_window`, and `route_assay`.
+4. **Orthogonal Multi-Model Reranking, Zero-Training Refinement, Design & Repair**:
+   - Break correlated neural donor ceilings with `rerank_multimodel_candidates` (orthogonal all-atom physics + G4 feasibility gate).
+   - Refine distorted backbones with `refine_structure_portfolio` or `project_backbone_kinematics`.
+   - Sequence design & repair: `inverse_fold`, `repair_pose`, `mutate_pose` (refuses ligands & disulfides by default), `relax_pose`, `steer_pose`, `dock_pose`.
+5. **Ensembles, Pre-Registered Benchmarks, Oracles, Claim Auditing & DBTL**:
+   - `reweight_boltzmann_ensemble`, `analyze_conformational_ensemble` (Markov mixing + Sagawa-Ueda + Gibbs frozen-motif checks), `run_md_stability(solvent_model="explicit_tip3p")`.
+   - Enforce condition parity and holdout hygiene with `evaluate_preregistered_comparison` (blocks MSA-vs-single-sequence mismatches before scoring) and `audit_manuscript_claims` (blocks drifted/hallucinated report numbers).
+   - Run any of the 14 SHA-256 ARAH-compatible oracles via `run_domain_oracle`, mint tamper-evident SVG+PNG figures with `mint_publication_figure` / `verify_minted_figure`, persist sessions with `save_workspace` / `load_workspace`, and close the wet-lab loop via `dbtl_advise`.
 
 ## MCP Server Configuration
 

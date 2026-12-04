@@ -1299,7 +1299,7 @@ def project_kinematics_cmd(
 
 @app.command("run-oracle")
 def run_oracle_cmd(
-    oracle_id: Annotated[str, typer.Argument(help="Oracle ID (backbone_kinematics, site_clearance, interface_quality, glycan_reachability, designability_preflight, icc_reliability, generator_vs_selector).")],
+    oracle_id: Annotated[str, typer.Argument(help="Oracle ID (any of the 14 keys in ORACLE_REGISTRY, e.g. backbone_kinematics, bindcraft_filters, orthogonal_selector, preregistered_comparison, virtual_cell_codesign).")],
     structure: Annotated[Path | None, typer.Option("--structure", help="Optional PDB/mmCIF structure.")] = None,
     config_json: Annotated[str, typer.Option("--config", help="Optional JSON object with oracle parameters.")] = "{}",
     sealed_holdout: Annotated[bool, typer.Option("--sealed-holdout")] = False,

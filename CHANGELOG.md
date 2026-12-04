@@ -3,6 +3,38 @@
 All notable changes to **Demotic** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [0.15.0] - 2026-12-04
+
+### Added
+- **Closed-Loop CellGemma Virtual-Cell-to-Atomic Co-Design (`demotic.design.cellgemma`)**:
+  - Authentic two-stage Google DeepMind **CellGemma** (`google/cellgemma-e4b`, Gemma 4 E4B, Apache 2.0) representation: canonical expression-ranked whole-gene `CellSentence` (`encode_cell_sentence` / `decode_cell_sentence`), `PerturbationSpec` covering all 4 perturbation classes (`small_molecule` with SMILES, `cytokine`, single/multi-gene `crispr`, `clinical_treatment`) plus `combination` regimens and local STRING `ppi_neighbors`, Stage-1 compact ranked residual tokens (`+GENE` / `-GENE`), and Stage-2 continuous LFC/TPM profiles.
+  - Pluggable `VirtualCellBackend` protocol with lazy-imported local GPU/CPU `HuggingFaceCellGemmaBackend` (`google/cellgemma-e4b`) + `discover_cellgemma_backend()`, alongside zero-dependency, cell-state-gated 3-hop signed-PPI `MechanisticPathwayVirtualCell` (also implementing `CellGemmaBackend`).
+  - `codesign_virtual_cell_to_structure`: closes the loop across virtual-cell perturbation shifts, healthy vital-organ Trojan-horse screening, the **Antigen-Sensitization vs. Binding-Site Barrier (BSB) Paradox** (Thurber/Wittrup interstitial scaling + `TuringFisher.lean` automatic IgG -> VHH/miniprotein modality switching), **Pre-Emptive Transcriptional Escape-to-Bispecific Synthesis** (`MET`, `AXL`, `ERBB3`, `CD274` bypass interception + Lean-4 `Epistasis.lean` & `DrugResistance.lean`), **Priming-Amplified HLA Immunogenicity** (MHC-I `HLA-A/B/B2M/TAP1` lift multiplying `screen_hla_immunogenicity` T-cell burden), acidic-TME pH 6.5 vs 7.4 electrostatic shifts, and Hopfield minimal multivalent avidity (`Selectivity.lean`).
+  - `screen_combinatorial_perturbations`: screens single and pairwise combinations under joint sensitization, off-tumor safety, and BSB penetration physics.
+  - `evaluate_perturbation_benchmark`: unbiased double-centered LOO **Pearson Delta** evaluator vs population-average baseline backed by Lean-4 `SplitLeakage.lean`, `FanoLeCam.lean`, and `ContrastiveInfo.lean` (`demotic virtual-cell`).
+- **Orthogonal All-Atom Physics Multi-Model Selector (`demotic.pipeline.orthogonal_selector`)**:
+  - `OrthogonalPhysicsSelector` & `rerank_multimodel_candidates`: breaks correlated neural donor ceilings (`r = 0.95-0.97` across AF3/OpenDDE/Protenix) with an orthogonal all-atom physics stream (feasible-pool standardized Rosetta `beta2016`, C++17 clashscore, CA bond RMSD, Ramachandran, optional OpenMM & `InterfaceAnalyzer`), hard G4 feasibility gates, pairwise causal explanations, and Lean-4 `PortfolioCorr.lean` + `EnsembleBlend.lean` certificates (`demotic rerank`).
+- **Pre-Registered Condition-Parity & Exposure-Safe Benchmark Guard (`demotic.validation.preregistered_audit`)**:
+  - `BenchmarkProtocolSpec`, `BenchmarkRunCondition`, `audit_condition_parity`, `evaluate_preregistered_comparison`: blocks MSA-vs-single-sequence or sample-count condition mismatches BEFORE scoring, enforces holdout exposure accounting, computes paired bootstrap 95% CIs, LOO sign stability, strictly predictable self-normalized Kelly anytime-valid e-processes, and Lean-4 `CRNVariance.lean` + `FanoLeCam.lean` + `Reliability.lean` certificates (`demotic preregister-eval`).
+- **16 New Lean 4.34.1 / Mathlib Kernel-Verified Theorem Families (`demotic.theorems.biophysics_v15`, `demotic.theorems.metrology_v15`, 40 -> 56 total)**:
+  - Biophysics/Physics (8): `certify_pocs_projection`, `certify_symplectic_md`, `certify_glycan_shield_lean`, `certify_enzyme_bioavailability`, `certify_msa_covariation`, `certify_loop_entropy`, `certify_debye_huckel`, `certify_turing_fisher`.
+  - Statistical Metrology & Info-Thermo (8): `certify_noise_scaling`, `certify_crn_variance`, `certify_anytime_lockstep`, `certify_shrinkage_estimation`, `certify_minimax_indistinguishability`, `certify_markov_mixing`, `certify_info_thermo`, `certify_contrastive_and_quantum`.
+- **Screened Electrostatics, Polarization & Manning Condensation (`demotic.analysis.electrostatics`)**:
+  - `analyze_electrostatics`: Debye-Huckel screened pair interactions at arbitrary pH and ionic strength, Thole-damped atomic dipole polarization (`ATOMIC_POLARIZABILITY_A3`), Manning counterion condensation, repulsive hotspot flagging, and Lean-4 `DebyeHuckel.lean` (`demotic electrostatics`).
+- **Spatial TME Cell-Graph & Binding-Site Barrier Penetration (`demotic.design.spatial_tme`)**:
+  - `analyze_spatial_tme`: 2D/3D spatial immune infiltration classification (`immune_inflamed` / `immune_excluded` / `immune_desert`), k-NN Shannon mixing entropy, Krogh/Thiele penetration across modalities, and Lean-4 `TuringFisher.lean` + `EnzymeBioavail.lean` (`demotic spatial-tme`).
+- **Conformational Ensemble Markov Mixing & Gibbs Motif Constraints (`demotic.landscape.boltzmann`)**:
+  - `analyze_conformational_ensemble`: multi-frame CA clustering, reversible Markov spectral gap & mixing ceiling (`MarkovMixing.lean`), Sagawa-Ueda info-thermo audit (`InfoThermo.lean`), and Gibbs frozen-motif constraint verification.
+- **Automated Manuscript Numeric Claim-Drift Auditor (`demotic.diagnostics.mintfig`)**:
+  - `audit_manuscript_claims`: extracts and verifies report/manuscript `key=value` numeric claims against sealed Demotic JSON artifacts, catching rounding drift and unbacked hallucinations (`demotic audit-claims`).
+- **14 Domain Oracles, 98 Strictly Typed MCP Tools & 60 CLI Commands**:
+  - Expanded `ORACLE_REGISTRY` from 10 to 14 (`orthogonal_selector`, `preregistered_comparison`, `manuscript_claim_audit`, `virtual_cell_codesign`).
+  - Expanded `AgentToolbox` from 85 to 98 strictly typed MCP tools, including the compact `<800`-token `openbox_autopilot_brief` (designed so weak/small LLMs produce valid actions with explicit `do_not_do` vetoes and a single next JSON tool call), `diagnose_scaling_and_msa`, `predict_virtual_cell_shift`, `codesign_virtual_cell_to_structure`, and `evaluate_perturbation_benchmark`.
+  - Added 7 CLI commands: `demotic rerank`, `demotic preregister-eval`, `demotic electrostatics`, `demotic spatial-tme`, `demotic audit-claims`, `demotic autopilot-brief`, `demotic virtual-cell` (60 total).
+
+### Fixed
+- **`DEMOTIC-0004` Disulfide Thiol-Hydrogen & Hydrogen-Only Block-Resolution Hardening (`demotic.core.pose`)**: Added `_sanitize_disulfide_thiol_hydrogens` (strips physically invalid thiol `HG`/`HG1` on bonded Cys-Cys pairs within 2.6 A SG-SG) and `strip_hydrogens: Literal["auto", "never", "always"] = "auto"` on `Pose.from_file` / `Pose.from_atom_array`, recovering cleanly from hydrogen-only block naming mismatches (e.g. `7B21_AAA` `GLY H1/H2/H3` + `CYD HG`) while still failing loud on any heavy-atom defect.
+
 ## [0.14.0] - 2026-12-02
 
 ### Added

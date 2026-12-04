@@ -8,7 +8,7 @@
       "2PTC interface",
       "Sc 0.77  \u00b7  \u0394G \u221224.9 REU"
     ],
-    "footer_meta": "v0.14  \u00b7  PyTorch  \u00b7  OpenMM  \u00b7  C++17  \u00b7  MCP",
+    "footer_meta": "v0.15  \u00b7  PyTorch  \u00b7  OpenMM  \u00b7  C++17  \u00b7  MCP",
     "headline": [
       "Model molecules.",
       "Verify the physics."
@@ -27,7 +27,7 @@
     },
     "renderer": {
       "path": "scripts/render_banner.py",
-      "sha256": "4bb067ab514f5f52a5432e9847a027f1144410cde7ddb0db3ac0bdb6351a39cc"
+      "sha256": "2b672ac89e2104bb858470a5fe028344974d4d4553a847fa30a46c8de6737cf8"
     },
     "sculpture": {
       "path": "assets/brand/demotic-sculpture.png",
@@ -44,10 +44,10 @@
         "headline_ink_lc": -100.6,
         "support_lc": -78.1
       },
-      "bytes": 271918,
+      "bytes": 272018,
       "height": 640,
       "output": "assets/brand/demotic-social-dark.png",
-      "sha256": "303a9e56301ef442efe252bffd79d2a2d1ae5bf9b22116ee97c56944cae680b5",
+      "sha256": "dac8e8a5820d9e809ddab55015ab44759e841a6747fd17093ef76d19b57d9fc5",
       "theme": "dark",
       "width": 1280
     },
@@ -58,10 +58,10 @@
         "headline_ink_lc": 99.3,
         "support_lc": 86.6
       },
-      "bytes": 258627,
+      "bytes": 258795,
       "height": 640,
       "output": "assets/brand/demotic-social.png",
-      "sha256": "fbc61bf3819b95b091321b93a2b0f802273a25e701d8b4b912977f98a0e28ad6",
+      "sha256": "fee341326dd7a19ed22704a7550ee0691ffce9c20127718cbce9b200c25f8395",
       "theme": "light",
       "width": 1280
     }

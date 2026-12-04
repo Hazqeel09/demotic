@@ -10,13 +10,13 @@
 
 **Molecular modeling, design, and formal physics checks on PyTorch, OpenMM, and Lean 4.**
 
-[![Version 0.14.0](https://img.shields.io/badge/version-0.14.0-brightgreen.svg)](pyproject.toml)
+[![Version 0.15.0](https://img.shields.io/badge/version-0.15.0-brightgreen.svg)](pyproject.toml)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](pyproject.toml)
 [![License: Modified MIT](https://img.shields.io/badge/License-Modified%20MIT-blue.svg)](LICENSE)
 
-Model proteins, small-molecule ligands, RNA, DNA, and conformational ensembles in one Python package. You score coordinates with GPU Rosetta `beta2016`, OpenMM AMBER, or 83-element ML potentials. Compute real Connolly shape complementarity, PackStat, and buried unsatisfied H-bonds in C++17 instead of relying on hardcoded placeholders. Check geometry, draw budgets, selectivity walls, and dosing windows against 40 exact rational barriers mirrored from Lean 4 before spending GPU time.
+Model proteins, small-molecule ligands, RNA, DNA, and conformational ensembles in one Python package. Score coordinates with GPU Rosetta `beta2016`, OpenMM AMBER, or 83-element ML potentials. Compute real Connolly shape complementarity, PackStat, screened Debye-Huckel electrostatics, and buried unsatisfied H-bonds in C++17 instead of relying on hardcoded placeholders. Check geometry, draw budgets, benchmark parity, virtual-cell priming, selectivity walls, and dosing windows against 56 exact rational barriers mirrored from Lean 4 before spending GPU time.
 
-The name comes from the Demotic script on the Rosetta Stone. Use Demotic from Python, from 53 CLI commands, or from an AI coding agent over its 85-tool MCP server.
+The name comes from the Demotic script on the Rosetta Stone. Use Demotic from Python, from 60 CLI commands, or from an AI coding agent over its 98-tool MCP server.
 
 ---
 
@@ -45,7 +45,7 @@ uv run demotic info
 
 ## Quickstart
 
-Run these three examples against the experimental structures in `tests/fixtures/`.
+Run these four examples against the experimental structures in `tests/fixtures/`.
 
 ### 1. Score an interface and evaluate BindCraft filters
 
@@ -150,6 +150,42 @@ fig = dm.mint_publication_figure(
 assert dm.verify_minted_figure(fig.sidecar_path).verified
 ```
 
+### 4. Couple CellGemma virtual-cell priming with tumor transport and 3D physics
+
+Predict tumor versus vital-organ differential shifts (`google/cellgemma-e4b` or the built-in regulatory-graph backend), catch perivascular Binding-Site Barrier trapping after antigen sensitization, flag compensatory bypass receptors for pre-emptive bispecifics, and rerank rival structures with orthogonal all-atom physics.
+
+```python
+import demotic as dm
+
+# Closed-loop CellGemma virtual-cell-to-structure co-design (GPNMB antigen-low thyroid tumor)
+tumor = dm.encode_cell_sentence(
+    {"GPNMB": 2.5, "BRAF": 45.0, "MAP2K1": 40.0, "MAPK1": 50.0, "MITF": 22.0, "TFEB": 18.0},
+    cell_type="thyroid_tumor",
+    tissue="thyroid",
+)
+healthy = {
+    "heart": dm.encode_cell_sentence({"GPNMB": 0.4, "MITF": 0.0, "TFEB": 0.0}, cell_type="cardiomyocyte", tissue="heart"),
+    "liver": dm.encode_cell_sentence({"GPNMB": 0.6, "MITF": 0.0, "TFEB": 0.0}, cell_type="hepatocyte", tissue="liver"),
+}
+trametinib = dm.PerturbationSpec(name="trametinib", perturbation_class="small_molecule", dose_uM=1.0)
+co = dm.codesign_virtual_cell_to_structure(
+    target_gene="GPNMB",
+    tumor_cell=tumor,
+    healthy_vital_cells=healthy,
+    priming_perturbation=trametinib,
+    preferred_modality="igg_antibody",
+    median_vessel_distance_um=145.0,
+)
+print(co.summary)
+# -> Virtual-Cell->Structure Co-Design [GPNMB | preemptive_bispecific_interception]: tumor 2.5->10.2 TPM (3.96x), tumor/healthy=14.23x (worst=liver), modality=igg_antibody->vhh_nanobody (BSB_collapse=True), bispecific_escape=['ERBB3'], MHC-I amp=1.00x.
+
+# Screened Debye-Huckel electrostatics + Thole polarization on 2PTC
+ptc = dm.Pose.from_file("tests/fixtures/2PTC.pdb", device="cpu")
+elec = dm.analyze_electrostatics(ptc, interface="E_I", ph=7.4, ionic_strength_M=0.15)
+print(elec.summary)
+# -> Electrostatics `2PTC` (pH=7.4, I=0.15 M, lambda_D=3.54 A): net_q=+10.36e, E_coulomb=-1.23 kcal/mol (interface=-1.64), E_pol(Thole)=-1.290 kcal/mol, repulsive_hotspots=6.
+```
+
 ---
 
 ## Capabilities
@@ -157,33 +193,35 @@ assert dm.verify_minted_figure(fig.sidecar_path).verified
 | Domain | Key APIs | What you get |
 | :--- | :--- | :--- |
 | **Physics & MLIPs** | `get_fa_scorefxn`, `OpenMMScoreFunction`, `MLIPScoreFunction`, `HyFFBackend` | GPU Rosetta `beta2016`, OpenMM AMBER/GBn2, 83-element MLIPs, conservative-force audit, and multi-fidelity control variates. |
-| **Interfaces & BindCraft** | `InterfaceAnalyzer`, `AlanineScanner`, `evaluate_bindcraft_filters`, `analyze_interface_solvation` | C++17 Connolly $S_c$, PackStat, H-bonds, $\Delta\text{BUNS}$, cavity waters, and BindCraft JSON interop. |
-| **SE(3) Refinement** | `BackboneKinematicsProjector`, `project_pose_backbone`, `refine_structure_portfolio`, `PhysicsSteeringGuide` | Gap-safe sub-millisecond SE(3) POCS projection, deterministic physics portfolios, and batched differentiable steering. |
+| **Interfaces & Electrostatics** | `InterfaceAnalyzer`, `AlanineScanner`, `evaluate_bindcraft_filters`, `analyze_electrostatics` | C++17 Connolly $S_c$, PackStat, H-bonds, $\Delta\text{BUNS}$, cavity waters, BindCraft JSON interop, and Debye-Huckel + Thole electrostatics. |
+| **Orthogonal Reranking & SE(3)** | `OrthogonalPhysicsSelector`, `refine_structure_portfolio`, `BackboneKinematicsProjector` | All-atom physics reranking across rival neural models, gap-safe SE(3) POCS projection, and hard G4 chirality/clash gates. |
+| **CellGemma & Spatial TME** | `codesign_virtual_cell_to_structure`, `HuggingFaceCellGemmaBackend`, `analyze_spatial_tme`, `evaluate_perturbation_benchmark` | Two-stage CellGemma (`google/cellgemma-e4b`) virtual-cell shifts, BSB modality switching, pre-emptive bispecific escape synthesis, and Pearson-Delta audits. |
 | **Ligands, RNA & Ions** | `LigandInterfaceAnalyzer`, `evaluate_ligand_posebusters`, `evaluate_nucleic_acid_structure`, `evaluate_ion_coordination` | RosettaGenFF + PLIP strain, PoseBusters 2024 symmetry RMSD, RNA/DNA C1' TM-score, and ion shells. |
 | **Predictor Confidence** | `compute_interface_confidence`, `Pose.from_boltz`, `Pose.from_chai`, `cross_family_verify` | Dunbrack `ipSAE v4`, `pDockQ2`, `LIS`, Chai-1 PAE/pLDDT export, and cross-family consensus checks. |
-| **Pre-Flight Planning** | `compile_campaign_plan`, `discover_designable_epitopes`, `audit_design_spec`, `optimize_draw_schedule` | Exposed, glycan-free epitope discovery, blanket-glycan spec rescue, and SNR-regime draw schedules. |
-| **40 Lean-4 Barriers** | `proof_carrying_audit`, `THEOREM_REGISTRY`, `certify_*` | Exact rational (`Fraction`) checks mirroring 40 Lean 4.34.1 theorems for stats, geometry, and biophysics. |
-| **Ensembles & MD** | `reweight_boltzmann_ensemble`, `DynamicsRunner`, `analyze_ph_switch`, `analyze_escape_resilience` | Boltzmann free energies with Kish ESS checks, GBn2 or explicit TIP3P MD, and Wyman pH switches. |
+| **Pre-Flight & Parity Guards** | `compile_campaign_plan`, `discover_designable_epitopes`, `evaluate_preregistered_comparison`, `optimize_draw_schedule` | Exposed, glycan-free epitope discovery, MSA/condition-parity blocking before scoring, and SNR-regime draw schedules. |
+| **56 Lean-4 Barriers** | `proof_carrying_audit`, `THEOREM_REGISTRY`, `certify_*` | Exact rational (`Fraction`) checks mirroring 56 Lean 4.34.1 theorems for stats, geometry, metrology, and biophysics. |
+| **Ensembles & MD** | `reweight_boltzmann_ensemble`, `analyze_conformational_ensemble`, `DynamicsRunner`, `analyze_ph_switch` | Boltzmann free energies with Kish ESS checks, Markov spectral mixing, Gibbs motif checks, GBn2 or explicit TIP3P MD, and Wyman pH switches. |
 | **Biologics & Clinical** | `analyze_antibody_interface`, `compute_developability`, `screen_hla_immunogenicity`, `analyze_clinical_pk_window` | IMGT numbering, Raybould TAP, 3D SAP, 11-supertype HLA screening, tissue selectivity, and PK windows. |
-| **Validation & Figures** | `CalibrationBench`, `analyze_ensemble_variance`, `DBTLLedger`, `ProspectiveStudyManager`, `mint_publication_figure` | Adversarial decoy benchmarks, Shrout-Fleiss ICC(1), active learning, RO-Crate replay, and SHA-256 figures. |
-| **Agents & ARAH** | `AgentToolbox`, `DemoticMCPServer`, `run_domain_oracle`, `export_module_to_arah_recipes` | 85 typed MCP tools, handle workspace, `arah-recipe-v1` export, and 10 ARAH-compatible domain oracles. |
+| **Validation, Figures & Claims** | `CalibrationBench`, `DBTLLedger`, `ProspectiveStudyManager`, `mint_publication_figure`, `audit_manuscript_claims` | Adversarial decoy benchmarks, ICC(1), active learning, RO-Crate replay, SHA-256 figures, and automated numeric claim-drift checks. |
+| **Agents & ARAH** | `AgentToolbox`, `DemoticMCPServer`, `run_domain_oracle`, `export_module_to_arah_recipes` | 98 typed MCP tools, `<800`-token `openbox_autopilot_brief`, handle workspace, `arah-recipe-v1` export, and 14 ARAH-compatible oracles. |
 
 ### Comparison
 
-| Area | Legacy PyRosetta | Ad-hoc glue scripts | Demotic v0.14 |
+| Area | Legacy PyRosetta | Ad-hoc glue scripts | Demotic v0.15 |
 | :--- | :--- | :--- | :--- |
 | **License** | Academic / paid commercial | Mixed licenses | Modified MIT (free up to $100K/mo revenue) |
 | **Execution** | Single-structure CPU C++ | Subprocess wrappers | Batched PyTorch GPU + C++17/OpenMP + OpenMM |
-| **Interface metrics** | CPU C++ | Hardcoded `0.70` $S_c$ | Real C++17 Connolly $S_c$, PackStat, $\Delta\text{BUNS}$, MM-GBSA |
+| **Interface metrics** | CPU C++ | Hardcoded `0.70` $S_c$ | Real C++17 Connolly $S_c$, PackStat, $\Delta\text{BUNS}$, electrostatics, MM-GBSA |
 | **Gradients** | None | Custom patches | PyTorch autograd through coordinates and restraints |
-| **Formal checks** | Scalar energy logs | Uncalibrated cutoffs | 40 Lean-4 rational barriers, 10 SHA-256 oracles, `mintfig` |
-| **AI agents** | None | Shell scraping | 85 typed MCP tools, handle workspace, ARAH interop |
+| **Virtual cell & TME** | None | Disconnected scripts | Closed-loop CellGemma (`google/cellgemma-e4b`) + BSB transport + bispecific escape |
+| **Formal checks** | Scalar energy logs | Uncalibrated cutoffs | 56 Lean-4 rational barriers, 14 SHA-256 oracles, `mintfig` + claim auditor |
+| **AI agents** | None | Shell scraping | 98 typed MCP tools, `openbox_autopilot_brief`, handle workspace, ARAH interop |
 
 ---
 
 ## AI Agents, MCP, and ARAH Interop
 
-Register structures as short handles inside an atomic `AgentWorkspace` backed by a SHA-256 parent-child ledger so you keep megabytes of coordinates out of LLM context windows. Connect Claude Desktop, Claude Code, Cursor, Codex, or Antigravity over JSON-RPC 2.0 stdio:
+Register structures as short handles inside an atomic `AgentWorkspace` backed by a SHA-256 parent-child ledger so you keep megabytes of coordinates out of LLM context windows. Weak or small models can start with `openbox_autopilot_brief` to read ranked blockers, protected disulfides and ligands, `do_not_do` vetoes, and one ready-to-run JSON tool call. Connect Claude Desktop, Claude Code, Cursor, Codex, or Antigravity over JSON-RPC 2.0 stdio:
 
 ```json
 {
@@ -196,34 +234,39 @@ Register structures as short handles inside an atomic `AgentWorkspace` backed by
 }
 ```
 
-Export tool schemas for OpenAI, Anthropic, or Gemini with `demotic tools-schema --provider openai`. Print the SHA-256 capability manifest with `demotic capabilities`. Run any of the 10 domain oracles with `demotic run-oracle` to produce evidence bundles with bit-identical digests for ARAH `bind_artifact_claim`.
+Export tool schemas for OpenAI, Anthropic, or Gemini with `demotic tools-schema --provider openai`. Print the SHA-256 capability manifest with `demotic capabilities`. Run any of the 14 domain oracles with `demotic run-oracle` to produce evidence bundles with bit-identical digests for ARAH `bind_artifact_claim`.
 
 ---
 
 ## CLI Reference
 
-Demotic ships 53 CLI subcommands (`demotic --help`). Key commands by stage:
+Demotic ships 60 CLI subcommands (`demotic --help`). Key commands by stage:
 
 ```bash
 # Pre-flight planning & checks
 demotic info                                          # Inspect PyTorch/CUDA, tmol, OpenMM platforms
+demotic autopilot-brief 2PTC.pdb -i E_I               # Compact OpenBox brief + vetoes + next tool call
 demotic triage 2PTC.pdb                               # Detect modality, defects, and DO-NOT-MUTATE anchors
 demotic plan-campaign 1UBQ.pdb                        # Compile designability-checked campaign plan
 demotic discover-epitopes 1UBQ.pdb                    # Find exposed, glycan-free, 6 A reachable patches
-demotic proof-audit --structure 2PTC.pdb              # Run 40-theorem Lean-4 causal design audit
+demotic proof-audit --structure 2PTC.pdb              # Run 56-theorem Lean-4 causal design audit
 demotic site-clearance 2PTC.pdb --target-chains E --binder-chains I
 
-# Scoring, refinement & interfaces
+# Scoring, refinement, reranking & interfaces
 demotic score 1UBQ.pdb --openmm --json                # Rosetta beta2016 + AMBER/GBn2 energy breakdown
 demotic relax 1UBQ.pdb -o relaxed.pdb                 # GPU FastRelax or OpenMM minimization
+demotic rerank af3.cif opendde.cif protenix.cif       # Orthogonal physics reranker across rival models
 demotic refine-portfolio model.cif.gz -o fixed.cif    # SE(3) POCS + Pack portfolio + G4 gate
 demotic project-kinematics distorted.cif -o fixed.cif # Sub-ms gap-safe SE(3) backbone projection
 demotic interface 2PTC.pdb -i E_I --openmm-mmgbsa     # Full InterfaceAnalyzer (Sc, PackStat, dBUNS)
+demotic electrostatics 2PTC.pdb -i E_I --json         # Debye-Huckel + Thole polarization + Manning audit
 demotic bindcraft-eval 2PTC.pdb -i E_I --json         # BindCraft filters + sole-blocker routing
 demotic alanine-scan 1BRS.pdb --chains A,D -i A_D     # Batched GPU hotspot scan + WT controls
 demotic counterfactuals 2PTC.pdb -i E_I --json        # Causal interface residue attribution
 
-# Multimodal, MD & translational safety
+# Virtual cell, multimodal, MD & translational safety
+demotic virtual-cell cell_spec.json -s 2PTC.pdb -i E_I # CellGemma co-design or Pearson-Delta benchmark
+demotic spatial-tme tme.json                          # 2D/3D immune infiltration + Krogh/Thiele penetration
 demotic ligand 1STP.cif --strain                      # RosettaGenFF + PLIP + RDKit + Connolly Sc
 demotic antibody antibody.pdb --ph 7.4                # IMGT numbering, Germinal CDR audit, TAP
 demotic developability 1UBQ.pdb --ph 7.4              # 3D SAP, charge patches, pI, liabilities
@@ -232,13 +275,15 @@ demotic pk-window --dose 100 --volume 10 --half-life 12 --tau 12 --c-eff 8 --c-t
 demotic confidence model.cif pae.npz -i A_B           # Dunbrack ipSAE v4, pDockQ2, and LIS
 demotic dynamics 1BRS.pdb --chains A,D -i A_D         # OpenMM Langevin MD (GBn2 or explicit TIP3P)
 
-# Reproducibility, oracles, figures & MCP
+# Reproducibility, parity, oracles, figures & MCP
+demotic preregister-eval spec.json                    # Block condition mismatches + Lean-4 minimax audit
 demotic icc-variance cohort.json                      # Unbalanced ICC(1) seed-vs-sample decomposition
-demotic run-oracle backbone_kinematics --structure 1UBQ.pdb
+demotic run-oracle backbone_kinematics --structure 1UBQ.pdb --config '{}'
 demotic mint-figure data.json -o figs/ --id fig1 --kind pk_dosing_window --title "PK Window"
 demotic verify-figure figs/fig1.mint.json             # Check SVG/PNG SHA-256 hashes and caption claims
+demotic audit-claims draft.md -a results.json         # Catch drifted or hallucinated manuscript numbers
 demotic export-repro 2PTC.pdb -o repro_pkg/           # Export standalone RO-Crate reproduction bundle
-demotic mcp                                           # Start 85-tool JSON-RPC 2.0 MCP server
+demotic mcp                                           # Start 98-tool JSON-RPC 2.0 MCP server
 ```
 
 ---
@@ -262,12 +307,12 @@ Run `uv run python benchmarks/benchmark_demotic.py` to reproduce these numbers o
 
 AST tests enforce an acyclic layered graph so lower layers cannot import upper layers.
 
-- **Layers 0–1 (Core, Proofs, Native Geometry)**: `types`, `core` (`Pose`, `.gz` I/O, provenance, `warmup_demotic`), `theorems` (40 Lean-4 rational certifiers), `native` (C++17+OpenMP Connolly $S_c$, SASA, clashscore).
+- **Layers 0–1 (Core, Proofs, Native Geometry)**: `types`, `core` (`Pose`, `.gz` I/O, disulfide thiol-H sanitization, provenance, `warmup_demotic`), `theorems` (56 Lean-4 rational certifiers), `native` (C++17+OpenMP Connolly $S_c$, SASA, clashscore).
 - **Layer 2 (Scoring)**: `scoring` (Rosetta `beta2016` autograd, restraints, OpenMM AMBER/GBn2, pluggable `MLIPScoreFunction` and 83-element `HyFFBackend`).
 - **Layers 3–4 (Selection & Moves)**: `selectors` (boolean `& | ~ -` algebra), `movers` (`PackRotamers`, `MutateResidue`, `FastRelax`, `OpenMMRelax`, `DifferentiableOptimize`, `MonteCarlo`, `SequenceMover` `>>`).
-- **Layer 5 (Analysis & Steering)**: `analysis` (interfaces, solvation, confidence, clearance, metrics, stability), `steer` (`PhysicsSteeringGuide`, gap-safe SE(3) `BackboneKinematicsProjector`).
-- **Layer 6 (Workflows & Interop)**: `ligand`, `dynamics`, `design`, `predict`, `landscape`, `dbtl`, `diagnostics`, `validation`, `pipeline`, `planning`, and `interop`.
-- **Layer 7 (Interfaces)**: `agent` (`AgentWorkspace`, 85-tool `AgentToolbox`, `DemoticMCPServer`), `cli`, and `demotic.__init__`.
+- **Layer 5 (Analysis & Steering)**: `analysis` (interfaces, solvation, electrostatics, confidence, clearance, metrics, stability), `steer` (`PhysicsSteeringGuide`, gap-safe SE(3) `BackboneKinematicsProjector`).
+- **Layer 6 (Workflows & Interop)**: `ligand`, `dynamics`, `design` (incl. `cellgemma`, `spatial_tme`, `translational`), `predict`, `landscape`, `dbtl`, `diagnostics`, `validation` (incl. `preregistered_audit`), `pipeline` (incl. `orthogonal_selector`), `planning`, and `interop` (14 SHA-256 oracles).
+- **Layer 7 (Interfaces)**: `agent` (`AgentWorkspace`, 98-tool `AgentToolbox`, `DemoticMCPServer`), `cli` (60 commands), and `demotic.__init__`.
 
 ---
 
@@ -299,7 +344,7 @@ If you use Demotic in research, cite [CITATION.cff](CITATION.cff) or use the Bib
   author = {Demotic Contributors},
   title = {Demotic: Molecular Modeling, Design, and Formal Physics Checks on PyTorch, OpenMM, and Lean 4},
   url = {https://github.com/Hazqeel09/demotic},
-  version = {0.14.0},
+  version = {0.15.0},
   year = {2026}
 }
 ```

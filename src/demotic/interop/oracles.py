@@ -14,6 +14,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal
 
 from demotic.analysis.interface import InterfaceAnalyzer
@@ -289,6 +290,19 @@ def verify_oracle_bundle_digest(bundle: OracleEvidenceBundle) -> bool:
     return canonical_sha256(bundle.canonical_payload()) == bundle.artifact_digest
 
 
+def _json_safe_for_digest(obj: Any) -> Any:
+    """Recursively replace non-JSON runtime objects (Pose, Path) with deterministic canonical digests."""
+    if isinstance(obj, Pose):
+        return {"__pose_sha256__": hash_pose(obj), "name": obj.name, "n_residues": obj.n_residues}
+    if isinstance(obj, Path):
+        return str(obj)
+    if isinstance(obj, Mapping):
+        return {str(k): _json_safe_for_digest(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_json_safe_for_digest(v) for v in obj]
+    return obj
+
+
 def run_domain_oracle(
     oracle_id: OracleId,
     *,
@@ -306,7 +320,9 @@ def run_domain_oracle(
 
     entry = ORACLE_REGISTRY[oracle_id]
     cfg = dict(config or {})
-    config_digest = canonical_sha256({"oracle_id": oracle_id, "version": entry.version, "config": cfg})
+    config_digest = canonical_sha256(
+        {"oracle_id": oracle_id, "version": entry.version, "config": _json_safe_for_digest(cfg)}
+    )
 
     budget_used = 1
     warnings_list: list[str] = []

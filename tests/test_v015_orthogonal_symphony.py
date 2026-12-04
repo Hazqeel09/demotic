@@ -416,6 +416,13 @@ class TestV015OraclesMCPAndCLI:
         assert ob_claim.passed is True
         assert dm.verify_oracle_bundle_digest(ob_claim) is True
 
+        ubq_o = dm.Pose.from_file(UBQ_PDB, device="cpu")
+        ob_orth = dm.run_domain_oracle(
+            "orthogonal_selector",
+            config={"candidates": {"clean": ubq_o, "copy": ubq_o}, "neural_confidences": {"clean": 0.9, "copy": 0.8}},
+        )
+        assert ob_orth.passed is True and dm.verify_oracle_bundle_digest(ob_orth) is True
+
         ws = dm.AgentWorkspace(default_device="cpu")
         tb = dm.AgentToolbox(ws)
         assert len(tb.tool_names) == 98
