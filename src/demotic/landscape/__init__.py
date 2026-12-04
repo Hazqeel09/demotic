@@ -4,6 +4,8 @@ from .boltzmann import (
     KB_KCAL_MOL_K,
     BoltzmannEnsembleReport,
     BoltzmannStateWeight,
+    ConformationalEnsembleReport,
+    analyze_conformational_ensemble,
     reweight_boltzmann_ensemble,
 )
 from .multistate import (
@@ -24,6 +26,7 @@ __all__ = [
     "KB_KCAL_MOL_K",
     "BoltzmannEnsembleReport",
     "BoltzmannStateWeight",
+    "ConformationalEnsembleReport",
     "EscapeMutantResult",
     "EscapeResilienceReport",
     "LandscapeReport",
@@ -32,6 +35,7 @@ __all__ = [
     "StateEvaluation",
     "StateRole",
     "StateSpec",
+    "analyze_conformational_ensemble",
     "analyze_escape_resilience",
     "analyze_ph_switch",
     "evaluate_landscape",

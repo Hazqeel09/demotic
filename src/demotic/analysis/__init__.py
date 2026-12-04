@@ -8,6 +8,13 @@ from .confidence import (
     compute_interface_confidence_batch,
     load_confidence_arrays,
 )
+from .electrostatics import (
+    ATOMIC_POLARIZABILITY_A3,
+    COULOMB_KCAL_A,
+    ElectrostaticInteractionPair,
+    ElectrostaticsReport,
+    analyze_electrostatics,
+)
 from .epitope import (
     EpitopePatchUsage,
     EpitopeSeparabilityVerdict,
@@ -88,6 +95,8 @@ from .surface import (
 
 __all__ = [
     "BONDI_VDW_RADII_A",
+    "ATOMIC_POLARIZABILITY_A3",
+    "COULOMB_KCAL_A",
     "DEFAULT_INTERFACE_FLOORS",
     "BoundVsUnboundReport",
     "BuriedUnsatResult",
@@ -97,6 +106,8 @@ __all__ = [
     "DeltaBunsResult",
     "DisulfideBond",
     "DockQReport",
+    "ElectrostaticInteractionPair",
+    "ElectrostaticsReport",
     "EnsembleInterfaceReport",
     "EpitopePatchUsage",
     "EpitopeSeparabilityVerdict",
@@ -125,6 +136,7 @@ __all__ = [
     "SpecificityVerdict",
     "WaterSiteClass",
     "analyze_bound_vs_unbound",
+    "analyze_electrostatics",
     "analyze_epitope_usage",
     "analyze_interface_solvation",
     "analyze_monomer_stability",

@@ -1019,7 +1019,7 @@ def proof_audit_cmd(
     device: Annotated[str, typer.Option("--device")] = "cpu",
     json_out: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
-    """Run Demotic's 40-Theorem Proof-Carrying Causal Design Audit (Lean-4 certificates + GlycoSHIELD + DO-NOT-DO vetoes)."""
+    """Run Demotic's 56-Theorem Proof-Carrying Causal Design Audit (Lean-4 certificates + GlycoSHIELD + DO-NOT-DO vetoes)."""
     pose = dm.Pose.from_file(structure, device=device) if structure is not None else None
     rep = dm.proof_carrying_audit(
         target_pose=pose,
@@ -1271,7 +1271,7 @@ def confirm_subset_cmd(
 
 @app.command("capabilities")
 def capabilities_cmd(
-    include_schemas: Annotated[bool, typer.Option("--include-schemas", help="Include full JSON schemas for all 85 MCP tools.")] = False,
+    include_schemas: Annotated[bool, typer.Option("--include-schemas", help="Include full JSON schemas for all 95 MCP tools.")] = False,
 ) -> None:
     """Emit Demotic's SHA-256-fingerprinted machine-readable capability manifest (for DeepSeek & ARAH)."""
     tb = dm.AgentToolbox(dm.AgentWorkspace(default_device="cpu"))
@@ -1454,3 +1454,111 @@ def verify_figure_cmd(
     typer.echo(_dump_json(rep.to_dict()))
     if not rep.verified:
         raise typer.Exit(code=1)
+
+
+@app.command("rerank")
+def rerank_cmd(
+    structures: Annotated[list[Path], typer.Argument(help="Two or more candidate PDB/mmCIF/.cif.gz structures to rerank.")],
+    interface: Annotated[str | None, typer.Option("-i", "--interface", help="Optional complex interface split, e.g. 'E_I'.")] = None,
+    openmm: Annotated[bool, typer.Option("--openmm", help="Include OpenMM AMBER/GBn2 per-residue energy.")] = False,
+    device: Annotated[str, typer.Option("--device")] = "cpu",
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Rerank multi-model structural candidates using Demotic's orthogonal all-atom physics stream."""
+    cands = {p.stem: p for p in structures}
+    rep = dm.rerank_multimodel_candidates(cands, interface=interface, use_openmm=openmm, device=device)
+    if json_out:
+        typer.echo(_dump_json(rep.to_dict()))
+        return
+    console.print(f"[bold green]Orthogonal Physics Reranker:[/bold green] {rep.summary}")
+
+
+@app.command("preregister-eval")
+def preregister_eval_cmd(
+    spec_json: Annotated[Path, typer.Argument(help="JSON file with panel_name, case_ids, conditions, baseline_scores, and candidate_scores.")],
+) -> None:
+    """Run condition-parity, exposure-safe, CRN + Le Cam/Fano pre-registered benchmark evaluation."""
+    raw = json.loads(spec_json.read_text(encoding="utf-8"))
+    spec = dm.BenchmarkProtocolSpec(
+        panel_name=str(raw.get("panel_name", "sealed_panel")),
+        case_ids=tuple(raw["case_ids"]),
+        required_condition=dm.BenchmarkRunCondition(**raw["required_condition"]),
+        alpha=float(raw.get("alpha", 0.05)),
+        min_meaningful_delta=float(raw.get("min_meaningful_delta", 0.005)),
+        prior_exposures=int(raw.get("prior_exposures", 0)),
+    )
+    rep = dm.evaluate_preregistered_comparison(
+        spec,
+        baseline_scores=raw["baseline_scores"],
+        candidate_scores=raw["candidate_scores"],
+        baseline_condition=dm.BenchmarkRunCondition(**raw["baseline_condition"]),
+        candidate_condition=dm.BenchmarkRunCondition(**raw["candidate_condition"]),
+    )
+    typer.echo(_dump_json(rep.to_dict()))
+
+
+@app.command("electrostatics")
+def electrostatics_cmd(
+    structure: Annotated[Path, typer.Argument(help="Input PDB/mmCIF/.cif.gz structure.")],
+    interface: Annotated[str | None, typer.Option("-i", "--interface", help="Optional complex interface split, e.g. 'E_I'.")] = None,
+    ph: Annotated[float, typer.Option("--ph")] = 7.4,
+    ionic_strength: Annotated[float, typer.Option("--ionic-strength", help="Ionic strength I (M).")] = 0.15,
+    device: Annotated[str, typer.Option("--device")] = "cpu",
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Compute Debye-Huckel screened electrostatics and Thole-damped polarization energy."""
+    pose = dm.Pose.from_file(structure, device=device)
+    rep = dm.analyze_electrostatics(pose, interface=interface, ph=ph, ionic_strength_M=ionic_strength)
+    if json_out:
+        typer.echo(_dump_json(rep.to_dict()))
+        return
+    console.print(f"[bold cyan]Screened Electrostatics:[/bold cyan] {rep.summary}")
+
+
+@app.command("spatial-tme")
+def spatial_tme_cmd(
+    tme_json: Annotated[Path, typer.Argument(help="JSON file with cell_coords_um, cell_types, and optional modality.")],
+) -> None:
+    """Analyze 2D/3D spatial TME cell graph, immune infiltration, and Krogh/Thiele drug penetration."""
+    raw = json.loads(tme_json.read_text(encoding="utf-8"))
+    rep = dm.analyze_spatial_tme(
+        raw["cell_coords_um"],
+        raw["cell_types"],
+        modality=raw.get("modality", "miniprotein"),
+        infiltration_radius_um=float(raw.get("infiltration_radius_um", 35.0)),
+    )
+    typer.echo(_dump_json(rep.to_dict()))
+
+
+@app.command("audit-claims")
+def audit_claims_cmd(
+    report_path: Annotated[Path, typer.Argument(help="Markdown/text report containing key=value numeric claims.")],
+    artifacts: Annotated[list[Path], typer.Option("-a", "--artifact", help="Sealed JSON artifact file(s) to verify claims against.")],
+    rel_tol: Annotated[float, typer.Option("--rel-tol")] = 1e-2,
+) -> None:
+    """Audit numeric claims in a report or manuscript against sealed Demotic JSON artifacts."""
+    rep = dm.audit_manuscript_claims(
+        report_text=report_path.read_text(encoding="utf-8"),
+        artifacts=artifacts,
+        rel_tol=rel_tol,
+    )
+    typer.echo(_dump_json(rep.to_dict()))
+    if not rep.all_verified:
+        raise typer.Exit(code=1)
+
+
+@app.command("autopilot-brief")
+def autopilot_brief_cmd(
+    structure: Annotated[Path, typer.Argument(help="Input PDB/mmCIF/.cif.gz structure.")],
+    interface: Annotated[str | None, typer.Option("-i", "--interface", help="Optional complex interface split, e.g. 'E_I'.")] = None,
+    preset: Annotated[str, typer.Option("--preset")] = "miniprotein_default",
+    device: Annotated[str, typer.Option("--device")] = "cpu",
+) -> None:
+    """Emit a compact OpenBox Autopilot Brief with blockers, DO-NOT-DO vetoes, and next JSON tool call."""
+    ws = dm.AgentWorkspace(default_device=device)
+    tb = dm.AgentToolbox(ws)
+    r_load = tb.call("load_pose", {"path": str(structure), "pose_id": "target"})
+    if not r_load.ok:
+        raise typer.BadParameter(str(r_load.error_message))
+    resp = tb.call("openbox_autopilot_brief", {"pose_id": "target", "interface": interface, "preset": preset})
+    typer.echo(_dump_json(resp.to_dict()))

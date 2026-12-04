@@ -15,10 +15,15 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, ValidationError
 
 from demotic.agent.workspace import AgentWorkspace
+from demotic.analysis.electrostatics import analyze_electrostatics
 from demotic.analysis.epitope import analyze_epitope_usage
 from demotic.analysis.interactions import find_disulfides
 from demotic.analysis.interface import InterfaceAnalyzer, interface_score_ensemble
-from demotic.analysis.metrics import check_site_steric_clearance, compute_clashscore
+from demotic.analysis.metrics import (
+    check_site_steric_clearance,
+    compute_clashscore,
+    compute_ramachandran,
+)
 from demotic.analysis.solvation import analyze_interface_solvation
 from demotic.analysis.specificity import compute_specificity_margin
 from demotic.analysis.stability import analyze_bound_vs_unbound, analyze_monomer_stability
@@ -39,6 +44,7 @@ from demotic.design.docking import DockingRefiner
 from demotic.design.inverse_fold import evaluate_sequence_vs_backbone, inverse_fold
 from demotic.design.safety import screen_self_similarity
 from demotic.design.scanning import AlanineScanner
+from demotic.design.spatial_tme import ModalityTransport, analyze_spatial_tme
 from demotic.design.translational import analyze_clinical_pk_window, screen_hla_immunogenicity
 from demotic.diagnostics.campaign import (
     DEFAULT_HARD_VETOES,
@@ -59,6 +65,7 @@ from demotic.diagnostics.failure_modes import attribute_failures
 from demotic.diagnostics.mintfig import (
     FigureKind,
     JournalStyle,
+    audit_manuscript_claims,
     mint_publication_figure,
     verify_minted_figure,
 )
@@ -75,7 +82,10 @@ from demotic.interop import (
     canonical_sha256,
     run_domain_oracle,
 )
-from demotic.landscape.boltzmann import reweight_boltzmann_ensemble
+from demotic.landscape.boltzmann import (
+    analyze_conformational_ensemble,
+    reweight_boltzmann_ensemble,
+)
 from demotic.landscape.multistate import analyze_ph_switch
 from demotic.ligand.analyzer import LigandInterfaceAnalyzer
 from demotic.movers.packing import MutateResidueMover
@@ -87,6 +97,7 @@ from demotic.pipeline.funnel import (
     plan_funnel,
     screen_and_confirm,
 )
+from demotic.pipeline.orthogonal_selector import rerank_multimodel_candidates
 from demotic.pipeline.portfolio_refine import PortfolioArmName, refine_structure_portfolio
 from demotic.pipeline.repro import verify_reproduction_package
 from demotic.planning.campaign_planner import (
@@ -118,31 +129,47 @@ from demotic.predict.workflows import SubsetCandidateSpec, select_confirmation_s
 from demotic.scoring.mlip import AnalyticalNonbondedBackend, MLIPScoreFunction
 from demotic.scoring.openmm_scoring import OpenMMScoreFunction
 from demotic.scoring.score_function import ScoreFunction
-from demotic.steer.kinematics import project_pose_backbone
+from demotic.steer.kinematics import check_backbone_kinematics, project_pose_backbone
 from demotic.steer.steering import PhysicsSteeringGuide, SteeringWeights
 from demotic.theorems import (
     THEOREM_REGISTRY,
+    certify_anytime_lockstep,
+    certify_contrastive_and_quantum,
+    certify_crn_variance,
+    certify_debye_huckel,
     certify_diffusion_snr,
     certify_distance_geometry,
     certify_distribution_shift,
     certify_docking_funnel,
     certify_drug_resistance,
     certify_ensemble_diversity,
+    certify_enzyme_bioavailability,
     certify_epistasis,
     certify_flow_matching,
     certify_fwer_draws,
     certify_generator_selector,
+    certify_glycan_shield_lean,
     certify_goodhart_risk,
     certify_hessian_quantization,
+    certify_info_thermo,
     certify_kabsch_rigidity,
+    certify_loop_entropy,
+    certify_markov_mixing,
+    certify_minimax_indistinguishability,
+    certify_msa_covariation,
     certify_multifidelity_surrogate,
+    certify_noise_scaling,
     certify_pk_compartment,
+    certify_pocs_projection,
     certify_precision_drift,
     certify_proper_calibration,
     certify_reliability_and_evalue,
     certify_selectivity_barrier,
+    certify_shrinkage_estimation,
     certify_split_leakage,
     certify_structural_metrics,
+    certify_symplectic_md,
+    certify_turing_fisher,
 )
 from demotic.validation.bench import BenchItem, CalibrationBench
 from demotic.validation.certification import certify
@@ -150,6 +177,11 @@ from demotic.validation.decoy_generator import DecoyKind, make_decoys
 from demotic.validation.multimodal import (
     evaluate_ligand_posebusters,
     evaluate_nucleic_acid_structure,
+)
+from demotic.validation.preregistered_audit import (
+    BenchmarkProtocolSpec,
+    BenchmarkRunCondition,
+    evaluate_preregistered_comparison,
 )
 from demotic.validation.reference import run_reference_validation_suite
 from demotic.validation.reproducibility import (
@@ -953,6 +985,9 @@ class RunDomainOracleInput(BaseModel):
         "bindcraft_filters",
         "clinical_pk_window",
         "boltzmann_ensemble",
+        "orthogonal_selector",
+        "preregistered_comparison",
+        "manuscript_claim_audit",
     ] = Field(description="Registered Demotic domain oracle ID.")
     pose_id: str | None = Field(default=None, description="Optional workspace pose handle for structure-based oracles.")
     config: dict[str, Any] = Field(default_factory=dict, description="Oracle-specific configuration dictionary.")
@@ -1087,6 +1122,107 @@ class CertifyFrontierBarrierInput(BaseModel):
         "hessian_quantization",
     ] = Field(description="Frontier Lean-4 theorem family to certify.")
     params: dict[str, Any] = Field(description="Keyword arguments for the selected certifier.")
+
+
+class RerankMultimodelCandidatesInput(BaseModel):
+    candidate_pose_ids: dict[str, str] = Field(description="Mapping of candidate_label -> workspace pose_id (>= 2 models).")
+    neural_confidences: dict[str, float] | None = Field(default=None, description="Optional neural confidence score per candidate_label.")
+    source_models: dict[str, str] | None = Field(default=None, description="Optional generator family label per candidate_label (e.g. AF3, OpenDDE, Protenix).")
+    interface: str | None = Field(default=None, description="Optional complex interface split (e.g. 'E_I').")
+    physics_weight: float = Field(default=0.65, ge=0.0, le=1.0, description="Weight on orthogonal all-atom physics vs neural confidence.")
+    use_openmm: bool = Field(default=False, description="Also include OpenMM AMBER/GBn2 per-residue energy.")
+
+
+class EvaluatePreRegisteredComparisonInput(BaseModel):
+    panel_name: str = Field(default="sealed_panel", description="Pre-registered benchmark panel name.")
+    case_ids: list[str] = Field(description="Exact ordered list of pre-registered case IDs.")
+    required_condition: dict[str, Any] = Field(description="Required BenchmarkRunCondition dict (msa_mode, n_samples, n_recycles, metric_name, seed_policy).")
+    baseline_condition: dict[str, Any] = Field(description="Actual baseline run condition dict.")
+    candidate_condition: dict[str, Any] = Field(description="Actual candidate run condition dict.")
+    baseline_scores: dict[str, float] = Field(description="Mapping case_id -> baseline score.")
+    candidate_scores: dict[str, float] = Field(description="Mapping case_id -> candidate score.")
+    alpha: float = Field(default=0.05, gt=0.0, lt=1.0, description="Significance level for anytime-valid e-process.")
+    min_meaningful_delta: float = Field(default=0.005, ge=0.0, description="Minimum meaningful paired gain required to claim a win.")
+    prior_exposures: int = Field(default=0, ge=0, description="Number of prior queries to this panel (0 required for generalization claims).")
+
+
+class AnalyzeElectrostaticsInput(BaseModel):
+    pose_id: str = Field(description="Workspace pose handle.")
+    interface: str | None = Field(default=None, description="Optional complex interface split (e.g. 'E_I').")
+    ph: float = Field(default=7.4, ge=1.0, le=14.0, description="Solution pH.")
+    ionic_strength_M: float = Field(default=0.15, gt=0.0, le=5.0, description="Ionic strength I (M).")
+    dielectric_eff: float = Field(default=16.0, gt=1.0, le=100.0, description="Effective interior/interface dielectric constant.")
+    polyelectrolyte_charge_spacing_A: float | None = Field(default=None, gt=0.0, description="Optional charge spacing b (A) for Manning condensation check (e.g. 1.7 A for dsDNA).")
+
+
+class AnalyzeSpatialTMEInput(BaseModel):
+    cell_coords_um: list[list[float]] = Field(description="2D or 3D cell coordinates [N, 2] or [N, 3] in micrometers.")
+    cell_types: list[str] = Field(description="Cell-type label per cell (e.g. 'tumor', 't_cell', 'vessel', 'stroma').")
+    modality: ModalityTransport = Field(default="miniprotein", description="Therapeutic modality for Krogh/Thiele binding-site barrier penetration.")
+    infiltration_radius_um: float = Field(default=35.0, gt=1.0, description="Immune infiltration proximity cutoff around tumor cells (um).")
+    oral_fa: float | None = Field(default=None, ge=0.0, le=1.0, description="Optional oral absorbed fraction f_a.")
+    oral_fg: float | None = Field(default=None, ge=0.0, le=1.0, description="Optional gut availability f_g.")
+    hepatic_eh: float | None = Field(default=None, ge=0.0, le=1.0, description="Optional hepatic extraction ratio E_H.")
+
+
+class AnalyzeConformationalEnsembleInput(BaseModel):
+    pose_ids: list[str] | None = Field(default=None, description="Optional list of >= 2 workspace pose_ids representing conformational frames.")
+    ca_frames: list[list[list[float]]] | None = Field(default=None, description="Optional raw CA coordinate frames [K, L, 3] if pose_ids omitted.")
+    energies_kcal_mol: list[float] | None = Field(default=None, description="Optional energies per frame (kcal/mol) for joint Boltzmann + Sagawa-Ueda audit.")
+    cluster_cutoff_A: float = Field(default=2.0, gt=0.1, description="CA RMSD cutoff for conformational clustering (A).")
+    constrained_indices_0based: list[int] | None = Field(default=None, description="Optional 0-based fixed-motif residue indices to check Gibbs constraint adherence.")
+
+
+class AuditManuscriptClaimsInput(BaseModel):
+    report_text: str | None = Field(default=None, description="Markdown/plain-text report or abstract with key=value numeric claims.")
+    explicit_claims: dict[str, float] | None = Field(default=None, description="Optional explicit dict of claim_key -> claimed_value.")
+    artifacts: dict[str, Any] = Field(default_factory=dict, description="Mapping of sealed Demotic/mintfig JSON payloads to audit claims against.")
+    rel_tol: float = Field(default=1e-2, ge=0.0, description="Relative numeric tolerance.")
+
+
+class CertifyBiophysicsBarrierInput(BaseModel):
+    family: Literal[
+        "pocs_projection",
+        "symplectic_md",
+        "glycan_shield_lean",
+        "enzyme_bioavailability",
+        "msa_covariation",
+        "loop_entropy",
+        "debye_huckel",
+        "turing_fisher",
+    ] = Field(description="Extended biophysics/physics Lean-4 theorem family.")
+    params: dict[str, Any] = Field(description="Keyword arguments for the selected certifier.")
+
+
+class CertifyMetrologyBarrierInput(BaseModel):
+    family: Literal[
+        "noise_scaling",
+        "crn_variance",
+        "anytime_lockstep",
+        "shrinkage_estimation",
+        "minimax_indistinguishability",
+        "markov_mixing",
+        "info_thermo",
+        "contrastive_and_quantum",
+    ] = Field(description="Extended metrology/ML/info-thermo Lean-4 theorem family.")
+    params: dict[str, Any] = Field(description="Keyword arguments for the selected certifier.")
+
+
+class DiagnoseScalingAndMSAInput(BaseModel):
+    n_samples: int = Field(ge=2, description="Training/dev sample count N.")
+    noise_sigma_sq: float = Field(gt=0.0, description="Per-case irreducible target noise variance sigma^2.")
+    df_small: float = Field(ge=0.0, description="Effective parameter count / DoF of smaller baseline head.")
+    df_large: float = Field(gt=0.0, description="Effective parameter count / DoF of proposed wider head.")
+    observed_gain: float | None = Field(default=None, description="Optional observed validation gain of the wider head.")
+    msa_cluster_sizes: list[float] | None = Field(default=None, description="Optional MSA sequence cluster sizes m_i >= 1 to certify effective depth N_eff.")
+    n_features_p: int | None = Field(default=None, ge=1, description="Optional feature dimension p for Marchenko-Pastur conditioning check.")
+
+
+class OpenBoxAutopilotBriefInput(BaseModel):
+    pose_id: str = Field(description="Workspace pose handle to inspect and route.")
+    interface: str | None = Field(default=None, description="Optional complex interface split (e.g. 'E_I').")
+    preset: BindCraftPresetName = Field(default="miniprotein_default", description="BindCraft filter profile when interface is supplied.")
+    ph: float = Field(default=7.4, ge=1.0, le=14.0, description="Solution pH for electrostatics audit.")
 
 
 # ---------------------------------------------------------------------------
@@ -1689,7 +1825,7 @@ class AgentToolbox:
         )
         self._register(
             "run_domain_oracle",
-            "Execute any registered Demotic domain oracle under a deterministic, SHA-256-sealed contract protocol (backbone_kinematics, site_clearance, interface_quality, glycan_reachability, designability_preflight, icc_reliability, generator_vs_selector, bindcraft_filters, clinical_pk_window, boltzmann_ensemble) with optional ARAH bind_artifact_claim bridge payload.",
+            "Execute any of Demotic's 13 registered domain oracles under a deterministic, SHA-256-sealed contract protocol (backbone_kinematics, site_clearance, interface_quality, glycan_reachability, designability_preflight, icc_reliability, generator_vs_selector, bindcraft_filters, clinical_pk_window, boltzmann_ensemble, orthogonal_selector, preregistered_comparison, manuscript_claim_audit) with optional ARAH bind_artifact_claim bridge payload.",
             RunDomainOracleInput,
             self._handle_run_domain_oracle,
         )
@@ -1707,7 +1843,7 @@ class AgentToolbox:
         )
         self._register(
             "get_capability_manifest",
-            "Emit Demotic's SHA-256-fingerprinted machine-readable capability manifest (version, ARAH pinned commit, all 40 Lean-4 theorems, 10 domain oracles, canonical donor catalog, and all 85 MCP tools).",
+            "Emit Demotic's SHA-256-fingerprinted machine-readable capability manifest (version, ARAH pinned commit, all 56 Lean-4 theorems, 13 domain oracles, canonical donor catalog, and all 95 MCP tools).",
             GetCapabilityManifestInput,
             self._handle_get_capability_manifest,
         )
@@ -1770,6 +1906,66 @@ class AgentToolbox:
             "Unified dispatcher over Demotic's 11 frontier Lean-4 theorem families (flow_matching, pk_compartment, kabsch_rigidity, distance_geometry, docking_funnel, proper_calibration, ensemble_diversity, split_leakage, multifidelity_surrogate, diffusion_snr, hessian_quantization).",
             CertifyFrontierBarrierInput,
             self._handle_certify_frontier_barrier,
+        )
+        self._register(
+            "rerank_multimodel_candidates",
+            "Orthogonal all-atom physics multi-model reranker (Rosetta beta2016, MolProbity clashscore, SE(3) kinematics, Ramachandran, optional OpenMM & interface Sc/dG/dBUNS) with G4 feasibility gating and neural-vs-physics de-correlation audit.",
+            RerankMultimodelCandidatesInput,
+            self._handle_rerank_multimodel_candidates,
+        )
+        self._register(
+            "evaluate_preregistered_comparison",
+            "Condition-parity and exposure-safe pre-registered paired benchmark evaluator: blocks MSA/sample mismatches before scoring, and runs CRN variance, Le Cam/Fano minimax wall, bootstrap CI, LOO stability, and anytime-valid e-process.",
+            EvaluatePreRegisteredComparisonInput,
+            self._handle_evaluate_preregistered_comparison,
+        )
+        self._register(
+            "analyze_electrostatics",
+            "First-principles screened Debye-Huckel electrostatics, Thole-damped induced-dipole polarization energy, repulsive hotspot detection, optional Manning polyelectrolyte condensation, and Lean-4 DebyeHuckel certificate.",
+            AnalyzeElectrostaticsInput,
+            self._handle_analyze_electrostatics,
+        )
+        self._register(
+            "analyze_spatial_tme",
+            "Spatial tissue microenvironment (TME) graph analyzer (LUNA/Valar-inspired): immune infiltration phenotype, k-NN mixing entropy, Krogh/Thiele binding-site barrier penetration depth, and Lean-4 TuringFisher + EnzymeBioavail certificates.",
+            AnalyzeSpatialTMEInput,
+            self._handle_analyze_spatial_tme,
+        )
+        self._register(
+            "analyze_conformational_ensemble",
+            "Multi-frame conformational ensemble analyzer (Gibbs/PBG/MD): pairwise CA RMSD spectrum, clustering, reversible Markov spectral gap & mixing-time certificate, Sagawa-Ueda work audit, and fixed-motif constraint adherence.",
+            AnalyzeConformationalEnsembleInput,
+            self._handle_analyze_conformational_ensemble,
+        )
+        self._register(
+            "audit_manuscript_claims",
+            "Mintmatter-inspired zero-hallucination manuscript/report numeric claim auditor: checks prose or explicit numeric claims against sealed Demotic JSON artifacts and flags claim_number_drifted or claim_number_unverified.",
+            AuditManuscriptClaimsInput,
+            self._handle_audit_manuscript_claims,
+        )
+        self._register(
+            "certify_biophysics_barrier",
+            "Unified dispatcher over Demotic's 8 extended biophysics/physics Lean-4 theorem families (pocs_projection, symplectic_md, glycan_shield_lean, enzyme_bioavailability, msa_covariation, loop_entropy, debye_huckel, turing_fisher).",
+            CertifyBiophysicsBarrierInput,
+            self._handle_certify_biophysics_barrier,
+        )
+        self._register(
+            "certify_metrology_barrier",
+            "Unified dispatcher over Demotic's 8 extended metrology/ML/info-thermo Lean-4 theorem families (noise_scaling, crn_variance, anytime_lockstep, shrinkage_estimation, minimax_indistinguishability, markov_mixing, info_thermo, contrastive_and_quantum).",
+            CertifyMetrologyBarrierInput,
+            self._handle_certify_metrology_barrier,
+        )
+        self._register(
+            "diagnose_scaling_and_msa",
+            "Combined data-starved capacity growth & MSA depth diagnoser: runs Lean-4 NoiseScaling.lean, MSACovariation.lean, and LedoitWolf.lean in one call to stop wasted architecture scaling on shallow/noisy streams.",
+            DiagnoseScalingAndMSAInput,
+            self._handle_diagnose_scaling_and_msa,
+        )
+        self._register(
+            "openbox_autopilot_brief",
+            "Compact (<800-token) OpenBox autopilot brief designed so even small/weak LLMs stay valid: summarizes geometry, clashes, electrostatics, BindCraft/counterfactuals, DO-NOT-MUTATE disulfides/ligands, vetoes, and the exact single next JSON tool call.",
+            OpenBoxAutopilotBriefInput,
+            self._handle_openbox_autopilot_brief,
         )
 
     def _handle_load_pose(self, inp: LoadPoseInput) -> ToolResponse:
@@ -4365,4 +4561,331 @@ class AgentToolbox:
             summary=cert.summary,
             data=cert.to_dict(),
             guardrails=(cert.actionable_fix,) if cert.verdict != "certified" else (),
+        )
+
+    def _handle_rerank_multimodel_candidates(self, inp: RerankMultimodelCandidatesInput) -> ToolResponse:
+        cands = {label: self.workspace.get(pid) for label, pid in inp.candidate_pose_ids.items()}
+        rep = rerank_multimodel_candidates(
+            cands,
+            neural_confidences=inp.neural_confidences,
+            source_models=inp.source_models,
+            interface=inp.interface,
+            physics_weight=inp.physics_weight,
+            use_openmm=inp.use_openmm,
+        )
+        guards: list[str] = []
+        if not rep.winner_feasible:
+            guards.append("No candidate cleared hard G4 physics gates; run refine_structure_portfolio on the top candidate.")
+        if rep.overturned_neural_top1:
+            guards.append(f"Orthogonal physics overturned neural top-1 `{rep.neural_top1_id}` in favor of `{rep.winner_id}`.")
+        return ToolResponse(
+            ok=True,
+            tool="rerank_multimodel_candidates",
+            pose_id=inp.candidate_pose_ids.get(rep.winner_id),
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("refine_structure_portfolio", "evaluate_bindcraft_filters"),
+            guardrails=tuple(guards),
+        )
+
+    def _handle_evaluate_preregistered_comparison(
+        self, inp: EvaluatePreRegisteredComparisonInput
+    ) -> ToolResponse:
+        req_c = BenchmarkRunCondition(**inp.required_condition)
+        base_c = BenchmarkRunCondition(**inp.baseline_condition)
+        cand_c = BenchmarkRunCondition(**inp.candidate_condition)
+        spec = BenchmarkProtocolSpec(
+            panel_name=inp.panel_name,
+            case_ids=tuple(inp.case_ids),
+            required_condition=req_c,
+            alpha=inp.alpha,
+            min_meaningful_delta=inp.min_meaningful_delta,
+            prior_exposures=inp.prior_exposures,
+        )
+        rep = evaluate_preregistered_comparison(
+            spec,
+            baseline_scores=inp.baseline_scores,
+            candidate_scores=inp.candidate_scores,
+            baseline_condition=base_c,
+            candidate_condition=cand_c,
+        )
+        return ToolResponse(
+            ok=True,
+            tool="evaluate_preregistered_comparison",
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("audit_manuscript_claims", "mint_publication_figure"),
+            guardrails=rep.claim_blockers if not rep.can_claim_generalization else (),
+        )
+
+    def _handle_analyze_electrostatics(self, inp: AnalyzeElectrostaticsInput) -> ToolResponse:
+        pose = self.workspace.get(inp.pose_id)
+        rep = analyze_electrostatics(
+            pose,
+            interface=inp.interface,
+            ph=inp.ph,
+            ionic_strength_M=inp.ionic_strength_M,
+            dielectric_eff=inp.dielectric_eff,
+            polyelectrolyte_charge_spacing_A=inp.polyelectrolyte_charge_spacing_A,
+        )
+        return ToolResponse(
+            ok=True,
+            tool="analyze_electrostatics",
+            pose_id=inp.pose_id,
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("probe_interface_counterfactuals", "repair_pose"),
+            guardrails=(
+                (f"{rep.n_repulsive_hotspots} repulsive electrostatic hotspot pair(s) >= +0.5 kcal/mol detected.",)
+                if rep.n_repulsive_hotspots > 0
+                else ()
+            ),
+        )
+
+    def _handle_analyze_spatial_tme(self, inp: AnalyzeSpatialTMEInput) -> ToolResponse:
+        rep = analyze_spatial_tme(
+            inp.cell_coords_um,
+            inp.cell_types,
+            modality=inp.modality,
+            infiltration_radius_um=inp.infiltration_radius_um,
+            oral_fa=inp.oral_fa,
+            oral_fg=inp.oral_fg,
+            hepatic_eh=inp.hepatic_eh,
+        )
+        return ToolResponse(
+            ok=True,
+            tool="analyze_spatial_tme",
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("analyze_clinical_pk_window", "mint_publication_figure"),
+            guardrails=(
+                ("Binding-site barrier limits tumor penetration; consider smaller miniprotein/VHH modality or affinity tuning.",)
+                if not rep.penetrates_median_vessel_distance
+                else ()
+            ),
+        )
+
+    def _handle_analyze_conformational_ensemble(
+        self, inp: AnalyzeConformationalEnsembleInput
+    ) -> ToolResponse:
+        frames: Any
+        if inp.pose_ids:
+            frames = [self.workspace.get(pid) for pid in inp.pose_ids]
+        elif inp.ca_frames:
+            frames = inp.ca_frames
+        else:
+            raise ValueError("Provide either `pose_ids` or `ca_frames` (>= 2 frames).")
+        rep = analyze_conformational_ensemble(
+            frames,
+            energies_kcal_mol=inp.energies_kcal_mol,
+            cluster_cutoff_A=inp.cluster_cutoff_A,
+            constrained_indices_0based=inp.constrained_indices_0based,
+        )
+        guards: list[str] = []
+        if rep.mixing_certificate.verdict != "certified":
+            guards.append(rep.mixing_certificate.actionable_fix)
+        if rep.constraints_satisfied is False:
+            guards.append("Fixed-motif constraint exceeded max_constraint_rmsd_A.")
+        return ToolResponse(
+            ok=True,
+            tool="analyze_conformational_ensemble",
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("reweight_boltzmann_ensemble", "mint_publication_figure"),
+            guardrails=tuple(guards),
+        )
+
+    def _handle_audit_manuscript_claims(self, inp: AuditManuscriptClaimsInput) -> ToolResponse:
+        rep = audit_manuscript_claims(
+            report_text=inp.report_text,
+            explicit_claims=inp.explicit_claims,
+            artifacts=inp.artifacts,
+            rel_tol=inp.rel_tol,
+        )
+        return ToolResponse(
+            ok=True,
+            tool="audit_manuscript_claims",
+            summary=rep.summary,
+            data=rep.to_dict(),
+            guardrails=(
+                tuple(it.detail for it in rep.items if it.status != "verified")
+                if not rep.all_verified
+                else ()
+            ),
+        )
+
+    def _handle_certify_biophysics_barrier(self, inp: CertifyBiophysicsBarrierInput) -> ToolResponse:
+        dispatch: dict[str, Callable[..., Any]] = {
+            "pocs_projection": certify_pocs_projection,
+            "symplectic_md": certify_symplectic_md,
+            "glycan_shield_lean": certify_glycan_shield_lean,
+            "enzyme_bioavailability": certify_enzyme_bioavailability,
+            "msa_covariation": certify_msa_covariation,
+            "loop_entropy": certify_loop_entropy,
+            "debye_huckel": certify_debye_huckel,
+            "turing_fisher": certify_turing_fisher,
+        }
+        cert = dispatch[inp.family](**inp.params)
+        return ToolResponse(
+            ok=True,
+            tool="certify_biophysics_barrier",
+            summary=cert.summary,
+            data=cert.to_dict(),
+            guardrails=(cert.actionable_fix,) if cert.verdict != "certified" else (),
+        )
+
+    def _handle_certify_metrology_barrier(self, inp: CertifyMetrologyBarrierInput) -> ToolResponse:
+        dispatch: dict[str, Callable[..., Any]] = {
+            "noise_scaling": certify_noise_scaling,
+            "crn_variance": certify_crn_variance,
+            "anytime_lockstep": certify_anytime_lockstep,
+            "shrinkage_estimation": certify_shrinkage_estimation,
+            "minimax_indistinguishability": certify_minimax_indistinguishability,
+            "markov_mixing": certify_markov_mixing,
+            "info_thermo": certify_info_thermo,
+            "contrastive_and_quantum": certify_contrastive_and_quantum,
+        }
+        cert = dispatch[inp.family](**inp.params)
+        return ToolResponse(
+            ok=True,
+            tool="certify_metrology_barrier",
+            summary=cert.summary,
+            data=cert.to_dict(),
+            guardrails=(cert.actionable_fix,) if cert.verdict != "certified" else (),
+        )
+
+    def _handle_diagnose_scaling_and_msa(self, inp: DiagnoseScalingAndMSAInput) -> ToolResponse:
+        ns_cert = certify_noise_scaling(
+            n_samples=inp.n_samples,
+            noise_sigma_sq=inp.noise_sigma_sq,
+            df_small=inp.df_small,
+            df_large=inp.df_large,
+            observed_gain=inp.observed_gain,
+        )
+        data: dict[str, Any] = {"noise_scaling_certificate": ns_cert.to_dict()}
+        guards: list[str] = [ns_cert.actionable_fix] if ns_cert.verdict != "certified" else []
+        parts = [ns_cert.summary]
+        if inp.msa_cluster_sizes:
+            msa_cert = certify_msa_covariation(cluster_sizes=inp.msa_cluster_sizes)
+            data["msa_covariation_certificate"] = msa_cert.to_dict()
+            parts.append(msa_cert.summary)
+            if msa_cert.verdict != "certified":
+                guards.append(msa_cert.actionable_fix)
+        if inp.n_features_p is not None:
+            sh_cert = certify_shrinkage_estimation(
+                sample_var_b2=inp.noise_sigma_sq,
+                target_sq_dist_d2=max(0.05, inp.noise_sigma_sq),
+                n_features_p=inp.n_features_p,
+                n_samples_n=inp.n_samples,
+            )
+            data["shrinkage_certificate"] = sh_cert.to_dict()
+            parts.append(sh_cert.summary)
+            if sh_cert.verdict != "certified":
+                guards.append(sh_cert.actionable_fix)
+        return ToolResponse(
+            ok=True,
+            tool="diagnose_scaling_and_msa",
+            summary=" | ".join(parts),
+            data=data,
+            next_suggested_tools=("rerank_multimodel_candidates", "evaluate_preregistered_comparison"),
+            guardrails=tuple(guards),
+        )
+
+    def _handle_openbox_autopilot_brief(self, inp: OpenBoxAutopilotBriefInput) -> ToolResponse:
+        pose = self.workspace.get(inp.pose_id)
+        kin = check_backbone_kinematics(pose)
+        crep = compute_clashscore(pose, clash_cutoff=0.4, max_report_pairs=200)
+        n_sev = sum(1 for _a, _b, ov in crep.worst_clashes if float(ov) >= 1.0)
+        rama = compute_ramachandran(pose)
+        elec = analyze_electrostatics(pose, interface=inp.interface, ph=inp.ph)
+        disulf = [
+            f"{pose.residues[d.res_i].pdb_label}-{pose.residues[d.res_j].pdb_label}"
+            for d in find_disulfides(pose)
+        ]
+        ligs = [f"{r.pdb_label}:{r.res_name}" for r in pose.ligand_residues]
+
+        blockers: list[str] = []
+        do_not_do: list[str] = []
+        if disulf:
+            do_not_do.append(f"DO NOT mutate disulfide cysteines: {disulf[:6]}")
+        if ligs:
+            do_not_do.append(f"DO NOT mutate ligand residues: {ligs[:6]}")
+
+        next_call: dict[str, Any]
+        if kin.bond_rmsd_A >= 0.10 or n_sev > 1 or (kin.l_chirality_fraction is not None and kin.l_chirality_fraction < 0.99):
+            blockers.append(
+                f"Hard G4 physics defect: bond_rmsd={kin.bond_rmsd_A:.4f} A, severe_clashes={n_sev}, L-chiral={kin.l_chirality_fraction}"
+            )
+            do_not_do.append("DO NOT score/submit distorted coordinates before physics refinement.")
+            next_call = {
+                "tool": "refine_structure_portfolio",
+                "arguments": {"pose_id": inp.pose_id, "arms": ["raw", "pocs", "pack", "pocs_pack"]},
+            }
+        elif inp.interface is not None:
+            bc = evaluate_bindcraft_filters(pose=pose, interface=inp.interface, preset=inp.preset)
+            cf = probe_interface_counterfactuals(pose, inp.interface, top_k=5)
+            if not bc.passed:
+                blockers.append(f"BindCraft `{inp.preset}` failed gates: {list(bc.failed_gates)}")
+                next_tool = bc.recommended_next_tool or "repair_pose"
+                if next_tool == "repair_pose":
+                    _, pb = parse_interface_spec(pose, inp.interface)
+                    next_call = {
+                        "tool": "repair_pose",
+                        "arguments": {"pose_id": inp.pose_id, "interface": inp.interface, "designable_chains": list(pb)},
+                    }
+                else:
+                    next_call = {"tool": next_tool, "arguments": {"pose_id": inp.pose_id}}
+            else:
+                next_call = {"tool": "screen_hla_immunogenicity", "arguments": {"pose_id": inp.pose_id}}
+            brief_iface: dict[str, Any] | None = {
+                "bindcraft_passed": bc.passed,
+                "failed_gates": list(bc.failed_gates),
+                "sole_blocker": bc.sole_blocker,
+                "top_stabilizing_hotspots": [e.to_dict() for e in cf.top_stabilizing_hotspots[:4]],
+                "top_destabilizing_defects": [e.to_dict() for e in cf.top_destabilizing_defects[:4]],
+            }
+        else:
+            brief_iface = None
+            next_call = {"tool": "plan_design_campaign", "arguments": {"pose_id": inp.pose_id}}
+
+        if elec.n_repulsive_hotspots > 0:
+            blockers.append(f"{elec.n_repulsive_hotspots} repulsive electrostatic hotspot(s) >= +0.5 kcal/mol")
+
+        brief = {
+            "pose_id": inp.pose_id,
+            "chains": pose.chains,
+            "n_residues": pose.n_residues,
+            "geometry": {
+                "ca_bond_rmsd_A": round(kin.bond_rmsd_A, 4),
+                "clashscore": round(crep.clashscore, 2),
+                "severe_clashes_1A": n_sev,
+                "l_chirality_fraction": kin.l_chirality_fraction,
+                "rama_favored_pct": round(rama.favored_pct, 1),
+            },
+            "electrostatics": {
+                "net_charge_e": round(elec.net_charge_e, 2),
+                "screened_coulomb_kcal_mol": round(elec.total_screened_coulomb_kcal_mol, 2),
+                "thole_pol_kcal_mol": round(elec.thole_polarization_energy_kcal_mol, 3),
+                "repulsive_hotspots": elec.n_repulsive_hotspots,
+            },
+            "interface_brief": brief_iface if inp.interface is not None and "brief_iface" in locals() else None,
+            "protected_disulfides": disulf,
+            "protected_ligands": ligs,
+            "ranked_blockers": blockers,
+            "do_not_do": do_not_do,
+            "recommended_next_tool_call": next_call,
+        }
+        status_tag = "READY" if not blockers else f"{len(blockers)} BLOCKER(S)"
+        return ToolResponse(
+            ok=True,
+            tool="openbox_autopilot_brief",
+            pose_id=inp.pose_id,
+            summary=(
+                f"OpenBox Autopilot Brief `{inp.pose_id}` [{status_tag}]: "
+                f"clash={crep.clashscore:.1f}, bond={kin.bond_rmsd_A:.4f} A, rama={rama.favored_pct:.1f}%, "
+                f"next -> `{next_call['tool']}`."
+            ),
+            data=brief,
+            next_suggested_tools=(str(next_call["tool"]),),
+            guardrails=tuple(do_not_do),
         )

@@ -31,6 +31,8 @@ from demotic.scoring.score_function import ScoreFunction, get_fa_scorefxn
 from demotic.theorems import (
     TheoremCertificate,
     certify_ensemble_diversity,
+    certify_info_thermo,
+    certify_markov_mixing,
     certify_smc_steering,
 )
 
@@ -246,5 +248,204 @@ def reweight_boltzmann_ensemble(
         provenance=capture_provenance(
             input_sha256=hash_payload({"n": n, "T": temperature_K, "F": round(free_energy_F, 5)}),
             parameters={"n_states": n, "temperature_K": temperature_K, "min_ess_fraction": min_ess_fraction},
+        ),
+    )
+
+
+@dataclass(frozen=True)
+class ConformationalEnsembleReport:
+    """Multi-frame conformational diversity, Markov mixing, and constraint-adherence report (Gibbs/PBG/MD)."""
+
+    n_frames: int
+    n_residues: int
+    mean_pairwise_ca_rmsd_A: float
+    max_pairwise_ca_rmsd_A: float
+    n_clusters: int
+    cluster_cutoff_A: float
+    empirical_spectral_gap: float
+    constrained_region_max_rmsd_A: float | None
+    constraints_satisfied: bool | None
+    boltzmann_report: BoltzmannEnsembleReport | None
+    mixing_certificate: TheoremCertificate
+    info_thermo_certificate: TheoremCertificate | None
+    summary: str
+    provenance: ProvenanceStamp | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "n_frames": self.n_frames,
+            "n_residues": self.n_residues,
+            "mean_pairwise_ca_rmsd_A": round(self.mean_pairwise_ca_rmsd_A, 4),
+            "max_pairwise_ca_rmsd_A": round(self.max_pairwise_ca_rmsd_A, 4),
+            "n_clusters": self.n_clusters,
+            "cluster_cutoff_A": self.cluster_cutoff_A,
+            "empirical_spectral_gap": round(self.empirical_spectral_gap, 5),
+            "constrained_region_max_rmsd_A": None
+            if self.constrained_region_max_rmsd_A is None
+            else round(self.constrained_region_max_rmsd_A, 4),
+            "constraints_satisfied": self.constraints_satisfied,
+            "boltzmann_report": self.boltzmann_report.to_dict() if self.boltzmann_report else None,
+            "mixing_certificate": self.mixing_certificate.to_dict(),
+            "info_thermo_certificate": self.info_thermo_certificate.to_dict()
+            if self.info_thermo_certificate
+            else None,
+            "summary": self.summary,
+            "provenance": self.provenance.to_dict() if self.provenance else None,
+        }
+
+
+def _kabsch_rmsd_np(p: np.ndarray, q: np.ndarray) -> float:
+    pc = p - p.mean(axis=0, keepdims=True)
+    qc = q - q.mean(axis=0, keepdims=True)
+    u, _, vt = np.linalg.svd(pc.T @ qc)
+    d = np.sign(np.linalg.det(vt.T @ u.T))
+    rot = vt.T @ np.diag([1.0, 1.0, float(d if d != 0.0 else 1.0)]) @ u.T
+    diff = (pc @ rot.T) - qc
+    return float(math.sqrt(max(0.0, float(np.mean(np.sum(diff * diff, axis=-1))))))
+
+
+def analyze_conformational_ensemble(
+    ca_frames: Sequence[Sequence[Sequence[float]]] | Sequence[Pose],
+    *,
+    energies_kcal_mol: Sequence[float] | None = None,
+    log_proposal_densities: Sequence[float] | None = None,
+    temperature_K: float = 300.0,
+    cluster_cutoff_A: float = 2.0,
+    constrained_indices_0based: Sequence[int] | None = None,
+    max_constraint_rmsd_A: float = 1.0,
+    target_tv_eps: float = 0.05,
+) -> ConformationalEnsembleReport:
+    """Analyze conformational diversity, Markov spectral mixing, and motif constraints across an ensemble.
+
+    Accepts either a sequence of ``Pose`` objects or raw CA coordinate arrays ``[K, L, 3]`` from
+    OpenProtein Gibbs, Prefix-Conditioned Boltzmann Generators (``pbg``), Boltz-2, or OpenMM MD.
+    """
+    if len(ca_frames) < 2:
+        raise ValueError(f"analyze_conformational_ensemble requires at least 2 frames, got {len(ca_frames)}.")
+
+    coords_list: list[np.ndarray] = []
+    for f in ca_frames:
+        if isinstance(f, Pose):
+            arr = f.to_atom_array()
+            ca = arr.coord[arr.atom_name == "CA"].astype(np.float64)
+        else:
+            ca = np.asarray(f, dtype=np.float64)
+        if ca.ndim != 2 or ca.shape[1] != 3 or ca.shape[0] < 3:
+            raise ValueError("Each frame must provide CA coordinates of shape [L, 3] with L >= 3.")
+        coords_list.append(ca)
+
+    n_res = coords_list[0].shape[0]
+    if any(c.shape[0] != n_res for c in coords_list):
+        raise ValueError("All ensemble frames must share identical CA residue count L.")
+
+    k = len(coords_list)
+    rmsd_mat = np.zeros((k, k), dtype=np.float64)
+    upper_vals: list[float] = []
+    for i in range(k):
+        for j in range(i + 1, k):
+            d = _kabsch_rmsd_np(coords_list[i], coords_list[j])
+            rmsd_mat[i, j] = rmsd_mat[j, i] = d
+            upper_vals.append(d)
+
+    mean_rmsd = float(np.mean(upper_vals))
+    max_rmsd = float(np.max(upper_vals))
+
+    # Deterministic leader clustering at cluster_cutoff_A
+    cluster_centers: list[int] = []
+    cluster_ids = np.zeros(k, dtype=int)
+    for i in range(k):
+        assigned = -1
+        for cid, ctr in enumerate(cluster_centers):
+            if rmsd_mat[i, ctr] <= float(cluster_cutoff_A):
+                assigned = cid
+                break
+        if assigned < 0:
+            assigned = len(cluster_centers)
+            cluster_centers.append(i)
+        cluster_ids[i] = assigned
+    n_clusters = len(cluster_centers)
+
+    # Reversible transition matrix over conformational states (or similarity kernel for i.i.d. frames)
+    if n_clusters >= 2:
+        counts = np.full((n_clusters, n_clusters), 0.1, dtype=np.float64)
+        for i in range(k - 1):
+            a, b = int(cluster_ids[i]), int(cluster_ids[i + 1])
+            counts[a, b] += 1.0
+            counts[b, a] += 1.0
+        row_sums = counts.sum(axis=1, keepdims=True)
+        t_mat = counts / np.maximum(row_sums, 1e-12)
+        pi = row_sums[:, 0] / float(np.sum(row_sums))
+        # Symmetrized similarity matrix D^{1/2} T D^{-1/2} for real reversible eigenvalues
+        sq = np.sqrt(np.maximum(pi, 1e-12))
+        sym = (sq[:, None] * t_mat) / sq[None, :]
+        eigs = np.sort(np.linalg.eigvalsh(sym))[::-1]
+        lam2 = float(eigs[1]) if eigs.size >= 2 else 0.0
+        gap = max(1e-4, min(1.0, 1.0 - max(0.0, lam2)))
+        pi_min = max(1e-6, float(np.min(pi)))
+    else:
+        gap = 1.0
+        pi_min = 1.0
+
+    mix_cert = certify_markov_mixing(
+        spectral_gap_gamma=round(gap, 5),
+        pi_min=round(pi_min, 5),
+        target_tv_eps=target_tv_eps,
+        observed_steps=k,
+    )
+
+    # Optional constraint-conditioned region check (matching Gibbs frozen-motif sampling)
+    cons_max: float | None = None
+    cons_ok: bool | None = None
+    if constrained_indices_0based is not None and len(constrained_indices_0based) >= 3:
+        cidx = [int(i) for i in constrained_indices_0based]
+        if any(i < 0 or i >= n_res for i in cidx):
+            raise ValueError(f"constrained_indices_0based out of bounds for L={n_res}.")
+        ref_sub = coords_list[0][cidx]
+        sub_rmsds = [_kabsch_rmsd_np(c[cidx], ref_sub) for c in coords_list[1:]]
+        cons_max = float(max(sub_rmsds)) if sub_rmsds else 0.0
+        cons_ok = cons_max <= float(max_constraint_rmsd_A)
+
+    boltz_rep: BoltzmannEnsembleReport | None = None
+    info_cert: TheoremCertificate | None = None
+    if energies_kcal_mol is not None:
+        boltz_rep = reweight_boltzmann_ensemble(
+            energies_kcal_mol,
+            log_proposal_densities=log_proposal_densities,
+            temperature_K=temperature_K,
+        )
+        # Estimate conformational feedback mutual information from entropy drop vs uniform
+        mi_nats = max(0.0, math.log(float(k)) - boltz_rep.conformational_entropy_kcal_mol_K / KB_KCAL_MOL_K)
+        info_cert = certify_info_thermo(
+            delta_f_kcal_mol=round(boltz_rep.free_energy_F_kcal_mol, 5),
+            temperature_K=temperature_K,
+            mutual_info_nats=round(mi_nats, 5),
+        )
+
+    summary = (
+        f"Conformational ensemble (K={k} frames, L={n_res} aa): mean/max CA RMSD={mean_rmsd:.2f}/{max_rmsd:.2f} A, "
+        f"{n_clusters} cluster(s) at {cluster_cutoff_A:.1f} A, spectral_gap={gap:.3f} ({mix_cert.verdict})"
+        + (
+            f", constrained_max_RMSD={cons_max:.3f} A ({'OK' if cons_ok else 'VIOLATED'})."
+            if cons_max is not None
+            else "."
+        )
+    )
+    return ConformationalEnsembleReport(
+        n_frames=k,
+        n_residues=n_res,
+        mean_pairwise_ca_rmsd_A=mean_rmsd,
+        max_pairwise_ca_rmsd_A=max_rmsd,
+        n_clusters=n_clusters,
+        cluster_cutoff_A=float(cluster_cutoff_A),
+        empirical_spectral_gap=gap,
+        constrained_region_max_rmsd_A=cons_max,
+        constraints_satisfied=cons_ok,
+        boltzmann_report=boltz_rep,
+        mixing_certificate=mix_cert,
+        info_thermo_certificate=info_cert,
+        summary=summary,
+        provenance=capture_provenance(
+            input_sha256=hash_payload({"k": k, "L": n_res, "mean_rmsd": round(mean_rmsd, 4)}),
+            parameters={"n_frames": k, "cluster_cutoff_A": cluster_cutoff_A, "temperature_K": temperature_K},
         ),
     )

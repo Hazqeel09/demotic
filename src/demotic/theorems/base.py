@@ -389,6 +389,102 @@ THEOREM_REGISTRY: dict[str, LeanTheoremRef] = {
         title="Diagonal Hessian 1/4-per-bit quantization law, GPTQ Schur compensation, AM-GM water-filling bit allocation, and outlier (M/sigma)^2 MSE blowup",
         domain="statistics",
     ),
+    "pocs_projection_barriers": LeanTheoremRef(
+        theorem_id="pocs_projection_barriers",
+        lean_module="Formal/Geometry/POCSProject.lean",
+        title="POCS alternating projection Fejer monotonicity, Friedrichs two-subspace contraction c^(2k), and relaxed descent omega*(2-omega)",
+        domain="geometry",
+    ),
+    "symplectic_md_barriers": LeanTheoremRef(
+        theorem_id="symplectic_md_barriers",
+        lean_module="Formal/Physics/SymplecticMD.lean",
+        title="Velocity-Verlet symplectic stability (omega*h < 2), exact conserved shadow Hamiltonian, Euler energy blowup, and Langevin FDT noise variance",
+        domain="physics",
+    ),
+    "glycan_shield_barriers": LeanTheoremRef(
+        theorem_id="glycan_shield_barriers",
+        lean_module="Formal/Biophysics/GlycanShield.lean",
+        title="Lee-Richards probe inflation (1 + r_p/R)^2, spherical-cap glycan solid-angle occlusion, union-bound unshielded floor, and cleft accessibility",
+        domain="biophysics",
+    ),
+    "enzyme_bioavailability_barriers": LeanTheoremRef(
+        theorem_id="enzyme_bioavailability_barriers",
+        lean_module="Formal/Biophysics/EnzymeBioavail.lean",
+        title="Cheng-Prusoff competitive/uncompetitive IC50-Ki conversion, well-stirred hepatic extraction E_H, and multiplicative oral bioavailability F",
+        domain="biophysics",
+    ),
+    "msa_covariation_barriers": LeanTheoremRef(
+        theorem_id="msa_covariation_barriers",
+        lean_module="Formal/Stats/MSACovariation.lean",
+        title="Cluster-reweighted MSA effective depth N_eff, 3-node partial correlation, Schur precision, sampling variance (1-r^2)^2/N_eff, and transitive contact PPV",
+        domain="statistics",
+    ),
+    "loop_entropy_thermostability": LeanTheoremRef(
+        theorem_id="loop_entropy_thermostability",
+        lean_module="Formal/Biophysics/LoopEntropy.lean",
+        title="Jacobson-Stockmayer loop-closure entropy -(3/2) R ln n, cyclization ddG, Gibbs-Helmholtz stability curve, and linear DeltaTm shift",
+        domain="biophysics",
+    ),
+    "debye_huckel_electrostatics": LeanTheoremRef(
+        theorem_id="debye_huckel_electrostatics",
+        lean_module="Formal/Physics/DebyeHuckel.lean",
+        title="Screened Yukawa electrostatics, Debye screening length C/sqrt(I), cutoff tail ceiling, and exact Manning counterion condensation",
+        domain="physics",
+    ),
+    "turing_fisher_transport": LeanTheoremRef(
+        theorem_id="turing_fisher_transport",
+        lean_module="Formal/Biophysics/TuringFisher.lean",
+        title="Turing reaction-diffusion bifurcation margin, critical wavenumber q_c, and Fisher-KPP minimum spatial wave speed 2*sqrt(D*r)",
+        domain="biophysics",
+    ),
+    "noise_scaling_barriers": LeanTheoremRef(
+        theorem_id="noise_scaling_barriers",
+        lean_module="Formal/Stats/NoiseScaling.lean",
+        title="Ridge effective degrees of freedom, Mallows Cp expectation, Chinchilla symmetric floor, and exact excess noise-overfit delta",
+        domain="statistics",
+    ),
+    "crn_variance_reduction": LeanTheoremRef(
+        theorem_id="crn_variance_reduction",
+        lean_module="Formal/Stats/CRNVariance.lean",
+        title="Common Random Numbers paired-difference variance reduction, antithetic variates, seat-swapped bias cancellation, and stratified variance",
+        domain="statistics",
+    ),
+    "anytime_lockstep_stopping": LeanTheoremRef(
+        theorem_id="anytime_lockstep_stopping",
+        lean_module="Formal/Physics/AnytimeLockstep.lean",
+        title="Lockstep grid snapping, optimal anytime stopping (t*, u*), clamped score normalization, and proportional compute allocation",
+        domain="physics",
+    ),
+    "shrinkage_estimation_barriers": LeanTheoremRef(
+        theorem_id="shrinkage_estimation_barriers",
+        lean_module="Formal/Stats/LedoitWolf.lean",
+        title="Ledoit-Wolf optimal shrinkage alpha* = b^2/(b^2+d^2), shrunk condition number, Marchenko-Pastur spectral wall, and regularized LDA SNR",
+        domain="statistics",
+    ),
+    "minimax_indistinguishability": LeanTheoremRef(
+        theorem_id="minimax_indistinguishability",
+        lean_module="Formal/Stats/FanoLeCam.lean",
+        title="Le Cam TV/Pinsker lower bound, Fano error floor, Chernoff-Bhattacharyya overlap, and KL-tensorization sample wall c0/(kappa*delta^2)",
+        domain="statistics",
+    ),
+    "markov_mixing_barriers": LeanTheoremRef(
+        theorem_id="markov_mixing_barriers",
+        lean_module="Formal/Stats/MarkovMixing.lean",
+        title="TV-chi^2 L2 bridge, spectral mixing-time ceiling ln(1/(2*eps*sqrt(pi_min)))/gamma, and Cheeger relaxation-time sandwich",
+        domain="statistics",
+    ),
+    "info_thermo_barriers": LeanTheoremRef(
+        theorem_id="info_thermo_barriers",
+        lean_module="Formal/Physics/InfoThermo.lean",
+        title="Landauer erasure heat floor, Carnot and Curzon-Ahlborn efficiency, and Sagawa-Ueda Maxwell-demon closed-cycle work bound",
+        domain="physics",
+    ),
+    "contrastive_quantum_barriers": LeanTheoremRef(
+        theorem_id="contrastive_quantum_barriers",
+        lean_module="Formal/Stats/ContrastiveInfo.lean",
+        title="InfoNCE log-K mutual-information cap, EWC Pareto optimum, KV-cache logit drift, Schrodinger-Robertson uncertainty, and Fuchs-van de Graaf bounds",
+        domain="statistics",
+    ),
 }
 
 

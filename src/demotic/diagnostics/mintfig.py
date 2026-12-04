@@ -25,6 +25,7 @@ import hashlib
 import html
 import json
 import math
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -539,5 +540,189 @@ def verify_minted_figure(sidecar_path: str | Path) -> FigureVerificationReport:
             f"Minted figure `{sp.name}` VERIFIED (SVG + PNG + source SHA-256 + {len(claims_map)} claims intact)."
             if verified
             else f"Minted figure `{sp.name}` VERIFICATION FAILED: {'; '.join(failures)}"
+        ),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Manuscript / Report Automated Claim-Number Auditor (mintmatter-inspired)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ClaimCheckItem:
+    """Verification outcome for a single numeric claim extracted from prose or explicit claim dict."""
+
+    claim_key: str
+    claimed_value: float
+    matched_artifact_path: str | None
+    actual_value: float | None
+    status: Literal["verified", "claim_number_drifted", "claim_number_unverified"]
+    detail: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "claim_key": self.claim_key,
+            "claimed_value": self.claimed_value,
+            "matched_artifact_path": self.matched_artifact_path,
+            "actual_value": self.actual_value,
+            "status": self.status,
+            "detail": self.detail,
+        }
+
+
+@dataclass(frozen=True)
+class ManuscriptClaimAuditReport:
+    """Zero-hallucination reviewer-grade audit of numeric claims in prose against sealed JSON artifacts."""
+
+    all_verified: bool
+    n_claims_checked: int
+    n_verified: int
+    n_drifted: int
+    n_unverified: int
+    items: tuple[ClaimCheckItem, ...]
+    summary: str
+    provenance: ProvenanceStamp | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "all_verified": self.all_verified,
+            "n_claims_checked": self.n_claims_checked,
+            "n_verified": self.n_verified,
+            "n_drifted": self.n_drifted,
+            "n_unverified": self.n_unverified,
+            "items": [it.to_dict() for it in self.items],
+            "summary": self.summary,
+            "provenance": self.provenance.to_dict() if self.provenance else None,
+        }
+
+
+def _flatten_numeric_facts(obj: Any, prefix: str = "") -> dict[str, float]:
+    out: dict[str, float] = {}
+    if isinstance(obj, Mapping):
+        for k, v in obj.items():
+            key = f"{prefix}.{k}" if prefix else str(k)
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)):
+                out[key] = float(v)
+                out.setdefault(str(k), float(v))
+            elif isinstance(v, (Mapping, list, tuple)):
+                out.update(_flatten_numeric_facts(v, key))
+    elif isinstance(obj, (list, tuple)):
+        for i, v in enumerate(obj):
+            if isinstance(v, Mapping):
+                out.update(_flatten_numeric_facts(v, f"{prefix}[{i}]"))
+    return out
+
+
+_INLINE_CLAIM_RE = re.compile(
+    r"(?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9_.-]{1,48})\s*(?:=|:)\s*([+-]?\d+(?:\.\d+)?)"
+)
+
+
+def audit_manuscript_claims(
+    *,
+    report_text: str | None = None,
+    explicit_claims: Mapping[str, float] | None = None,
+    artifacts: Mapping[str, Any] | Sequence[str | Path] = (),
+    rel_tol: float = 1e-2,
+    abs_tol: float = 1e-3,
+) -> ManuscriptClaimAuditReport:
+    """Audit numeric claims in a scientific report or caption against sealed Demotic/mintfig JSON artifacts.
+
+    Flags any claimed metric that drifts from its sealed artifact value (``claim_number_drifted``)
+    or lacks backing in any supplied artifact (``claim_number_unverified``), preventing LLMs or
+    authors from introducing ungrounded numbers into papers and campaign dossiers.
+    """
+    facts: dict[str, float] = {}
+    if isinstance(artifacts, Mapping):
+        facts.update(_flatten_numeric_facts(artifacts))
+    else:
+        for item in artifacts:
+            p = Path(item)
+            if not p.is_file():
+                raise FileNotFoundError(f"Artifact JSON not found for claim audit: {p}")
+            payload = json.loads(p.read_text(encoding="utf-8"))
+            facts.update(_flatten_numeric_facts(payload, p.stem))
+            facts.update(_flatten_numeric_facts(payload))
+
+    claims_to_check: list[tuple[str, float]] = []
+    if explicit_claims:
+        for k, v in explicit_claims.items():
+            claims_to_check.append((str(k), float(v)))
+    if report_text:
+        for m in _INLINE_CLAIM_RE.finditer(report_text):
+            k_raw, val_s = m.group(1), m.group(2)
+            # Skip common prose/date tokens like 'v0.15' or URL ports
+            if k_raw.lower() in {"http", "https", "version", "fig", "table", "section"}:
+                continue
+            claims_to_check.append((k_raw, float(val_s)))
+
+    if not claims_to_check:
+        raise ValueError("Provide `explicit_claims` and/or `report_text` containing key=value claims.")
+
+    # Build lower-case lookup index for resilient key matching
+    lower_index = {k.lower(): (k, v) for k, v in facts.items()}
+    checked: list[ClaimCheckItem] = []
+    for key, cval in claims_to_check:
+        if key in facts:
+            mpath, aval = key, facts[key]
+        elif key.lower() in lower_index:
+            mpath, aval = lower_index[key.lower()]
+        else:
+            checked.append(
+                ClaimCheckItem(
+                    claim_key=key,
+                    claimed_value=cval,
+                    matched_artifact_path=None,
+                    actual_value=None,
+                    status="claim_number_unverified",
+                    detail=f"Key {key!r} (claimed {cval}) not backed by any sealed artifact.",
+                )
+            )
+            continue
+
+        tol = max(float(abs_tol), float(rel_tol) * max(1.0, abs(aval)))
+        if abs(cval - aval) <= tol:
+            checked.append(
+                ClaimCheckItem(
+                    claim_key=key,
+                    claimed_value=cval,
+                    matched_artifact_path=mpath,
+                    actual_value=aval,
+                    status="verified",
+                    detail=f"{key}={cval} matches sealed `{mpath}`={aval:.6g}.",
+                )
+            )
+        else:
+            checked.append(
+                ClaimCheckItem(
+                    claim_key=key,
+                    claimed_value=cval,
+                    matched_artifact_path=mpath,
+                    actual_value=aval,
+                    status="claim_number_drifted",
+                    detail=f"DRIFT: claimed {key}={cval} vs sealed `{mpath}`={aval:.6g} (tol={tol:.4g}).",
+                )
+            )
+
+    n_ver = sum(1 for x in checked if x.status == "verified")
+    n_drift = sum(1 for x in checked if x.status == "claim_number_drifted")
+    n_unver = sum(1 for x in checked if x.status == "claim_number_unverified")
+    ok = (n_drift == 0) and (n_unver == 0)
+    summary = (
+        f"Manuscript claim audit {'PASSED' if ok else 'FAILED'}: "
+        f"{n_ver}/{len(checked)} verified, {n_drift} drifted, {n_unver} unverified."
+    )
+    return ManuscriptClaimAuditReport(
+        all_verified=ok,
+        n_claims_checked=len(checked),
+        n_verified=n_ver,
+        n_drifted=n_drift,
+        n_unverified=n_unver,
+        items=tuple(checked),
+        summary=summary,
+        provenance=capture_provenance(
+            input_sha256=_sha256_json({"n": len(checked), "ok": ok})[:16],
+            parameters={"n_claims_checked": len(checked), "rel_tol": rel_tol, "abs_tol": abs_tol},
         ),
     )

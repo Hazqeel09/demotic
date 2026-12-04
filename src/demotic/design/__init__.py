@@ -51,6 +51,12 @@ from .scanning import (
     MutationScanResult,
     SiteSaturationScanner,
 )
+from .spatial_tme import (
+    ModalityTransport,
+    SpatialTMEReport,
+    TMEPhenotype,
+    analyze_spatial_tme,
+)
 from .symmetry import (
     SymmetricAlanineScanner,
     SymmetricMutateMover,
@@ -101,6 +107,7 @@ __all__ = [
     "InverseFoldReport",
     "InverseFoldSample",
     "InverseFolder",
+    "ModalityTransport",
     "MutationScanResult",
     "PhysicsInverseFolder",
     "ProteinMPNNBackend",
@@ -110,6 +117,7 @@ __all__ = [
     "SelfSimilarityRisk",
     "SequenceVsBackboneReport",
     "SiteSaturationScanner",
+    "SpatialTMEReport",
     "SymmetricAlanineScanner",
     "SymmetricMutateMover",
     "SymmetricScanResult",
@@ -117,9 +125,11 @@ __all__ = [
     "SynthesisRoute",
     "TAPFlag",
     "TAPProfile",
+    "TMEPhenotype",
     "analyze_antibody_interface",
     "analyze_clinical_pk_window",
     "analyze_epitope_targeting",
+    "analyze_spatial_tme",
     "annotate_antibody",
     "annotate_antibody_chain",
     "compute_aggregation_propensity",

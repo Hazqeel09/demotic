@@ -38,6 +38,12 @@ from .funnel import (
     plan_funnel,
     screen_and_confirm,
 )
+from .orthogonal_selector import (
+    CandidatePhysicsProfile,
+    OrthogonalPhysicsSelector,
+    OrthogonalSelectionReport,
+    rerank_multimodel_candidates,
+)
 from .portfolio_refine import (
     PhysicsPortfolioRefiner,
     PhysicsPortfolioReport,
@@ -66,6 +72,7 @@ __all__ = [
     "CampaignStageTelemetry",
     "CandidateConfirmation",
     "CandidateGenerator",
+    "CandidatePhysicsProfile",
     "CoDesignCampaign",
     "CoDesignRoundReport",
     "CommandStage",
@@ -81,6 +88,8 @@ __all__ = [
     "ItemStatus",
     "MaxInflationReport",
     "MemorySnapshot",
+    "OrthogonalPhysicsSelector",
+    "OrthogonalSelectionReport",
     "PhysicsMutagenesisGenerator",
     "PhysicsPortfolioRefiner",
     "PhysicsPortfolioReport",
@@ -105,6 +114,7 @@ __all__ = [
     "get_memory_snapshot",
     "plan_funnel",
     "refine_structure_portfolio",
+    "rerank_multimodel_candidates",
     "screen_and_confirm",
     "verify_reproduction_package",
 ]

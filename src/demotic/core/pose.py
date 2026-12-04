@@ -15,11 +15,12 @@ from __future__ import annotations
 import contextlib
 import gzip
 import logging
+import re
 import tempfile
 import time
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import biotite.structure as struc
 import numpy as np
@@ -80,6 +81,72 @@ def _strip_terminal_variants(block_name: str) -> str:
     return base
 
 
+def _sanitize_disulfide_thiol_hydrogens(
+    atom_array: struc.AtomArray, sg_cutoff_A: float = 2.6
+) -> struc.AtomArray:
+    """Remove physically invalid thiol HG/HG1 protons on CYS pairs within disulfide SG-SG distance.
+
+    When protonated structures (e.g. OpenMM, NMR, Track-2 predicted models like 7B21_AAA) retain
+    thiol HG atoms on cysteines whose SG atoms lie within covalent disulfide range (<= 2.6 A),
+    tmol resolves those residues as disulfide CYD (no HG) and fails block-type resolution.
+    """
+    is_cys_sg = (~atom_array.hetero) & (atom_array.res_name == "CYS") & (atom_array.atom_name == "SG")
+    sg_idx = np.flatnonzero(is_cys_sg)
+    if sg_idx.size < 2:
+        return atom_array
+    sg_coords = atom_array.coord[sg_idx].astype(np.float64)
+    diff = sg_coords[:, None, :] - sg_coords[None, :, :]
+    dist = np.linalg.norm(diff, axis=-1)
+    np.fill_diagonal(dist, np.inf)
+    bonded_mask = np.any(dist <= float(sg_cutoff_A), axis=1)
+    if not np.any(bonded_mask):
+        return atom_array
+    bonded_keys = {
+        (
+            str(atom_array.chain_id[i]),
+            int(atom_array.res_id[i]),
+            str(atom_array.ins_code[i]),
+        )
+        for i in sg_idx[bonded_mask]
+    }
+    keep = np.ones(len(atom_array), dtype=bool)
+    for idx in range(len(atom_array)):
+        if (
+            not atom_array.hetero[idx]
+            and str(atom_array.res_name[idx]) == "CYS"
+            and str(atom_array.atom_name[idx]).strip() in ("HG", "HG1")
+            and (
+                str(atom_array.chain_id[idx]),
+                int(atom_array.res_id[idx]),
+                str(atom_array.ins_code[idx]),
+            )
+            in bonded_keys
+        ):
+            keep[idx] = False
+    return atom_array if bool(np.all(keep)) else atom_array[keep].copy()
+
+
+def _strip_protein_hydrogens(atom_array: struc.AtomArray) -> struc.AtomArray:
+    """Remove hydrogen/deuterium atoms from standard protein residues while preserving all heavy & ligand atoms."""
+    is_prot = (~atom_array.hetero) & np.isin(atom_array.res_name, list(CANONICAL_AA3))
+    elems = np.char.upper(np.char.strip(atom_array.element.astype(str)))
+    names = np.char.upper(np.char.strip(atom_array.atom_name.astype(str)))
+    is_h = (elems == "H") | (elems == "D") | np.char.startswith(names, "H")
+    keep = ~(is_prot & is_h)
+    return atom_array if bool(np.all(keep)) else atom_array[keep].copy()
+
+
+def _is_hydrogen_only_block_error(exc: Exception) -> bool:
+    """Return True iff a tmol block-type resolution error lists exclusively hydrogen/deuterium atom mismatches."""
+    msg = str(exc)
+    if "failed to resolve a block type" not in msg.lower():
+        return False
+    mismatched = re.findall(r"atom\s+([A-Za-z0-9_']+)\s+(?:provided|missing)", msg)
+    if not mismatched:
+        return False
+    return all(a.upper().startswith(("H", "D")) or bool(re.match(r"^[123]H", a.upper())) for a in mismatched)
+
+
 class Pose:
     """Primary macromolecular structure container in Demotic.
 
@@ -130,6 +197,7 @@ class Pose:
         ligand_ph: float = 7.4,
         no_opt_h: bool = False,
         allow_chain_breaks: bool = False,
+        strip_hydrogens: Literal["auto", "never", "always"] = "auto",
         seed: int | None = 42,
         name: str | None = None,
     ) -> Pose:
@@ -193,6 +261,7 @@ class Pose:
             ligand_ph=ligand_ph,
             no_opt_h=no_opt_h,
             allow_chain_breaks=allow_chain_breaks,
+            strip_hydrogens=strip_hydrogens,
             seed=seed,
             name=name or default_name or file_path.stem,
         )
@@ -321,6 +390,7 @@ class Pose:
         ligand_ph: float = 7.4,
         no_opt_h: bool = False,
         allow_chain_breaks: bool = False,
+        strip_hydrogens: Literal["auto", "never", "always"] = "auto",
         missing_density_distance_threshold: float | None = None,
         seed: int | None = 42,
         param_db: ParameterDatabase | None = None,
@@ -330,8 +400,13 @@ class Pose:
 
         Set ``allow_chain_breaks=True`` (equivalent to ``missing_density_distance_threshold=0.0``)
         when loading severely distorted or broken backbones so ``tmol`` retains declared polymer
-        topology prior to geometric repair.
+        topology prior to geometric repair. ``strip_hydrogens='auto'`` (default) sanitizes
+        physically invalid disulfide thiol HG protons and transparently rebuilds canonical Rosetta
+        hydrogens if input protonation naming (e.g. N-terminal H1/H2/H3) causes a hydrogen-only
+        ``tmol`` block-resolution failure, while still failing loud on any heavy-atom defect.
         """
+        if strip_hydrogens not in ("auto", "never", "always"):
+            raise ValueError(f"strip_hydrogens must be 'auto', 'never', or 'always', got {strip_hydrogens!r}.")
         dev = resolve_device(device)
         db = param_db if param_db is not None else ParameterDatabase.get_default()
         gap_thresh = (
@@ -340,18 +415,35 @@ class Pose:
             else (2.4 if missing_density_distance_threshold is None else float(missing_density_distance_threshold))
         )
 
-        with _quiet_atomworks():
-            res = tmol.pose_stack_from_atom_array(
-                atom_array,
-                dev,
-                param_db=db,
-                missing_density_distance_threshold=gap_thresh,
-                no_optH=no_opt_h,
-                prepare_ligands=prepare_ligands,
-                ligand_ph=ligand_ph,
-                packer_seed=seed,
-                return_context=True,
-            )
+        clean_arr = _sanitize_disulfide_thiol_hydrogens(atom_array)
+        if strip_hydrogens == "always":
+            clean_arr = _strip_protein_hydrogens(clean_arr)
+
+        def _build(arr_in: struc.AtomArray) -> Any:
+            with _quiet_atomworks():
+                return tmol.pose_stack_from_atom_array(
+                    arr_in,
+                    dev,
+                    param_db=db,
+                    missing_density_distance_threshold=gap_thresh,
+                    no_optH=no_opt_h,
+                    prepare_ligands=prepare_ligands,
+                    ligand_ph=ligand_ph,
+                    packer_seed=seed,
+                    return_context=True,
+                )
+
+        try:
+            res = _build(clean_arr)
+        except RuntimeError as exc:
+            if strip_hydrogens == "auto" and _is_hydrogen_only_block_error(exc):
+                stripped = _strip_protein_hydrogens(clean_arr)
+                if len(stripped) < len(clean_arr):
+                    res = _build(stripped)
+                else:
+                    raise
+            else:
+                raise
         pose_stack, context = res
         eff_db = getattr(context, "parameter_database", db) if context is not None else db
         return cls(

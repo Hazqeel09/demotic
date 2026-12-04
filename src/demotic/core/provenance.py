@@ -229,7 +229,7 @@ def capture_provenance(
         resolved_dev = "cuda" if torch.cuda.is_available() else "cpu"
 
     return ProvenanceStamp(
-        demotic_version=_package_version("demotic", fallback="0.14.0"),
+        demotic_version=_package_version("demotic", fallback="0.15.0"),
         git_commit=git["commit"],
         git_short_commit=git["short_commit"],
         git_branch=git["branch"],

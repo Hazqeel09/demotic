@@ -21,12 +21,19 @@ from demotic.analysis.metrics import check_site_steric_clearance
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_pose
 from demotic.design.translational import analyze_clinical_pk_window
+from demotic.diagnostics.mintfig import audit_manuscript_claims
 from demotic.landscape.boltzmann import reweight_boltzmann_ensemble
+from demotic.pipeline.orthogonal_selector import rerank_multimodel_candidates
 from demotic.planning.campaign_planner import assess_target_designability
 from demotic.planning.protocols import evaluate_bindcraft_filters
 from demotic.planning.spec_audit import check_epitope_reachability
 from demotic.steer.kinematics import check_backbone_kinematics
 from demotic.theorems import certify_generator_selector
+from demotic.validation.preregistered_audit import (
+    BenchmarkProtocolSpec,
+    BenchmarkRunCondition,
+    evaluate_preregistered_comparison,
+)
 from demotic.validation.reproducibility import analyze_ensemble_variance
 
 from .recipes import ARAH_PINNED_COMMIT, canonical_sha256
@@ -44,6 +51,9 @@ OracleId = Literal[
     "bindcraft_filters",
     "clinical_pk_window",
     "boltzmann_ensemble",
+    "orthogonal_selector",
+    "preregistered_comparison",
+    "manuscript_claim_audit",
 ]
 
 
@@ -139,6 +149,27 @@ ORACLE_REGISTRY: dict[str, OracleRegistryEntry] = {
         category="statistical",
         description="Boltzmann importance reweighting, Kish ESS collapse wall, and Lean-4 FeynmanKacSMC/EnsembleBlend gate.",
         required_controls=("kish_ess_floor", "boltzmann_normalization"),
+    ),
+    "orthogonal_selector": OracleRegistryEntry(
+        oracle_id="orthogonal_selector",
+        version="1.0.0",
+        category="physics",
+        description="Orthogonal all-atom physics multi-model reranker, G4 feasibility gate, and neural de-correlation audit.",
+        required_controls=("g4_physics_feasibility", "neural_physics_decorrelation"),
+    ),
+    "preregistered_comparison": OracleRegistryEntry(
+        oracle_id="preregistered_comparison",
+        version="1.0.0",
+        category="statistical",
+        description="Condition-parity, exposure-safe paired benchmark gate with CRN variance, Le Cam/Fano minimax wall, and e-process.",
+        required_controls=("condition_parity_lock", "minimax_sample_wall", "anytime_e_process"),
+    ),
+    "manuscript_claim_audit": OracleRegistryEntry(
+        oracle_id="manuscript_claim_audit",
+        version="1.0.0",
+        category="statistical",
+        description="Mintmatter-style automated numeric claim-drift & hallucination audit over sealed Demotic JSON artifacts.",
+        required_controls=("sealed_artifact_fact_table",),
     ),
 }
 
@@ -486,8 +517,7 @@ def run_domain_oracle(
         input_digest = canonical_sha256(cfg)
         summary = f"Oracle `clinical_pk_window` {verdict.upper()}: {pkrep.summary}"
 
-    else:
-        # boltzmann_ensemble
+    elif oracle_id == "boltzmann_ensemble":
         brep_b = reweight_boltzmann_ensemble(
             energies_kcal_mol=cfg["energies_kcal_mol"],
             log_proposal_densities=cfg.get("log_proposal_densities"),
@@ -507,6 +537,96 @@ def run_domain_oracle(
         certs = [brep_b.smc_ess_certificate.to_dict(), brep_b.diversity_certificate.to_dict()]
         input_digest = canonical_sha256(cfg)
         summary = f"Oracle `boltzmann_ensemble` {verdict.upper()}: {brep_b.summary}"
+
+    elif oracle_id == "orthogonal_selector":
+        cands = cfg.get("candidates")
+        if not isinstance(cands, Mapping) or len(cands) < 2:
+            raise ValueError("oracle 'orthogonal_selector' requires config['candidates'] mapping >= 2 structures.")
+        srep = rerank_multimodel_candidates(
+            cands,
+            neural_confidences=cfg.get("neural_confidences"),
+            source_models=cfg.get("source_models"),
+            interface=cfg.get("interface"),
+            physics_weight=float(cfg.get("physics_weight", 0.65)),
+            device=str(cfg.get("device", "cpu")),
+        )
+        passed = srep.winner_feasible
+        verdict = "passed" if passed else "failed"
+        metrics = {
+            "winner_id": srep.winner_id,
+            "winner_feasible": srep.winner_feasible,
+            "n_candidates": srep.n_candidates,
+            "n_feasible": srep.n_feasible,
+            "overturned_neural_top1": srep.overturned_neural_top1,
+            "neural_physics_pearson_r": None
+            if srep.neural_physics_pearson_r is None
+            else round(srep.neural_physics_pearson_r, 4),
+            "physics_stream_orthogonal": srep.physics_stream_orthogonal,
+        }
+        certs = [srep.correlation_certificate.to_dict(), srep.diversity_certificate.to_dict()]
+        input_digest = canonical_sha256({"candidate_ids": sorted(str(k) for k in cands)})
+        summary = f"Oracle `orthogonal_selector` {verdict.upper()}: {srep.summary}"
+
+    elif oracle_id == "preregistered_comparison":
+        req_c = BenchmarkRunCondition(**cfg["required_condition"])
+        base_c = BenchmarkRunCondition(**cfg["baseline_condition"])
+        cand_c = BenchmarkRunCondition(**cfg["candidate_condition"])
+        spec = BenchmarkProtocolSpec(
+            panel_name=str(cfg.get("panel_name", "sealed_panel")),
+            case_ids=tuple(cfg["case_ids"]),
+            required_condition=req_c,
+            alpha=float(cfg.get("alpha", 0.05)),
+            min_meaningful_delta=float(cfg.get("min_meaningful_delta", 0.005)),
+            prior_exposures=int(cfg.get("prior_exposures", 0)),
+        )
+        prep = evaluate_preregistered_comparison(
+            spec,
+            baseline_scores=cfg["baseline_scores"],
+            candidate_scores=cfg["candidate_scores"],
+            baseline_condition=base_c,
+            candidate_condition=cand_c,
+            seed=int(seed),
+        )
+        passed = prep.can_claim_generalization
+        verdict = "passed" if passed else "failed"
+        metrics = {
+            "verdict": prep.verdict,
+            "can_claim_generalization": prep.can_claim_generalization,
+            "parity_ok": prep.parity_report.parity_ok,
+            "n_paired": prep.n_paired,
+            "mean_delta": None if not math.isfinite(prep.mean_delta) else round(prep.mean_delta, 6),
+            "paired_e_value": round(prep.paired_e_value, 5),
+            "n_blockers": len(prep.claim_blockers),
+        }
+        certs = [
+            c.to_dict()
+            for c in (prep.crn_certificate, prep.minimax_certificate, prep.evalue_certificate)
+            if c is not None
+        ]
+        input_digest = canonical_sha256({"protocol_sha256": prep.protocol_sha256, "n": prep.n_paired})
+        summary = f"Oracle `preregistered_comparison` {verdict.upper()}: {prep.summary}"
+
+    else:
+        # manuscript_claim_audit
+        mrep = audit_manuscript_claims(
+            report_text=cfg.get("report_text"),
+            explicit_claims=cfg.get("explicit_claims"),
+            artifacts=cfg.get("artifacts", {}),
+            rel_tol=float(cfg.get("rel_tol", 1e-2)),
+            abs_tol=float(cfg.get("abs_tol", 1e-3)),
+        )
+        passed = mrep.all_verified
+        verdict = "passed" if passed else "failed"
+        metrics = {
+            "all_verified": mrep.all_verified,
+            "n_claims_checked": mrep.n_claims_checked,
+            "n_verified": mrep.n_verified,
+            "n_drifted": mrep.n_drifted,
+            "n_unverified": mrep.n_unverified,
+        }
+        certs = []
+        input_digest = canonical_sha256({"n": mrep.n_claims_checked, "ok": mrep.all_verified})
+        summary = f"Oracle `manuscript_claim_audit` {verdict.upper()}: {mrep.summary}"
 
     if budget_limit is not None and budget_used > int(budget_limit):
         raise RuntimeError(f"Oracle {oracle_id!r} exceeded budget_limit={budget_limit} (used {budget_used}).")

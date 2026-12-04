@@ -1,6 +1,6 @@
 """Proof-Carrying Obstruction & Certificate Engine (`demotic.theorems`, Layer 1).
 
-Native, zero-dependency implementation of ALL 40 Lean 4.34.1 / Mathlib kernel-verified theorem
+Native, zero-dependency implementation of ALL 56 Lean 4.34.1 / Mathlib kernel-verified theorem
 families covering statistical certification, cohort FWER screening, TV ranking ceilings,
 correlated portfolio saturation, variational Goodhart bounds, Kiefer-Wolfowitz D-optimal
 design, distribution-shift & active anchoring, spherical epitope separation, Hopfield
@@ -14,7 +14,13 @@ SE(3) local-frame equivariance, steric packing, structural metrics, generator-vs
 precision drift, flow-matching straightness, clinical PK dosing windows, Kabsch chiral
 rigidity, distance-geometry closure, docking funnel barriers, strictly proper calibration,
 Krogh-Vedelsby ensemble diversity, scaffold split leakage, multi-fidelity & surrogate-paradox
-barriers, diffusion log-SNR schedules, and Hessian/GPTQ quantization barriers.
+barriers, diffusion log-SNR schedules, Hessian/GPTQ quantization barriers, POCS Fejer
+projection, symplectic Velocity-Verlet MD, glycan solid-angle shielding, Cheng-Prusoff enzyme
+bioavailability, MSA covariation depth, Jacobson-Stockmayer loop entropy, Debye-Huckel &
+Manning electrostatics, Turing/Fisher-KPP spatial transport, 3-axis noise scaling, Common
+Random Numbers variance reduction, anytime lockstep stopping, Ledoit-Wolf shrinkage, Le Cam /
+Fano minimax indistinguishability, Markov spectral mixing, Landauer / Sagawa-Ueda
+info-thermodynamics, and InfoNCE / Fuchs-van de Graaf bounds.
 """
 
 from .base import (
@@ -40,6 +46,16 @@ from .biophysics_extended import (
     certify_preorganization,
     certify_wyman_ph_switch,
 )
+from .biophysics_v15 import (
+    certify_debye_huckel,
+    certify_enzyme_bioavailability,
+    certify_glycan_shield_lean,
+    certify_loop_entropy,
+    certify_msa_covariation,
+    certify_pocs_projection,
+    certify_symplectic_md,
+    certify_turing_fisher,
+)
 from .frontier_ml import (
     certify_diffusion_snr,
     certify_distance_geometry,
@@ -60,6 +76,16 @@ from .geometry_ml import (
     certify_se3_frames,
     certify_steric_packing,
     certify_structural_metrics,
+)
+from .metrology_v15 import (
+    certify_anytime_lockstep,
+    certify_contrastive_and_quantum,
+    certify_crn_variance,
+    certify_info_thermo,
+    certify_markov_mixing,
+    certify_minimax_indistinguishability,
+    certify_noise_scaling,
+    certify_shrinkage_estimation,
 )
 from .statistics import (
     certify_d_optimal_batch,
@@ -84,10 +110,14 @@ __all__ = [
     "TheoremCertificate",
     "TheoremVerdict",
     "certify_allosteric_coupling",
+    "certify_anytime_lockstep",
     "certify_backbone_kinematics",
     "certify_conformal_shift",
     "certify_consensus_scoring",
+    "certify_contrastive_and_quantum",
+    "certify_crn_variance",
     "certify_d_optimal_batch",
+    "certify_debye_huckel",
     "certify_diffusion_snr",
     "certify_discrete_tur",
     "certify_distance_geometry",
@@ -95,17 +125,26 @@ __all__ = [
     "certify_docking_funnel",
     "certify_drug_resistance",
     "certify_ensemble_diversity",
+    "certify_enzyme_bioavailability",
     "certify_epistasis",
     "certify_fep_bar_overlap",
     "certify_flow_matching",
     "certify_fwer_draws",
     "certify_generator_selector",
+    "certify_glycan_shield_lean",
     "certify_goodhart_risk",
     "certify_hessian_quantization",
+    "certify_info_thermo",
     "certify_kabsch_rigidity",
+    "certify_loop_entropy",
+    "certify_markov_mixing",
+    "certify_minimax_indistinguishability",
+    "certify_msa_covariation",
     "certify_multifidelity_surrogate",
+    "certify_noise_scaling",
     "certify_pareto_and_procrustes",
     "certify_pk_compartment",
+    "certify_pocs_projection",
     "certify_portfolio_correlation",
     "certify_precision_drift",
     "certify_preorganization",
@@ -115,11 +154,14 @@ __all__ = [
     "certify_se3_frames",
     "certify_selectivity_barrier",
     "certify_separability_ceiling",
+    "certify_shrinkage_estimation",
     "certify_smc_steering",
     "certify_spherical_separation",
     "certify_split_leakage",
     "certify_steric_packing",
     "certify_structural_metrics",
+    "certify_symplectic_md",
+    "certify_turing_fisher",
     "certify_wyman_ph_switch",
     "exact_clopper_pearson_upper",
     "to_fraction",
