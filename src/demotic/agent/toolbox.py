@@ -3681,16 +3681,25 @@ class AgentToolbox:
         rep = verify_reproduction_package(
             pkg_p, device_override=inp.device_override
         )
+        guards: tuple[str, ...] = (
+            (
+                "Verification status is `integrity_only` (unkeyed SHA-256): protects against accidental corruption only, "
+                "NOT write-access forgery. Sign with Ed25519 (`ed25519_private_key`) or HMAC for cryptographic attestation.",
+            )
+            if rep.verification_status == "integrity_only"
+            else rep.input_mismatches
+        )
         return ToolResponse(
             ok=True,
             tool="verify_reproduction_package",
             summary=(
-                f"Reproduction package `{rep.package_name}`: reproduced={rep.reproduced} "
-                f"({rep.n_metrics_passed}/{rep.n_metrics_checked} metrics within tolerance, "
+                f"Reproduction package `{rep.package_name}`: status={rep.verification_status.upper()}, "
+                f"reproduced={rep.reproduced} ({rep.n_metrics_passed}/{rep.n_metrics_checked} metrics within tolerance, "
                 f"RO-Crate valid={rep.ro_crate_valid}, inputs verified={rep.all_inputs_verified})."
             ),
             data=rep.to_dict(),
             next_suggested_tools=("run_reference_validation",),
+            guardrails=guards,
         )
 
     def _handle_repair_design_spec(self, inp: RepairDesignSpecInput) -> ToolResponse:
@@ -4725,12 +4734,21 @@ class AgentToolbox:
     def _handle_verify_minted_figure(self, inp: VerifyMintedFigureInput) -> ToolResponse:
         safe_sp = self.workspace.resolve_path(inp.sidecar_path, label="sidecar_path")
         rep = verify_minted_figure(safe_sp)
+        if not rep.verified:
+            guards = rep.failed_checks
+        elif rep.verification_status == "integrity_only":
+            guards = (
+                "Figure sidecar verified in `integrity_only` mode (unkeyed SHA-256): NOT cryptographically attested "
+                "against write-access forgery. Use Ed25519 DSSE (`ed25519_private_key`) for third-party verification.",
+            )
+        else:
+            guards = ()
         return ToolResponse(
             ok=True,
             tool="verify_minted_figure",
             summary=rep.summary,
             data=rep.to_dict(),
-            guardrails=rep.failed_checks if not rep.verified else (),
+            guardrails=guards,
         )
 
     def _handle_certify_frontier_barrier(self, inp: CertifyFrontierBarrierInput) -> ToolResponse:

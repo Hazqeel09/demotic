@@ -42,8 +42,12 @@ from PIL import Image, ImageDraw, ImageFont
 
 from demotic.core.crypto import (
     IntegrityMode,
+    VerificationStatus,
     canonical_json_bytes,
+    compute_verification_status,
+    resolve_ed25519_private_key,
     seal_bytes,
+    sign_dsse_envelope,
     verify_sealed_bytes,
 )
 from demotic.core.provenance import ProvenanceStamp, capture_provenance
@@ -76,6 +80,33 @@ FigureKind = Literal[
 JournalStyle = Literal["nature_single", "nature_double", "science_single", "cell_double", "neurips_full"]
 
 MINTFIG_SCHEMA_VERSION: str = "demotic.mintfig.v1"
+MINTFIG_CRYPTO_DOMAIN: str = "demotic.mintfig.v1"
+MAX_CLAIM_TOLERANCE: float = 0.1  # Hard upper cap preventing tol=1e9 claim-audit bypass
+
+
+def _validate_claim_tolerance(tol: float) -> float:
+    """Validate claim_tolerance strictly: finite float in [0.0, MAX_CLAIM_TOLERANCE]."""
+    if isinstance(tol, bool) or not isinstance(tol, (int, float)):
+        raise ValueError(f"claim_tolerance must be a finite number in [0, {MAX_CLAIM_TOLERANCE}], got {tol!r}.")
+    fv = float(tol)
+    if not math.isfinite(fv) or fv < 0.0 or fv > MAX_CLAIM_TOLERANCE:
+        raise ValueError(
+            f"claim_tolerance must be finite in [0.0, {MAX_CLAIM_TOLERANCE}], got {tol!r}."
+        )
+    return fv
+
+
+def _validate_caption_claims(claims: Mapping[str, float] | None) -> dict[str, float]:
+    """Validate caption_claims keys and ensure every claimed value is a finite real number."""
+    out: dict[str, float] = {}
+    for k, v in (claims or {}).items():
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            raise ValueError(f"Caption claim {k!r} must be a finite number, got {v!r}.")
+        fv = float(v)
+        if not math.isfinite(fv):
+            raise ValueError(f"Caption claim {k!r} must be finite (got {v!r}).")
+        out[str(k)] = fv
+    return out
 
 # Okabe-Ito colorblind-safe scientific palette (hex & RGB)
 OKABE_ITO_HEX: tuple[str, ...] = (
@@ -200,6 +231,7 @@ class MintedFigureReport:
     summary: str
     integrity_mode: IntegrityMode = "integrity_only_unkeyed_sha256"
     sidecar_hmac_sha256: str | None = None
+    dsse_envelope: dict[str, object] | None = None
     provenance: ProvenanceStamp | None = None
 
     def to_dict(self) -> dict[str, object]:
@@ -217,6 +249,7 @@ class MintedFigureReport:
             "sidecar_sha256": self.sidecar_sha256,
             "integrity_mode": self.integrity_mode,
             "sidecar_hmac_sha256": self.sidecar_hmac_sha256,
+            "dsse_envelope": self.dsse_envelope,
             "n_points_plotted": self.n_points_plotted,
             "n_claims_verified": self.n_claims_verified,
             "summary": self.summary,
@@ -226,7 +259,7 @@ class MintedFigureReport:
 
 @dataclass(frozen=True)
 class FigureVerificationReport:
-    """Independent integrity & claim-vs-data audit of a minted publication figure."""
+    """Independent integrity, cryptographic attestation & claim-vs-data audit of a minted publication figure."""
 
     sidecar_path: str
     verified: bool
@@ -237,11 +270,15 @@ class FigureVerificationReport:
     failed_checks: tuple[str, ...]
     summary: str
     integrity_mode: IntegrityMode = "integrity_only_unkeyed_sha256"
+    verification_status: VerificationStatus = "integrity_only"
+    cryptographically_attested: bool = False
 
     def to_dict(self) -> dict[str, object]:
         return {
             "sidecar_path": self.sidecar_path,
             "verified": self.verified,
+            "verification_status": self.verification_status,
+            "cryptographically_attested": self.cryptographically_attested,
             "integrity_mode": self.integrity_mode,
             "svg_hash_ok": self.svg_hash_ok,
             "png_hash_ok": self.png_hash_ok,
@@ -783,14 +820,16 @@ def mint_publication_figure(
     claim_tolerance: float = 1e-3,
     source_artifact_path: str | Path | None = None,
     signing_key: str | bytes | None = None,
+    ed25519_private_key: str | bytes | None = None,
 ) -> MintedFigureReport:
-    """Mint a journal-grade SVG + PNG figure bound to source data & verified claims (optional HMAC-SHA256)."""
+    """Mint a journal-grade SVG + PNG figure bound to source data & verified claims (Ed25519 DSSE / HMAC-SHA256)."""
     figure_id = _validate_figure_id(figure_id)
+    claim_tolerance = _validate_claim_tolerance(claim_tolerance)
     if journal_style not in JOURNAL_DIMENSIONS_PX:
         raise ValueError(f"Unknown journal_style {journal_style!r}; valid: {sorted(JOURNAL_DIMENSIONS_PX)}.")
 
     xs, ys, labels, bands, yerr, xlabel, ylabel = _extract_series(kind, data)
-    claims_map = {str(k): float(v) for k, v in (caption_claims or {}).items()}
+    claims_map = _validate_caption_claims(caption_claims)
     claims_ok, claim_fails = _audit_claims_against_data(claims_map, data, xs, ys, tol=claim_tolerance)
     if not claims_ok:
         raise ValueError("Refusing to mint figure with drifted caption claims: " + "; ".join(claim_fails))
@@ -854,12 +893,29 @@ def mint_publication_figure(
         "claim_tolerance": float(claim_tolerance),
     }
     sidecar_bytes = canonical_json_bytes(sidecar_core)
-    sidecar_sha, sidecar_hmac, integrity_mode = seal_bytes(sidecar_bytes, signing_key=signing_key)
+    sidecar_sha, sidecar_hmac, integrity_mode = seal_bytes(
+        sidecar_bytes,
+        signing_key=signing_key,
+        domain=MINTFIG_CRYPTO_DOMAIN,
+    )
+    ed_priv = resolve_ed25519_private_key(ed25519_private_key)
+    dsse_env: dict[str, object] | None = None
+    if ed_priv is not None:
+        dsse_env = sign_dsse_envelope(
+            sidecar_bytes,
+            private_key=ed_priv,
+            artifact_domain=MINTFIG_CRYPTO_DOMAIN,
+        )
+        integrity_mode = "attested_ed25519"
+
     sidecar_full = dict(sidecar_core)
     sidecar_full["sidecar_sha256"] = sidecar_sha
     sidecar_full["integrity_mode"] = integrity_mode
+    sidecar_full["domain_separated"] = True
     if sidecar_hmac is not None:
         sidecar_full["sidecar_hmac_sha256"] = sidecar_hmac
+    if dsse_env is not None:
+        sidecar_full["dsse_envelope"] = dsse_env
     atomic_write_json(sidecar_path, sidecar_full)
 
     summary = (
@@ -883,6 +939,7 @@ def mint_publication_figure(
         summary=summary,
         integrity_mode=integrity_mode,
         sidecar_hmac_sha256=sidecar_hmac,
+        dsse_envelope=dsse_env,
         provenance=capture_provenance(
             input_sha256=source_sha[:16],
             parameters={"figure_id": figure_id, "kind": kind, "journal_style": journal_style},
@@ -905,9 +962,11 @@ def seal_publication_figure(
     claim_tolerance: float = 1e-3,
     source_artifact_path: str | Path | None = None,
     signing_key: str | bytes | None = None,
+    ed25519_private_key: str | bytes | None = None,
 ) -> MintedFigureReport:
     """Seal an externally rendered figure (e.g. matplotlib SVG/PNG) into a ``*.mint.json`` sidecar."""
     figure_id = _validate_figure_id(figure_id)
+    claim_tolerance = _validate_claim_tolerance(claim_tolerance)
     if svg_path is None and png_path is None:
         raise ValueError("seal_publication_figure requires at least one of svg_path or png_path.")
 
@@ -921,7 +980,7 @@ def seal_publication_figure(
     if png_p is not None and not png_p.is_file():
         raise FileNotFoundError(f"PNG file to seal not found: {png_p}")
 
-    claims_map = {str(k): float(v) for k, v in (caption_claims or {}).items()}
+    claims_map = _validate_caption_claims(caption_claims)
     claims_ok, claim_fails = _audit_claims_against_data(claims_map, data, [], [], tol=claim_tolerance)
     if not claims_ok:
         raise ValueError("Refusing to seal figure with drifted caption claims: " + "; ".join(claim_fails))
@@ -960,12 +1019,29 @@ def seal_publication_figure(
         "claim_tolerance": float(claim_tolerance),
     }
     sidecar_bytes = canonical_json_bytes(sidecar_core)
-    sidecar_sha, sidecar_hmac, integrity_mode = seal_bytes(sidecar_bytes, signing_key=signing_key)
+    sidecar_sha, sidecar_hmac, integrity_mode = seal_bytes(
+        sidecar_bytes,
+        signing_key=signing_key,
+        domain=MINTFIG_CRYPTO_DOMAIN,
+    )
+    ed_priv = resolve_ed25519_private_key(ed25519_private_key)
+    dsse_env: dict[str, object] | None = None
+    if ed_priv is not None:
+        dsse_env = sign_dsse_envelope(
+            sidecar_bytes,
+            private_key=ed_priv,
+            artifact_domain=MINTFIG_CRYPTO_DOMAIN,
+        )
+        integrity_mode = "attested_ed25519"
+
     sidecar_full = dict(sidecar_core)
     sidecar_full["sidecar_sha256"] = sidecar_sha
     sidecar_full["integrity_mode"] = integrity_mode
+    sidecar_full["domain_separated"] = True
     if sidecar_hmac is not None:
         sidecar_full["sidecar_hmac_sha256"] = sidecar_hmac
+    if dsse_env is not None:
+        sidecar_full["dsse_envelope"] = dsse_env
     atomic_write_json(sidecar_p, sidecar_full)
 
     summary = (
@@ -988,6 +1064,7 @@ def seal_publication_figure(
         summary=summary,
         integrity_mode=integrity_mode,
         sidecar_hmac_sha256=sidecar_hmac,
+        dsse_envelope=dsse_env,
         provenance=capture_provenance(
             input_sha256=source_sha[:16],
             parameters={"figure_id": figure_id, "kind": kind, "sealed_external": True},
@@ -999,9 +1076,10 @@ def verify_minted_figure(
     sidecar_path: str | Path,
     *,
     signing_key: str | bytes | None = None,
+    ed25519_public_key: str | bytes | None = None,
     require_authenticated: bool = False,
 ) -> FigureVerificationReport:
-    """Independently re-hash SVG/PNG/source data, verify optional/required HMAC-SHA256, and re-audit claims."""
+    """Independently re-hash SVG/PNG/source data, verify Ed25519 DSSE / HMAC-SHA256, and re-audit claims."""
     sp = Path(sidecar_path)
     if not sp.is_file():
         raise FileNotFoundError(f"Minted figure sidecar not found: {sp}")
@@ -1010,10 +1088,12 @@ def verify_minted_figure(
 
     expected_sidecar_sha = str(raw.get("sidecar_sha256", ""))
     expected_hmac = raw.get("sidecar_hmac_sha256")
+    dsse_env = raw.get("dsse_envelope")
+    dom_sep = bool(raw.get("domain_separated", False))
     core = {
         k: v
         for k, v in raw.items()
-        if k not in ("sidecar_sha256", "sidecar_hmac_sha256", "integrity_mode")
+        if k not in ("sidecar_sha256", "sidecar_hmac_sha256", "integrity_mode", "domain_separated", "dsse_envelope")
     }
     seal_ok, integrity_mode, seal_err = verify_sealed_bytes(
         canonical_json_bytes(core),
@@ -1021,6 +1101,10 @@ def verify_minted_figure(
         expected_hmac=str(expected_hmac) if expected_hmac is not None else None,
         signing_key=signing_key,
         require_authenticated=require_authenticated,
+        domain=MINTFIG_CRYPTO_DOMAIN,
+        domain_separated=dom_sep,
+        dsse_envelope=dsse_env if isinstance(dsse_env, Mapping) else None,
+        ed25519_public_key=ed25519_public_key,
     )
     if not seal_ok:
         failures.append(f"Sidecar seal verification failed: {seal_err}")
@@ -1078,16 +1162,37 @@ def verify_minted_figure(
     plotted = raw.get("plotted_series", {}) or {}
     xs = [float(v) for v in plotted.get("x", [])]
     ys = [float(v) for v in plotted.get("y", [])]
-    claims_map = {str(k): float(v) for k, v in (raw.get("caption_claims") or {}).items()}
-    tol = float(raw.get("claim_tolerance", 1e-3))
+    claims_map: dict[str, float] = {}
+    claims_ok = True
+    try:
+        claims_map = _validate_caption_claims(raw.get("caption_claims"))
+        raw_tol = raw.get("claim_tolerance", 1e-3)
+        tol = _validate_claim_tolerance(raw_tol)
+    except ValueError as exc:
+        claims_ok = False
+        failures.append(f"Invalid sidecar claim metadata: {exc}")
+        tol = 1e-3
+
     kind = str(raw.get("kind", ""))
-    if kind == "custom" or (xs and ys):
-        claims_ok, claim_errs = _audit_claims_against_data(claims_map, source_data, xs, ys, tol=tol)
-    else:
-        claims_ok, claim_errs = False, ["Missing plotted series."]
-    failures.extend(claim_errs)
+    if claims_ok:
+        if kind == "custom" or (xs and ys):
+            claims_ok, claim_errs = _audit_claims_against_data(claims_map, source_data, xs, ys, tol=tol)
+        else:
+            claims_ok, claim_errs = False, ["Missing plotted series."]
+        failures.extend(claim_errs)
 
     verified = len(failures) == 0
+    v_status = compute_verification_status(verified, integrity_mode)
+    attested = v_status == "attested"
+    if v_status == "attested":
+        summary = f"Minted figure `{sp.name}` ATTESTED ({integrity_mode}; {len(claims_map)} claims intact)."
+    elif v_status == "integrity_only":
+        summary = (
+            f"Minted figure `{sp.name}` INTEGRITY_ONLY ({integrity_mode}; {len(claims_map)} claims intact — "
+            "unkeyed SHA-256 only, NOT cryptographically attested against write-access forgery)."
+        )
+    else:
+        summary = f"Minted figure `{sp.name}` VERIFICATION FAILED ({integrity_mode}): {'; '.join(failures)}"
     return FigureVerificationReport(
         sidecar_path=str(sp),
         verified=verified,
@@ -1097,11 +1202,9 @@ def verify_minted_figure(
         claims_ok=claims_ok,
         failed_checks=tuple(failures),
         integrity_mode=integrity_mode,
-        summary=(
-            f"Minted figure `{sp.name}` VERIFIED ({integrity_mode}; {len(claims_map)} claims intact)."
-            if verified
-            else f"Minted figure `{sp.name}` VERIFICATION FAILED ({integrity_mode}): {'; '.join(failures)}"
-        ),
+        verification_status=v_status,
+        cryptographically_attested=attested,
+        summary=summary,
     )
 
 
