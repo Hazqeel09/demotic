@@ -9,7 +9,7 @@ Wraps ``tmol.ScoreFunction`` with:
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 import numpy as np
@@ -67,21 +67,33 @@ class ScoreBreakdown:
 
 
 class DifferentiableEnergyModule(nn.Module):
-    """PyTorch ``nn.Module`` computing differentiable ``tmol`` energy + optional restraints."""
+    """PyTorch ``nn.Module`` computing differentiable ``tmol`` energy + optional restraints.
+
+    Accepts coordinates in Demotic's canonical ``AtomArray`` / ``Pose.coords`` atom order,
+    evaluates ``restraint`` in that exact order, and differentiably maps coordinates into
+    ``tmol``'s internal ``PoseStack`` slot order so ``dE/dx`` matches ``Pose.to_atom_array()``
+    atom-for-atom.
+    """
 
     def __init__(
         self,
         tmol_scorer: nn.Module,
         restraint: Restraint | None = None,
+        *,
+        to_stack_coords: Callable[[torch.Tensor], torch.Tensor] | None = None,
     ) -> None:
         super().__init__()
         self.tmol_scorer = tmol_scorer
         self.restraint = restraint
+        self._to_stack_coords = to_stack_coords
 
     def forward(self, coords: torch.Tensor) -> torch.Tensor:
         if coords.ndim == 2:
             coords = coords.unsqueeze(0)
-        energy = self.tmol_scorer(coords)
+        stack_coords = (
+            self._to_stack_coords(coords) if self._to_stack_coords is not None else coords
+        )
+        energy = self.tmol_scorer(stack_coords)
         if self.restraint is not None:
             energy = energy + self.restraint(coords)
         return energy
@@ -168,7 +180,7 @@ class ScoreFunction:
         sfxn = self._sfxn_for(pose)
         scorer = sfxn.render_whole_pose_scoring_module(pose.pose_stack)
         with torch.no_grad():
-            val = float(scorer(pose.coords_batched)[0].item())
+            val = float(scorer(pose.pose_stack.coords)[0].item())
         pose.scores["total_score"] = val
         return val
 
@@ -177,7 +189,7 @@ class ScoreFunction:
         sfxn = self._sfxn_for(pose)
         scorer = sfxn.render_whole_pose_scoring_module(pose.pose_stack)
         with torch.no_grad():
-            contribs = scorer(pose.coords_batched, sum_terms=False)
+            contribs = scorer(pose.pose_stack.coords, sum_terms=False)
         terms = {
             st.name: float(vals[0].item())
             for st, vals in zip(sfxn.all_score_types(), contribs, strict=True)
@@ -226,7 +238,7 @@ class ScoreFunction:
         score_types = list(sfxn.all_score_types())
 
         with torch.no_grad():
-            raw_all = bp_scorer(pose.coords_batched, sum_terms=False)
+            raw_all = bp_scorer(pose.pose_stack.coords, sum_terms=False)
 
         out: dict[str, np.ndarray] = {}
         for t_idx, st in enumerate(score_types):
@@ -257,14 +269,14 @@ class ScoreFunction:
 
         with torch.no_grad():
             if term is None:
-                raw = bp_scorer(pose.coords_batched, sum_terms=True)[0, :n_res, :n_res]
+                raw = bp_scorer(pose.pose_stack.coords, sum_terms=True)[0, :n_res, :n_res]
             else:
                 target_st = _resolve_score_type(term)
                 score_types = list(sfxn.all_score_types())
                 if target_st not in score_types:
                     return np.zeros((n_res, n_res), dtype=np.float64)
                 t_idx = score_types.index(target_st)
-                raw = bp_scorer(pose.coords_batched, sum_terms=False)[t_idx, 0, :n_res, :n_res]
+                raw = bp_scorer(pose.pose_stack.coords, sum_terms=False)[t_idx, 0, :n_res, :n_res]
 
         mat = raw.detach().cpu().numpy().astype(np.float64)
         diag = np.diag(np.diag(mat))
@@ -285,10 +297,14 @@ class ScoreFunction:
         *,
         restraint: Restraint | None = None,
     ) -> DifferentiableEnergyModule:
-        """Return a differentiable PyTorch ``nn.Module`` for autograd optimization."""
+        """Return a differentiable PyTorch ``nn.Module`` operating in canonical ``Pose.coords`` order."""
         sfxn = self._sfxn_for(pose)
         tmol_scorer = sfxn.render_whole_pose_scoring_module(pose.pose_stack)
-        return DifferentiableEnergyModule(tmol_scorer, restraint=restraint)
+        return DifferentiableEnergyModule(
+            tmol_scorer,
+            restraint=restraint,
+            to_stack_coords=pose._stack_coords_from_atom_coords,
+        )
 
     def score_and_grad(
         self,

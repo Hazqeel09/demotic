@@ -22,7 +22,7 @@ from tmol.score import constrain_all_ca
 from demotic.core.batch import PoseBatch
 from demotic.core.pose import Pose
 from demotic.movers.base import Mover
-from demotic.movers.geometry import _atom_mask_for_selector
+from demotic.movers.geometry import _atom_mask_for_selector, _stack_atom_mask_for_selector
 from demotic.scoring.openmm_scoring import (
     OpenMMPlatformName,
     SolventModel,
@@ -78,7 +78,7 @@ class CartesianMinMover(Mover):
         sfxn = self.scorefxn or ScoreFunction.beta2016(device=pose.device, param_db=pose.param_db)
         coord_mask: torch.Tensor | None = None
         if self.mobile_selector is not None or self.sidechain_only:
-            mask = _atom_mask_for_selector(pose, self.mobile_selector)
+            mask = _stack_atom_mask_for_selector(pose, self.mobile_selector)
             if self.sidechain_only:
                 mask = mask & (~_backbone_atom_mask(pose))
             coord_mask = mask.unsqueeze(0)

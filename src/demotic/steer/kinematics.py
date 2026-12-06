@@ -555,21 +555,22 @@ def project_pose_backbone(
     disp_rmsd = float(np.sqrt(np.mean(disp_norms**2)))
     max_disp = float(np.max(disp_norms))
 
-    # Apply per-residue rigid translation directly onto Pose.coords (sub-ms, preserves topology,
+    # Apply per-residue rigid translation directly onto canonical Pose.coords (sub-ms, preserves topology,
     # hydrogens, ligands, L-chirality, and avoids tmol 2.4 A bond-gap rejection on broken backbones!)
     disp_by_res = {ridx: disps[k] for k, ridx in enumerate(res_indices)}
     new_coords = pose.coords.detach().clone()
-    block_offset = pose.pose_stack.block_coord_offset[0]
-    n_res_total = int(pose.n_residues)
-    n_atoms_total = int(new_coords.shape[0])
-    for ridx, disp_np in disp_by_res.items():
-        if ridx < 0 or ridx >= n_res_total:
-            continue
-        start = int(block_offset[ridx].item())
-        end = int(block_offset[ridx + 1].item()) if (ridx + 1) < n_res_total else n_atoms_total
-        if end > start:
-            disp_t = torch.as_tensor(disp_np, device=new_coords.device, dtype=new_coords.dtype)
-            new_coords[start:end] = new_coords[start:end] + disp_t
+    arr_ro = pose._atom_array_readonly()
+    res_lookup = {(r.chain_id, r.res_id, r.ins_code): r.index for r in pose.residues}
+    atom_disps_np = np.zeros((len(arr_ro), 3), dtype=np.float64)
+    for ai, (ch, rnum, ic) in enumerate(
+        zip(arr_ro.chain_id, arr_ro.res_id, arr_ro.ins_code, strict=True)
+    ):
+        ridx = res_lookup.get((str(ch).strip() or "A", int(rnum), str(ic).strip()))
+        if ridx is not None and ridx in disp_by_res:
+            atom_disps_np[ai] = disp_by_res[ridx]
+    new_coords = new_coords + torch.as_tensor(
+        atom_disps_np, device=new_coords.device, dtype=new_coords.dtype
+    )
     projected_pose = pose.with_coords(new_coords)
     projected_pose.name = f"{pose.name}_kinproj"
 

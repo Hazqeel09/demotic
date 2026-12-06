@@ -39,11 +39,11 @@ def kabsch_transform(mobile: np.ndarray, target: np.ndarray) -> tuple[np.ndarray
     return r, t
 
 
-def _atom_mask_for_selector(
+def _stack_atom_mask_for_selector(
     pose: Pose,
     selector: ResidueSelector | None,
 ) -> torch.Tensor:
-    """Build boolean tensor of shape ``(n_pose_atoms,)`` matching all real atoms in selected blocks."""
+    """Build boolean tensor of shape ``(n_stack_atoms,)`` in ``tmol.PoseStack`` order (for ``tmol.run_cart_min``)."""
     ps = pose.pose_stack
     n_atoms = ps.coords.shape[1]
     mask = torch.zeros(n_atoms, dtype=torch.bool, device=pose.device)
@@ -64,6 +64,25 @@ def _atom_mask_for_selector(
         end = start + int(n_ats_per_bt[bt])
         mask[start:end] = True
     return mask
+
+
+def _atom_mask_for_selector(
+    pose: Pose,
+    selector: ResidueSelector | None,
+) -> torch.Tensor:
+    """Build boolean tensor of shape ``(n_atoms,)`` in canonical ``Pose.coords`` / ``AtomArray`` order."""
+    arr = pose._atom_array_readonly()
+    n_atoms = len(arr)
+    if selector is None:
+        return torch.ones(n_atoms, dtype=torch.bool, device=pose.device)
+    res_mask = selector.apply(pose)
+    res_lookup = {(r.chain_id, r.res_id, r.ins_code): r.index for r in pose.residues}
+    mask_np = np.zeros(n_atoms, dtype=bool)
+    for i, (ch, rnum, ic) in enumerate(zip(arr.chain_id, arr.res_id, arr.ins_code, strict=True)):
+        r_idx = res_lookup.get((str(ch).strip() or "A", int(rnum), str(ic).strip()))
+        if r_idx is not None and bool(res_mask[r_idx]):
+            mask_np[i] = True
+    return torch.as_tensor(mask_np, dtype=torch.bool, device=pose.device)
 
 
 def _extract_selected_atom_coords(

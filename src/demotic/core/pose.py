@@ -182,6 +182,9 @@ class Pose:
         self.scores: dict[str, float] = dict(scores) if scores else {}
         self._cached_atom_array: struc.AtomArray | None = None
         self._cached_residues: list[ResidueInfo] | None = None
+        self._cached_atom_to_stack: torch.Tensor | None = None
+        self._cached_stack_to_atom: torch.Tensor | None = None
+        self._cached_is_identity_order: bool | None = None
 
     # ------------------------------------------------------------------
     # Constructors
@@ -554,21 +557,161 @@ class Pose:
     def device(self) -> torch.device:
         return self._pose_stack.device
 
+    def _ensure_atom_order_maps(self) -> tuple[torch.Tensor, torch.Tensor | None, bool]:
+        """Compute and cache exact structural ``AtomArray <-> PoseStack`` atom index maps.
+
+        ``tmol`` block templates reorder atoms within terminal variants (OXT insertion) and
+        histidine tautomers, and ``PoseBatch.split()`` retains trailing padding slots. Computing
+        the structural ``(chain_id, res_id, ins_code, atom_name)`` bijection once guarantees that
+        ``pose.coords``, ``pose.coords_batched``, ``pose.coords_numpy()``, ``pose.with_coords()``,
+        and ``pose.to_atom_array()`` index the exact same atom at every index ``i``.
+        """
+        if self._cached_atom_to_stack is not None and self._cached_is_identity_order is not None:
+            return (
+                self._cached_atom_to_stack,
+                self._cached_stack_to_atom,
+                self._cached_is_identity_order,
+            )
+
+        from collections import deque
+
+        ps = self._pose_stack
+        pbt = ps.packed_block_types
+        bt_inds = ps.block_type_ind[0].detach().cpu().numpy()
+        offsets = ps.block_coord_offset[0].detach().cpu().numpy()
+        pdb_info = ps.pdb_info
+        ch_labels = pdb_info.chain_labels[0]
+        res_labels = pdb_info.residue_labels[0]
+        ins_codes = pdb_info.residue_insertion_codes[0]
+
+        key_to_stack: dict[tuple[str, int, str, str], deque[int]] = {}
+        n_stack = int(ps.coords.shape[1])
+        for r_idx, (bt_i, off) in enumerate(zip(bt_inds, offsets, strict=True)):
+            if int(bt_i) < 0:
+                continue
+            bt = pbt.active_block_types[int(bt_i)]
+            ch = str(ch_labels[r_idx]).strip() or "A"
+            rid = int(res_labels[r_idx])
+            ic = str(ins_codes[r_idx]).strip()
+            base_off = int(off)
+            for local_i, atom in enumerate(bt.atoms):
+                key = (ch, rid, ic, atom.name.strip())
+                slot = base_off + local_i
+                bucket = key_to_stack.get(key)
+                if bucket is None:
+                    key_to_stack[key] = deque([slot])
+                else:
+                    bucket.append(slot)
+
+        arr = self._atom_array_readonly()
+        n_arr = len(arr)
+        perm_list: list[int] = []
+        used_stack: set[int] = set()
+        unmatched_arr_indices: list[int] = []
+
+        for arr_i, (ch, rid, ic, aname) in enumerate(
+            zip(arr.chain_id, arr.res_id, arr.ins_code, arr.atom_name, strict=True)
+        ):
+            key = (str(ch).strip() or "A", int(rid), str(ic).strip(), str(aname).strip())
+            bucket = key_to_stack.get(key)
+            if bucket:
+                slot = bucket.popleft()
+                perm_list.append(slot)
+                used_stack.add(slot)
+            else:
+                perm_list.append(-1)
+                unmatched_arr_indices.append(arr_i)
+
+        if unmatched_arr_indices:
+            # Rare fallback (e.g., fragmented/recombined ligand atoms renamed by tmol):
+            # match uniquely by exact coordinate equality (< 1e-3 A) against remaining stack slots.
+            stack_np = ps.coords[0].detach().cpu().numpy().astype(np.float64)
+            rem_slots = [s for s in range(n_stack) if s not in used_stack]
+            for arr_i in unmatched_arr_indices:
+                if not rem_slots:
+                    raise RuntimeError(
+                        f"Failed to map AtomArray atom #{arr_i} into PoseStack (n_arr={n_arr}, n_stack={n_stack})."
+                    )
+                target_xyz = np.asarray(arr.coord[arr_i], dtype=np.float64)
+                rem_arr = np.asarray(rem_slots, dtype=np.int64)
+                dists = np.linalg.norm(stack_np[rem_arr] - target_xyz[None, :], axis=1)
+                best_pos = int(np.argmin(dists))
+                if not np.isfinite(dists[best_pos]) or float(dists[best_pos]) > 1e-3:
+                    raise RuntimeError(
+                        f"Failed to reconcile AtomArray atom #{arr_i} ({arr.chain_id[arr_i]}:"
+                        f"{arr.res_id[arr_i]}:{arr.atom_name[arr_i]}) with PoseStack "
+                        f"(nearest unused slot dist={float(dists[best_pos]):.4f} A)."
+                    )
+                slot = int(rem_slots.pop(best_pos))
+                perm_list[arr_i] = slot
+                used_stack.add(slot)
+
+        perm_np = np.asarray(perm_list, dtype=np.int64)
+        is_identity = bool(
+            n_arr == n_stack and np.array_equal(perm_np, np.arange(n_stack, dtype=np.int64))
+        )
+        atom_to_stack = torch.as_tensor(perm_np, dtype=torch.long, device=ps.device)
+
+        stack_to_atom: torch.Tensor | None = None
+        if n_arr == n_stack and len(used_stack) == n_stack:
+            inv_np = np.empty(n_stack, dtype=np.int64)
+            inv_np[perm_np] = np.arange(n_stack, dtype=np.int64)
+            stack_to_atom = torch.as_tensor(inv_np, dtype=torch.long, device=ps.device)
+
+        self._cached_atom_to_stack = atom_to_stack
+        self._cached_stack_to_atom = stack_to_atom
+        self._cached_is_identity_order = is_identity
+        return atom_to_stack, stack_to_atom, is_identity
+
+    def _stack_coords_from_atom_coords(self, atom_coords: torch.Tensor) -> torch.Tensor:
+        """Differentiably map canonical ``AtomArray``-ordered coords ``(B, n_atoms, 3)`` to ``PoseStack`` order."""
+        if atom_coords.ndim == 2:
+            atom_coords = atom_coords.unsqueeze(0)
+        if atom_coords.ndim != 3 or atom_coords.shape[2] != 3:
+            raise ValueError(
+                f"Expected coordinates of shape (n_atoms, 3) or (B, n_atoms, 3), got {tuple(atom_coords.shape)}."
+            )
+        atom_to_stack, stack_to_atom, is_identity = self._ensure_atom_order_maps()
+        n_arr = int(atom_to_stack.shape[0])
+        if int(atom_coords.shape[1]) != n_arr:
+            raise ValueError(
+                f"Coordinate shape mismatch: expected {n_arr} atoms matching Pose.to_atom_array(), "
+                f"got {int(atom_coords.shape[1])}."
+            )
+        ps = self._pose_stack
+        c = atom_coords.to(device=ps.device, dtype=ps.coords.dtype)
+        if is_identity:
+            return c
+        if stack_to_atom is not None:
+            return c.index_select(1, stack_to_atom)
+        # Padded / virtual-atom PoseStack: update real atom slots differentiably via index_copy
+        batch_sz = int(c.shape[0])
+        base = ps.coords.to(device=c.device, dtype=c.dtype)
+        if batch_sz != int(base.shape[0]):
+            base = base.expand(batch_sz, -1, -1).clone()
+        else:
+            base = base.clone()
+        return base.index_copy(1, atom_to_stack, c)
+
     @property
     def coords(self) -> torch.Tensor:
-        """Atomic coordinates tensor of shape ``(n_atoms, 3)`` on ``self.device``."""
-        return self._pose_stack.coords[0]
+        """Atomic coordinates tensor of shape ``(n_atoms, 3)`` on ``self.device``, aligned with ``to_atom_array()``."""
+        atom_to_stack, _, is_identity = self._ensure_atom_order_maps()
+        if is_identity:
+            return self._pose_stack.coords[0]
+        return self._pose_stack.coords[0].index_select(0, atom_to_stack)
 
     @property
     def coords_batched(self) -> torch.Tensor:
-        """Atomic coordinates tensor of shape ``(1, n_atoms, 3)`` on ``self.device``."""
-        return self._pose_stack.coords
+        """Atomic coordinates tensor of shape ``(1, n_atoms, 3)`` on ``self.device``, aligned with ``to_atom_array()``."""
+        atom_to_stack, _, is_identity = self._ensure_atom_order_maps()
+        if is_identity:
+            return self._pose_stack.coords
+        return self._pose_stack.coords.index_select(1, atom_to_stack)
 
     def coords_numpy(self) -> np.ndarray:
-        """Return a safe CPU ``float64`` NumPy copy of all-atom coordinates ``(n_atoms, 3)`` (works on CUDA poses)."""
-        return np.asarray(
-            self._pose_stack.coords[0].detach().cpu().numpy(), dtype=np.float64
-        ).copy()
+        """Return a safe CPU ``float64`` NumPy copy of all-atom coordinates ``(n_atoms, 3)`` aligned with ``to_atom_array()``."""
+        return np.asarray(self.coords.detach().cpu().numpy(), dtype=np.float64).copy()
 
     def heavy_atom_coords(
         self,
@@ -750,6 +893,9 @@ class Pose:
     def _invalidate_cache(self) -> None:
         self._cached_atom_array = None
         self._cached_residues = None
+        self._cached_atom_to_stack = None
+        self._cached_stack_to_atom = None
+        self._cached_is_identity_order = None
 
     def with_pose_stack(
         self,
@@ -768,22 +914,23 @@ class Pose:
         )
 
     def with_coords(self, new_coords: torch.Tensor) -> Pose:
-        """Return a new ``Pose`` with updated atomic coordinates.
+        """Return a new ``Pose`` with updated atomic coordinates in ``to_atom_array()`` order.
 
-        Accepts shape ``(n_atoms, 3)`` or ``(1, n_atoms, 3)``. Preserves autograd
-        graph if ``new_coords.requires_grad`` is True.
+        Accepts shape ``(n_atoms, 3)`` or ``(1, n_atoms, 3)`` aligned with ``self.coords`` and
+        ``self.to_atom_array()``. Preserves the autograd graph if ``new_coords.requires_grad`` is True.
         """
         if new_coords.ndim == 2:
             new_coords = new_coords.unsqueeze(0)
-        if tuple(new_coords.shape) != tuple(self._pose_stack.coords.shape):
+        if new_coords.ndim != 3 or new_coords.shape[0] != 1 or new_coords.shape[2] != 3:
             raise ValueError(
-                f"Coordinate shape mismatch: expected {tuple(self._pose_stack.coords.shape)}, "
+                f"Coordinate shape mismatch: expected (n_atoms, 3) or (1, n_atoms, 3), "
                 f"got {tuple(new_coords.shape)}."
             )
+        stack_coords = self._stack_coords_from_atom_coords(new_coords)
         ps = self._pose_stack
         updated_ps = PoseStack(
             packed_block_types=ps.packed_block_types,
-            coords=new_coords.to(device=ps.device, dtype=ps.coords.dtype),
+            coords=stack_coords,
             block_coord_offset=ps.block_coord_offset,
             block_coord_offset64=ps.block_coord_offset64,
             inter_residue_connections=ps.inter_residue_connections,
@@ -798,7 +945,12 @@ class Pose:
             device=ps.device,
             split_block_mapping=ps.split_block_mapping,
         )
-        return self.with_pose_stack(updated_ps)
+        out = self.with_pose_stack(updated_ps)
+        # Same topology/block layout -> reuse exact precomputed atom-order maps without recomputing
+        out._cached_atom_to_stack = self._cached_atom_to_stack
+        out._cached_stack_to_atom = self._cached_stack_to_atom
+        out._cached_is_identity_order = self._cached_is_identity_order
+        return out
 
     def clone(self) -> Pose:
         """Deep-copy coordinates and metadata so in-place edits never alias."""
