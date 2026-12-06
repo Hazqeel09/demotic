@@ -21,7 +21,7 @@ import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
 from demotic.core.utils import sanitize_json_value
@@ -814,19 +814,22 @@ class EpistemicLabel:
             and not self.optimized_by_generator
         )
 
-    def meet(self, other: EpistemicLabel) -> EpistemicLabel:
+    def meet(self, other: EpistemicLabel, *, allow_mixed_units: bool = False) -> EpistemicLabel:
         """Return the exact lattice meet (greatest lower bound on trust) of ``self`` and ``other``."""
         if not isinstance(other, EpistemicLabel):
             raise TypeError(f"Expected EpistemicLabel, got {type(other).__name__}.")
         if self.unit and other.unit and self.unit != other.unit:
-            raise EpistemicTypeError(
-                f"Incompatible Evidence units in lattice meet: {self.unit!r} vs {other.unit!r}."
-            )
+            if not allow_mixed_units:
+                raise EpistemicTypeError(
+                    f"Incompatible Evidence units in lattice meet: {self.unit!r} vs {other.unit!r}."
+                )
+            merged_unit = "composite"
+        else:
+            merged_unit = self.unit or other.unit
         fid = _FIDELITY_BY_RANK[min(FIDELITY_ORDER[self.fidelity], FIDELITY_ORDER[other.fidelity])]
         scope = _SCOPE_BY_RANK[
             min(VALIDATION_SCOPE_ORDER[self.validation_scope], VALIDATION_SCOPE_ORDER[other.validation_scope])
         ]
-        merged_unit = self.unit or other.unit
         src_parts = [s for s in (self.source_method, other.source_method) if s]
         merged_src = "+".join(dict.fromkeys(src_parts))
         merged_log = tuple(dict.fromkeys((*self.declassification_log, *other.declassification_log)))
@@ -853,13 +856,13 @@ class EpistemicLabel:
         }
 
 
-def lattice_meet(*labels: EpistemicLabel) -> EpistemicLabel:
+def lattice_meet(*labels: EpistemicLabel, allow_mixed_units: bool = False) -> EpistemicLabel:
     """Compute the associative, commutative, idempotent lattice meet of one or more ``EpistemicLabel``s."""
     if not labels:
         raise ValueError("lattice_meet requires at least one EpistemicLabel.")
     acc = labels[0]
     for lbl in labels[1:]:
-        acc = acc.meet(lbl)
+        acc = acc.meet(lbl, allow_mixed_units=allow_mixed_units)
     return acc
 
 
@@ -954,21 +957,27 @@ class Evidence[T]:
             joined = dataclasses.replace(joined, unit=result_unit)
         return Evidence(value=fn(self.value, other.value), label=joined)
 
+    @staticmethod
+    def _coerce_numeric(val: object, op: str) -> float:
+        if isinstance(val, bool) or not isinstance(val, (int, float)):
+            raise EpistemicTypeError(f"Evidence {op} requires numeric values, got {type(val).__name__}.")
+        return float(val)
+
     def __add__(self, other: object) -> Evidence[float]:
         if not isinstance(other, Evidence):
             return NotImplemented
-        return self.combine(other, lambda a, b: float(a) + float(b))  # type: ignore[arg-type]
+        return self.combine(other, lambda a, b: self._coerce_numeric(a, "+") + self._coerce_numeric(b, "+"))
 
     def __sub__(self, other: object) -> Evidence[float]:
         if not isinstance(other, Evidence):
             return NotImplemented
-        return self.combine(other, lambda a, b: float(a) - float(b))  # type: ignore[arg-type]
+        return self.combine(other, lambda a, b: self._coerce_numeric(a, "-") - self._coerce_numeric(b, "-"))
 
     def __mul__(self, scalar: object) -> Evidence[float]:
         if isinstance(scalar, (int, float)) and not isinstance(scalar, bool):
             if self.label.fidelity == "rank_ordinal":
                 raise EpistemicTypeError("Cannot scale `rank_ordinal` Evidence as a continuous quantity.")
-            return Evidence(value=float(self.value) * float(scalar), label=self.label)  # type: ignore[arg-type]
+            return Evidence(value=self._coerce_numeric(self.value, "*") * float(scalar), label=self.label)
         return NotImplemented
 
     def to_dict(self) -> dict[str, object]:
@@ -1038,13 +1047,18 @@ def _serialize_report_value(val: Any) -> Any:
 class DemoticReport:
     """Field-complete base class for Demotic scientific reports.
 
-    Automatically serializes EVERY dataclass field via ``to_dict()`` so newly added fields
-    (like calibration statistics, attribution maps, or epistemic labels) can never be silently
-    dropped by a hand-written serializer.
+    Automatically serializes EVERY dataclass field (except runtime non-JSON objects explicitly
+    declared in ``_NON_SERIALIZED_FIELDS`` such as ``Pose``, ``torch.Tensor``, or callables) via
+    ``to_dict()`` so newly added scientific fields, evidence arrays, or provenance metadata can
+    never be silently dropped by a hand-written serializer.
     """
 
+    _NON_SERIALIZED_FIELDS: ClassVar[frozenset[str]] = frozenset()
+
     def to_dict(self) -> dict[str, object]:
+        skip = self._NON_SERIALIZED_FIELDS
         return {
             f.name: _serialize_report_value(getattr(self, f.name))
             for f in dataclasses.fields(self)
+            if f.name not in skip
         }

@@ -547,6 +547,28 @@ class Pose:
         """Atomic coordinates tensor of shape ``(1, n_atoms, 3)`` on ``self.device``."""
         return self._pose_stack.coords
 
+    def coords_numpy(self) -> np.ndarray:
+        """Return a safe CPU ``float64`` NumPy copy of all-atom coordinates ``(n_atoms, 3)`` (works on CUDA poses)."""
+        return np.asarray(self._pose_stack.coords[0].detach().cpu().numpy(), dtype=np.float64).copy()
+
+    def heavy_atom_coords(
+        self,
+        *,
+        device: DeviceLike | None = None,
+        dtype: torch.dtype = torch.float32,
+    ) -> torch.Tensor:
+        """Return heavy-atom coordinates ``(n_heavy_atoms, 3)`` in exact ``PhysicsSteeringGuide`` / geometry order."""
+        arr = self._atom_array_readonly()
+        heavy_mask = ~np.isin(arr.element, ["H", "D"])
+        target_dev = self.device if device is None else resolve_device(device)
+        return torch.as_tensor(np.asarray(arr.coord[heavy_mask], dtype=np.float64), dtype=dtype, device=target_dev)
+
+    @property
+    def n_heavy_atoms(self) -> int:
+        """Number of non-hydrogen (heavy) atoms in this Pose."""
+        arr = self._atom_array_readonly()
+        return int(np.count_nonzero(~np.isin(arr.element, ["H", "D"])))
+
     @property
     def n_residues(self) -> int:
         valid = self._pose_stack.block_type_ind[0] >= 0

@@ -22,19 +22,49 @@ can steer denoising trajectories away from physical failure basins BEFORE foldin
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import ClassVar, Literal
 
 import numpy as np
 import torch
 import torch.nn.functional as F
 from scipy.spatial import cKDTree
 
+from demotic.core.evidence import DemoticReport, EpistemicLabel, lattice_meet
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_pose
 from demotic.core.utils import parse_epitope_spec, parse_interface_spec
-from demotic.theorems import TheoremCertificate, certify_smc_steering
-from demotic.types import DeviceLike, resolve_device
+from demotic.theorems import TheoremCertificate, certify_precision_drift, certify_smc_steering
+from demotic.types import DeviceLike, EpistemicTypeError, resolve_device
+
+# Built-in EpistemicLabels for each differentiable steering potential (MS-11 Epistemic Autodiff)
+_TERM_EPISTEMIC_LABELS: dict[str, EpistemicLabel] = {
+    "clash": EpistemicLabel(
+        fidelity="approximate",
+        validation_scope="retrospective_held_out",
+        unit="softcore_clash",
+        source_method="differentiable_clash_loss",
+    ),
+    "interface_contact": EpistemicLabel(
+        fidelity="approximate",
+        validation_scope="retrospective_held_out",
+        unit="soft_contact",
+        source_method="differentiable_interface_contact_loss",
+    ),
+    "buns": EpistemicLabel(
+        fidelity="approximate",
+        validation_scope="retrospective_held_out",
+        unit="delta_buns_surrogate",
+        source_method="differentiable_buns_loss",
+    ),
+    "sap": EpistemicLabel(
+        fidelity="inspired_by",
+        validation_scope="unvalidated",
+        unit="sap_surrogate",
+        source_method="differentiable_sap_loss",
+    ),
+}
 
 _VDW_BY_EL: dict[str, float] = {
     "C": 1.70, "N": 1.55, "O": 1.52, "S": 1.80, "P": 1.80, "F": 1.47, "CL": 1.75,
@@ -68,22 +98,37 @@ def differentiable_clash_loss(
     radii: torch.Tensor,
     *,
     exclusion_mask: torch.Tensor | None = None,
+    scope_mask: torch.Tensor | None = None,
     overlap_tolerance: float = 0.45,
 ) -> torch.Tensor:
-    """Smooth quadratic soft-core steric clash penalty ``(B,)`` over non-excluded heavy-atom pairs."""
+    """Smooth quadratic soft-core steric clash penalty ``(B,)`` over non-excluded heavy-atom pairs.
+
+    When ``scope_mask`` is supplied, restricts computation strictly to the scoped atom subsystem
+    so spectator chains outside the declared design/interface scope receive identically zero gradient.
+    """
     x, _ = _ensure_batched(coords)
-    b, n, _ = x.shape
+    r_dev = radii.to(device=x.device, dtype=x.dtype)
+    excl_dev = exclusion_mask.to(device=x.device) if exclusion_mask is not None else None
+    if scope_mask is not None:
+        sc = scope_mask.to(device=x.device, dtype=torch.bool)
+        if not torch.any(sc):
+            return (x * 0.0).sum(dim=(1, 2))
+        x = x[:, sc, :]
+        r_dev = r_dev[sc]
+        if excl_dev is not None:
+            excl_dev = excl_dev[sc][:, sc]
+
+    _, n, _ = x.shape
     if n < 2:
         return (x * 0.0).sum(dim=(1, 2))
-    r_dev = radii.to(device=x.device, dtype=x.dtype)
     dists = _pairwise_distances(x)  # (B, N, N)
     r_sum = r_dev.unsqueeze(1) + r_dev.unsqueeze(0) - float(overlap_tolerance)  # (N, N)
     overlap = torch.relu(r_sum.unsqueeze(0) - dists)
 
     eye = torch.eye(n, dtype=torch.bool, device=x.device).unsqueeze(0)
     valid = ~eye
-    if exclusion_mask is not None:
-        valid = valid & (~exclusion_mask.to(device=x.device).unsqueeze(0))
+    if excl_dev is not None:
+        valid = valid & (~excl_dev.unsqueeze(0))
 
     clash_e = torch.where(valid, overlap * overlap, torch.zeros_like(overlap))
     return 0.5 * torch.sum(clash_e, dim=(1, 2))
@@ -190,10 +235,19 @@ def differentiable_buns_loss(
         unsat = torch.exp(torch.sum(torch.log(torch.clamp(1.0 - hb_prob, min=1e-6)), dim=-1))
         return torch.sum(burial * unsat, dim=1)
 
-    buns_bound = _single_buns(x, p_mask, same_residue_mask, donor_mask, acceptor_mask)
     if partner_a_mask is not None and partner_b_mask is not None:
-        ma = partner_a_mask.to(device=x.device)
-        mb = partner_b_mask.to(device=x.device)
+        ma = partner_a_mask.to(device=x.device, dtype=torch.bool)
+        mb = partner_b_mask.to(device=x.device, dtype=torch.bool)
+        if torch.any(ma & mb):
+            raise ValueError("partner_a_mask and partner_b_mask must be disjoint in differentiable_buns_loss.")
+        scope = ma | mb
+        if not torch.any(ma) or not torch.any(mb):
+            return (x * 0.0).sum(dim=(1, 2))
+        same_s = same_residue_mask[scope][:, scope] if same_residue_mask is not None else None
+        ds = donor_mask[scope] if donor_mask is not None else None
+        as_ = acceptor_mask[scope] if acceptor_mask is not None else None
+        buns_bound = _single_buns(x[:, scope, :], p_mask[scope], same_s, ds, as_)
+
         same_a = same_residue_mask[ma][:, ma] if same_residue_mask is not None else None
         same_b = same_residue_mask[mb][:, mb] if same_residue_mask is not None else None
         da = donor_mask[ma] if donor_mask is not None else None
@@ -203,13 +257,14 @@ def differentiable_buns_loss(
         buns_a = _single_buns(x[:, ma, :], p_mask[ma], same_a, da, aa)
         buns_b = _single_buns(x[:, mb, :], p_mask[mb], same_b, db, ab)
         return F.relu(buns_bound - (buns_a + buns_b))
-    return buns_bound
+    return _single_buns(x, p_mask, same_residue_mask, donor_mask, acceptor_mask)
 
 
 def differentiable_sap_loss(
     coords: torch.Tensor,
     hydro_weights: torch.Tensor,
     *,
+    scope_mask: torch.Tensor | None = None,
     burial_cutoff: float = 6.5,
     burial_n0: float = 42.0,
     patch_radius: float = 5.0,
@@ -220,12 +275,19 @@ def differentiable_sap_loss(
     within ``patch_radius`` Angstroms — steering denoising trajectories away from aggregation traps.
     Calibrated with ``burial_n0 = 42.0`` (matching ``differentiable_buns_loss`` on experimental
     crystal structures) and zero-pedestal shifted softplus so purely hydrophilic surfaces yield ``0.0``.
+    When ``scope_mask`` is supplied, restricts computation strictly to the scoped atom subsystem.
     """
     x, _ = _ensure_batched(coords)
+    hw = hydro_weights.to(device=x.device, dtype=x.dtype)
+    if scope_mask is not None:
+        sc = scope_mask.to(device=x.device, dtype=torch.bool)
+        if not torch.any(sc):
+            return (x * 0.0).sum(dim=(1, 2))
+        x = x[:, sc, :]
+        hw = hw[sc]
     n = x.shape[1]
     if n < 2:
         return (x * 0.0).sum(dim=(1, 2))
-    hw = hydro_weights.to(device=x.device, dtype=x.dtype)
     dists = _pairwise_distances(x)
     eye = torch.eye(n, dtype=torch.bool, device=x.device).unsqueeze(0)
 
@@ -256,8 +318,10 @@ class SteeringWeights:
 
 
 @dataclass(frozen=True)
-class SteeringStepReport:
+class SteeringStepReport(DemoticReport):
     """Output of a single differentiable physics steering step (compatible with SMC / FK / diffusion)."""
+
+    _NON_SERIALIZED_FIELDS: ClassVar[frozenset[str]] = frozenset({"coords_grad"})
 
     total_loss: np.ndarray  # shape (B,)
     term_losses: dict[str, np.ndarray]  # name -> shape (B,)
@@ -265,24 +329,40 @@ class SteeringStepReport:
     grad_norm: np.ndarray  # per-batch L2 gradient norm before clipping, shape (B,)
     coords_grad: torch.Tensor  # clipped dL/d(coords), shape matching input coords
     smc_certificate: TheoremCertificate | None = None
+    grad_norm_share_outside_scope: np.ndarray | None = None  # shape (B,), fraction of ||grad||^2 outside declared scope
+    out_of_scope_chains: tuple[str, ...] = ()
+    gradient_epistemic_label: EpistemicLabel | None = None  # MS-11 Lean-proven lattice_meet of active term labels
 
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "total_loss": [round(float(v), 5) for v in self.total_loss],
-            "term_losses": {
-                k: [round(float(v), 5) for v in arr] for k, arr in self.term_losses.items()
-            },
-            "fk_log_weight": [round(float(v), 5) for v in self.fk_log_weight],
-            "grad_norm": [round(float(v), 5) for v in self.grad_norm],
-            "smc_certificate": (
-                self.smc_certificate.to_dict() if self.smc_certificate is not None else None
-            ),
-        }
+    def __getattr__(self, name: str) -> object:
+        if name in {"gradient", "gradient_wrt_coords", "grad"}:
+            raise AttributeError(
+                f"SteeringStepReport has no attribute {name!r}; coordinate gradients live in `coords_grad`."
+            )
+        raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
 
 
 @dataclass(frozen=True)
-class SteeredPoseReport:
+class GradientPrecisionReport(DemoticReport):
+    """MS-17 float32-vs-float64 precision audit of a differentiable steering gradient."""
+
+    verdict: Literal["certified_descent", "indeterminate_at_this_precision"]
+    cosine_similarity: float
+    sign_agreement_fraction: float
+    max_abs_grad_diff: float
+    relative_l2_grad_diff: float
+    loss_f32: float
+    loss_f64: float
+    loss_abs_diff: float
+    n_atoms: int
+    precision_certificate: TheoremCertificate
+    summary: str
+
+
+@dataclass(frozen=True)
+class SteeredPoseReport(DemoticReport):
     """Summary of direct differentiable coordinate steering on a ``Pose``."""
+
+    _NON_SERIALIZED_FIELDS: ClassVar[frozenset[str]] = frozenset({"steered_pose"})
 
     pose_name: str
     n_steps: int
@@ -292,19 +372,9 @@ class SteeredPoseReport:
     final_terms: dict[str, float]
     max_atom_displacement_A: float
     steered_pose: Pose
+    gradient_epistemic_label: EpistemicLabel | None = None
+    max_out_of_scope_grad_share: float = 0.0
     provenance: ProvenanceStamp | None = None
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "pose_name": self.pose_name,
-            "n_steps": self.n_steps,
-            "initial_loss": round(self.initial_loss, 5),
-            "final_loss": round(self.final_loss, 5),
-            "initial_terms": {k: round(v, 5) for k, v in self.initial_terms.items()},
-            "final_terms": {k: round(v, 5) for k, v in self.final_terms.items()},
-            "max_atom_displacement_A": round(self.max_atom_displacement_A, 4),
-            "provenance": self.provenance.to_dict() if self.provenance else None,
-        }
 
 
 class PhysicsSteeringGuide:
@@ -323,6 +393,8 @@ class PhysicsSteeringGuide:
         binder_mask: torch.Tensor | None = None,
         target_mask: torch.Tensor | None = None,
         epitope_mask: torch.Tensor | None = None,
+        scope_mask: torch.Tensor | None = None,
+        chain_ids: tuple[str, ...] | None = None,
         weights: SteeringWeights | None = None,
     ) -> None:
         self.radii = radii
@@ -335,7 +407,43 @@ class PhysicsSteeringGuide:
         self.binder_mask = binder_mask
         self.target_mask = target_mask
         self.epitope_mask = epitope_mask
+        if scope_mask is not None:
+            self.scope_mask: torch.Tensor | None = scope_mask
+        elif binder_mask is not None and target_mask is not None:
+            self.scope_mask = binder_mask | target_mask
+        else:
+            self.scope_mask = None
+        self.chain_ids = chain_ids
         self.weights = weights if weights is not None else SteeringWeights()
+
+    @property
+    def n_heavy_atoms(self) -> int:
+        """Expected heavy-atom count ``N`` for ``step(coords)``."""
+        return int(self.radii.shape[0])
+
+    def heavy_coords(self, pose: Pose, *, dtype: torch.dtype = torch.float32) -> torch.Tensor:
+        """Extract heavy-atom coordinates ``(n_heavy, 3)`` from ``pose`` matching this guide's masks."""
+        return pose.heavy_atom_coords(device=self.radii.device, dtype=dtype)
+
+    def step_pose(
+        self,
+        pose: Pose,
+        *,
+        beta: float = 1.0,
+        max_grad_norm: float = 5.0,
+        max_out_of_scope_grad_share: float = 0.01,
+        enforce_scope_gate: bool = True,
+        extra_losses: Mapping[str, tuple[Callable[[torch.Tensor], torch.Tensor], EpistemicLabel]] | None = None,
+    ) -> SteeringStepReport:
+        """Convenience wrapper extracting heavy-atom coords from ``pose`` and executing ``step()``."""
+        return self.step(
+            self.heavy_coords(pose),
+            beta=beta,
+            max_grad_norm=max_grad_norm,
+            max_out_of_scope_grad_share=max_out_of_scope_grad_share,
+            enforce_scope_gate=enforce_scope_gate,
+            extra_losses=extra_losses,
+        )
 
     @classmethod
     def from_pose(
@@ -347,7 +455,12 @@ class PhysicsSteeringGuide:
         weights: SteeringWeights | None = None,
         device: DeviceLike = "auto",
     ) -> PhysicsSteeringGuide:
-        """Compile all heavy-atom steering masks & exact covalent exclusion graphs once from a template ``Pose``."""
+        """Compile all heavy-atom steering masks & exact covalent exclusion graphs once from a template ``Pose``.
+
+        ``interface`` accepts any ``parse_interface_spec`` format (e.g. ``'E_I'``, ``'HL_A'``, or
+        ``(['A'], ['B'])``). When provided, all steering potentials are strictly scoped to the declared
+        interface chains so spectator chains receive zero gradient.
+        """
         dev = resolve_device(device)
         arr = pose.to_atom_array()
         heavy = arr[~np.isin(arr.element, ["H", "D"])]
@@ -449,6 +562,7 @@ class PhysicsSteeringGuide:
             else:
                 target_t, binder_t = mask_a, mask_b
 
+        scope_t = (target_t | binder_t) if (target_t is not None and binder_t is not None) else None
         return cls(
             radii=torch.tensor(radii_np, dtype=torch.float32, device=dev),
             polar_mask=torch.tensor(polar_np, dtype=torch.bool, device=dev),
@@ -460,30 +574,30 @@ class PhysicsSteeringGuide:
             binder_mask=binder_t,
             target_mask=target_t,
             epitope_mask=epitope_t,
+            scope_mask=scope_t,
+            chain_ids=tuple(str(c) for c in chains_arr.tolist()),
             weights=weights,
         )
 
-    def step(
+    def _compute_terms(
         self,
-        coords: torch.Tensor,
+        x: torch.Tensor,
         *,
-        beta: float = 1.0,
-        max_grad_norm: float = 5.0,
-    ) -> SteeringStepReport:
-        """Compute batched differentiable physics losses, clipped gradients & Feynman-Kac log-weights."""
-        in_device = coords.device
-        x_in, was_unbatched = _ensure_batched(coords)
-        x = x_in.detach().to(self.radii.device, dtype=torch.float32).requires_grad_(True)
-
+        extra_losses: Mapping[str, tuple[Callable[[torch.Tensor], torch.Tensor], EpistemicLabel]] | None = None,
+    ) -> tuple[torch.Tensor, dict[str, torch.Tensor], EpistemicLabel]:
+        """Evaluate all active loss terms on ``x`` (preserving ``x.dtype`` for f32/f64 precision checks)."""
         terms: dict[str, torch.Tensor] = {}
-        # Differentiable zero anchor ensures torch.autograd.grad never crashes even if all weights are 0
+        active_labels: list[EpistemicLabel] = []
         total = (x * 0.0).sum(dim=(1, 2))
+        r_cast = self.radii.to(device=x.device, dtype=x.dtype)
+        hw_cast = self.hydro_weights.to(device=x.device, dtype=x.dtype)
 
         if self.weights.clash > 0.0:
             l_clash = differentiable_clash_loss(
-                x, self.radii, exclusion_mask=self.exclusion_mask
+                x, r_cast, exclusion_mask=self.exclusion_mask, scope_mask=self.scope_mask
             )
             terms["clash"] = l_clash
+            active_labels.append(_TERM_EPISTEMIC_LABELS["clash"])
             total = total + self.weights.clash * l_clash
 
         if (
@@ -495,6 +609,7 @@ class PhysicsSteeringGuide:
                 x, self.binder_mask, self.target_mask, epitope_mask=self.epitope_mask
             )
             terms["interface_contact"] = l_int
+            active_labels.append(_TERM_EPISTEMIC_LABELS["interface_contact"])
             total = total + self.weights.interface_contact * l_int
 
         if self.weights.buns > 0.0:
@@ -508,16 +623,91 @@ class PhysicsSteeringGuide:
                 partner_b_mask=self.binder_mask,
             )
             terms["buns"] = l_buns
+            active_labels.append(_TERM_EPISTEMIC_LABELS["buns"])
             total = total + self.weights.buns * l_buns
 
         if self.weights.sap > 0.0:
-            l_sap = differentiable_sap_loss(x, self.hydro_weights)
+            l_sap = differentiable_sap_loss(x, hw_cast, scope_mask=self.scope_mask)
             terms["sap"] = l_sap
+            active_labels.append(_TERM_EPISTEMIC_LABELS["sap"])
             total = total + self.weights.sap * l_sap
 
+        if extra_losses:
+            for lname, (lfn, llabel) in extra_losses.items():
+                lval = lfn(x)
+                terms[str(lname)] = lval
+                active_labels.append(llabel)
+                total = total + lval
+
+        grad_label = (
+            lattice_meet(*active_labels, allow_mixed_units=True)
+            if active_labels
+            else EpistemicLabel(
+                fidelity="faithful",
+                validation_scope="retrospective_held_out",
+                unit="zero_loss",
+                source_method="zero_weights",
+            )
+        )
+        return total, terms, grad_label
+
+    def step(
+        self,
+        coords: torch.Tensor,
+        *,
+        beta: float = 1.0,
+        max_grad_norm: float = 5.0,
+        max_out_of_scope_grad_share: float = 0.01,
+        enforce_scope_gate: bool = True,
+        extra_losses: Mapping[str, tuple[Callable[[torch.Tensor], torch.Tensor], EpistemicLabel]] | None = None,
+    ) -> SteeringStepReport:
+        """Compute batched differentiable physics losses, epistemic-labelled clipped gradients & FK log-weights.
+
+        Implements **MS-11 Epistemic Autodiff**:
+        1. Validates ``coords.shape[-2] == self.n_heavy_atoms`` up front with an actionable error.
+        2. Propagates per-term ``EpistemicLabel``s via the Lean-proven ``lattice_meet`` onto
+           ``gradient_epistemic_label``.
+        3. Measures the exact fraction of gradient norm landing outside ``self.scope_mask`` and
+           raises ``EpistemicTypeError`` if ``enforce_scope_gate=True`` and out-of-scope leakage
+           exceeds ``max_out_of_scope_grad_share``.
+        """
+        in_device = coords.device
+        x_in, was_unbatched = _ensure_batched(coords)
+        n_expected = int(self.radii.shape[0])
+        if x_in.shape[1] != n_expected:
+            raise ValueError(
+                f"PhysicsSteeringGuide expects {n_expected} heavy-atom coordinates, got {x_in.shape[1]} "
+                f"(shape {tuple(coords.shape)}). If you passed full-atom `pose.coords` (which includes hydrogens), "
+                "use `pose.heavy_atom_coords()`, `guide.heavy_coords(pose)`, or `guide.step_pose(pose)` instead."
+            )
+        x = x_in.detach().to(self.radii.device, dtype=torch.float32).requires_grad_(True)
+        total, terms, grad_label = self._compute_terms(x, extra_losses=extra_losses)
+
         (grad_x,) = torch.autograd.grad(total.sum(), x)
-        # Per-batch gradient norm clipping for stable diffusion/SMC guidance
+        # MS-11: Measure exact fraction of gradient L2 norm landing outside declared interface scope
         g_norms = torch.linalg.vector_norm(grad_x, dim=(1, 2))
+        out_share_np = np.zeros(grad_x.shape[0], dtype=np.float64)
+        out_chains: tuple[str, ...] = ()
+        if self.scope_mask is not None:
+            sc_dev = self.scope_mask.to(device=grad_x.device, dtype=torch.bool)
+            out_mask = ~sc_dev
+            if torch.any(out_mask):
+                out_norms = torch.linalg.vector_norm(grad_x[:, out_mask, :], dim=(1, 2))
+                denom = torch.clamp(g_norms, min=1e-12)
+                share_t = torch.where(g_norms > 1e-12, out_norms / denom, torch.zeros_like(out_norms))
+                out_share_np = share_t.detach().cpu().numpy().astype(np.float64)
+                if self.chain_ids is not None:
+                    out_idx = torch.nonzero(out_mask, as_tuple=False).squeeze(-1).detach().cpu().tolist()
+                    out_chains = tuple(sorted({self.chain_ids[int(i)] for i in out_idx}))
+                if enforce_scope_gate and float(np.max(out_share_np)) > float(max_out_of_scope_grad_share):
+                    raise EpistemicTypeError(
+                        f"Epistemic autodiff scope violation: {100.0 * float(np.max(out_share_np)):.2f}% of "
+                        f"steering gradient norm acts on out-of-scope chains {list(out_chains)} "
+                        f"(cap={100.0 * float(max_out_of_scope_grad_share):.2f}%). "
+                        "Restrict custom losses to `guide.scope_mask` or pass `enforce_scope_gate=False` to inspect."
+                    )
+
+        # Per-batch gradient norm clipping for stable diffusion/SMC guidance
         scale = torch.clamp(float(max_grad_norm) / (g_norms + 1e-12), max=1.0)
         grad_clipped = grad_x * scale.view(-1, 1, 1)
 
@@ -541,6 +731,9 @@ class PhysicsSteeringGuide:
             grad_norm=g_norms.detach().cpu().numpy().astype(np.float64),
             coords_grad=out_grad.detach().to(in_device),
             smc_certificate=smc_cert,
+            grad_norm_share_outside_scope=out_share_np,
+            out_of_scope_chains=out_chains,
+            gradient_epistemic_label=grad_label,
         )
 
     def steer_pose(
@@ -551,6 +744,7 @@ class PhysicsSteeringGuide:
         lr: float = 0.03,
         tether_weight: float = 0.5,
         max_grad_norm: float = 5.0,
+        max_out_of_scope_grad_share: float = 0.01,
     ) -> SteeredPoseReport:
         """Apply differentiable physics steering steps directly to ``pose`` coordinates (co-moving H atoms)."""
         arr = pose.to_atom_array().copy()
@@ -560,15 +754,32 @@ class PhysicsSteeringGuide:
         x0 = torch.tensor(orig_heavy, dtype=torch.float32, device=self.radii.device)
         x = x0.clone()
 
-        first_step = self.step(x, max_grad_norm=max_grad_norm)
+        first_step = self.step(
+            x,
+            max_grad_norm=max_grad_norm,
+            max_out_of_scope_grad_share=max_out_of_scope_grad_share,
+            enforce_scope_gate=True,
+        )
         init_loss = float(first_step.total_loss[0])
         init_terms = {k: float(v[0]) for k, v in first_step.term_losses.items()}
+        max_out_share = (
+            float(np.max(first_step.grad_norm_share_outside_scope))
+            if first_step.grad_norm_share_outside_scope is not None
+            else 0.0
+        )
 
         cur_step = first_step
         for _ in range(int(n_steps)):
             tether_grad = 2.0 * float(tether_weight) * (x - x0)
             x = x - float(lr) * (cur_step.coords_grad + tether_grad)
-            cur_step = self.step(x, max_grad_norm=max_grad_norm)
+            cur_step = self.step(
+                x,
+                max_grad_norm=max_grad_norm,
+                max_out_of_scope_grad_share=max_out_of_scope_grad_share,
+                enforce_scope_gate=True,
+            )
+            if cur_step.grad_norm_share_outside_scope is not None:
+                max_out_share = max(max_out_share, float(np.max(cur_step.grad_norm_share_outside_scope)))
 
         final_loss = float(cur_step.total_loss[0])
         final_terms = {k: float(v[0]) for k, v in cur_step.term_losses.items()}
@@ -599,5 +810,83 @@ class PhysicsSteeringGuide:
             final_terms=final_terms,
             max_atom_displacement_A=max_disp,
             steered_pose=steered,
+            gradient_epistemic_label=cur_step.gradient_epistemic_label,
+            max_out_of_scope_grad_share=max_out_share,
             provenance=prov,
         )
+
+
+def certify_steering_gradient_precision(
+    guide: PhysicsSteeringGuide,
+    pose_or_coords: Pose | torch.Tensor,
+    *,
+    min_cosine_similarity: float = 0.999,
+    max_relative_l2_diff: float = 1e-2,
+) -> GradientPrecisionReport:
+    """MS-17 precision gate: compare float32 vs float64 steering gradients to certify descent direction.
+
+    Prevents float32 round-off from silently flipping steering steps or rankings by auditing cosine
+    alignment, component sign agreement, and relative L2 discrepancy against float64, paired with
+    a Lean-4 ``PrecisionDrift.lean`` unit-roundoff certificate.
+    """
+    coords = guide.heavy_coords(pose_or_coords) if isinstance(pose_or_coords, Pose) else pose_or_coords
+    x_in, _ = _ensure_batched(coords)
+    n_expected = guide.n_heavy_atoms
+    if x_in.shape[1] != n_expected:
+        raise ValueError(
+            f"certify_steering_gradient_precision expects {n_expected} heavy atoms, got {x_in.shape[1]}."
+        )
+
+    x32 = x_in[:1].detach().to(guide.radii.device, dtype=torch.float32).requires_grad_(True)
+    l32, _, _ = guide._compute_terms(x32)
+    (g32_t,) = torch.autograd.grad(l32.sum(), x32)
+
+    x64 = x_in[:1].detach().to(guide.radii.device, dtype=torch.float64).requires_grad_(True)
+    l64, _, _ = guide._compute_terms(x64)
+    (g64_t,) = torch.autograd.grad(l64.sum(), x64)
+
+    g32 = g32_t.detach().cpu().numpy().astype(np.float64).ravel()
+    g64 = g64_t.detach().cpu().numpy().astype(np.float64).ravel()
+    n32 = float(np.linalg.norm(g32))
+    n64 = float(np.linalg.norm(g64))
+    diff = g32 - g64
+    max_diff = float(np.max(np.abs(diff))) if diff.size else 0.0
+    rel_l2 = float(np.linalg.norm(diff) / max(n64, 1e-12)) if n64 > 1e-12 else max_diff
+
+    if n32 <= 1e-12 and n64 <= 1e-12:
+        cos_sim = 1.0
+        sign_agree = 1.0
+    else:
+        cos_sim = float(np.dot(g32, g64) / max(n32 * n64, 1e-18))
+        active = np.abs(g64) > 1e-8
+        sign_agree = float(np.mean(np.sign(g32[active]) == np.sign(g64[active]))) if np.any(active) else 1.0
+
+    loss32 = float(l32.detach().cpu().item())
+    loss64 = float(l64.detach().cpu().item())
+    p_cert = certify_precision_drift(
+        unit_roundoff=2.0**-24,
+        n_ops=max(64, n_expected),
+        max_tolerable_drift=max(1e-3, float(max_relative_l2_diff)),
+    )
+    ok = cos_sim >= float(min_cosine_similarity) and rel_l2 <= float(max_relative_l2_diff)
+    verdict: Literal["certified_descent", "indeterminate_at_this_precision"] = (
+        "certified_descent" if ok else "indeterminate_at_this_precision"
+    )
+    summary = (
+        f"Steering gradient precision [{verdict}]: f32-vs-f64 cos={cos_sim:.6f}, "
+        f"rel_L2={rel_l2:.3e}, max_diff={max_diff:.3e}, sign_agree={100.0 * sign_agree:.2f}% "
+        f"(N={n_expected} heavy atoms)."
+    )
+    return GradientPrecisionReport(
+        verdict=verdict,
+        cosine_similarity=cos_sim,
+        sign_agreement_fraction=sign_agree,
+        max_abs_grad_diff=max_diff,
+        relative_l2_grad_diff=rel_l2,
+        loss_f32=loss32,
+        loss_f64=loss64,
+        loss_abs_diff=abs(loss32 - loss64),
+        n_atoms=n_expected,
+        precision_certificate=p_cert,
+        summary=summary,
+    )
