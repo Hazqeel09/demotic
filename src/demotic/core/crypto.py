@@ -36,10 +36,18 @@ IntegrityMode = Literal[
     "authenticated_hmac_sha256",
     "attested_ed25519",
 ]
+KNOWN_INTEGRITY_MODES: frozenset[str] = frozenset(
+    {
+        "integrity_only_unkeyed_sha256",
+        "authenticated_hmac_sha256",
+        "attested_ed25519",
+    }
+)
 VerificationStatus = Literal[
     "attested_asymmetric",
     "authenticated_symmetric",
     "integrity_only",
+    "unknown_integrity_mode",
     "failed",
 ]
 
@@ -469,16 +477,17 @@ def verify_hmac_sha256(
     return hmac.compare_digest(actual, expected_hex.lower())
 
 
-def compute_verification_status(
-    checks_ok: bool, integrity_mode: IntegrityMode
-) -> VerificationStatus:
-    """Derive explicit 4-state verification status separating asymmetric Ed25519 from symmetric HMAC.
+def compute_verification_status(checks_ok: bool, integrity_mode: str) -> VerificationStatus:
+    """Derive explicit 5-state verification status separating asymmetric Ed25519, symmetric HMAC, and unknown modes.
 
     - ``attested_asymmetric``: third-party verifiable RFC 8032 Ed25519 DSSE signature (verifier cannot forge).
     - ``authenticated_symmetric``: shared-secret domain-separated HMAC-SHA256 (origin-authenticated only to keyholders).
     - ``integrity_only``: unkeyed SHA-256 digest (accidental-corruption detection only).
+    - ``unknown_integrity_mode``: unrecognised/future mode string (fail-closed; never silently downgraded).
     - ``failed``: any cryptographic, hash, or structural check failed.
     """
+    if integrity_mode not in KNOWN_INTEGRITY_MODES:
+        return "unknown_integrity_mode"
     if not checks_ok:
         return "failed"
     if integrity_mode == "attested_ed25519":
@@ -512,11 +521,25 @@ def verify_sealed_bytes(
     domain: str | None = None,
     dsse_envelope: Mapping[str, Any] | None = None,
     ed25519_public_key: str | bytes | None = None,
+    declared_integrity_mode: str | None = None,
+    allow_unverified_seal: bool = False,
 ) -> tuple[bool, IntegrityMode, str | None]:
     """Verify SHA-256 and optional/required Ed25519 DSSE or HMAC-SHA256 seal in constant time.
 
+    Whenever an artifact carries an Ed25519 DSSE envelope or HMAC-SHA256 tag, cryptographic
+    verification is enforced automatically (unless ``allow_unverified_seal=True`` and
+    ``require_authenticated=False``). Unrecognised ``declared_integrity_mode`` strings fail closed.
     Returns ``(ok, integrity_mode, error_reason_or_none)``.
     """
+    if (
+        declared_integrity_mode is not None
+        and declared_integrity_mode not in KNOWN_INTEGRITY_MODES
+    ):
+        return (
+            False,
+            "integrity_only_unkeyed_sha256",
+            f"Unrecognized integrity_mode {declared_integrity_mode!r}; refusing silent downgrade.",
+        )
     if not isinstance(expected_sha256, str) or len(expected_sha256) != 64:
         return (
             False,
@@ -539,11 +562,13 @@ def verify_sealed_bytes(
             if not ok_dsse:
                 return False, "attested_ed25519", err_dsse
             return True, "attested_ed25519", None
-        if require_authenticated and resolve_signing_key(signing_key) is None:
+        if (require_authenticated or not allow_unverified_seal) and resolve_signing_key(
+            signing_key
+        ) is None:
             return (
                 False,
                 "attested_ed25519",
-                "Artifact carries an Ed25519 DSSE attestation and require_authenticated=True, "
+                "Artifact carries an Ed25519 DSSE attestation, "
                 "but no ed25519_public_key / DEMOTIC_ED25519_PUBLIC_KEY was provided.",
             )
     elif pub_key is not None:
@@ -556,11 +581,12 @@ def verify_sealed_bytes(
     key = resolve_signing_key(signing_key)
     if expected_hmac is not None:
         if key is None:
-            if require_authenticated:
+            if require_authenticated or not allow_unverified_seal:
                 return (
                     False,
                     "authenticated_hmac_sha256",
-                    "Artifact carries an HMAC seal and require_authenticated=True, but no signing_key / DEMOTIC_SIGNING_KEY was provided.",
+                    "Artifact carries an HMAC seal, "
+                    "but no signing_key / DEMOTIC_SIGNING_KEY was provided.",
                 )
             return True, "integrity_only_unkeyed_sha256", None
         if not verify_hmac_sha256(payload_bytes, expected_hmac, key, domain=domain):

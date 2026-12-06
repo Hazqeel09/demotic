@@ -264,11 +264,21 @@ def verify_sth_lineage(
     witness_public_keys: Mapping[str, bytes | str] | None = None,
     min_witnesses: int = 0,
     consistency_proofs: Sequence[MerkleConsistencyProof] | None = None,
+    allow_single_sth: bool = False,
 ) -> tuple[bool, list[str]]:
-    """Verify monotonic size, unbroken ``prev_sth_root_sha256`` lineage, optional signatures/witnesses, and consistency."""
+    """Verify monotonic size, unbroken ``prev_sth_root_sha256`` lineage, optional signatures/witnesses, and consistency.
+
+    Refuses single-element histories by default (``allow_single_sth=False``) because a lone STH
+    cannot prove absence of ledger rollback or scrubbing.
+    """
     failures: list[str] = []
     if not sth_history:
         return False, ["Empty STH history cannot verify lineage."]
+    if len(sth_history) == 1 and not allow_single_sth:
+        return False, [
+            "Single-STH history cannot prove absence of ledger rollback/scrubbing; "
+            "supply >= 2 chained SignedTreeHeads (or pass allow_single_sth=True for genesis check)."
+        ]
     for idx, sth in enumerate(sth_history):
         if ed25519_public_key is not None or min_witnesses > 0:
             ok, _status = sth.verify_signature(
@@ -451,6 +461,7 @@ class MerkleExposureLedger:
         self._records: list[ExposureRecord] = []
         self._leaf_hashes: list[bytes] = []
         self._last_sth_root: str = ""
+        self._sth_log: list[SignedTreeHead] = []
 
     @property
     def size(self) -> int:
@@ -463,6 +474,15 @@ class MerkleExposureLedger:
     @property
     def records(self) -> tuple[ExposureRecord, ...]:
         return tuple(self._records)
+
+    @property
+    def sth_log(self) -> tuple[SignedTreeHead, ...]:
+        """Append-only history of emitted SignedTreeHead checkpoints persisted across save/load."""
+        return tuple(self._sth_log)
+
+    @property
+    def last_sth_root_sha256(self) -> str:
+        return self._last_sth_root
 
     def panel_exposure_count(self, panel_name: str) -> int:
         target = str(panel_name).strip()
@@ -506,12 +526,24 @@ class MerkleExposureLedger:
         prev_sth_root_sha256: str | None = None,
         timestamp_utc: str | None = None,
     ) -> SignedTreeHead:
-        """Emit current Merkle Tree Head chained to ``prev_sth_root_sha256``, optionally Ed25519-DSSE signed."""
+        """Emit current Merkle Tree Head chained to persisted ``_last_sth_root`` and append it to ``sth_log``."""
+        if self._sth_log:
+            max_logged_size = max(s.tree_size for s in self._sth_log)
+            if self.size < max_logged_size:
+                raise ValueError(
+                    f"Refusing STH rollback: current tree_size={self.size} < persisted STH log "
+                    f"max tree_size={max_logged_size}."
+                )
         ts = str(timestamp_utc) if timestamp_utc else datetime.now(UTC).isoformat()
         root = self.root_sha256
         prev_root = (
             self._last_sth_root if prev_sth_root_sha256 is None else str(prev_sth_root_sha256)
         )
+        if self._sth_log and prev_root != self._last_sth_root:
+            raise ValueError(
+                f"Refusing forked STH lineage: prev_sth_root_sha256={prev_root[:12]!r} "
+                f"!= persisted last_sth_root_sha256={self._last_sth_root[:12]!r}."
+            )
         sth_unsigned = SignedTreeHead(
             ledger_id=self.ledger_id,
             tree_size=self.size,
@@ -526,8 +558,7 @@ class MerkleExposureLedger:
                 private_key=ed25519_private_key,
                 artifact_domain="demotic.merkle_exposure_sth.v1",
             )
-        self._last_sth_root = root
-        return SignedTreeHead(
+        emitted = SignedTreeHead(
             ledger_id=self.ledger_id,
             tree_size=self.size,
             root_sha256=root,
@@ -535,6 +566,9 @@ class MerkleExposureLedger:
             prev_sth_root_sha256=prev_root,
             dsse_envelope=env,
         )
+        self._last_sth_root = root
+        self._sth_log.append(emitted)
+        return emitted
 
     def pre_register_exposure(
         self,
@@ -755,10 +789,12 @@ class MerkleExposureLedger:
 
     def to_dict(self) -> dict[str, object]:
         return {
-            "schema_version": "demotic.merkle_exposure_ledger.v1",
+            "schema_version": "demotic.merkle_exposure_ledger.v2",
             "ledger_id": self.ledger_id,
             "tree_size": self.size,
             "root_sha256": self.root_sha256,
+            "last_sth_root_sha256": self._last_sth_root,
+            "sth_log": [s.to_dict() for s in self._sth_log],
             "records": [r.to_dict() for r in self._records],
         }
 
@@ -773,8 +809,9 @@ class MerkleExposureLedger:
         path: str | Path,
         *,
         expected_prior_sth: SignedTreeHead | None = None,
+        ed25519_public_key: bytes | str | None = None,
     ) -> MerkleExposureLedger:
-        """Load ledger from disk, verifying root hash AND optional append-only consistency with prior STH."""
+        """Load ledger from disk, verifying root hash, persisted STH lineage, and optional prior STH consistency."""
         raw = json.loads(Path(path).read_text(encoding="utf-8"))
         if not isinstance(raw, Mapping):
             raise ValueError("Invalid MerkleExposureLedger JSON payload.")
@@ -813,6 +850,69 @@ class MerkleExposureLedger:
                 f"MerkleExposureLedger integrity check FAILED: recorded (size={recorded_size}, root={recorded_root[:12]}) "
                 f"!= recomputed (size={ledger.size}, root={ledger.root_sha256[:12]})."
             )
+
+        raw_sth_log = raw.get("sth_log", [])
+        if not isinstance(raw_sth_log, list):
+            raise ValueError("Invalid sth_log array in MerkleExposureLedger.")
+        parsed_sths: list[SignedTreeHead] = []
+        for idx_s, s_item in enumerate(raw_sth_log):
+            if not isinstance(s_item, Mapping):
+                raise ValueError(f"Invalid sth_log entry at index {idx_s}.")
+            raw_ws = s_item.get("witness_signatures", [])
+            ws_tuple = (
+                tuple(dict(w) for w in raw_ws if isinstance(w, Mapping))
+                if isinstance(raw_ws, list)
+                else ()
+            )
+            raw_env = s_item.get("dsse_envelope")
+            sth = SignedTreeHead(
+                ledger_id=str(s_item.get("ledger_id", ledger.ledger_id)),
+                tree_size=int(s_item["tree_size"]),
+                root_sha256=str(s_item["root_sha256"]),
+                timestamp_utc=str(s_item.get("timestamp_utc", "")),
+                prev_sth_root_sha256=str(s_item.get("prev_sth_root_sha256", "")),
+                dsse_envelope=dict(raw_env) if isinstance(raw_env, Mapping) else None,
+                witness_signatures=ws_tuple,
+            )
+            if sth.ledger_id != ledger.ledger_id:
+                raise ValueError(
+                    f"Persisted sth_log[{idx_s}] ledger_id {sth.ledger_id!r} != {ledger.ledger_id!r}."
+                )
+            if sth.tree_size < 0 or sth.tree_size > ledger.size:
+                raise ValueError(
+                    f"Persisted sth_log[{idx_s}] rollback/tampering detected: "
+                    f"sth.tree_size={sth.tree_size} exceeds loaded ledger size={ledger.size}."
+                )
+            prefix_root = _merkle_tree_hash(ledger._leaf_hashes[: sth.tree_size]).hex()
+            if prefix_root != sth.root_sha256:
+                raise ValueError(
+                    f"Persisted sth_log[{idx_s}] (size={sth.tree_size}) root mismatch: "
+                    f"expected {sth.root_sha256[:12]}, recomputed {prefix_root[:12]} "
+                    "(historical exposure entries were modified or rebuilt)."
+                )
+            parsed_sths.append(sth)
+
+        if parsed_sths:
+            ok_lin, lin_errs = verify_sth_lineage(
+                parsed_sths,
+                ed25519_public_key=ed25519_public_key,
+                allow_single_sth=True,
+            )
+            if not ok_lin:
+                raise ValueError(
+                    "Persisted MerkleExposureLedger STH lineage verification FAILED: "
+                    + "; ".join(lin_errs)
+                )
+            ledger._sth_log = parsed_sths
+            ledger._last_sth_root = parsed_sths[-1].root_sha256
+            recorded_last = str(raw.get("last_sth_root_sha256", ""))
+            if recorded_last and recorded_last != ledger._last_sth_root:
+                raise ValueError(
+                    f"Persisted last_sth_root_sha256 ({recorded_last[:12]}) != "
+                    f"sth_log[-1].root_sha256 ({ledger._last_sth_root[:12]})."
+                )
+        else:
+            ledger._last_sth_root = str(raw.get("last_sth_root_sha256", ""))
 
         if expected_prior_sth is not None:
             if ledger.size < expected_prior_sth.tree_size:
@@ -926,7 +1026,6 @@ def certify_negative_result(
     )
     final_sth = ledger.signed_tree_head(
         ed25519_private_key=ed25519_private_key,
-        prev_sth_root_sha256=base_sth.root_sha256,
     )
     m_exp = max(1, ledger.panel_exposure_count(panel_name))
     mde = min_detectable_effect_size(

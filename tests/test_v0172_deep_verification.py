@@ -297,10 +297,25 @@ class TestUnifiedTypesCryptoAndExposureMoonshots:
             kind="pareto_front",
             title="HMAC",
             signing_key="shared-secret",
+            ed25519_public_key=pub,
         )
         v_hmac = dm.verify_minted_figure(rep_hmac.sidecar_path, signing_key="shared-secret")
         assert v_hmac.verification_status == "authenticated_symmetric"
         assert v_hmac.cryptographically_attested is False
+
+        # Unattested certificate refused by default at BOTH mintfig & bundle trust boundaries (MS-13)
+        with pytest.raises(ValueError, match="unattested TheoremCertificate"):
+            dm.mint_publication_figure(
+                {"x": [1.0, 2.0], "y": [0.2, 0.4], "cert": c_med},
+                tmp_path / "unatt_fig",
+                figure_id="f_unatt",
+                kind="pareto_front",
+                title="Unattested",
+            )
+        with pytest.raises(ValueError, match="unattested TheoremCertificate"):
+            dm.export_proven_claim_bundle(
+                tmp_path / "unatt_bundle", bundle_id="b_unatt", theorem_certificates=[c_med]
+            )
 
         rep_ed = dm.mint_publication_figure(
             {"x": [1.0, 2.0, 3.0], "y": [0.2, 0.5, 0.8], "cert": attested},

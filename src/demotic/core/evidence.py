@@ -17,6 +17,7 @@ measurement can declare:
 from __future__ import annotations
 
 import dataclasses
+import difflib
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -1259,3 +1260,24 @@ class DemoticReport:
             for f in dataclasses.fields(cast(Any, self))
             if f.name not in skip
         }
+
+    def __getattr__(self, name: str) -> Any:
+        # Only invoked when standard attribute lookup fails — zero overhead on valid accesses.
+        if name.startswith("__") and name.endswith("__"):
+            raise AttributeError(name)
+        field_names = (
+            [f.name for f in dataclasses.fields(cast(Any, self))]
+            if dataclasses.is_dataclass(self)
+            else []
+        )
+        matches = difflib.get_close_matches(name, field_names, n=3, cutoff=0.45)
+        hint = f" Did you mean: {', '.join(repr(m) for m in matches)}?" if matches else ""
+        avail = (
+            f" Available fields: {', '.join(field_names[:16])}"
+            + (" ..." if len(field_names) > 16 else "")
+            if field_names
+            else ""
+        )
+        raise AttributeError(
+            f"'{type(self).__name__}' object has no attribute {name!r}.{hint}{avail}"
+        )

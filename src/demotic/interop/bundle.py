@@ -16,19 +16,28 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from demotic.core.crypto import (
+    KNOWN_INTEGRITY_MODES,
     IntegrityMode,
     VerificationStatus,
     canonical_json_bytes,
     compute_verification_status,
+    ed25519_public_key_from_private,
     resolve_ed25519_private_key,
+    resolve_ed25519_public_key,
     seal_bytes,
     sign_dsse_envelope,
+    verify_dsse_envelope,
     verify_sealed_bytes,
 )
 from demotic.core.evidence import DemoticReport
 from demotic.core.provenance import ProvenanceStamp, capture_provenance
 from demotic.core.utils import atomic_write_json
-from demotic.theorems import TheoremCertificate, verify_theorem_certificate_provenance
+from demotic.theorems import (
+    THEOREM_CERT_CRYPTO_DOMAIN,
+    TheoremCertificate,
+    attest_theorem_certificate,
+    verify_theorem_certificate_provenance,
+)
 
 from .arch import ProteinArchSpec
 from .donors import DonorProvenanceRecord
@@ -48,7 +57,7 @@ DefectSeverity = Literal["P0", "P1", "P2", "P3"]
 
 
 @dataclass(frozen=True)
-class ProvenClaimBundleReport:
+class ProvenClaimBundleReport(DemoticReport):
     """Exported auditable proven-claim evaluation bundle metadata."""
 
     bundle_dir: str
@@ -62,35 +71,20 @@ class ProvenClaimBundleReport:
     n_donors: int
     all_oracles_passed: bool
     summary: str
+    n_attested_certificates: int = 0
+    n_unattested_certificates: int = 0
+    all_certificates_attested: bool = True
     integrity_mode: IntegrityMode = "integrity_only_unkeyed_sha256"
+    verification_status: VerificationStatus = "integrity_only"
     bundle_hmac_sha256: str | None = None
     dsse_envelope: dict[str, object] | None = None
+    schema_version: str = PROVEN_CLAIM_BUNDLE_SCHEMA
+    arah_pinned_commit: str = ARAH_PINNED_COMMIT
     provenance: ProvenanceStamp | None = None
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "schema_version": PROVEN_CLAIM_BUNDLE_SCHEMA,
-            "arah_pinned_commit": ARAH_PINNED_COMMIT,
-            "bundle_dir": self.bundle_dir,
-            "bundle_id": self.bundle_id,
-            "manifest_path": self.manifest_path,
-            "bundle_sha256": self.bundle_sha256,
-            "integrity_mode": self.integrity_mode,
-            "bundle_hmac_sha256": self.bundle_hmac_sha256,
-            "dsse_envelope": self.dsse_envelope,
-            "n_oracles": self.n_oracles,
-            "n_oracles_passed": self.n_oracles_passed,
-            "n_theorem_certificates": self.n_theorem_certificates,
-            "n_theorem_recipes": self.n_theorem_recipes,
-            "n_donors": self.n_donors,
-            "all_oracles_passed": self.all_oracles_passed,
-            "summary": self.summary,
-            "provenance": self.provenance.to_dict() if self.provenance else None,
-        }
 
 
 @dataclass(frozen=True)
-class ProvenClaimVerificationReport:
+class ProvenClaimVerificationReport(DemoticReport):
     """Independent integrity & Ed25519/HMAC verification report for a proven-claim bundle."""
 
     bundle_dir: str
@@ -101,24 +95,10 @@ class ProvenClaimVerificationReport:
     missing_files: tuple[str, ...]
     oracle_digest_failures: tuple[str, ...]
     summary: str
+    certificate_failures: tuple[str, ...] = ()
     integrity_mode: IntegrityMode = "integrity_only_unkeyed_sha256"
     verification_status: VerificationStatus = "integrity_only"
     cryptographically_attested: bool = False
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "bundle_dir": self.bundle_dir,
-            "verified": self.verified,
-            "verification_status": self.verification_status,
-            "cryptographically_attested": self.cryptographically_attested,
-            "integrity_mode": self.integrity_mode,
-            "manifest_digest_ok": self.manifest_digest_ok,
-            "checked_files": self.checked_files,
-            "mismatched_files": list(self.mismatched_files),
-            "missing_files": list(self.missing_files),
-            "oracle_digest_failures": list(self.oracle_digest_failures),
-            "summary": self.summary,
-        }
 
 
 def _file_sha256(path: Path) -> str:
@@ -139,6 +119,49 @@ def _resolve_contained(root: Path, rel: str) -> Path | None:
     return target
 
 
+def _verify_and_attest_certificates(
+    certs: Sequence[TheoremCertificate],
+    *,
+    ed25519_private_key: str | bytes | None,
+    ed25519_public_key: str | bytes | None,
+    require_attested: bool,
+    boundary_name: str,
+    context_tag: str,
+) -> list[TheoremCertificate]:
+    """MS-13 trust boundary: verify content/Lean provenance, auto-attest when signing key present, and enforce Ed25519 attestation."""
+    ed_priv = resolve_ed25519_private_key(ed25519_private_key)
+    ed_pub = resolve_ed25519_public_key(ed25519_public_key)
+    if ed_pub is None and ed_priv is not None:
+        ed_pub = ed25519_public_key_from_private(ed_priv)
+
+    prepared: list[TheoremCertificate] = []
+    for cert in certs:
+        if not verify_theorem_certificate_provenance(cert, require_attested=False):
+            raise ValueError(
+                f"Refusing to seal tampered TheoremCertificate {cert.theorem_id!r} in {boundary_name}."
+            )
+        cur = cert
+        if cur.dsse_envelope is None and ed_priv is not None:
+            cur = attest_theorem_certificate(
+                cur,
+                ed25519_private_key=ed_priv,
+                metric_id=context_tag,
+            )
+        if require_attested and not verify_theorem_certificate_provenance(
+            cur,
+            ed25519_public_key=ed_pub,
+            require_attested=True,
+        ):
+                raise ValueError(
+                    f"Refusing to seal unattested TheoremCertificate {cur.theorem_id!r} in {boundary_name} "
+                    "(MS-13 trust boundary: require_attested_certificates=True). Pass `ed25519_private_key` "
+                    "to auto-attest, pass `ed25519_public_key` to verify an already-attested certificate, "
+                    "or pass `require_attested_certificates=False` explicitly for integrity-only archival."
+                )
+        prepared.append(cur)
+    return prepared
+
+
 def export_proven_claim_bundle(
     output_dir: str | Path,
     *,
@@ -153,8 +176,10 @@ def export_proven_claim_bundle(
     benchmark_config: dict[str, object] | None = None,
     signing_key: str | bytes | None = None,
     ed25519_private_key: str | bytes | None = None,
+    ed25519_public_key: str | bytes | None = None,
+    require_attested_certificates: bool = True,
 ) -> ProvenClaimBundleReport:
-    """Export one self-contained, SHA-256-sealed proven-claim bundle joining ARAH + Lean-4 + Demotic oracles."""
+    """Export one self-contained, cryptographically sealed proven-claim bundle joining ARAH + Lean-4 + Demotic oracles."""
     if not bundle_id or not bundle_id.strip():
         raise ValueError("bundle_id must be non-empty.")
     out = Path(output_dir)
@@ -185,13 +210,20 @@ def export_proven_claim_bundle(
             }
         )
 
+    prepared_certs: list[TheoremCertificate] = []
     if theorem_certificates:
-        for cert in theorem_certificates:
-            if not verify_theorem_certificate_provenance(cert):
-                raise ValueError(
-                    f"Refusing to seal tampered TheoremCertificate {cert.theorem_id!r} in proven claim bundle."
-                )
-        _write("certificates/lean4_certificates.json", [c.to_dict() for c in theorem_certificates])
+        prepared_certs = _verify_and_attest_certificates(
+            theorem_certificates,
+            ed25519_private_key=ed25519_private_key,
+            ed25519_public_key=ed25519_public_key,
+            require_attested=require_attested_certificates,
+            boundary_name="proven claim bundle",
+            context_tag=f"bundle:{bundle_id}",
+        )
+        _write("certificates/lean4_certificates.json", [c.to_dict() for c in prepared_certs])
+    n_attested_certs = sum(1 for c in prepared_certs if c.dsse_envelope is not None)
+    n_unattested_certs = len(prepared_certs) - n_attested_certs
+    all_certs_attested = n_unattested_certs == 0
     if theorem_recipes:
         _write("recipes/theorem_recipes.json", [r.to_dict() for r in theorem_recipes])
     if checkpoint_snapshot is not None:
@@ -214,7 +246,10 @@ def export_proven_claim_bundle(
         "n_oracles": len(oracle_bundles),
         "n_oracles_passed": n_passed,
         "all_oracles_passed": all_passed,
-        "n_theorem_certificates": len(theorem_certificates),
+        "n_theorem_certificates": len(prepared_certs),
+        "n_attested_certificates": n_attested_certs,
+        "n_unattested_certificates": n_unattested_certs,
+        "all_certificates_attested": all_certs_attested,
         "n_theorem_recipes": len(theorem_recipes),
         "n_donors": len(donors),
         "checkpoint_snapshot_sha256": checkpoint_snapshot.snapshot_sha256
@@ -239,6 +274,7 @@ def export_proven_claim_bundle(
             artifact_domain=CLAIM_BUNDLE_CRYPTO_DOMAIN,
         )
         integrity_mode = "attested_ed25519"
+    v_status = compute_verification_status(True, integrity_mode)
 
     prov = capture_provenance(
         input_sha256=bundle_sha[:16],
@@ -257,10 +293,10 @@ def export_proven_claim_bundle(
     atomic_write_json(manifest_path, manifest)
 
     summary = (
-        f"Sealed proven-claim bundle `{bundle_id}` ({bundle_sha[:12]}, {integrity_mode}): "
-        f"{n_passed}/{len(oracle_bundles)} oracle(s) passed, "
-        f"{len(theorem_certificates)} Lean-4 cert(s), {len(theorem_recipes)} theorem recipe(s), "
-        f"{len(donors)} donor record(s)."
+        f"Sealed proven-claim bundle `{bundle_id}` ({bundle_sha[:12]}, {integrity_mode}, "
+        f"status={v_status}): {n_passed}/{len(oracle_bundles)} oracle(s) passed, "
+        f"{n_attested_certs}/{len(prepared_certs)} attested Lean-4 cert(s), "
+        f"{len(theorem_recipes)} theorem recipe(s), {len(donors)} donor record(s)."
     )
     return ProvenClaimBundleReport(
         bundle_dir=str(out),
@@ -269,12 +305,16 @@ def export_proven_claim_bundle(
         bundle_sha256=bundle_sha,
         n_oracles=len(oracle_bundles),
         n_oracles_passed=n_passed,
-        n_theorem_certificates=len(theorem_certificates),
+        n_theorem_certificates=len(prepared_certs),
         n_theorem_recipes=len(theorem_recipes),
         n_donors=len(donors),
         all_oracles_passed=all_passed,
         summary=summary,
+        n_attested_certificates=n_attested_certs,
+        n_unattested_certificates=n_unattested_certs,
+        all_certificates_attested=all_certs_attested,
         integrity_mode=integrity_mode,
+        verification_status=v_status,
         bundle_hmac_sha256=bundle_hmac,
         dsse_envelope=dsse_env,
         provenance=prov,
@@ -288,7 +328,7 @@ def verify_proven_claim_bundle(
     ed25519_public_key: str | bytes | None = None,
     require_authenticated: bool = False,
 ) -> ProvenClaimVerificationReport:
-    """Independently verify contained file SHA-256 digests, extra files, Ed25519/HMAC seal, and oracle digests."""
+    """Independently verify contained file SHA-256 digests, extra files, Ed25519/HMAC seal, certificates, and oracle digests."""
     root = Path(bundle_dir)
     mpath = root / "proven_claim_manifest.json"
     if not mpath.is_file():
@@ -298,6 +338,7 @@ def verify_proven_claim_bundle(
     expected_sha = str(manifest.get("bundle_sha256", ""))
     expected_hmac = manifest.get("bundle_hmac_sha256")
     dsse_env = manifest.get("dsse_envelope")
+    declared_mode = manifest.get("integrity_mode")
     core = {
         k: v
         for k, v in manifest.items()
@@ -319,6 +360,7 @@ def verify_proven_claim_bundle(
         domain=CLAIM_BUNDLE_CRYPTO_DOMAIN,
         dsse_envelope=dsse_env if isinstance(dsse_env, Mapping) else None,
         ed25519_public_key=ed25519_public_key,
+        declared_integrity_mode=str(declared_mode) if declared_mode is not None else None,
     )
 
     files_sha = manifest.get("files_sha256")
@@ -403,20 +445,85 @@ def verify_proven_claim_bundle(
         ) != osum.get("artifact_digest"):
             oracle_failures.append(str(rel))
 
-    verified = manifest_ok and not missing and not mismatched and not oracle_failures
-    v_status = compute_verification_status(verified, integrity_mode)
+    cert_failures: list[str] = []
+    cert_rel = "certificates/lean4_certificates.json"
+    pub_key_resolved = resolve_ed25519_public_key(ed25519_public_key)
+    if cert_rel in files_sha:
+        cp = _resolve_contained(root, cert_rel)
+        if cp is not None and cp.is_file():
+            try:
+                raw_certs = json.loads(cp.read_text(encoding="utf-8"))
+            except (ValueError, OSError):
+                cert_failures.append(f"{cert_rel}: invalid JSON")
+                raw_certs = []
+            if isinstance(raw_certs, list):
+                for idx_c, cobj in enumerate(raw_certs):
+                    if not isinstance(cobj, Mapping):
+                        cert_failures.append(f"cert[{idx_c}]: non-object entry")
+                        continue
+                    c_env = cobj.get("dsse_envelope")
+                    if pub_key_resolved is not None or require_authenticated:
+                        if not isinstance(c_env, Mapping):
+                            cert_failures.append(
+                                f"cert[{idx_c}] ({cobj.get('theorem_id', '?')}): missing Ed25519 DSSE attestation"
+                            )
+                            continue
+                        if pub_key_resolved is not None:
+                            ok_c, payload_c, err_c = verify_dsse_envelope(
+                                c_env,
+                                public_key=pub_key_resolved,
+                                expected_artifact_domain=THEOREM_CERT_CRYPTO_DOMAIN,
+                            )
+                            if not ok_c or payload_c is None:
+                                cert_failures.append(
+                                    f"cert[{idx_c}] ({cobj.get('theorem_id', '?')}): DSSE verification failed ({err_c})"
+                                )
+                                continue
+                            try:
+                                body_c = json.loads(payload_c.decode("utf-8"))
+                            except (ValueError, UnicodeDecodeError):
+                                cert_failures.append(
+                                    f"cert[{idx_c}] ({cobj.get('theorem_id', '?')}): malformed DSSE payload"
+                                )
+                                continue
+                            if (
+                                body_c.get("theorem_id") != cobj.get("theorem_id")
+                                or body_c.get("certificate_content_sha256")
+                                != cobj.get("certificate_content_sha256")
+                                or body_c.get("lean_sha256") != cobj.get("lean_sha256")
+                            ):
+                                cert_failures.append(
+                                    f"cert[{idx_c}] ({cobj.get('theorem_id', '?')}): DSSE payload digest mismatch"
+                                )
+
+    verified = (
+        manifest_ok
+        and not missing
+        and not mismatched
+        and not oracle_failures
+        and not cert_failures
+    )
+    mode_for_status = (
+        str(declared_mode)
+        if (declared_mode is not None and str(declared_mode) not in KNOWN_INTEGRITY_MODES)
+        else integrity_mode
+    )
+    v_status = compute_verification_status(verified, mode_for_status)
     if v_status == "attested_asymmetric":
         status_label = "ATTESTED_ASYMMETRIC (Ed25519 DSSE)"
     elif v_status == "authenticated_symmetric":
         status_label = "AUTHENTICATED_SYMMETRIC (shared-secret HMAC — NOT third-party Ed25519)"
     elif v_status == "integrity_only":
         status_label = "INTEGRITY_ONLY (unkeyed SHA-256 — NOT cryptographically attested)"
+    elif v_status == "unknown_integrity_mode":
+        status_label = f"UNKNOWN_INTEGRITY_MODE ({declared_mode!r})"
     else:
         status_label = "FAILED"
     summary = (
         f"Bundle verification {status_label} ({integrity_mode}): "
         f"manifest_ok={manifest_ok}, checked={len(files_sha)}, "
-        f"missing={len(missing)}, mismatched={len(mismatched)}, oracle_failures={len(oracle_failures)}."
+        f"missing={len(missing)}, mismatched={len(mismatched)}, "
+        f"oracle_failures={len(oracle_failures)}, cert_failures={len(cert_failures)}."
     )
     return ProvenClaimVerificationReport(
         bundle_dir=str(root),
@@ -426,6 +533,7 @@ def verify_proven_claim_bundle(
         mismatched_files=tuple(mismatched),
         missing_files=tuple(missing),
         oracle_digest_failures=tuple(oracle_failures),
+        certificate_failures=tuple(cert_failures),
         summary=summary,
         integrity_mode=integrity_mode,
         verification_status=v_status,
@@ -512,11 +620,14 @@ def sign_defect_attestation(
     output_path: str | Path | None = None,
     signing_key: str | bytes | None = None,
     ed25519_private_key: str | bytes | None = None,
+    ed25519_public_key: str | bytes | None = None,
+    require_attested_certificates: bool = True,
 ) -> DefectAttestation:
     """Create and cryptographically seal a machine-verifiable ``DefectAttestation`` (MS-18).
 
     Enforces MS-13 trust boundaries: every attached ``TheoremCertificate`` is verified live via
-    ``verify_theorem_certificate_provenance`` BEFORE sealing. Optionally writes the signed JSON
+    ``verify_theorem_certificate_provenance(..., require_attested=True)`` (auto-attested when
+    ``ed25519_private_key`` is supplied) BEFORE sealing. Optionally writes the signed JSON
     attestation atomically to ``output_path``.
     """
     if not str(defect_id).strip() or not str(title).strip():
@@ -524,13 +635,15 @@ def sign_defect_attestation(
     if severity not in ("P0", "P1", "P2", "P3"):
         raise ValueError(f"Unknown severity {severity!r}; expected one of P0, P1, P2, P3.")
 
-    cert_dicts: list[dict[str, object]] = []
-    for cert in theorem_certificates:
-        if not verify_theorem_certificate_provenance(cert):
-            raise ValueError(
-                f"Refusing to seal tampered TheoremCertificate {cert.theorem_id!r} inside DefectAttestation."
-            )
-        cert_dicts.append(cert.to_dict())
+    prepared_certs = _verify_and_attest_certificates(
+        theorem_certificates,
+        ed25519_private_key=ed25519_private_key,
+        ed25519_public_key=ed25519_public_key,
+        require_attested=require_attested_certificates,
+        boundary_name="DefectAttestation",
+        context_tag=f"defect:{defect_id}",
+    )
+    cert_dicts: list[dict[str, object]] = [c.to_dict() for c in prepared_certs]
 
     ts = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     core = _defect_attestation_core_dict(
@@ -636,10 +749,8 @@ def verify_defect_attestation(
     expected_sha = str(raw.get("content_sha256", ""))
     expected_hmac = raw.get("hmac_sha256")
     dsse_env = raw.get("dsse_envelope")
-    integrity_mode: IntegrityMode = cast(
-        IntegrityMode,
-        raw.get("integrity_mode", "integrity_only_unkeyed_sha256"),
-    )
+    raw_mode_obj = raw.get("integrity_mode", "integrity_only_unkeyed_sha256")
+    raw_mode_str = str(raw_mode_obj)
     verified, mode_used, reason = verify_sealed_bytes(
         core_bytes,
         expected_sha256=expected_sha,
@@ -649,8 +760,10 @@ def verify_defect_attestation(
         ed25519_public_key=ed25519_public_key,
         domain=DEFECT_ATTESTATION_CRYPTO_DOMAIN,
         require_authenticated=require_authenticated,
+        declared_integrity_mode=raw_mode_str,
     )
-    v_status = compute_verification_status(verified, mode_used if verified else integrity_mode)
+    mode_for_status = raw_mode_str if raw_mode_str not in KNOWN_INTEGRITY_MODES else mode_used
+    v_status = compute_verification_status(verified, mode_for_status)
     return {
         "verified": verified,
         "defect_id": core["defect_id"],

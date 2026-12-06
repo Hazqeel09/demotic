@@ -115,6 +115,29 @@ def parse_interface_spec(
     return pa, pb
 
 
+def split_interface_chains(
+    interface: str,
+    pose: Pose | None = None,
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Parse an interface string like ``'A_B'``, ``'AB_C'``, or ``'AA,BB_CC'`` with or without a Pose."""
+    if pose is not None:
+        return parse_interface_spec(pose, interface)
+    if not isinstance(interface, str) or "_" not in interface:
+        raise ValueError(
+            f"Interface string {interface!r} must contain '_' separating partners "
+            "(e.g. 'A_B', 'AB_C', or 'AA,BB_CC')."
+        )
+    left, right = interface.split("_", 1)
+    pa = _split_partner_chains(left, set())
+    pb = _split_partner_chains(right, set())
+    if not pa or not pb:
+        raise ValueError(f"Both interface partners must be non-empty; got {pa} vs {pb}.")
+    overlap = set(pa) & set(pb)
+    if overlap:
+        raise ValueError(f"Interface partners must be disjoint; overlap: {sorted(overlap)}.")
+    return pa, pb
+
+
 _RES_NUM_INS_RE = re.compile(r"^(-?\d+)([A-Za-z]?)$")
 _RANGE_RE = re.compile(r"^(-?\d+[A-Za-z]?)\s*-\s*(-?\d+[A-Za-z]?)$")
 

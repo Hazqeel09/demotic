@@ -615,6 +615,7 @@ class TestOraclesDonorsArchAndBundles:
         )
 
         bdir = tmp_path / "claim_bundle"
+        priv, pub = dm.generate_ed25519_keypair()
         rep = dm.export_proven_claim_bundle(
             bdir,
             bundle_id="v013-test-bundle",
@@ -623,11 +624,16 @@ class TestOraclesDonorsArchAndBundles:
             theorem_recipes=[comp],
             donors=[dm.CANONICAL_DONOR_CATALOG["demotic_kinematics"]],
             arch_spec=standalone,
+            ed25519_private_key=priv,
         )
         assert rep.all_oracles_passed is True
-        v_ok = dm.verify_proven_claim_bundle(bdir)
+        assert rep.n_attested_certificates == 1 and rep.n_unattested_certificates == 0
+        assert rep.all_certificates_attested is True
+        assert rep.verification_status == "attested_asymmetric"
+        v_ok = dm.verify_proven_claim_bundle(bdir, ed25519_public_key=pub)
         assert v_ok.verified is True
         assert v_ok.manifest_digest_ok is True
+        assert v_ok.verification_status == "attested_asymmetric"
 
         # Tamper with an oracle file -> verification MUST fail loud
         oracle_files = list((bdir / "oracles").glob("*.json"))
@@ -636,7 +642,7 @@ class TestOraclesDonorsArchAndBundles:
         data["passed"] = False
         oracle_files[0].write_text(json.dumps(data), encoding="utf-8")
 
-        v_bad = dm.verify_proven_claim_bundle(bdir)
+        v_bad = dm.verify_proven_claim_bundle(bdir, ed25519_public_key=pub)
         assert v_bad.verified is False
         assert len(v_bad.mismatched_files) >= 1
 

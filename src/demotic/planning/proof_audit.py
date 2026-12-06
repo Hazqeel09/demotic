@@ -1,6 +1,7 @@
-"""Unified 23-Theorem Proof-Carrying Causal Autopilot (`demotic.planning.proof_audit`).
+"""Unified 68-Family Proof-Carrying Causal Autopilot (`demotic.planning.proof_audit`).
 
-Unifies ALL 23 Lean-4 / Mathlib kernel-verified theorem families (`demotic.theorems`) with:
+Unifies Demotic's 68 Lean-4 / Mathlib kernel-verified theorem families (`demotic.theorems`,
+`len(THEOREM_REGISTRY) == 68`) with:
 - Directional GlycoSHIELD cone masking & multi-radius sensitivity (`compute_glycan_cone_mask`,
   `check_binder_glycan_clash`),
 - 6 A Fibonacci-sphere directional epitope reachability (`check_epitope_reachability`),
@@ -20,8 +21,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+from demotic.core.evidence import DemoticReport
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload, hash_pose
+from demotic.core.utils import split_interface_chains
 from demotic.planning.spec_audit import (
     BinderGlycanClashReport,
     ChainReconciliationReport,
@@ -35,6 +38,7 @@ from demotic.planning.spec_audit import (
     reconcile_chain_residue_numbering,
 )
 from demotic.theorems import (
+    THEOREM_REGISTRY,
     TheoremCertificate,
     TheoremVerdict,
     certify_allosteric_coupling,
@@ -59,25 +63,32 @@ from demotic.theorems import (
     certify_wyman_ph_switch,
 )
 
+AuditVerdict = TheoremVerdict | Literal["insufficient_evidence"]
+
 CausalStratum = Literal[
     "mathematical_impossibility",
     "measurement_invalidity",
     "actionable_optimization",
+    "insufficient_evidence",
     "ready_to_advance",
 ]
 
-_VERDICT_RANK: dict[TheoremVerdict, int] = {
+_VERDICT_RANK: dict[str, int] = {
     "certified": 0,
-    "warning": 1,
-    "refused": 2,
-    "impossible": 3,
+    "insufficient_evidence": 1,
+    "warning": 2,
+    "underpowered": 3,
+    "refused": 4,
+    "obstruction": 5,
+    "impossible": 6,
 }
 
 _STRATUM_RANK: dict[CausalStratum, int] = {
     "ready_to_advance": 0,
-    "actionable_optimization": 1,
-    "measurement_invalidity": 2,
-    "mathematical_impossibility": 3,
+    "insufficient_evidence": 1,
+    "actionable_optimization": 2,
+    "measurement_invalidity": 3,
+    "mathematical_impossibility": 4,
 }
 
 
@@ -106,10 +117,10 @@ class ProofBlocker:
 
 
 @dataclass(frozen=True)
-class ProofCarryingAuditReport:
-    """Comprehensive 23-theorem proof-carrying causal audit with DO-NOT-DO vetoes & foolproof next action."""
+class ProofCarryingAuditReport(DemoticReport):
+    """Comprehensive 68-family proof-carrying causal audit with coverage accounting, DO-NOT-DO vetoes & next action."""
 
-    verdict: TheoremVerdict
+    verdict: AuditVerdict
     certified: bool
     n_certificates: int
     n_blockers: int
@@ -118,6 +129,10 @@ class ProofCarryingAuditReport:
     next_tool_call: dict[str, object]
     summary: str
     causal_stratum: CausalStratum = "ready_to_advance"
+    n_families_total: int = 0
+    n_families_exercised: int = 0
+    families_exercised: tuple[str, ...] = ()
+    families_skipped: tuple[str, ...] = ()
     do_not_do: tuple[str, ...] = ()
     glycan_shield: GlycanShieldReport | None = None
     binder_glycan_clash: BinderGlycanClashReport | None = None
@@ -126,45 +141,15 @@ class ProofCarryingAuditReport:
     chain_reconciliation: ChainReconciliationReport | None = None
     provenance: ProvenanceStamp | None = None
 
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "verdict": self.verdict,
-            "certified": self.certified,
-            "causal_stratum": self.causal_stratum,
-            "n_certificates": self.n_certificates,
-            "n_blockers": self.n_blockers,
-            "do_not_do": list(self.do_not_do),
-            "certificates": {k: v.to_dict() for k, v in self.certificates.items()},
-            "blockers": [b.to_dict() for b in self.blockers],
-            "next_tool_call": dict(self.next_tool_call),
-            "summary": self.summary,
-            "glycan_shield": self.glycan_shield.to_dict()
-            if self.glycan_shield is not None
-            else None,
-            "binder_glycan_clash": (
-                self.binder_glycan_clash.to_dict() if self.binder_glycan_clash is not None else None
-            ),
-            "spec_audit": self.spec_audit.to_dict() if self.spec_audit is not None else None,
-            "epitope_reachability": (
-                self.epitope_reachability.to_dict()
-                if self.epitope_reachability is not None
-                else None
-            ),
-            "chain_reconciliation": (
-                self.chain_reconciliation.to_dict()
-                if self.chain_reconciliation is not None
-                else None
-            ),
-            "provenance": self.provenance.to_dict() if self.provenance is not None else None,
-        }
-
     def to_markdown(self) -> str:
         lines = [
             "# Demotic Proof-Carrying Design Audit (Causal Autopilot)",
             "",
             f"- **Overall Verdict:** `{self.verdict.upper()}` (`certified={self.certified}`)",
             f"- **Causal Stratum:** `{self.causal_stratum.upper()}`",
-            f"- **Certificates Evaluated:** `{self.n_certificates}` | **Blockers:** `{self.n_blockers}`",
+            f"- **Theorem Coverage:** `{self.n_families_exercised}` of `{self.n_families_total}` families exercised "
+            f"(`{len(self.families_skipped)}` skipped for want of inputs) | "
+            f"**Certificates:** `{self.n_certificates}` | **Blockers:** `{self.n_blockers}`",
             f"- **Summary:** {self.summary}",
             f"- **Recommended Next Tool:** `{self.next_tool_call.get('tool')}` — {self.next_tool_call.get('reason')}",
         ]
@@ -275,6 +260,7 @@ def proof_carrying_audit(
     # 1. Structural geometry, spec, reachability & directional GlycoSHIELD inputs
     target_pose: Pose | None = None,
     complex_pose: Pose | None = None,
+    interface: str | None = None,
     target_chains: Sequence[str] | None = None,
     binder_chains: Sequence[str] | None = None,
     required_epitope: Sequence[str] = (),
@@ -395,11 +381,30 @@ def proof_carrying_audit(
 ) -> ProofCarryingAuditReport:
     """Run all applicable machine-checked Lean-4 theorem certificates and physical guards in one call.
 
-    Any subset of the 23 theorem families and structural checks may be provided; every populated
-    domain executes its exact kernel-checked bound and contributes to the global verdict lattice
-    (``impossible > refused > warning > certified``), causal stratum, ``do_not_do`` vetoes, and
-    schema-valid ``next_tool_call``.
+    Any subset of Demotic's 68 Lean-4 theorem families (`len(THEOREM_REGISTRY)`) and structural
+    checks may be provided; every populated domain executes its exact kernel-checked bound and
+    contributes to the global verdict lattice (``impossible > refused > warning >
+    insufficient_evidence > certified``), causal stratum, ``do_not_do`` vetoes, and schema-valid
+    ``next_tool_call``. Never certifies the empty certificate set: when ``n_certificates == 0`` and
+    no blockers fired, returns ``verdict="insufficient_evidence"`` and ``certified=False``.
     """
+    if interface is not None:
+        ref_pose = complex_pose if complex_pose is not None else target_pose
+        side_a, side_b = split_interface_chains(interface, pose=ref_pose)
+        # Convention: in "TARGET_BINDER" (e.g. "C_AB" or "A_B"), side_a is target_chains, side_b is binder_chains.
+        if target_chains is not None and tuple(target_chains) != tuple(side_a):
+            raise ValueError(
+                f"Conflicting interface={interface!r} (target={list(side_a)}) and "
+                f"target_chains={list(target_chains)!r}."
+            )
+        if binder_chains is not None and tuple(binder_chains) != tuple(side_b):
+            raise ValueError(
+                f"Conflicting interface={interface!r} (binder={list(side_b)}) and "
+                f"binder_chains={list(binder_chains)!r}."
+            )
+        target_chains = list(side_a)
+        binder_chains = list(side_b)
+
     certs: dict[str, TheoremCertificate] = {}
     blockers: list[ProofBlocker] = []
 
@@ -883,7 +888,12 @@ def proof_carrying_audit(
         key=lambda b: (-_VERDICT_RANK[b.severity], -_STRATUM_RANK[b.causal_stratum], b.source)
     )
 
-    worst_verdict: TheoremVerdict = "certified"
+    n_families_total = len(THEOREM_REGISTRY)
+    exercised_ids = tuple(sorted({c.theorem_id for c in certs.values()}))
+    skipped_ids = tuple(sorted(set(THEOREM_REGISTRY.keys()) - set(exercised_ids)))
+    n_families_exercised = len(exercised_ids)
+
+    worst_verdict: AuditVerdict = "certified" if certs else "insufficient_evidence"
     for cert in certs.values():
         if _VERDICT_RANK[cert.verdict] > _VERDICT_RANK[worst_verdict]:
             worst_verdict = cert.verdict
@@ -891,7 +901,7 @@ def proof_carrying_audit(
         if _VERDICT_RANK[blk.severity] > _VERDICT_RANK[worst_verdict]:
             worst_verdict = blk.severity
 
-    worst_stratum: CausalStratum = "ready_to_advance"
+    worst_stratum: CausalStratum = "ready_to_advance" if certs else "insufficient_evidence"
     for blk in blockers:
         if _STRATUM_RANK[blk.causal_stratum] > _STRATUM_RANK[worst_stratum]:
             worst_stratum = blk.causal_stratum
@@ -902,14 +912,36 @@ def proof_carrying_audit(
         if v is not None and v not in vetoes:
             vetoes.append(v)
 
+    next_call: dict[str, object]
     if blockers:
         top = blockers[0]
-        next_call: dict[str, object] = {
+        next_call = {
             "tool": top.recommended_tool,
             "priority": top.severity,
             "causal_stratum": top.causal_stratum,
             "blocker": top.source,
             "reason": top.actionable_fix,
+        }
+    elif not certs:
+        # Never tell an agent to advance when zero theorem certificates were evaluated!
+        missing_hint = (
+            "Zero theorem families were exercised (only structural glycan/spec guard(s) ran). "
+            "Supply at least one quantitative theorem domain — e.g. `(n_designs, sigma_w, "
+            "threshold_margin)` for FWER draw complexity, `(p_hit, portfolio_correlation_rho, "
+            "portfolio_k)` for portfolio saturation, `(proxy_error_std, selection_fraction)` for "
+            "Goodhart drift, or `required_epitope` + `forbidden_patches` for spherical separation."
+        )
+        next_call = {
+            "tool": "proof_carrying_audit",
+            "priority": "insufficient_evidence",
+            "causal_stratum": "insufficient_evidence",
+            "blocker": "zero_theorem_certificates_exercised",
+            "missing_highest_value_inputs": [
+                "n_designs",
+                "sigma_w",
+                "threshold_margin",
+            ],
+            "reason": missing_hint,
         }
     else:
         next_call = {
@@ -917,19 +949,33 @@ def proof_carrying_audit(
             "priority": "certified",
             "causal_stratum": "ready_to_advance",
             "blocker": None,
-            "reason": "All machine-checked certificates and physical guards passed; safe to advance campaign.",
+            "reason": (
+                f"All {n_families_exercised} exercised machine-checked theorem family(ies) "
+                "and physical guards passed with zero blockers; safe to advance campaign."
+            ),
         }
 
-    is_certified = worst_verdict == "certified"
+    is_certified = bool(certs) and worst_verdict == "certified" and len(blockers) == 0
+    coverage_prefix = (
+        f"{n_families_exercised} of {n_families_total} theorem families exercised "
+        f"({len(skipped_ids)} skipped for want of inputs)"
+    )
     if is_certified:
         summary = (
-            f"CERTIFIED: all {len(certs)} machine-checked theorem certificate(s) and physical "
-            "guards passed with zero blockers."
+            f"CERTIFIED ({coverage_prefix}): all {len(certs)} machine-checked theorem "
+            "certificate(s) and physical guards passed with zero blockers."
+        )
+    elif not certs and not blockers:
+        summary = (
+            f"INSUFFICIENT_EVIDENCE ({coverage_prefix}): physical guards checked with 0 blockers, "
+            "but 0 theorem certificates were evaluated — cannot certify or advance without "
+            "quantitative theorem inputs (e.g. n_designs/sigma_w/threshold_margin)."
         )
     else:
         summary = (
-            f"{worst_verdict.upper()} [{worst_stratum}]: {len(blockers)} blocker(s) across {len(certs)} theorem "
-            f"certificate(s); top blocker `{blockers[0].source}` -> run `{blockers[0].recommended_tool}`."
+            f"{worst_verdict.upper()} [{worst_stratum}] ({coverage_prefix}): {len(blockers)} "
+            f"blocker(s) across {len(certs)} theorem certificate(s); top blocker "
+            f"`{blockers[0].source}` -> run `{blockers[0].recommended_tool}`."
         )
 
     input_fingerprint_payload = {
@@ -940,6 +986,8 @@ def proof_carrying_audit(
         "hard_forbidden": list(hard_forbidden),
         "target_mean_plddt": target_mean_plddt,
         "n_certificates": len(certs),
+        "n_families_exercised": n_families_exercised,
+        "n_families_total": n_families_total,
         "certificate_ids": sorted(certs.keys()),
         "geometry_source": geometry_source,
     }
@@ -948,6 +996,8 @@ def proof_carrying_audit(
         input_sha256=sha,
         parameters={
             "n_certificates": len(certs),
+            "n_families_exercised": n_families_exercised,
+            "n_families_total": n_families_total,
             "n_blockers": len(blockers),
             "verdict": worst_verdict,
             "causal_stratum": worst_stratum,
@@ -963,6 +1013,10 @@ def proof_carrying_audit(
         next_tool_call=next_call,
         summary=summary,
         causal_stratum=worst_stratum,
+        n_families_total=n_families_total,
+        n_families_exercised=n_families_exercised,
+        families_exercised=exercised_ids,
+        families_skipped=skipped_ids,
         do_not_do=tuple(vetoes),
         glycan_shield=glycan_shield,
         binder_glycan_clash=binder_clash,

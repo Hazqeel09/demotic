@@ -33,6 +33,7 @@ from typing import Any
 from demotic.analysis.metrics import compute_clashscore, compute_ramachandran
 from demotic.analysis.surface import compute_sasa, compute_shape_complementarity
 from demotic.core.crypto import (
+    KNOWN_INTEGRITY_MODES,
     IntegrityMode,
     VerificationStatus,
     canonical_json_bytes,
@@ -554,6 +555,7 @@ def verify_reproduction_package(
         }
         pkg_hmac_exp = manifest.get("package_hmac_sha256")
         dsse_env = manifest.get("dsse_envelope")
+        declared_mode = manifest.get("integrity_mode")
         seal_ok, integrity_mode, seal_err = verify_sealed_bytes(
             canonical_json_bytes(core_check),
             expected_sha256=pkg_sha_exp,
@@ -563,6 +565,7 @@ def verify_reproduction_package(
             domain=REPRO_CRYPTO_DOMAIN,
             dsse_envelope=dsse_env if isinstance(dsse_env, Mapping) else None,
             ed25519_public_key=ed25519_public_key,
+            declared_integrity_mode=str(declared_mode) if declared_mode is not None else None,
         )
         if not seal_ok:
             mismatches.append(f"manifest.json package seal verification failed: {seal_err}")
@@ -690,7 +693,13 @@ def verify_reproduction_package(
     n_pass = sum(1 for d in diffs if d.within_tolerance)
     n_fail = len(diffs) - n_pass
     reproduced = bool(ro_valid and all_inputs_ok and len(diffs) > 0 and n_fail == 0)
-    v_status = compute_verification_status(reproduced, integrity_mode)
+    raw_declared_mode = manifest.get("integrity_mode")
+    mode_for_status = (
+        str(raw_declared_mode)
+        if (raw_declared_mode is not None and str(raw_declared_mode) not in KNOWN_INTEGRITY_MODES)
+        else integrity_mode
+    )
+    v_status = compute_verification_status(reproduced, mode_for_status)
     elapsed = time.perf_counter() - t0
     hw = f"{platform.system()} {platform.machine()} (Python {platform.python_version()})"
     prov = capture_provenance(

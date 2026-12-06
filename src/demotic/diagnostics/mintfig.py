@@ -41,11 +41,14 @@ from typing import Any, Literal
 from PIL import Image, ImageDraw, ImageFont
 
 from demotic.core.crypto import (
+    KNOWN_INTEGRITY_MODES,
     IntegrityMode,
     VerificationStatus,
     canonical_json_bytes,
     compute_verification_status,
+    ed25519_public_key_from_private,
     resolve_ed25519_private_key,
+    resolve_ed25519_public_key,
     seal_bytes,
     sign_dsse_envelope,
     verify_sealed_bytes,
@@ -53,7 +56,11 @@ from demotic.core.crypto import (
 from demotic.core.evidence import DemoticReport
 from demotic.core.provenance import ProvenanceStamp, capture_provenance
 from demotic.core.utils import atomic_write_bytes, atomic_write_json, atomic_write_text
-from demotic.theorems import TheoremCertificate, verify_theorem_certificate_provenance
+from demotic.theorems import (
+    TheoremCertificate,
+    attest_theorem_certificate,
+    verify_theorem_certificate_provenance,
+)
 
 _SAFE_FIGURE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 
@@ -887,19 +894,54 @@ def _render_svg_and_png(
     return svg_text, img
 
 
-def _verify_embedded_certificates(obj: Any) -> None:
-    """MS-13 trust boundary: reject any tampered TheoremCertificate inside minted figure source data."""
-    if isinstance(obj, TheoremCertificate):
-        if not verify_theorem_certificate_provenance(obj):
-            raise ValueError(
-                f"Refusing to mint figure from tampered TheoremCertificate {obj.theorem_id!r}."
-            )
-    elif isinstance(obj, Mapping):
-        for v in obj.values():
-            _verify_embedded_certificates(v)
-    elif isinstance(obj, (list, tuple)):
-        for v in obj:
-            _verify_embedded_certificates(v)
+def _verify_embedded_certificates(
+    obj: Any,
+    *,
+    ed25519_private_key: str | bytes | None = None,
+    ed25519_public_key: str | bytes | None = None,
+    require_attested: bool = True,
+    context_tag: str = "mint_publication_figure",
+) -> Any:
+    """MS-13 trust boundary: verify/auto-attest TheoremCertificate objects inside minted figure source data."""
+    ed_priv = resolve_ed25519_private_key(ed25519_private_key)
+    ed_pub = resolve_ed25519_public_key(ed25519_public_key)
+    if ed_pub is None and ed_priv is not None:
+        ed_pub = ed25519_public_key_from_private(ed_priv)
+
+    def _walk(item: Any) -> Any:
+        if isinstance(item, TheoremCertificate):
+            if not verify_theorem_certificate_provenance(item, require_attested=False):
+                raise ValueError(
+                    f"Refusing to mint figure from tampered TheoremCertificate {item.theorem_id!r}."
+                )
+            cur = item
+            if cur.dsse_envelope is None and ed_priv is not None:
+                cur = attest_theorem_certificate(
+                    cur,
+                    ed25519_private_key=ed_priv,
+                    metric_id=context_tag,
+                )
+            if require_attested and not verify_theorem_certificate_provenance(
+                cur,
+                ed25519_public_key=ed_pub,
+                require_attested=True,
+            ):
+                raise ValueError(
+                    f"Refusing to mint figure from unattested TheoremCertificate {cur.theorem_id!r} "
+                    "(MS-13 trust boundary: require_attested_certificates=True). Pass `ed25519_private_key` "
+                    "to auto-attest, pass `ed25519_public_key` for an already-attested certificate, "
+                    "or pass `require_attested_certificates=False` explicitly for integrity-only archival."
+                )
+            return cur
+        if isinstance(item, Mapping):
+            return {k: _walk(v) for k, v in item.items()}
+        if isinstance(item, list):
+            return [_walk(v) for v in item]
+        if isinstance(item, tuple):
+            return tuple(_walk(v) for v in item)
+        return item
+
+    return _walk(obj)
 
 
 def mint_publication_figure(
@@ -916,20 +958,28 @@ def mint_publication_figure(
     source_artifact_path: str | Path | None = None,
     signing_key: str | bytes | None = None,
     ed25519_private_key: str | bytes | None = None,
+    ed25519_public_key: str | bytes | None = None,
+    require_attested_certificates: bool = True,
 ) -> MintedFigureReport:
     """Mint a journal-grade SVG + PNG figure bound to source data & verified claims (Ed25519 DSSE / HMAC-SHA256)."""
     figure_id = _validate_figure_id(figure_id)
     claim_tolerance = _validate_claim_tolerance(claim_tolerance)
-    _verify_embedded_certificates(data)
+    prepared_data: dict[str, Any] = _verify_embedded_certificates(
+        dict(data),
+        ed25519_private_key=ed25519_private_key,
+        ed25519_public_key=ed25519_public_key,
+        require_attested=require_attested_certificates,
+        context_tag=f"mintfig:{figure_id}",
+    )
     if journal_style not in JOURNAL_DIMENSIONS_PX:
         raise ValueError(
             f"Unknown journal_style {journal_style!r}; valid: {sorted(JOURNAL_DIMENSIONS_PX)}."
         )
 
-    xs, ys, labels, bands, yerr, xlabel, ylabel = _extract_series(kind, data)
+    xs, ys, labels, bands, yerr, xlabel, ylabel = _extract_series(kind, prepared_data)
     claims_map = _validate_caption_claims(caption_claims)
     claims_ok, claim_fails = _audit_claims_against_data(
-        claims_map, data, xs, ys, tol=claim_tolerance
+        claims_map, prepared_data, xs, ys, tol=claim_tolerance
     )
     if not claims_ok:
         raise ValueError(
@@ -938,7 +988,7 @@ def mint_publication_figure(
 
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
-    source_data_json = _normalize_for_json_hash(dict(data))
+    source_data_json = _normalize_for_json_hash(prepared_data)
     source_sha = _sha256_json(source_data_json)
     w, h = JOURNAL_DIMENSIONS_PX[journal_style]
     meta_stub = json.dumps(
@@ -1080,11 +1130,19 @@ def seal_publication_figure(
     source_artifact_path: str | Path | None = None,
     signing_key: str | bytes | None = None,
     ed25519_private_key: str | bytes | None = None,
+    ed25519_public_key: str | bytes | None = None,
+    require_attested_certificates: bool = True,
 ) -> MintedFigureReport:
     """Seal an externally rendered figure (e.g. matplotlib SVG/PNG) into a ``*.mint.json`` sidecar."""
     figure_id = _validate_figure_id(figure_id)
     claim_tolerance = _validate_claim_tolerance(claim_tolerance)
-    _verify_embedded_certificates(data)
+    prepared_data: dict[str, Any] = _verify_embedded_certificates(
+        dict(data),
+        ed25519_private_key=ed25519_private_key,
+        ed25519_public_key=ed25519_public_key,
+        require_attested=require_attested_certificates,
+        context_tag=f"sealfig:{figure_id}",
+    )
     if svg_path is None and png_path is None:
         raise ValueError("seal_publication_figure requires at least one of svg_path or png_path.")
 
@@ -1100,7 +1158,7 @@ def seal_publication_figure(
 
     claims_map = _validate_caption_claims(caption_claims)
     claims_ok, claim_fails = _audit_claims_against_data(
-        claims_map, data, [], [], tol=claim_tolerance
+        claims_map, prepared_data, [], [], tol=claim_tolerance
     )
     if not claims_ok:
         raise ValueError(
@@ -1109,7 +1167,7 @@ def seal_publication_figure(
 
     svg_sha = _sha256_bytes(svg_p.read_bytes()) if svg_p is not None else ""
     png_sha = _sha256_bytes(png_p.read_bytes()) if png_p is not None else ""
-    source_data_json = _normalize_for_json_hash(dict(data))
+    source_data_json = _normalize_for_json_hash(prepared_data)
     source_sha = _sha256_json(source_data_json)
 
     def _rel_inside(p: Path | None) -> str | None:
@@ -1213,6 +1271,7 @@ def verify_minted_figure(
     expected_sidecar_sha = str(raw.get("sidecar_sha256", ""))
     expected_hmac = raw.get("sidecar_hmac_sha256")
     dsse_env = raw.get("dsse_envelope")
+    declared_mode = raw.get("integrity_mode")
     core = {
         k: v
         for k, v in raw.items()
@@ -1227,6 +1286,7 @@ def verify_minted_figure(
         domain=MINTFIG_CRYPTO_DOMAIN,
         dsse_envelope=dsse_env if isinstance(dsse_env, Mapping) else None,
         ed25519_public_key=ed25519_public_key,
+        declared_integrity_mode=str(declared_mode) if declared_mode is not None else None,
     )
     if not seal_ok:
         failures.append(f"Sidecar seal verification failed: {seal_err}")
@@ -1306,7 +1366,12 @@ def verify_minted_figure(
         failures.extend(claim_errs)
 
     verified = len(failures) == 0
-    v_status = compute_verification_status(verified, integrity_mode)
+    mode_for_status = (
+        str(declared_mode)
+        if (declared_mode is not None and str(declared_mode) not in KNOWN_INTEGRITY_MODES)
+        else integrity_mode
+    )
+    v_status = compute_verification_status(verified, mode_for_status)
     attested = v_status == "attested_asymmetric"
     if v_status == "attested_asymmetric":
         summary = f"Minted figure `{sp.name}` ATTESTED_ASYMMETRIC ({integrity_mode}; {len(claims_map)} claims intact)."
@@ -1320,6 +1385,8 @@ def verify_minted_figure(
             f"Minted figure `{sp.name}` INTEGRITY_ONLY ({integrity_mode}; {len(claims_map)} claims intact — "
             "unkeyed SHA-256 only, NOT cryptographically attested against write-access forgery)."
         )
+    elif v_status == "unknown_integrity_mode":
+        summary = f"Minted figure `{sp.name}` UNKNOWN_INTEGRITY_MODE ({declared_mode!r}): {'; '.join(failures)}"
     else:
         summary = f"Minted figure `{sp.name}` VERIFICATION FAILED ({integrity_mode}): {'; '.join(failures)}"
     return FigureVerificationReport(
