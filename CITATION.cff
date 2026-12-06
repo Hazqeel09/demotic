@@ -1,13 +1,13 @@
 cff-version: 1.2.0
-title: "Demotic: GPU-Native, Differentiable, Glass-Box Macromolecular Modeling, Design & Epistemic Metrology"
+title: "Demotic: GPU-Native, Differentiable, Self-Certifying Glass-Box Macromolecular Modeling, Design & Epistemic Metrology"
 message: "If you use Demotic in academic research, benchmarks, or prospective validation studies, please cite this software."
 type: software
 authors:
   - name: "Demotic Contributors"
 repository-code: "https://github.com/Hazqeel09/demotic"
 url: "https://github.com/Hazqeel09/demotic"
-version: "0.15.0"
-date-released: "2026-12-04"
+version: "0.16.0"
+date-released: "2026-12-06"
 license-url: "https://github.com/Hazqeel09/demotic/blob/main/LICENSE"
 keywords:
   - protein-design
@@ -15,14 +15,19 @@ keywords:
   - molecular-modeling
   - differentiable-physics
   - interface-analysis
+  - lean4-proof-carrying
+  - virtual-cell
   - prospective-validation
   - reproducible-research
   - model-context-protocol
 abstract: >-
-  Demotic is an open-source, GPU-native, differentiable, Glass-Box macromolecular
-  modeling, protein and ligand design, interface analysis, molecular dynamics, and
-  epistemic validation platform. It unifies Rosetta beta2016/RosettaGenFF (tmol),
-  OpenMM AMBER ff14SB/GBn2/explicit TIP3P MD, C++17+OpenMP Connolly shape
-  complementarity, independent reference benchmarks, prospective DBTL study
-  workflows, Workflow Run RO-Crate reproduction packages, and a strictly typed
-  Model Context Protocol (MCP) agentic interface.
+  Demotic is a source-available (Modified MIT; free for academia and organizations
+  up to $100K/month revenue), GPU-native, differentiable, self-certifying Glass-Box
+  macromolecular modeling, protein and ligand design, virtual-cell co-design,
+  interface analysis, molecular dynamics, and epistemic validation platform. It
+  unifies Rosetta beta2016/RosettaGenFF (tmol), OpenMM AMBER ff14SB/GBn2/explicit
+  TIP3P MD, C++17+OpenMP Connolly shape complementarity, 56 vendored Lean 4.8.0
+  proof-carrying theorem families (351 kernel-checked declarations), self-applied
+  MethodProvenance fidelity auditing, prospective DBTL study workflows, Workflow
+  Run RO-Crate reproduction packages, and a strictly typed Model Context Protocol
+  (MCP) agentic interface.

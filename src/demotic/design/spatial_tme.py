@@ -19,11 +19,12 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 import numpy as np
 
+from demotic.core.evidence import MethodProvenance, get_method_provenance
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
 from demotic.theorems import (
     TheoremCertificate,
@@ -61,6 +62,9 @@ class SpatialTMEReport:
     turing_fisher_certificate: TheoremCertificate
     bioavailability_certificate: TheoremCertificate | None
     summary: str
+    method_provenance: MethodProvenance = field(
+        default_factory=lambda: get_method_provenance("krogh_thiele_tme")
+    )
     provenance: ProvenanceStamp | None = None
 
     def to_dict(self) -> dict[str, object]:
@@ -83,6 +87,7 @@ class SpatialTMEReport:
             if self.bioavailability_certificate is None
             else self.bioavailability_certificate.to_dict(),
             "summary": self.summary,
+            "method_provenance": self.method_provenance.to_dict(),
             "provenance": self.provenance.to_dict() if self.provenance else None,
         }
 

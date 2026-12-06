@@ -13,14 +13,13 @@ import json
 import platform
 import socket
 import subprocess
+import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-
-import torch
 
 if TYPE_CHECKING:
     from demotic.core.pose import Pose
@@ -30,8 +29,6 @@ _GIT_CACHE: dict[str, Any] | None = None
 
 def _package_version(name: str, fallback: str = "unknown") -> str:
     if name == "demotic":
-        import sys
-
         mod = sys.modules.get("demotic")
         ver = getattr(mod, "__version__", None) if mod is not None else None
         if isinstance(ver, str) and ver.strip():
@@ -225,11 +222,21 @@ def capture_provenance(
         if resolved_dev is None:
             resolved_dev = str(poses[0].device)
 
+    _torch_mod = sys.modules.get("torch")
     if resolved_dev is None:
-        resolved_dev = "cuda" if torch.cuda.is_available() else "cpu"
+        if _torch_mod is not None:
+            resolved_dev = "cuda" if _torch_mod.cuda.is_available() else "cpu"
+        else:
+            resolved_dev = "cpu"
+
+    torch_ver = (
+        str(_torch_mod.__version__)
+        if _torch_mod is not None
+        else _package_version("torch", fallback="unknown")
+    )
 
     return ProvenanceStamp(
-        demotic_version=_package_version("demotic", fallback="0.15.0"),
+        demotic_version=_package_version("demotic", fallback="0.16.0"),
         git_commit=git["commit"],
         git_short_commit=git["short_commit"],
         git_branch=git["branch"],
@@ -237,7 +244,7 @@ def capture_provenance(
         git_dirty_files=tuple(git["dirty_files"]),
         timestamp_utc=datetime.now(UTC).isoformat(),
         python_version=platform.python_version(),
-        torch_version=str(torch.__version__),
+        torch_version=torch_ver,
         tmol_version=_package_version("tmol", fallback="unknown"),
         device=resolved_dev,
         hostname=socket.gethostname(),

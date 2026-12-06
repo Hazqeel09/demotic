@@ -4241,7 +4241,10 @@ class AgentToolbox:
     def capability_manifest(self, *, include_tool_schemas: bool = False) -> dict[str, object]:
         """Build a deterministic, SHA-256-fingerprinted machine-readable capability manifest for agents & ARAH."""
         import demotic as dm
+        from demotic.core.evidence import audit_demotic_self_provenance
+        from demotic.theorems import LEAN_PROVENANCE_COMMIT, LEAN_TOOLCHAIN
 
+        self_prov = audit_demotic_self_provenance()
         core: dict[str, Any] = {
             "schema_version": "demotic.capability_manifest.v1",
             "demotic_version": dm.__version__,
@@ -4250,6 +4253,16 @@ class AgentToolbox:
                 "recipe_format": ARAH_RECIPE_FORMAT,
                 "oracle_schema": ORACLE_SCHEMA_VERSION,
                 "proven_claim_bundle_schema": PROVEN_CLAIM_BUNDLE_SCHEMA,
+            },
+            "lean_provenance": {
+                "toolchain": LEAN_TOOLCHAIN,
+                "commit": LEAN_PROVENANCE_COMMIT,
+                "n_families": len(THEOREM_REGISTRY),
+            },
+            "self_provenance": {
+                "all_passed": self_prov.all_passed,
+                "n_methods": self_prov.n_methods,
+                "by_fidelity": dict(self_prov.by_fidelity),
             },
             "n_tools": len(self.tool_names),
             "tools": sorted(self.tool_names),

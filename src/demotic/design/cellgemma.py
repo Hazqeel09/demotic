@@ -52,14 +52,15 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Literal, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 import numpy as np
 
-from demotic.analysis.electrostatics import analyze_electrostatics
 from demotic.core.evidence import MethodProvenance, get_method_provenance
-from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
+
+if TYPE_CHECKING:
+    from demotic.core.pose import Pose
 from demotic.design.spatial_tme import (
     _MODALITY_DIFFUSIVITY_UM2_S,
     ModalityTransport,
@@ -1604,6 +1605,8 @@ def codesign_virtual_cell_to_structure(
             hla_rep = screen_hla_immunogenicity(pose, chain=target_chain_for_hla)
             eff_hla_burden = hla_rep.population_weighted_burden * immuno_amp
         if interface is not None:
+            from demotic.analysis.electrostatics import analyze_electrostatics
+
             e_phys = analyze_electrostatics(pose, interface=interface, ph=7.4)
             e_acid = analyze_electrostatics(pose, interface=interface, ph=6.5)
             v_phys = (

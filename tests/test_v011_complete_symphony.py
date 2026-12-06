@@ -27,7 +27,7 @@ PTC = FIXTURES / "2PTC.pdb"
 
 
 class TestComplete23LeanTheorems:
-    """Verify all 23 registered Lean 4.34.1 / Mathlib theorem families & edge cases."""
+    """Verify all 23 core registered Lean 4 (v4.8.0) / Mathlib theorem families & edge cases."""
 
     def test_registry_has_all_23_theorem_families(self) -> None:
         assert len(dm.THEOREM_REGISTRY) >= 23

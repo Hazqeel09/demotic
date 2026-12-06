@@ -83,7 +83,13 @@ def _compile_library() -> Path:
     src = _source_path()
     digest = hashlib.sha256(src.read_bytes()).hexdigest()[:16]
     ext = ".dylib" if sys.platform == "darwin" else ".so"
-    out_lib = _cache_dir() / f"libdemotic_geom_{digest}{ext}"
+    lib_name = f"libdemotic_geom_{digest}{ext}"
+    # 1. Prefer pre-compiled binary shipped inside a built Demotic wheel (zero compiler needed at runtime)
+    bundled_lib = Path(__file__).with_name(lib_name)
+    if bundled_lib.is_file():
+        return bundled_lib
+    # 2. Reuse or atomically JIT-compile into user cache directory
+    out_lib = _cache_dir() / lib_name
     if out_lib.is_file():
         return out_lib
 

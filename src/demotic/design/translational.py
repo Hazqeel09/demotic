@@ -24,12 +24,15 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-from typing import Literal, Protocol, runtime_checkable
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
 
-from demotic.core.pose import Pose
+from demotic.core.evidence import MethodProvenance, get_method_provenance
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
 from demotic.theorems import TheoremCertificate, certify_pk_compartment
+
+if TYPE_CHECKING:
+    from demotic.core.pose import Pose
 
 ImmunogenicityRisk = Literal["low", "moderate", "high_immunogenicity_risk"]
 
@@ -173,6 +176,9 @@ class HLAImmunogenicityReport:
     top_hits: tuple[HLAEpitopeHit, ...]
     deimmunization_proposals: tuple[DeimmunizationProposal, ...]
     summary: str
+    method_provenance: MethodProvenance = field(
+        default_factory=lambda: get_method_provenance("hla_supertype_pssm")
+    )
     provenance: ProvenanceStamp | None = None
 
     def to_dict(self) -> dict[str, object]:
@@ -191,6 +197,7 @@ class HLAImmunogenicityReport:
             "is_prediction": True,
             "not_wet_lab_evidence": True,
             "summary": self.summary,
+            "method_provenance": self.method_provenance.to_dict(),
             "provenance": self.provenance.to_dict() if self.provenance else None,
         }
 
@@ -212,13 +219,13 @@ def screen_hla_immunogenicity(
     max_proposals: int = 8,
 ) -> HLAImmunogenicityReport:
     """Screen a designed protein/peptide across global HLA-I & HLA-II supertypes and propose de-immunizations."""
-    if isinstance(sequence_or_pose, Pose):
+    if isinstance(sequence_or_pose, str):
+        seq = "".join(c for c in sequence_or_pose.strip().upper() if c.isalpha())
+    else:
         if chain is not None:
             seq = "".join(r.aa1 for r in sequence_or_pose.residues if r.chain_id == chain and r.is_polymer)
         else:
             seq = "".join(r.aa1 for r in sequence_or_pose.residues if r.is_polymer)
-    else:
-        seq = "".join(c for c in sequence_or_pose.strip().upper() if c.isalpha())
 
     if len(seq) < 9:
         raise ValueError(f"Sequence length must be >= 9 for HLA 9-mer screening, got {len(seq)}.")

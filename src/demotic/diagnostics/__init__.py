@@ -1,102 +1,91 @@
 """Glass-Box Biophysical Diagnostics, Causal Diff Attribution, Automated Repair, and Pareto Campaign Intelligence."""
 
-from .campaign import (
-    DEFAULT_HARD_VETOES,
-    CampaignAnalyzer,
-    CampaignEntry,
-    CampaignReport,
-    FailureRegime,
-    GateBottleneck,
-    RegionalAttribution,
-    ShortlistCandidate,
-    ShortlistReport,
-    VetoedDesign,
-    compute_constrained_pareto_ranks,
-    compute_pareto_ranks_and_crowding,
-    select_diverse_shortlist,
-)
-from .campaign_schema import (
-    CanonicalCampaignArtifact,
-    DesignResult,
-    DesignVerdict,
-    GateOutcome,
-    MetricDraws,
-    merge_campaign_artifacts,
-)
-from .counterfactual import (
-    CausalResidueEffect,
-    CausalRole,
-    InterfaceCounterfactualReport,
-    probe_interface_counterfactuals,
-)
-from .diagnosis import (
-    DefectFinding,
-    DesignDoctor,
-    DiagnosticReport,
-    GateCheck,
-    RecommendedAction,
-    StrengthFinding,
-)
-from .dossier import CampaignDossierReport, export_campaign_dossier
-from .evidence_report import (
-    CandidateCheckResult,
-    CandidateEvidenceReport,
-    CheckStatus,
-    CohortReconciliationReport,
-    CohortSummary,
-    ConsistencyError,
-    ControlPanelSummary,
-    RepeatedPredictionSummary,
-    RevisionRecord,
-    build_candidate_evidence_report,
-    reconcile_cohort_summaries,
-)
-from .explain import DiffReport, explain_diff
-from .failure_modes import (
-    CohortFailureAttributionReport,
-    FailureBucket,
-    FailureBucketReport,
-    FailureCauseAttribution,
-    FailurePillar,
-    attribute_failures,
-    diagnose_failure_bucket,
-    summarize_cohort_buckets,
-)
-from .mintfig import (
-    JOURNAL_DIMENSIONS_PX,
-    MINTFIG_SCHEMA_VERSION,
-    OKABE_ITO_HEX,
-    ClaimCheckItem,
-    FigureKind,
-    FigureVerificationReport,
-    JournalStyle,
-    ManuscriptClaimAuditReport,
-    MintedFigureReport,
-    audit_manuscript_claims,
-    mint_publication_figure,
-    seal_publication_figure,
-    verify_minted_figure,
-)
-from .portfolio import (
-    PortfolioCandidate,
-    PortfolioSelectionReport,
-    evaluate_joint_hit_probability,
-    select_hit_portfolio,
-)
-from .ranking import (
-    CertifiedRankReport,
-    LOAOAxisStability,
-    RankAxis,
-    RankedCandidate,
-    aggregate_certified_ranks,
-)
-from .repair import AppliedRepair, DesignRepairer, RepairReport
+from __future__ import annotations
+
+import importlib
+from typing import Any
+
+_LAZY_EXPORTS: dict[str, tuple[str, str]] = {
+    "AppliedRepair": ("demotic.diagnostics.repair", "AppliedRepair"),
+    "CampaignAnalyzer": ("demotic.diagnostics.campaign", "CampaignAnalyzer"),
+    "CampaignDossierReport": ("demotic.diagnostics.dossier", "CampaignDossierReport"),
+    "CampaignEntry": ("demotic.diagnostics.campaign", "CampaignEntry"),
+    "CampaignReport": ("demotic.diagnostics.campaign", "CampaignReport"),
+    "CandidateCheckResult": ("demotic.diagnostics.evidence_report", "CandidateCheckResult"),
+    "CandidateEvidenceReport": ("demotic.diagnostics.evidence_report", "CandidateEvidenceReport"),
+    "CanonicalCampaignArtifact": ("demotic.diagnostics.campaign_schema", "CanonicalCampaignArtifact"),
+    "CausalResidueEffect": ("demotic.diagnostics.counterfactual", "CausalResidueEffect"),
+    "CausalRole": ("demotic.diagnostics.counterfactual", "CausalRole"),
+    "CertifiedRankReport": ("demotic.diagnostics.ranking", "CertifiedRankReport"),
+    "CheckStatus": ("demotic.diagnostics.evidence_report", "CheckStatus"),
+    "ClaimCheckItem": ("demotic.diagnostics.mintfig", "ClaimCheckItem"),
+    "CohortFailureAttributionReport": ("demotic.diagnostics.failure_modes", "CohortFailureAttributionReport"),
+    "CohortReconciliationReport": ("demotic.diagnostics.evidence_report", "CohortReconciliationReport"),
+    "CohortSummary": ("demotic.diagnostics.evidence_report", "CohortSummary"),
+    "ConsistencyError": ("demotic.diagnostics.evidence_report", "ConsistencyError"),
+    "ControlPanelSummary": ("demotic.diagnostics.evidence_report", "ControlPanelSummary"),
+    "DEFAULT_HARD_VETOES": ("demotic.diagnostics.campaign", "DEFAULT_HARD_VETOES"),
+    "DefectFinding": ("demotic.diagnostics.diagnosis", "DefectFinding"),
+    "DesignDoctor": ("demotic.diagnostics.diagnosis", "DesignDoctor"),
+    "DesignRepairer": ("demotic.diagnostics.repair", "DesignRepairer"),
+    "DesignResult": ("demotic.diagnostics.campaign_schema", "DesignResult"),
+    "DesignVerdict": ("demotic.diagnostics.campaign_schema", "DesignVerdict"),
+    "DiagnosticReport": ("demotic.diagnostics.diagnosis", "DiagnosticReport"),
+    "DiffReport": ("demotic.diagnostics.explain", "DiffReport"),
+    "FailureBucket": ("demotic.diagnostics.failure_modes", "FailureBucket"),
+    "FailureBucketReport": ("demotic.diagnostics.failure_modes", "FailureBucketReport"),
+    "FailureCauseAttribution": ("demotic.diagnostics.failure_modes", "FailureCauseAttribution"),
+    "FailurePillar": ("demotic.diagnostics.failure_modes", "FailurePillar"),
+    "FailureRegime": ("demotic.diagnostics.campaign", "FailureRegime"),
+    "FigureKind": ("demotic.diagnostics.mintfig", "FigureKind"),
+    "FigureVerificationReport": ("demotic.diagnostics.mintfig", "FigureVerificationReport"),
+    "GateBottleneck": ("demotic.diagnostics.campaign", "GateBottleneck"),
+    "GateCheck": ("demotic.diagnostics.diagnosis", "GateCheck"),
+    "GateOutcome": ("demotic.diagnostics.campaign_schema", "GateOutcome"),
+    "InterfaceCounterfactualReport": ("demotic.diagnostics.counterfactual", "InterfaceCounterfactualReport"),
+    "JOURNAL_DIMENSIONS_PX": ("demotic.diagnostics.mintfig", "JOURNAL_DIMENSIONS_PX"),
+    "JournalStyle": ("demotic.diagnostics.mintfig", "JournalStyle"),
+    "LOAOAxisStability": ("demotic.diagnostics.ranking", "LOAOAxisStability"),
+    "MINTFIG_SCHEMA_VERSION": ("demotic.diagnostics.mintfig", "MINTFIG_SCHEMA_VERSION"),
+    "ManuscriptClaimAuditReport": ("demotic.diagnostics.mintfig", "ManuscriptClaimAuditReport"),
+    "MetricDraws": ("demotic.diagnostics.campaign_schema", "MetricDraws"),
+    "MintedFigureReport": ("demotic.diagnostics.mintfig", "MintedFigureReport"),
+    "OKABE_ITO_HEX": ("demotic.diagnostics.mintfig", "OKABE_ITO_HEX"),
+    "PortfolioCandidate": ("demotic.diagnostics.portfolio", "PortfolioCandidate"),
+    "PortfolioSelectionReport": ("demotic.diagnostics.portfolio", "PortfolioSelectionReport"),
+    "RankAxis": ("demotic.diagnostics.ranking", "RankAxis"),
+    "RankedCandidate": ("demotic.diagnostics.ranking", "RankedCandidate"),
+    "RecommendedAction": ("demotic.diagnostics.diagnosis", "RecommendedAction"),
+    "RegionalAttribution": ("demotic.diagnostics.campaign", "RegionalAttribution"),
+    "RepairReport": ("demotic.diagnostics.repair", "RepairReport"),
+    "RepeatedPredictionSummary": ("demotic.diagnostics.evidence_report", "RepeatedPredictionSummary"),
+    "RevisionRecord": ("demotic.diagnostics.evidence_report", "RevisionRecord"),
+    "ShortlistCandidate": ("demotic.diagnostics.campaign", "ShortlistCandidate"),
+    "ShortlistReport": ("demotic.diagnostics.campaign", "ShortlistReport"),
+    "StrengthFinding": ("demotic.diagnostics.diagnosis", "StrengthFinding"),
+    "VetoedDesign": ("demotic.diagnostics.campaign", "VetoedDesign"),
+    "aggregate_certified_ranks": ("demotic.diagnostics.ranking", "aggregate_certified_ranks"),
+    "attribute_failures": ("demotic.diagnostics.failure_modes", "attribute_failures"),
+    "audit_manuscript_claims": ("demotic.diagnostics.mintfig", "audit_manuscript_claims"),
+    "build_candidate_evidence_report": ("demotic.diagnostics.evidence_report", "build_candidate_evidence_report"),
+    "compute_constrained_pareto_ranks": ("demotic.diagnostics.campaign", "compute_constrained_pareto_ranks"),
+    "compute_pareto_ranks_and_crowding": ("demotic.diagnostics.campaign", "compute_pareto_ranks_and_crowding"),
+    "diagnose_failure_bucket": ("demotic.diagnostics.failure_modes", "diagnose_failure_bucket"),
+    "evaluate_joint_hit_probability": ("demotic.diagnostics.portfolio", "evaluate_joint_hit_probability"),
+    "explain_diff": ("demotic.diagnostics.explain", "explain_diff"),
+    "export_campaign_dossier": ("demotic.diagnostics.dossier", "export_campaign_dossier"),
+    "merge_campaign_artifacts": ("demotic.diagnostics.campaign_schema", "merge_campaign_artifacts"),
+    "mint_publication_figure": ("demotic.diagnostics.mintfig", "mint_publication_figure"),
+    "probe_interface_counterfactuals": ("demotic.diagnostics.counterfactual", "probe_interface_counterfactuals"),
+    "reconcile_cohort_summaries": ("demotic.diagnostics.evidence_report", "reconcile_cohort_summaries"),
+    "seal_publication_figure": ("demotic.diagnostics.mintfig", "seal_publication_figure"),
+    "select_diverse_shortlist": ("demotic.diagnostics.campaign", "select_diverse_shortlist"),
+    "select_hit_portfolio": ("demotic.diagnostics.portfolio", "select_hit_portfolio"),
+    "summarize_cohort_buckets": ("demotic.diagnostics.failure_modes", "summarize_cohort_buckets"),
+    "verify_minted_figure": ("demotic.diagnostics.mintfig", "verify_minted_figure"),
+}
 
 __all__ = [
-    "DEFAULT_HARD_VETOES",
-    "JOURNAL_DIMENSIONS_PX",
-    "MINTFIG_SCHEMA_VERSION",
-    "OKABE_ITO_HEX",
     "AppliedRepair",
     "CampaignAnalyzer",
     "CampaignDossierReport",
@@ -115,6 +104,7 @@ __all__ = [
     "CohortSummary",
     "ConsistencyError",
     "ControlPanelSummary",
+    "DEFAULT_HARD_VETOES",
     "DefectFinding",
     "DesignDoctor",
     "DesignRepairer",
@@ -133,11 +123,14 @@ __all__ = [
     "GateCheck",
     "GateOutcome",
     "InterfaceCounterfactualReport",
+    "JOURNAL_DIMENSIONS_PX",
     "JournalStyle",
     "LOAOAxisStability",
+    "MINTFIG_SCHEMA_VERSION",
     "ManuscriptClaimAuditReport",
     "MetricDraws",
     "MintedFigureReport",
+    "OKABE_ITO_HEX",
     "PortfolioCandidate",
     "PortfolioSelectionReport",
     "RankAxis",
@@ -171,3 +164,16 @@ __all__ = [
     "summarize_cohort_buckets",
     "verify_minted_figure",
 ]
+
+
+def __getattr__(name: str) -> Any:
+    if name in _LAZY_EXPORTS:
+        mod_name, attr_name = _LAZY_EXPORTS[name]
+        val = getattr(importlib.import_module(mod_name), attr_name)
+        globals()[name] = val
+        return val
+    raise AttributeError(f"module 'demotic.diagnostics' has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))
