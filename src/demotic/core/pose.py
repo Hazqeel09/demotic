@@ -189,7 +189,7 @@ class Pose:
         device: DeviceLike = "auto",
         format: StructureFormat | None = None,
         model: int = 1,
-        altloc: str = "occupancy",
+        altloc: Literal["first", "occupancy", "all"] = "occupancy",
         chains: Sequence[str] | None = None,
         remove_waters: bool = True,
         remove_heterogens: bool = True,

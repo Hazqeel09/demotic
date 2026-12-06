@@ -188,7 +188,7 @@ class TestMathAndEpistemicHardening:
         # Single non-vetoed candidate with no baseline rival -> exact EVPPI = 0, should_stop = True
         vrep = dm.plan_next_action(
             [dm.CandidateBelief("solo", mean_utility=0.0, std_utility=1.0)],
-            [dm.ActionSpec("a1", "md_relax", "solo", cost_usd=10.0, measurement_noise_std=0.01)],
+            [dm.ActionSpec("a1", "compute_md", "solo", cost_usd=10.0, measurement_noise_std=0.01)],
         )
         assert vrep.should_stop is True
         assert vrep.ranked_actions[0].evppi_utility_gain == 0.0

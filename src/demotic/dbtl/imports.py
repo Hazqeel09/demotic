@@ -379,8 +379,14 @@ def preview_experimental_csv(
             rep_kind_raw = _get_col(row, mp.replicate_kind_col).lower().replace(" ", "_").replace("-", "_")
             if not rep_kind_raw:
                 rep_kind: ReplicateKind = "primary"
-            elif rep_kind_raw in ("primary", "technical_replicate", "biological_replicate", "repeat_confirmation"):
-                rep_kind = rep_kind_raw  # type: ignore[assignment]
+            elif rep_kind_raw == "primary":
+                rep_kind = "primary"
+            elif rep_kind_raw == "technical_replicate":
+                rep_kind = "technical_replicate"
+            elif rep_kind_raw == "biological_replicate":
+                rep_kind = "biological_replicate"
+            elif rep_kind_raw == "repeat_confirmation":
+                rep_kind = "repeat_confirmation"
             else:
                 parsed_rows.append(
                     ParsedAssayRow(

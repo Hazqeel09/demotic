@@ -257,7 +257,7 @@ def check_stats_reference_agreement(
     has_sklearn = False
     sklearn_ver = ""
     try:
-        import sklearn.metrics as skm  # type: ignore[import-not-found]
+        import sklearn.metrics as skm
 
         has_sklearn = True
         sklearn_ver = importlib.metadata.version("scikit-learn")

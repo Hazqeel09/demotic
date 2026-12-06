@@ -926,10 +926,11 @@ def _compute_tap_profile(
             for idx in fv_indices_by_chain.get(ch, set())
             if idx in exposed_indices
         ) / max(len(vl_chains), 1)
-        sfvcsp: float | None = float(q_vh * q_vl)
-        if sfvcsp < -20.4:
+        sfvcsp_val = float(q_vh * q_vl)
+        sfvcsp: float | None = sfvcsp_val
+        if sfvcsp_val < -20.4:
             sfvcsp_flag: TAPFlag | None = "red"
-        elif sfvcsp < -6.3:
+        elif sfvcsp_val < -6.3:
             sfvcsp_flag = "amber"
         else:
             sfvcsp_flag = "green"

@@ -13,13 +13,13 @@ import json
 import os
 import shutil
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from demotic.core.adapters import PredictedComplex
+from demotic.core.adapters import PredictedComplex, PredictionSource
 from demotic.core.pose import Pose
 from demotic.core.provenance import hash_pose
 from demotic.core.utils import _fsync_parent_dir, sanitize_json_value
@@ -156,7 +156,7 @@ class AgentWorkspace:
         pose_id: str | None = None,
         parent_id: str | None = None,
         operation: str = "register",
-        params: dict[str, object] | None = None,
+        params: Mapping[str, object] | None = None,
         metrics: dict[str, float] | None = None,
     ) -> LedgerEntry:
         """Store a ``Pose`` (or ``PredictedComplex``) under a unique handle and append a SHA-256 record."""
@@ -474,11 +474,17 @@ class AgentWorkspace:
                         pae = data["pae"]
                     if "plddt" in data:
                         plddt = data["plddt"]
+                raw_src = str(pmeta.get("source", "generic"))
+                pred_source: PredictionSource = (
+                    raw_src
+                    if raw_src in ("boltz", "alphafold", "chai", "esmfold", "generic")
+                    else "generic"
+                )
                 ws._predictions[pid] = PredictedComplex(
                     pose=pose,
                     pae=pae,
                     plddt=plddt,
-                    source=str(pmeta.get("source", "snapshot")),
+                    source=pred_source,
                     iptm=pmeta.get("iptm"),
                     ptm=pmeta.get("ptm"),
                     confidence_score=pmeta.get("confidence_score"),

@@ -406,8 +406,8 @@ def _extract_value(item: Any, descriptor: Callable[[Any], float] | None) -> floa
 
 def certify(
     descriptor: Callable[[Any], float] | None,
-    controls: Sequence[Any],
-    decoys: Sequence[Any],
+    controls: Sequence[Any] | np.ndarray,
+    decoys: Sequence[Any] | np.ndarray,
     *,
     descriptor_name: str | None = None,
     target_fpr: float = 0.05,

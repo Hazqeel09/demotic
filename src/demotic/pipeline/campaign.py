@@ -34,7 +34,7 @@ import sys
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
@@ -234,7 +234,7 @@ class _GPUSlotPool:
         self._size = len(self._available)
 
     @contextlib.contextmanager
-    def lease(self, n_slots: int) -> Iterator[tuple[str, ...]]:
+    def lease(self, n_slots: int) -> Generator[tuple[str, ...], None, None]:
         if n_slots <= 0:
             yield ()
             return
@@ -269,6 +269,16 @@ def _kill_process_group(proc: subprocess.Popen[Any]) -> None:
             os.killpg(proc.pid, signal.SIGKILL)
         with contextlib.suppress(Exception):
             proc.wait(timeout=2.0)
+
+
+def _resolve_command_argv(
+    cmd_spec: Sequence[str] | Callable[[Any, Path], Sequence[str]],
+    item: Any,
+    work_dir: Path,
+) -> list[str]:
+    if isinstance(cmd_spec, Sequence):
+        return [str(x) for x in cmd_spec]
+    return [str(x) for x in cmd_spec(item, work_dir)]
 
 
 def _run_external_command(
@@ -748,11 +758,7 @@ class CampaignRunner:
                 stage_work_dir = pipeline.tag_dir / f"cmd_{st.name}"
                 if not pipeline.is_committed:
                     stage_work_dir.mkdir(parents=True, exist_ok=True)
-                argv_resolved = (
-                    list(st.command(stage_in, stage_work_dir))
-                    if callable(st.command)
-                    else [str(x) for x in st.command]
-                )
+                argv_resolved = _resolve_command_argv(st.command, stage_in, stage_work_dir)
                 cmd_params = {
                     **(dict(st.params) if st.params else {}),
                     "argv": argv_resolved,
@@ -838,11 +844,7 @@ class CampaignRunner:
                         item_wd = cmd_root / uniq_key
                         if not pipeline.is_committed:
                             item_wd.mkdir(parents=True, exist_ok=True)
-                        argv_i = (
-                            list(st.command(v_val, item_wd))
-                            if callable(st.command)
-                            else [str(x) for x in st.command]
-                        )
+                        argv_i = _resolve_command_argv(st.command, v_val, item_wd)
                         resolved_entries[k_id] = (uniq_key, item_wd, argv_i)
 
                     dispatch_map = {k_id: (k_id, v_val) for k_id, v_val in item_map.items()}

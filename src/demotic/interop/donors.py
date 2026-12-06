@@ -408,7 +408,7 @@ class CachedFeatureDonor:
 
     def to_arah_donor_metadata(self) -> dict[str, object]:
         """Export ARAH-importable frozen feature-donor provenance summary."""
-        payload = {
+        payload: dict[str, object] = {
             "spec": self.spec.to_dict(),
             "queries_executed": self._queries_executed,
             "cache_hits": self._cache_hits,

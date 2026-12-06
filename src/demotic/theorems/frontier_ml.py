@@ -697,7 +697,7 @@ def certify_multifidelity_surrogate(
 
     verdict: TheoremVerdict = "certified"
     reasons: list[str] = []
-    if paradox_safe is False:
+    if paradox_safe is False and paradox_sum is not None:
         verdict = "refused"
         reasons.append(
             f"REFUSED (SurrogateParadox.lean): rho_TS^2 + rho_SY^2 = {float(paradox_sum):.4f} <= 1.0; "

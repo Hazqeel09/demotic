@@ -550,7 +550,8 @@ def exact_paired_t_power_delta(
     hi = 5.0
     while _f(hi) < 0.0 and hi < 1e3:
         hi *= 1.5
-    ncp_req = float(optimize.brentq(_f, 0.0, hi, xtol=1e-6))
+    root_val = optimize.brentq(_f, 0.0, hi, xtol=1e-6)
+    ncp_req = float(root_val[0] if isinstance(root_val, tuple) else root_val)
     return round(ncp_req * sigma / math.sqrt(float(n)), 5)
 
 

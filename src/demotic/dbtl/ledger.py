@@ -25,7 +25,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 
@@ -111,7 +111,7 @@ class DesignRecord:
         }
 
     @classmethod
-    def from_dict(cls, d: Mapping[str, object]) -> DesignRecord:
+    def from_dict(cls, d: Mapping[str, Any]) -> DesignRecord:
         feats_raw = d.get("features", {})
         feats = (
             {str(k): float(v) for k, v in feats_raw.items()}
@@ -244,12 +244,27 @@ class AssayMeasurement:
         }
 
     @classmethod
-    def from_dict(cls, d: Mapping[str, object]) -> AssayMeasurement:
-        censor = str(d.get("censoring", "exact"))
-        if censor not in ("exact", "right_censored", "left_censored"):
-            raise ValueError(f"Invalid censoring mode {censor!r}.")
+    def from_dict(cls, d: Mapping[str, Any]) -> AssayMeasurement:
+        censor_raw = str(d.get("censoring", "exact"))
+        censor: CensoringKind
+        if censor_raw == "exact":
+            censor = "exact"
+        elif censor_raw == "right_censored":
+            censor = "right_censored"
+        elif censor_raw == "left_censored":
+            censor = "left_censored"
+        else:
+            raise ValueError(f"Invalid censoring mode {censor_raw!r}.")
         ostatus = d.get("outcome_status")
-        ostatus_s = None if ostatus is None else str(ostatus)
+        ostatus_s: OutcomeStatus | None
+        if ostatus is None:
+            ostatus_s = None
+        else:
+            os_val = str(ostatus)
+            if os_val in ("quantitative", "censored", "no_detected_binding", "failed_expression", "assay_failed", "not_tested"):
+                ostatus_s = os_val
+            else:
+                raise ValueError(f"Invalid outcome_status {os_val!r}.")
         cond_raw = d.get("condition")
         cond_obj: AssayCondition | None = None
         if isinstance(cond_raw, Mapping):
@@ -261,9 +276,12 @@ class AssayMeasurement:
                 construct_id=str(cond_raw.get("construct_id", "wt")),
                 extra=dict(cond_raw.get("extra", {})) if isinstance(cond_raw.get("extra"), Mapping) else {},
             )
-        rep_kind = str(d.get("replicate_kind", "primary"))
-        if rep_kind not in ("primary", "technical_replicate", "biological_replicate", "repeat_confirmation"):
-            rep_kind = "primary"
+        rep_kind_raw = str(d.get("replicate_kind", "primary"))
+        rep_kind: ReplicateKind = (
+            rep_kind_raw
+            if rep_kind_raw in ("primary", "technical_replicate", "biological_replicate", "repeat_confirmation")
+            else "primary"
+        )
         return cls(
             design_id=str(d["design_id"]),
             round_id=int(d.get("round_id", 0)),
@@ -271,8 +289,8 @@ class AssayMeasurement:
             value=float(d["value"]),
             unit=str(d.get("unit", "unitless")),
             higher_is_better=bool(d.get("higher_is_better", False)),
-            censoring=censor,  # type: ignore[arg-type]
-            outcome_status=ostatus_s,  # type: ignore[arg-type]
+            censoring=censor,
+            outcome_status=ostatus_s,
             is_hit=None if d.get("is_hit") is None else bool(d["is_hit"]),
             hit_threshold=(
                 None if d.get("hit_threshold") is None else float(d["hit_threshold"])
@@ -284,7 +302,7 @@ class AssayMeasurement:
             batch_id=str(d.get("batch_id", "")),
             measurement_date=str(d.get("measurement_date", "")),
             replicate_id=str(d.get("replicate_id", "")),
-            replicate_kind=rep_kind,  # type: ignore[arg-type]
+            replicate_kind=rep_kind,
             construct_id=str(d.get("construct_id", "")),
             study_id=str(d.get("study_id", "")),
             blinded_id=str(d.get("blinded_id", "")),
@@ -320,7 +338,7 @@ class FrozenPredictionSnapshot:
         }
 
     @classmethod
-    def from_dict(cls, d: Mapping[str, object]) -> FrozenPredictionSnapshot:
+    def from_dict(cls, d: Mapping[str, Any]) -> FrozenPredictionSnapshot:
         preds = d.get("predicted_hit_probabilities", {})
         return cls(
             snapshot_id=str(d["snapshot_id"]),
@@ -1042,7 +1060,7 @@ class DBTLLedger:
                     direction=dir_lbl,
                     wet_lab_auc=float(cert.auc),
                     cliffs_delta=float(cert.cliffs_delta),
-                    suggested_threshold=float(youden_t),
+                    suggested_threshold=float(youden_t) if youden_t is not None else None,
                     hit_median=hit_med,
                     fail_median=fail_med,
                     rationale=rationale,

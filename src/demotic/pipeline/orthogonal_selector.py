@@ -169,6 +169,26 @@ def _safe_zscore(
     return z if higher_is_better else -z
 
 
+@dataclass(frozen=True)
+class _CandidateEvalRow:
+    cid: str
+    source_model: str
+    feasible: bool
+    fails: tuple[str, ...]
+    nconf: float | None
+    beta: float
+    omm: float | None
+    clash: float
+    n_sev: int
+    bond: float
+    chiral: float | None
+    rama_fav: float
+    rama_out: float
+    sc: float | None
+    dg: float | None
+    dbuns: int | None
+
+
 def rerank_multimodel_candidates(
     candidates: Mapping[str, Pose | str | Path],
     *,
@@ -211,7 +231,7 @@ def rerank_multimodel_candidates(
     )
 
     cids = list(loaded.keys())
-    raw_rows: list[dict[str, object]] = []
+    raw_rows: list[_CandidateEvalRow] = []
     for cid in cids:
         pose = loaded[cid]
         n_res = max(1, pose.n_residues)
@@ -252,58 +272,58 @@ def rerank_multimodel_candidates(
         )
         src = str(source_models[cid]) if (source_models is not None and cid in source_models) else cid
         raw_rows.append(
-            {
-                "cid": cid,
-                "source_model": src,
-                "feasible": len(fails) == 0,
-                "fails": tuple(fails),
-                "nconf": nconf,
-                "beta": beta_per_res,
-                "omm": omm_per_res,
-                "clash": float(crep.clashscore),
-                "n_sev": int(n_sev),
-                "bond": float(kin.bond_rmsd_A),
-                "chiral": kin.l_chirality_fraction,
-                "rama_fav": float(rama.favored_pct),
-                "rama_out": float(rama.outlier_pct),
-                "sc": sc_val,
-                "dg": dg_val,
-                "dbuns": dbuns_val,
-            }
+            _CandidateEvalRow(
+                cid=cid,
+                source_model=src,
+                feasible=len(fails) == 0,
+                fails=tuple(fails),
+                nconf=nconf,
+                beta=beta_per_res,
+                omm=omm_per_res,
+                clash=float(crep.clashscore),
+                n_sev=int(n_sev),
+                bond=float(kin.bond_rmsd_A),
+                chiral=kin.l_chirality_fraction,
+                rama_fav=float(rama.favored_pct),
+                rama_out=float(rama.outlier_pct),
+                sc=sc_val,
+                dg=dg_val,
+                dbuns=dbuns_val,
+            )
         )
 
     # Standardize on feasible candidates when >= 2 are feasible so catastrophic infeasible outliers
     # cannot inflate variance and wash out physics resolution among valid finalists.
-    feas_mask = np.array([bool(r["feasible"]) for r in raw_rows], dtype=bool)
-    z_beta = _safe_zscore(np.array([float(r["beta"]) for r in raw_rows]), higher_is_better=False, ref_mask=feas_mask)
-    z_clash = _safe_zscore(np.array([float(r["clash"]) for r in raw_rows]), higher_is_better=False, ref_mask=feas_mask)
-    z_bond = _safe_zscore(np.array([float(r["bond"]) for r in raw_rows]), higher_is_better=False, ref_mask=feas_mask)
-    z_rama = _safe_zscore(np.array([float(r["rama_fav"]) for r in raw_rows]), higher_is_better=True, ref_mask=feas_mask)
+    feas_mask = np.array([r.feasible for r in raw_rows], dtype=bool)
+    z_beta = _safe_zscore(np.array([r.beta for r in raw_rows]), higher_is_better=False, ref_mask=feas_mask)
+    z_clash = _safe_zscore(np.array([r.clash for r in raw_rows]), higher_is_better=False, ref_mask=feas_mask)
+    z_bond = _safe_zscore(np.array([r.bond for r in raw_rows]), higher_is_better=False, ref_mask=feas_mask)
+    z_rama = _safe_zscore(np.array([r.rama_fav for r in raw_rows]), higher_is_better=True, ref_mask=feas_mask)
 
     phys_scores = 0.35 * z_beta + 0.30 * z_clash + 0.20 * z_bond + 0.15 * z_rama
     if use_openmm:
-        z_omm = _safe_zscore(np.array([float(r["omm"] or 0.0) for r in raw_rows]), higher_is_better=False, ref_mask=feas_mask)
+        z_omm = _safe_zscore(np.array([r.omm if r.omm is not None else 0.0 for r in raw_rows]), higher_is_better=False, ref_mask=feas_mask)
         phys_scores = 0.75 * phys_scores + 0.25 * z_omm
     if interface is not None:
-        z_sc = _safe_zscore(np.array([float(r["sc"] or 0.0) for r in raw_rows]), higher_is_better=True, ref_mask=feas_mask)
-        z_dg = _safe_zscore(np.array([float(r["dg"] or 0.0) for r in raw_rows]), higher_is_better=False, ref_mask=feas_mask)
-        z_db = _safe_zscore(np.array([float(r["dbuns"] or 0) for r in raw_rows]), higher_is_better=False, ref_mask=feas_mask)
+        z_sc = _safe_zscore(np.array([r.sc if r.sc is not None else 0.0 for r in raw_rows]), higher_is_better=True, ref_mask=feas_mask)
+        z_dg = _safe_zscore(np.array([r.dg if r.dg is not None else 0.0 for r in raw_rows]), higher_is_better=False, ref_mask=feas_mask)
+        z_db = _safe_zscore(np.array([float(r.dbuns) if r.dbuns is not None else 0.0 for r in raw_rows]), higher_is_better=False, ref_mask=feas_mask)
         phys_scores = 0.65 * phys_scores + 0.15 * z_sc + 0.12 * z_dg + 0.08 * z_db
 
     # Penalize severe clashes directly on top of z-scores so single-atom blowups cannot hide
     for i, r in enumerate(raw_rows):
-        phys_scores[i] -= 1.5 * float(r["n_sev"])
+        phys_scores[i] -= 1.5 * float(r.n_sev)
 
-    has_neural = all(r["nconf"] is not None for r in raw_rows)
+    has_neural = all(r.nconf is not None for r in raw_rows)
     pearson_r: float | None = None
     spearman_val: float | None = None
     neural_top1_id: str | None = None
 
     if has_neural:
-        n_arr = np.array([float(r["nconf"]) for r in raw_rows], dtype=np.float64)
+        n_arr = np.array([float(r.nconf) for r in raw_rows if r.nconf is not None], dtype=np.float64)
         z_neural = _safe_zscore(n_arr, higher_is_better=True, ref_mask=feas_mask)
         comb_scores = float(physics_weight) * phys_scores + (1.0 - float(physics_weight)) * z_neural
-        neural_top1_id = str(raw_rows[int(np.argmax(n_arr))]["cid"])
+        neural_top1_id = raw_rows[int(np.argmax(n_arr))].cid
         if float(np.std(n_arr)) > 1e-9 and float(np.std(phys_scores)) > 1e-9:
             pearson_r = float(np.corrcoef(n_arr, phys_scores)[0, 1])
             sp = spearmanr(n_arr, phys_scores)
@@ -314,11 +334,11 @@ def rerank_multimodel_candidates(
     # Rank: feasible candidates strictly precede infeasible candidates, then higher combined_selection_score
     order = sorted(
         range(len(raw_rows)),
-        key=lambda i: (0 if raw_rows[i]["feasible"] else 1, -float(comb_scores[i])),
+        key=lambda i: (0 if raw_rows[i].feasible else 1, -float(comb_scores[i])),
     )
     winner_idx = order[0]
     win_row = raw_rows[winner_idx]
-    win_id = str(win_row["cid"])
+    win_id = win_row.cid
 
     profiles: list[CandidatePhysicsProfile] = []
     comparisons: list[str] = []
@@ -327,39 +347,39 @@ def rerank_multimodel_candidates(
         rej_msg: str | None = None
         if i != winner_idx:
             reasons: list[str] = []
-            if not r["feasible"] and win_row["feasible"]:
-                reasons.append(f"failed hard G4 physics gate ({'; '.join(r['fails'])})")
-            if float(r["clash"]) > float(win_row["clash"]) + 2.0:
-                reasons.append(f"higher clashscore ({float(r['clash']):.1f} vs {float(win_row['clash']):.1f})")
-            if float(r["beta"]) > float(win_row["beta"]) + 0.15:
-                reasons.append(f"worse beta2016/res ({float(r['beta']):.2f} vs {float(win_row['beta']):.2f} REU)")
-            if float(r["bond"]) > float(win_row["bond"]) + 0.02:
-                reasons.append(f"larger CA bond distortion ({float(r['bond']):.3f} vs {float(win_row['bond']):.3f} A)")
+            if not r.feasible and win_row.feasible:
+                reasons.append(f"failed hard G4 physics gate ({'; '.join(r.fails)})")
+            if r.clash > win_row.clash + 2.0:
+                reasons.append(f"higher clashscore ({r.clash:.1f} vs {win_row.clash:.1f})")
+            if r.beta > win_row.beta + 0.15:
+                reasons.append(f"worse beta2016/res ({r.beta:.2f} vs {win_row.beta:.2f} REU)")
+            if r.bond > win_row.bond + 0.02:
+                reasons.append(f"larger CA bond distortion ({r.bond:.3f} vs {win_row.bond:.3f} A)")
             if not reasons:
                 reasons.append(
                     f"lower combined orthogonal score ({float(comb_scores[i]):.3f} vs {float(comb_scores[winner_idx]):.3f})"
                 )
-            rej_msg = f"`{r['cid']}` ranked #{rank_idx} behind `{win_id}`: " + "; ".join(reasons) + "."
+            rej_msg = f"`{r.cid}` ranked #{rank_idx} behind `{win_id}`: " + "; ".join(reasons) + "."
             comparisons.append(rej_msg)
 
         profiles.append(
             CandidatePhysicsProfile(
-                candidate_id=str(r["cid"]),
-                source_model=str(r["source_model"]),
-                feasible=bool(r["feasible"]),
-                failure_reasons=tuple(r["fails"]),  # type: ignore[arg-type]
-                neural_confidence=r["nconf"],  # type: ignore[arg-type]
-                beta2016_per_res_reu=float(r["beta"]),
-                openmm_per_res_kcal=r["omm"],  # type: ignore[arg-type]
-                clashscore=float(r["clash"]),
-                severe_clashes_1A=int(r["n_sev"]),
-                ca_bond_rmsd_A=float(r["bond"]),
-                l_chirality_fraction=r["chiral"],  # type: ignore[arg-type]
-                rama_favored_pct=float(r["rama_fav"]),
-                rama_outlier_pct=float(r["rama_out"]),
-                interface_sc=r["sc"],  # type: ignore[arg-type]
-                interface_dg_reu=r["dg"],  # type: ignore[arg-type]
-                interface_dbuns=r["dbuns"],  # type: ignore[arg-type]
+                candidate_id=r.cid,
+                source_model=r.source_model,
+                feasible=r.feasible,
+                failure_reasons=r.fails,
+                neural_confidence=r.nconf,
+                beta2016_per_res_reu=r.beta,
+                openmm_per_res_kcal=r.omm,
+                clashscore=r.clash,
+                severe_clashes_1A=r.n_sev,
+                ca_bond_rmsd_A=r.bond,
+                l_chirality_fraction=r.chiral,
+                rama_favored_pct=r.rama_fav,
+                rama_outlier_pct=r.rama_out,
+                interface_sc=r.sc,
+                interface_dg_reu=r.dg,
+                interface_dbuns=r.dbuns,
                 physics_quality_score=float(phys_scores[i]),
                 combined_selection_score=float(comb_scores[i]),
                 rank=rank_idx,
@@ -387,11 +407,11 @@ def rerank_multimodel_candidates(
         reason="Evaluated on uncalibrated composite physics scores rather than held-out wet-lab targets.",
     )
 
-    n_feas = sum(1 for r in raw_rows if r["feasible"])
+    n_feas = sum(1 for r in raw_rows if r.feasible)
     overturned = (neural_top1_id is not None) and (neural_top1_id != win_id)
     summary = (
-        f"OrthogonalPhysicsSelector picked `{win_id}` ({win_row['source_model']}, "
-        f"{'FEASIBLE' if win_row['feasible'] else 'INFEASIBLE'}; {n_feas}/{len(raw_rows)} feasible)"
+        f"OrthogonalPhysicsSelector picked `{win_id}` ({win_row.source_model}, "
+        f"{'FEASIBLE' if win_row.feasible else 'INFEASIBLE'}; {n_feas}/{len(raw_rows)} feasible)"
         + (f" — OVERTURNED neural top-1 `{neural_top1_id}`" if overturned else "")
         + (
             f" (neural-vs-physics r={pearson_r:.2f}, {'ORTHOGONAL' if orthogonal else 'CORRELATED'} stream)."
@@ -401,8 +421,8 @@ def rerank_multimodel_candidates(
     )
     return OrthogonalSelectionReport(
         winner_id=win_id,
-        winner_source_model=str(win_row["source_model"]),
-        winner_feasible=bool(win_row["feasible"]),
+        winner_source_model=win_row.source_model,
+        winner_feasible=win_row.feasible,
         n_candidates=len(raw_rows),
         n_feasible=n_feas,
         neural_top1_id=neural_top1_id,

@@ -944,14 +944,11 @@ class CampaignAnalyzer:
             )
         if rep.confidence_report is not None:
             cr = rep.confidence_report
-            m.update(
-                {
-                    "ipsae_min": cr.ipsae_min,
-                    "ipsae_max": cr.ipsae_max,
-                    "pdockq2": cr.pdockq2,
-                    "ilis": cr.ilis,
-                }
-            )
+            m["ipsae_min"] = float(cr.ipsae_min)
+            m["ipsae_max"] = float(cr.ipsae_max)
+            m["ilis"] = float(cr.ilis)
+            if cr.pdockq2 is not None:
+                m["pdockq2"] = float(cr.pdockq2)
         return m
 
     def analyze_reports(self, reports: Sequence[DiagnosticReport]) -> CampaignReport:
@@ -1013,7 +1010,8 @@ class CampaignAnalyzer:
                 gate_meta[g.name] = (g.category, g.threshold_desc)
                 c = gate_counts.setdefault(g.name, {"fail": 0, "warn": 0, "pass": 0})
                 c[g.status] += 1
-                gate_values[g.name].append(float(g.value))
+                if g.value is not None:
+                    gate_values[g.name].append(float(g.value))
 
         bottlenecks: list[GateBottleneck] = []
         for gname, counts in gate_counts.items():

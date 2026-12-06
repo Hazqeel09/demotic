@@ -20,7 +20,7 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from biotite.sequence import ProteinSequence
 from biotite.sequence.align import SubstitutionMatrix, align_optimal
@@ -195,7 +195,9 @@ def _extract_spaced_seeds(seq: str) -> set[str]:
     return seeds
 
 
-def _check_fao_who_window(trace: Sequence[Sequence[int]], q_seq: str, t_clean: str, aln_len: int, local_id: float) -> bool:
+def _check_fao_who_window(
+    trace: Sequence[Sequence[int]] | Any, q_seq: str, t_clean: str, aln_len: int, local_id: float
+) -> bool:
     """FAO/WHO Codex Alimentarius criterion on ungapped query windows (>=80 aa @ >=35% or >=35 aa @ >=80%)."""
     # Collapse alignment to per-query-residue match flags (ungapped query window per Codex 2003)
     q_matches: list[int] = [
@@ -407,7 +409,7 @@ def screen_self_similarity(
                 exact_8mer_hits=c8,
                 local_identity=local_id,
                 alignment_length=aln_len,
-                blosum62_score=int(aln.score),
+                blosum62_score=int(aln.score) if aln.score is not None else 0,
                 query_span=q_span,
                 target_span=t_span,
                 risk=hrisk,

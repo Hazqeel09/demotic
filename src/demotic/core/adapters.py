@@ -21,7 +21,7 @@ from demotic.types import DeviceLike
 if TYPE_CHECKING:
     from demotic.core.pose import Pose
 
-PredictionSource = Literal["boltz", "alphafold", "chai", "generic"]
+PredictionSource = Literal["boltz", "alphafold", "chai", "esmfold", "generic"]
 
 
 @dataclass(frozen=True)

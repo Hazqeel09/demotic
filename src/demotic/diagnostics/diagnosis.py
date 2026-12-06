@@ -15,7 +15,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import TYPE_CHECKING, Any, Literal
+
+if TYPE_CHECKING:
+    from demotic.diagnostics.failure_modes import FailureBucketReport
 
 import numpy as np
 
@@ -183,11 +186,11 @@ class DiagnosticReport:
     geometry_source: GeometrySource = "raw"
     warnings: tuple[str, ...] = ()
 
-    def failure_bucket(self, **kwargs: object) -> object:
+    def failure_bucket(self, **kwargs: Any) -> FailureBucketReport:
         """Classify this ``DiagnosticReport`` into a canonical biophysical failure bucket."""
         from demotic.diagnostics.failure_modes import diagnose_failure_bucket
 
-        return diagnose_failure_bucket(diagnostic=self, **kwargs)  # type: ignore[arg-type]
+        return diagnose_failure_bucket(diagnostic=self, **kwargs)
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -711,8 +714,8 @@ class DesignDoctor:
                 )
 
         # 5b. Frustrated interface residues (positive per_residue_dG > +0.5 REU)
-        if iface_rep is not None:
-            pa, pb = _parse_interface_spec(pose, self.interface)  # type: ignore[arg-type]
+        if iface_rep is not None and self.interface is not None:
+            pa, pb = _parse_interface_spec(pose, self.interface)
             mask_a = ChainSelector(pa).apply(pose)
             mask_b = ChainSelector(pb).apply(pose)
             idx_a = np.flatnonzero(mask_a)

@@ -363,7 +363,7 @@ class TestNoiseAwareFunnelCeilingMutantPanelAndRouting:
                     {"candidate_id": "c1", "mean_utility": 0.70, "std_utility": 0.12},
                     {"candidate_id": "c2", "mean_utility": 0.68, "std_utility": 0.15},
                 ],
-                "actions": [{"action_id": "m2", "action_kind": "md_relax", "candidate_id": "c2", "cost_usd": 4.0}],
+                "actions": [{"action_id": "m2", "action_kind": "compute_md", "candidate_id": "c2", "cost_usd": 4.0}],
             },
         ).ok
         assert tb.call(

@@ -650,13 +650,20 @@ def certify_turing_fisher(
 
     exact_rat: str | None = None
     turing_unstable = False
-    if all(v is not None for v in (du, dv, j_a, j_b, j_c, j_d)):
-        du_f = to_fraction("du", du)  # type: ignore[arg-type]
-        dv_f = to_fraction("dv", dv)  # type: ignore[arg-type]
-        a_f = to_fraction("j_a", j_a)  # type: ignore[arg-type]
-        b_f = to_fraction("j_b", j_b)  # type: ignore[arg-type]
-        c_f = to_fraction("j_c", j_c)  # type: ignore[arg-type]
-        d_f = to_fraction("j_d", j_d)  # type: ignore[arg-type]
+    if (
+        du is not None
+        and dv is not None
+        and j_a is not None
+        and j_b is not None
+        and j_c is not None
+        and j_d is not None
+    ):
+        du_f = to_fraction("du", du)
+        dv_f = to_fraction("dv", dv)
+        a_f = to_fraction("j_a", j_a)
+        b_f = to_fraction("j_b", j_b)
+        c_f = to_fraction("j_c", j_c)
+        d_f = to_fraction("j_d", j_d)
         det_j = a_f * d_f - b_f * c_f
         if du_f <= 0 or dv_f <= 0 or det_j <= 0:
             raise ValueError("du > 0, dv > 0, and det(J) > 0 required for Turing check.")

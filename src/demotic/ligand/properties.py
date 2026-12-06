@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any, cast
 
 from rdkit import Chem
-from rdkit.Chem import QED, Descriptors, Lipinski, rdMolDescriptors
+from rdkit.Chem import QED, rdMolDescriptors
+from rdkit.Chem import Descriptors as _Descriptors
+from rdkit.Chem import Lipinski as _Lipinski
+
+Descriptors: Any = cast(Any, _Descriptors)
+Lipinski: Any = cast(Any, _Lipinski)
 
 
 @dataclass(frozen=True)

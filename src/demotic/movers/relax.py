@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import io
-from typing import Literal
+from typing import Any, Literal, cast
 
 import openmm
 import tmol
 import torch
-from openmm import app, unit
+from openmm import app
+from openmm import unit as _openmm_unit
 from tmol import (
     CartesianMoveMap,
     CartesianRelaxMinimizer,
@@ -32,6 +33,8 @@ from demotic.scoring.openmm_scoring import (
 from demotic.scoring.restraints import Restraint
 from demotic.scoring.score_function import ScoreFunction
 from demotic.selectors.selectors import ResidueSelector
+
+unit: Any = cast(Any, _openmm_unit)
 
 
 def _backbone_atom_mask(pose: Pose) -> torch.Tensor:

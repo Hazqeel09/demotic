@@ -639,7 +639,7 @@ def decoys(
     generated = dm.make_decoys(
         pose,
         interface=partners,
-        kinds=kind_list,  # type: ignore[arg-type]
+        kinds=kind_list,
         n_per_kind=n_per_kind,
         repack=repack,
     )
@@ -1179,7 +1179,7 @@ def plan_campaign_cmd(
         threshold=threshold,
         margin=margin,
         single_draw_icc=single_draw_icc,
-        modality=modality,  # type: ignore[arg-type]
+        modality=modality,
     )
     if json_out:
         typer.echo(_dump_json(plan.to_dict()))
@@ -1208,7 +1208,7 @@ def site_clearance_cmd(
         binder_chains=[s.strip() for s in binder_chains.split(",") if s.strip()],
         site_residues=[s.strip() for s in site.split(",") if s.strip()],
         forbidden_residues=[s.strip() for s in forbidden.split(",") if s.strip()],
-        geometry_source=geometry_source,  # type: ignore[arg-type]
+        geometry_source=geometry_source,
     )
     if json_out:
         typer.echo(_dump_json(rep.to_dict()))
@@ -1274,7 +1274,7 @@ def confirm_subset_cmd(
         target_threshold=threshold,
         sigma_w=sigma_w,
         stage2_total_draws=total_draws,
-        selection_mode=mode,  # type: ignore[arg-type]
+        selection_mode=mode,
         include_ids=[s.strip() for s in include_ids.split(",") if s.strip()],
         exclude_ids=[s.strip() for s in exclude_ids.split(",") if s.strip()],
         max_candidates=max_candidates,
@@ -1333,7 +1333,7 @@ def run_oracle_cmd(
         raise typer.BadParameter("--config must be a JSON object.")
     pose = dm.Pose.from_file(structure, device=device) if structure is not None else None
     bundle = dm.run_domain_oracle(
-        oracle_id,  # type: ignore[arg-type]
+        oracle_id,
         pose=pose,
         config=cfg,
         sealed_holdout=sealed_holdout,
@@ -1434,7 +1434,7 @@ def bindcraft_eval_cmd(
 ) -> None:
     """Evaluate a complex against zero-PyRosetta Glass-Box BindCraft-compatible filter presets."""
     pose = dm.Pose.from_file(structure, device=device)
-    rep = dm.evaluate_bindcraft_filters(pose=pose, interface=partners, preset=preset)  # type: ignore[arg-type]
+    rep = dm.evaluate_bindcraft_filters(pose=pose, interface=partners, preset=preset)
     if json_out:
         typer.echo(_dump_json(rep.to_dict()))
         return
@@ -1456,9 +1456,9 @@ def mint_figure_cmd(
         payload,
         output_dir,
         figure_id=figure_id,
-        kind=kind,  # type: ignore[arg-type]
+        kind=kind,
         title=title,
-        journal_style=style,  # type: ignore[arg-type]
+        journal_style=style,
         source_artifact_path=data_json,
     )
     typer.echo(_dump_json(rep.to_dict()))

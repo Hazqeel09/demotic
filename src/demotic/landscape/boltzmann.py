@@ -111,13 +111,16 @@ class BoltzmannEnsembleReport:
         }
 
 
+SamplingMode = Literal["unweighted_energies", "boltzmann_at_temperature", "importance_with_proposal"]
+
+
 def reweight_boltzmann_ensemble(
     energies_kcal_mol: Sequence[float] | None = None,
     *,
     poses: Sequence[Pose] | None = None,
     state_ids: Sequence[str] | None = None,
     log_proposal_densities: Sequence[float] | None = None,
-    sampling_mode: Literal["unweighted_energies", "boltzmann_at_temperature", "importance_with_proposal"] = "unweighted_energies",
+    sampling_mode: SamplingMode = "unweighted_energies",
     proposal_temperature_K: float | None = None,
     observables: Mapping[str, Sequence[float]] | None = None,
     temperature_K: float = 300.0,
@@ -313,6 +316,7 @@ class ConformationalEnsembleReport:
     mixing_certificate: TheoremCertificate
     info_thermo_certificate: TheoremCertificate | None
     summary: str
+    cluster_populations: tuple[float, ...] = ()
     provenance: ProvenanceStamp | None = None
 
     def to_dict(self) -> dict[str, object]:
@@ -323,6 +327,7 @@ class ConformationalEnsembleReport:
             "max_pairwise_ca_rmsd_A": round(self.max_pairwise_ca_rmsd_A, 4),
             "n_clusters": self.n_clusters,
             "cluster_cutoff_A": self.cluster_cutoff_A,
+            "cluster_populations": [round(float(p), 5) for p in self.cluster_populations],
             "empirical_spectral_gap": round(self.empirical_spectral_gap, 5),
             "constrained_region_max_rmsd_A": None
             if self.constrained_region_max_rmsd_A is None
@@ -353,9 +358,7 @@ def analyze_conformational_ensemble(
     *,
     energies_kcal_mol: Sequence[float] | None = None,
     log_proposal_densities: Sequence[float] | None = None,
-    sampling_mode: Literal[
-        "boltzmann_at_temperature", "uniform_proposal", "importance_sampled", "auto"
-    ] = "boltzmann_at_temperature",
+    sampling_mode: SamplingMode = "boltzmann_at_temperature",
     temperature_K: float = 300.0,
     cluster_cutoff_A: float = 2.0,
     constrained_indices_0based: Sequence[int] | None = None,
@@ -455,8 +458,8 @@ def analyze_conformational_ensemble(
     boltz_rep: BoltzmannEnsembleReport | None = None
     info_cert: TheoremCertificate | None = None
     if energies_kcal_mol is not None:
-        eff_sampling_mode = (
-            "importance_sampled"
+        eff_sampling_mode: SamplingMode = (
+            "importance_with_proposal"
             if (log_proposal_densities is not None and sampling_mode == "boltzmann_at_temperature")
             else sampling_mode
         )
@@ -483,6 +486,7 @@ def analyze_conformational_ensemble(
             else "."
         )
     )
+    cluster_pops = tuple(float(c) / float(k) for c in (np.bincount(cluster_ids, minlength=n_clusters).tolist()))
     return ConformationalEnsembleReport(
         n_frames=k,
         n_residues=n_res,
@@ -497,6 +501,7 @@ def analyze_conformational_ensemble(
         mixing_certificate=mix_cert,
         info_thermo_certificate=info_cert,
         summary=summary,
+        cluster_populations=cluster_pops,
         provenance=capture_provenance(
             input_sha256=hash_payload({"k": k, "L": n_res, "mean_rmsd": round(mean_rmsd, 4)}),
             parameters={"n_frames": k, "cluster_cutoff_A": cluster_cutoff_A, "temperature_K": temperature_K},

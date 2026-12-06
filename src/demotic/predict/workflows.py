@@ -523,19 +523,21 @@ def cross_family_verify(
         conf: ConfidenceReport | None = None
         if pc.pae is not None and pc.plddt is not None:
             conf = compute_interface_confidence(pc.pose, pc.pae, pc.plddt, interface)
-            ipsae_v_s: float | None = float(conf.ipsae_min)
+            ipsae_val = float(conf.ipsae_min)
+            ipsae_v_s: float | None = ipsae_val
             pdq2_v_s: float | None = None if conf.pdockq2 is None else float(conf.pdockq2)
             regime: str | None = conf.regime
-            passes_s = ipsae_v_s >= float(ipsae_threshold)
-            probs_by_pred[pname] = float(np.clip(ipsae_v_s, 0.01, 0.99))
+            passes_s = ipsae_val >= float(ipsae_threshold)
+            probs_by_pred[pname] = float(np.clip(ipsae_val, 0.01, 0.99))
         else:
             ipsae_v_s = None
             pdq2_v_s = None
             regime = None
-            valid_iptm = pc.iptm is not None and np.isfinite(float(pc.iptm))
-            passes_s = bool(valid_iptm and float(pc.iptm) >= float(ipsae_threshold))  # type: ignore[arg-type]
+            iptm_val = float(pc.iptm) if pc.iptm is not None else float("nan")
+            valid_iptm = pc.iptm is not None and bool(np.isfinite(iptm_val))
+            passes_s = bool(valid_iptm and iptm_val >= float(ipsae_threshold))
             if valid_iptm:
-                probs_by_pred[pname] = float(np.clip(float(pc.iptm), 0.01, 0.99))  # type: ignore[arg-type]
+                probs_by_pred[pname] = float(np.clip(iptm_val, 0.01, 0.99))
         fam_by_pred[pname] = fam
 
         evals.append(

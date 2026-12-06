@@ -141,7 +141,8 @@ def _exact_even_median_cdf(z: float, k: int) -> float:
         return coeff * (fu ** (m - 1)) * float(norm.pdf(u)) * inner
 
     lo = min(z - 10.0, -10.0)
-    val, _ = quad(_integrand, lo, z, epsabs=1e-9, epsrel=1e-7, limit=100)
+    q_res = quad(_integrand, lo, z, epsabs=1e-9, epsrel=1e-7, limit=100)
+    val = float(q_res[0])
     return float(np.clip(val, 0.0, 1.0))
 
 
@@ -573,8 +574,9 @@ def _exact_expected_standard_normal_max(m: int) -> float:
     z_mode = float(norm.ppf(1.0 - 1.0 / max(mf, 2.0)))
     lo = min(-8.0, z_mode - 8.0)
     hi = max(8.0, z_mode + 8.0)
-    val, _ = quad(_integrand, lo, hi, points=[z_mode], epsabs=1e-9, epsrel=1e-7, limit=120)
-    return max(0.0, float(val))
+    q_res = quad(_integrand, lo, hi, points=[z_mode], epsabs=1e-9, epsrel=1e-7, limit=120)
+    val = float(q_res[0])
+    return max(0.0, val)
 
 
 def expected_max_inflation(

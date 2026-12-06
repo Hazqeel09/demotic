@@ -272,8 +272,9 @@ class GaussianProcessSurrogate:
         # Final Cholesky factorization + analytical LOO-CV (Rasmussen & Williams Eq. 5.12)
         K = self._kernel(X_norm, X_norm, seqs, seqs, self._lengthscale, self._signal_var)
         K[np.diag_indices(n)] += self._noise_var + extra_noise + 1e-6
-        self._L_factor = cho_factor(K, lower=True, check_finite=False)
-        self._alpha = cho_solve(self._L_factor, y_std_vec, check_finite=False)
+        c_mat, lower_flag = cho_factor(K, lower=True, check_finite=False)
+        self._L_factor = (np.asarray(c_mat, dtype=np.float64), bool(lower_flag))
+        self._alpha = np.asarray(cho_solve(self._L_factor, y_std_vec, check_finite=False), dtype=np.float64)
 
         K_inv = cho_solve(self._L_factor, np.eye(n), check_finite=False)
         diag_kinv = np.maximum(np.diag(K_inv), 1e-12)
@@ -317,7 +318,7 @@ class GaussianProcessSurrogate:
         mean_std = K_star @ self._alpha
         mean_u = mean_std * self._y_std + self._y_mean
 
-        V = cho_solve(self._L_factor, K_star.T, check_finite=False)
+        V = np.asarray(cho_solve(self._L_factor, K_star.T, check_finite=False), dtype=np.float64)
         if return_cov:
             K_ss = self._kernel(
                 X_norm, X_norm, c_seqs, c_seqs, self._lengthscale, self._signal_var
@@ -841,9 +842,9 @@ def select_d_optimal_batch(
         raise RuntimeError("D-optimal batch certificate returned malformed optimal_weights or selected_indices.")
     selected_ids = tuple(design_ids[int(i)] for i in sel_idx[:eff_k])
     weight_map = {design_ids[i]: float(opt_w[i]) for i in range(len(design_ids))}
-    gap = float(cert.metrics["kiefer_wolfowitz_duality_gap"])  # type: ignore[arg-type]
+    gap = float(cert.metrics["kiefer_wolfowitz_duality_gap"])
     eff_b = cert.metrics.get("effective_independent_batch_size")
-    eff_b_f = float(eff_b) if eff_b is not None else None  # type: ignore[arg-type]
+    eff_b_f = float(eff_b) if eff_b is not None else None
 
     summary = (
         f"Selected {len(selected_ids)}/{len(design_ids)} D-optimal DBTL candidate(s) "

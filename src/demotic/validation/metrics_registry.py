@@ -17,7 +17,7 @@ from __future__ import annotations
 import builtins
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, Protocol, cast, runtime_checkable
 
 import numpy as np
 
@@ -148,6 +148,15 @@ for _builtin in (
     METRIC_REGISTRY.register(_builtin)
 
 
+@runtime_checkable
+class MetricCallable(Protocol):
+    """Typed callable returned by ``@metric(...)`` carrying its declarative ``MetricSpec``."""
+
+    metric_spec: MetricSpec
+
+    def __call__(self, x: Any) -> float: ...
+
+
 def metric(
     *,
     name: str | None = None,
@@ -159,10 +168,15 @@ def metric(
     citation: str = "",
     description: str = "",
     registry: MetricRegistry | None = None,
-) -> Callable[[Callable[[Any], float]], Callable[[Any], float]]:
+) -> Callable[[Callable[[Any], float]], MetricCallable]:
     """Decorator registering a metric callable with its physical ``tier`` and operational ``role``."""
 
-    def _decorator(fn: Callable[[Any], float]) -> Callable[[Any], float]:
+    def _decorator(fn: Callable[[Any], float]) -> MetricCallable:
+        if description:
+            resolved_desc = description
+        else:
+            doc_lines = (fn.__doc__ or "").strip().splitlines()
+            resolved_desc = doc_lines[0].strip() if doc_lines else ""
         spec = MetricSpec(
             name=name or getattr(fn, "__name__", "metric"),
             tier=tier,
@@ -171,20 +185,21 @@ def metric(
             unit=unit,
             default_veto_threshold=default_veto_threshold,
             citation=citation,
-            description=description or (fn.__doc__ or "").strip().splitlines()[0] if fn.__doc__ else description,
+            description=resolved_desc,
             fn=fn,
         )
-        fn.metric_spec = spec  # type: ignore[attr-defined]
+        wrapped = cast(MetricCallable, fn)
+        wrapped.metric_spec = spec
         (registry if registry is not None else METRIC_REGISTRY).register(spec)
-        return fn
+        return wrapped
 
     return _decorator
 
 
 def certify_metric(
-    metric_obj: str | MetricSpec | Callable[[Any], float],
-    controls: Sequence[Any],
-    decoys: Sequence[Any],
+    metric_obj: str | MetricSpec | MetricCallable | Callable[[Any], float],
+    controls: Sequence[Any] | np.ndarray,
+    decoys: Sequence[Any] | np.ndarray,
     *,
     veto_threshold: float | None = None,
     min_control_pass_rate: float = 0.90,
@@ -199,14 +214,16 @@ def certify_metric(
       >= ``min_control_pass_rate`` of positive controls while rejecting >= ``min_decoy_reject_rate``
       of defective decoys at ``veto_threshold`` (defaulting to ``spec.default_veto_threshold``).
     """
+    spec: MetricSpec
+    fn: Callable[[Any], float] | None
     if isinstance(metric_obj, str):
         spec = METRIC_REGISTRY.get(metric_obj)
         fn = spec.fn
     elif isinstance(metric_obj, MetricSpec):
         spec = metric_obj
         fn = spec.fn
-    elif callable(metric_obj) and hasattr(metric_obj, "metric_spec"):
-        spec = metric_obj.metric_spec  # type: ignore[attr-defined]
+    elif isinstance(metric_obj, MetricCallable):
+        spec = metric_obj.metric_spec
         fn = metric_obj
     else:
         raise TypeError(

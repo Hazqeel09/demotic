@@ -1229,7 +1229,7 @@ class EnsembleVarianceReport:
 
 
 def analyze_ensemble_variance(
-    cohort: Mapping[str, Mapping[int | str, Sequence[float]] | Sequence[float]],
+    cohort: Mapping[str, Mapping[int, Sequence[float]] | Mapping[str, Sequence[float]] | Mapping[int | str, Sequence[float]] | Sequence[float]],
     *,
     primary_floor: float | None = None,
     secondary_draws: Mapping[str, Mapping[str, Sequence[float]]] | None = None,

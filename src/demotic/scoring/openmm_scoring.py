@@ -9,15 +9,17 @@ from __future__ import annotations
 
 import io
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal, cast
 
 import openmm
-from openmm import app, unit
+from openmm import app
+from openmm import unit as _openmm_unit
 from pdbfixer import PDBFixer
 
 from demotic.core.pose import Pose
 from demotic.types import EnergyValue
 
+unit: Any = cast(Any, _openmm_unit)
 SolventModel = Literal["gbn2", "obc2", "vacuum"]
 OpenMMPlatformName = Literal["auto", "CUDA", "OpenCL", "CPU", "Reference"]
 

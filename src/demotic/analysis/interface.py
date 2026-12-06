@@ -162,7 +162,7 @@ class InterfaceAnalyzer:
         compute_sc: bool = True,
         compute_packstat_metric: bool = True,
         compute_openmm_mmgbsa: bool = False,
-        openmm_platform: str = "auto",
+        openmm_platform: Literal["auto", "CUDA", "OpenCL", "CPU", "Reference"] = "auto",
         seed: int = 42,
     ) -> None:
         self.interface = interface
@@ -376,7 +376,7 @@ class InterfaceAnalyzer:
         # 8. Optional independent OpenMM AMBER ff14SB + GBn2 MM-GBSA cross-validation
         omm_dg: float | None = None
         if self.compute_openmm_mmgbsa:
-            omm = OpenMMScoreFunction(solvent="gbn2", platform=self.openmm_platform)  # type: ignore[arg-type]
+            omm = OpenMMScoreFunction(solvent="gbn2", platform=self.openmm_platform)
             e_ab = omm.score(scored_pose)
             e_a_omm = omm.score(pose_a)
             e_b_omm = omm.score(pose_b)

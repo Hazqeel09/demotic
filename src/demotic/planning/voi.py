@@ -263,7 +263,7 @@ def plan_next_action(
                     "measurement cannot change the selection decision (EVPPI=0)."
                 )
             else:
-                mu_other = max(others) if others else float(baseline_utility)
+                mu_other = max(others) if others else float(baseline_utility if baseline_utility is not None else 0.0)
                 s2 = cand.std_utility ** 2
                 sigma_tilde = s2 / float(np.sqrt(s2 + max(act.measurement_noise_std, 0.0) ** 2))
                 if sigma_tilde <= 1e-12:

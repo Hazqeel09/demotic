@@ -151,17 +151,19 @@ include = ["src/demotic"]
 
 [tool.ty.rules]
 # Optional third-party packages (freesasa, hyff, boltz, chai_lab) and Cython/OpenMM extensions
-# lack complete PEP 561 stubs; enforce all core structural & call-site type checks strictly!
+# lack complete PEP 561 stubs; all core structural, attribute, overload, and call-site checks are errors.
 import-not-found = "ignore"
 missing-module-member = "ignore"
 unsupported-operator = "ignore"
-invalid-argument-type = "warn"
-missing-attribute = "warn"
-no-matching-overload = "warn"
 
 [tool.pyrefly]
 project-includes = ["src/demotic"]
 python-version = "3.12"
+
+[tool.pyrefly.errors]
+# Optional third-party packages (freesasa, hyff, boltz, chai_lab, scipy/openmm stubs)
+missing-import = false
+missing-module-attribute = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

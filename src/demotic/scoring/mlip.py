@@ -514,7 +514,7 @@ class MLIPScoreFunction:
         zs, coords = _pose_to_atomic_arrays(pose)
         eff_charge = _infer_pose_formal_charge(pose) if total_charge is None else int(total_charge)
         is_proxy = isinstance(self.backend, AnalyticalNonbondedBackend)
-        if is_proxy:
+        if isinstance(self.backend, AnalyticalNonbondedBackend):
             excl = _pose_exclusion_pairs(pose)
             raw = self.backend.evaluate(zs, coords, total_charge=eff_charge, exclusion_pairs=excl)
         else:
@@ -667,7 +667,7 @@ class HyFFBackend:
                 "Install from https://github.com/Tencent-Hunyuan/Hyra-results/tree/main/AI4Science/hyff "
                 "or pass an explicit `evaluator=` callable to HyFFBackend."
             )
-        import hyff  # type: ignore[import-not-found]
+        import hyff
 
         calc = hyff.load_calculator(self.variant)
         e_ev, f_ev = calc.predict(zs, xyz, charge=int(total_charge), spin=spin)

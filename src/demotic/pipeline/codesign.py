@@ -199,7 +199,12 @@ class PhysicsMutagenesisGenerator:
             disulfide_idx.add(bond.res_j)
 
         # Avoid mutating protected labels, disulfides, prolines, or glycines
-        extra_protected = set((constraints or {}).get("protected_labels", ()))  # type: ignore[arg-type]
+        raw_prot = (constraints or {}).get("protected_labels", ())
+        extra_protected: set[str] = (
+            {str(x) for x in raw_prot}
+            if isinstance(raw_prot, (list, tuple, set, frozenset))
+            else set()
+        )
         all_protected = self.protected_labels | extra_protected
         designable_res = [
             r

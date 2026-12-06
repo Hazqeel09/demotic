@@ -123,6 +123,7 @@ from demotic.planning.spec_audit import (
     sweep_glycan_cone_sensitivity,
 )
 from demotic.planning.voi import (
+    ActionKind,
     ActionSpec,
     CandidateBelief,
     check_ranking_fragility,
@@ -499,7 +500,7 @@ class VoICandidateItem(_StrictToolInput):
 
 class VoIActionItem(_StrictToolInput):
     action_id: str = Field(description="Unique action identifier.")
-    action_kind: Literal["cofold_draws", "md_relax", "mlip_rescore", "wet_lab_assay", "custom"] = Field(description="Type of computation or wet-lab assay.")
+    action_kind: ActionKind = Field(description="Type of computation or wet-lab assay (canonical demotic.planning.voi.ActionKind).")
     candidate_id: str = Field(description="Target candidate_id to evaluate.")
     cost_usd: float = Field(gt=0.0, description="Direct financial cost in USD (> 0).")
     turnaround_hours: float = Field(default=1.0, ge=0.0, description="Wall-clock turnaround in hours.")
@@ -2281,7 +2282,7 @@ class AgentToolbox:
         ).diagnose(target)
         bucket = rep.failure_bucket()
         payload = rep.to_dict()
-        payload["failure_bucket"] = bucket.to_dict()  # type: ignore[attr-defined]
+        payload["failure_bucket"] = bucket.to_dict()
         top_defects = [f"{d.defect_type}@{','.join(d.residues)}" for d in rep.defects[:4]]
         guards: list[str] = []
         if rep.protected_anchors:
@@ -2296,7 +2297,7 @@ class AgentToolbox:
             tool="diagnose_pose",
             pose_id=inp.pose_id,
             summary=(
-                f"`{inp.pose_id}` verdict={rep.overall_status.upper()} bucket={bucket.primary_bucket} "  # type: ignore[attr-defined]
+                f"`{inp.pose_id}` verdict={rep.overall_status.upper()} bucket={bucket.primary_bucket} "
                 f"({rep.n_pass} pass, {rep.n_warn} warn, {rep.n_fail} fail); "
                 f"protected_anchors={rep.protected_anchors[:5]}; top_defects={top_defects}."
             ),
@@ -2537,7 +2538,7 @@ class AgentToolbox:
 
     def _handle_make_decoys(self, inp: MakeDecoysInput) -> ToolResponse:
         pose = self.workspace.get(inp.pose_id)
-        kinds_typed: list[DecoyKind] = [k for k in inp.kinds]  # type: ignore[misc]
+        kinds_typed: list[DecoyKind] = list(inp.kinds)
         decoys = make_decoys(
             pose,
             interface=inp.interface,
@@ -2798,7 +2799,8 @@ class AgentToolbox:
             )
             al_dict = al_rep.to_dict()
 
-        n_prop = len(al_dict["proposals"]) if isinstance(al_dict, dict) else 0
+        props = al_dict.get("proposals") if isinstance(al_dict, dict) else None
+        n_prop = len(props) if isinstance(props, list) else 0
         guards: list[str] = []
         if audit_warning:
             guards.append(f"Prospective judge audit skipped: {audit_warning}")
@@ -3272,7 +3274,7 @@ class AgentToolbox:
                 "step": len(action_plan) + 1,
                 "tool": "repair_pose",
                 "args": {"pose_id": pid, "interface": inferred_iface, "max_mutations": 2},
-                "why": f"Closed-loop verified repair targeting top causal bottlenecks ({bucket.primary_bucket}) while protecting anchors/disulfides/ligands.",  # type: ignore[attr-defined]
+                "why": f"Closed-loop verified repair targeting top causal bottlenecks ({bucket.primary_bucket}) while protecting anchors/disulfides/ligands.",
             })
             next_tools.append("repair_pose")
             action_plan.append({
@@ -3341,7 +3343,7 @@ class AgentToolbox:
             pose_id=pid,
             summary=(
                 f"Guided Triage `{pid}` ({modality}, interface={inferred_iface}): "
-                f"verdict={diag.overall_status.upper()}, bucket={bucket.primary_bucket}, "  # type: ignore[attr-defined]
+                f"verdict={diag.overall_status.upper()}, bucket={bucket.primary_bucket}, "
                 f"gates={diag.n_pass}P/{diag.n_warn}W/{diag.n_fail}F, "
                 f"do_not_mutate={len(do_not_mutate)} site(s), assay_route=`{routing.primary_route}`."
             ),
@@ -3350,7 +3352,7 @@ class AgentToolbox:
                 "modality": modality,
                 "inferred_interface": inferred_iface,
                 "overall_status": diag.overall_status,
-                "failure_bucket": bucket.to_dict(),  # type: ignore[attr-defined]
+                "failure_bucket": bucket.to_dict(),
                 "do_not_mutate": do_not_mutate,
                 "recommended_action_plan": action_plan,
                 "spec_audit": spec_audit_dict,
@@ -5015,6 +5017,7 @@ class AgentToolbox:
             for d in find_disulfides(pose)
         ]
         ligs = [f"{r.pdb_label}:{r.res_name}" for r in pose.ligand_residues]
+        brief_iface: dict[str, object] | None = None
 
         blockers: list[str] = []
         do_not_do: list[str] = []
@@ -5049,7 +5052,7 @@ class AgentToolbox:
                     next_call = {"tool": next_tool, "arguments": {"pose_id": inp.pose_id}}
             else:
                 next_call = {"tool": "screen_hla_immunogenicity", "arguments": {"pose_id": inp.pose_id}}
-            brief_iface: dict[str, Any] | None = {
+            brief_iface = {
                 "bindcraft_passed": bc.passed,
                 "failed_gates": list(bc.failed_gates),
                 "sole_blocker": bc.sole_blocker,
@@ -5080,7 +5083,7 @@ class AgentToolbox:
                 "thole_pol_kcal_mol": round(elec.thole_polarization_energy_kcal_mol, 3),
                 "repulsive_hotspots": elec.n_repulsive_hotspots,
             },
-            "interface_brief": brief_iface if inp.interface is not None and "brief_iface" in locals() else None,
+            "interface_brief": brief_iface,
             "protected_disulfides": disulf,
             "protected_ligands": ligs,
             "ranked_blockers": blockers,

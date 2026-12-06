@@ -13,11 +13,12 @@ from __future__ import annotations
 import io
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal, cast
 
 import numpy as np
 import openmm
-from openmm import app, unit
+from openmm import app
+from openmm import unit as _openmm_unit
 
 from demotic.analysis.metrics import compute_secondary_structure
 from demotic.core.pose import Pose
@@ -33,6 +34,7 @@ from demotic.scoring.openmm_scoring import (
 )
 from demotic.types import EnergyValue
 
+unit: Any = cast(Any, _openmm_unit)
 MDSolventModel = Literal["gbn2", "obc2", "vacuum", "explicit_tip3p"]
 MDStabilityVerdict = Literal[
     "stable",
@@ -241,7 +243,7 @@ class DynamicsRunner:
                 else None
             )
         else:
-            implicit_s: SolventModel = self.solvent  # type: ignore[assignment]
+            implicit_s: SolventModel = self.solvent if self.solvent != "explicit_tip3p" else "gbn2"
             ff = _get_forcefield(self.forcefield_name, implicit_s)
             topology = protein_topology
             positions = protein_positions

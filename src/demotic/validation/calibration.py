@@ -225,11 +225,16 @@ class ScoreCalibrator:
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> ScoreCalibrator:
         """Reconstruct an exact, runnable ``ScoreCalibrator`` from ``to_dict()`` JSON."""
-        method = str(data["method"])
-        if method not in {"platt", "isotonic"}:
-            raise ValueError(f"Invalid calibration method {method!r}.")
+        method_raw = str(data["method"])
+        method_lit: CalibrationMethod
+        if method_raw == "platt":
+            method_lit = "platt"
+        elif method_raw == "isotonic":
+            method_lit = "isotonic"
+        else:
+            raise ValueError(f"Invalid calibration method {method_raw!r}.")
         return cls(
-            method=method,  # type: ignore[arg-type]
+            method=method_lit,
             higher_is_better=bool(data["higher_is_better"]),
             calibration_prior=float(data["calibration_prior"]),
             brier_score=float(data["brier_score"]),

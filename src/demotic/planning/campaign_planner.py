@@ -876,7 +876,10 @@ def optimize_draw_schedule(
         seen_staged.add(draws)
         tag = "/".join(str(d) for d in draws)
         schedule_specs.append((f"halving-mean-{tag}", "staged_mean", draws, tuple("mean" for _ in draws)))
-        acc_any = tuple(["any_max"] * (len(draws) - 1) + ["mean"])
+        acc_any: tuple[Literal["lcb", "median", "mean", "any_max"], ...] = (
+            *(("any_max",) * (len(draws) - 1)),
+            "mean",
+        )
         schedule_specs.append((f"halving-anymax-{tag}", "staged_any_max", draws, acc_any))
 
     evaluated: list[EvaluatedDrawSchedule] = []

@@ -200,14 +200,15 @@ def evaluate_landscape(
             )
             e_meta = raw_st.metadata.get("energy")
             iface_meta = raw_st.metadata.get("interface")
+            w_meta = raw_st.metadata.get("weight", 1.0)
             norm_states.append(
                 StateSpec(
                     name=raw_st.state_id,
                     pose=raw_st.pose,
                     role=role_val,
                     interface=str(iface_meta) if iface_meta is not None else None,
-                    weight=float(raw_st.metadata.get("weight", 1.0)),
-                    precomputed_energy=float(e_meta) if e_meta is not None else None,
+                    weight=float(w_meta) if isinstance(w_meta, (int, float, str)) else 1.0,
+                    precomputed_energy=float(e_meta) if isinstance(e_meta, (int, float, str)) else None,
                 )
             )
         else:

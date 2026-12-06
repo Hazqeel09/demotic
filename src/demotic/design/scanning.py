@@ -200,6 +200,8 @@ def _run_batched_mutations(
     tmol_sfxn = sfxn._sfxn_for(pose)
 
     # Pre-build partner tensors for binding mode
+    t_pa: torch.Tensor | None = None
+    t_pb: torch.Tensor | None = None
     if mode == "binding":
         if partner_a_mask is None or partner_b_mask is None:
             raise RuntimeError("Partner masks were not initialized for mode='binding'.")
@@ -220,7 +222,7 @@ def _run_batched_mutations(
             n_anneal_trajectories=128,
         )
         with torch.no_grad():
-            if mode == "binding":
+            if mode == "binding" and t_pa is not None and t_pb is not None:
                 scores_t = calculate_block_pair_ddg(
                     packed_batch,
                     t_pa,

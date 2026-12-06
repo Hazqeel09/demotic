@@ -1046,8 +1046,18 @@ def load_expression_decoder(path: str | Path) -> ExpressionDecoder:
     kind = str(data["decoder_kind"].item()) if "decoder_kind" in data else "mlp"
     genes = [str(g) for g in data["gene_names"].tolist()]
     if kind == "bma_rkhs":
+        k_raw = str(data["kernel"].item())
+        kernel_lit: Literal["linear", "rbf", "laplace"]
+        if k_raw == "linear":
+            kernel_lit = "linear"
+        elif k_raw == "laplace":
+            kernel_lit = "laplace"
+        elif k_raw == "rbf":
+            kernel_lit = "rbf"
+        else:
+            raise ValueError(f"Unsupported BMA RKHS kernel {k_raw!r} in {p}.")
         dec = PerGeneBMARKHSDecoder(
-            kernel=str(data["kernel"].item()),  # type: ignore[arg-type]
+            kernel=kernel_lit,
             scale_invariant=bool(data["scale_invariant"].item()),
         )
         dec._genes = tuple(genes)
@@ -1057,13 +1067,23 @@ def load_expression_decoder(path: str | Path) -> ExpressionDecoder:
         dec._y_mean = np.asarray(data["y_mean"], dtype=np.float64)
         dec._cb_factors = np.asarray(data["cb_factors"], dtype=np.float64)
         return dec
+    act_raw = str(data["activation"].item()) if "activation" in data else "gelu"
+    act_lit: Literal["gelu", "relu", "tanh"]
+    if act_raw == "relu":
+        act_lit = "relu"
+    elif act_raw == "tanh":
+        act_lit = "tanh"
+    elif act_raw == "gelu":
+        act_lit = "gelu"
+    else:
+        raise ValueError(f"Unsupported MLP activation {act_raw!r} in {p}.")
     return MLPExpressionDecoder(
         gene_names=genes,
         w1=np.asarray(data["w1"], dtype=np.float64),
         b1=np.asarray(data["b1"], dtype=np.float64),
         w2=np.asarray(data["w2"], dtype=np.float64),
         b2=np.asarray(data["b2"], dtype=np.float64),
-        activation=str(data["activation"].item()) if "activation" in data else "gelu",  # type: ignore[arg-type]
+        activation=act_lit,
     )
 
 
@@ -1772,8 +1792,9 @@ def codesign_virtual_cell_to_structure(
             f"Consider BH3/efflux co-sensitization: intracellular survival buffer elevated ({esc_intra[0][0]} +{esc_intra[0][1]:.2f} LFC)."
         )
 
-    if int(sel_cert.metrics.get("min_equilibrium_valency", 1)) > 1:
-        n_min_v = int(sel_cert.metrics["min_equilibrium_valency"])
+    min_val_raw = sel_cert.metrics.get("min_equilibrium_valency", 1)
+    n_min_v = int(min_val_raw) if isinstance(min_val_raw, (int, float)) else 1
+    if n_min_v > 1:
         do_not_do.append(
             f"DO NOT rely on monovalent affinity alone for 90%/5% selectivity window at {post_tissue.tumor_to_healthy_selectivity_ratio:.2f}x "
             f"expression ratio: Lean-4 HopfieldBarrier.lean requires multivalent avidity n_min >= {n_min_v} or AND-gate logic."
@@ -1803,8 +1824,8 @@ def codesign_virtual_cell_to_structure(
         preferred_modality=preferred_modality,
         recommended_modality=rec_modality,
         median_vessel_distance_um=float(median_vessel_distance_um),
-        pre_penetration_um_by_modality=pre_pen,
-        post_penetration_um_by_modality=post_pen,
+        pre_penetration_um_by_modality={str(k): float(v) for k, v in pre_pen.items()},
+        post_penetration_um_by_modality={str(k): float(v) for k, v in post_pen.items()},
         bsb_collapse_detected=bsb_collapse,
         turing_fisher_certificate=tf_cert,
         spatial_tme_report=spatial_rep,

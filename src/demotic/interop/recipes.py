@@ -415,7 +415,7 @@ def export_module_to_arah_recipes(
             )
         )
 
-    bundle_payload = {
+    bundle_payload: dict[str, object] = {
         "schema_version": "demotic.arah_recipe_export.v1",
         "arah_pinned_commit": ARAH_PINNED_COMMIT,
         "arah_recipe_format": ARAH_RECIPE_FORMAT,

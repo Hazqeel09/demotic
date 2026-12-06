@@ -737,7 +737,7 @@ class TheoremCertificate:
     summary: str
     actionable_fix: str
     assumptions: tuple[str, ...] = ()
-    metrics: dict[str, object] = field(default_factory=dict)
+    metrics: dict[str, Any] = field(default_factory=dict)
     lean_commit: str = ""
     lean_toolchain: str = ""
     lean_sha256: str = ""
