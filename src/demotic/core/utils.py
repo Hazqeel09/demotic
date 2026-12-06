@@ -115,22 +115,32 @@ def parse_interface_spec(
     return pa, pb
 
 
-def canonicalize_se3_coords(coords: Any) -> Any:
-    """Map 3D coordinates ``(N, 3)`` into a deterministic, right-handed SO(3) principal-axis frame.
+def _coords_to_f64_numpy(coords: Any) -> Any:
+    """Convert any array-like or CPU/CUDA PyTorch tensor to a float64 NumPy array without eager torch import."""
+    import numpy as np
 
-    Eliminates lab-frame Z-axis slicing anisotropy in numerical quadrature (e.g. FreeSASA
-    Lee-Richards SASA) while preserving all pairwise distances and molecular chirality exactly
-    (``det(R) = +1``). Sign ambiguity along the first two principal axes is broken deterministically
-    by the third central moment (skewness), falling back to the largest-magnitude projection.
+    if hasattr(coords, "detach") and hasattr(coords, "cpu"):
+        coords = coords.detach().cpu().numpy()
+    return np.asarray(coords, dtype=np.float64)
+
+
+def canonical_se3_frame(coords: Any) -> tuple[Any, Any]:
+    """Compute a deterministic, right-handed SO(3) principal-axis frame ``(centroid [3], rot [3, 3])``.
+
+    Applying ``(xyz - centroid) @ rot`` maps coordinates into an SE(3)-invariant frame preserving
+    all pairwise distances and molecular chirality (``det(rot) = +1``). Passing a single shared
+    frame computed on a bound complex to both complex and separated-partner SASA evaluations
+    eliminates Lee-Richards Z-axis slicing mismatch between bound and unbound states.
     """
     import numpy as np
 
-    c = np.asarray(coords, dtype=np.float64)
+    c = _coords_to_f64_numpy(coords)
     if c.ndim != 2 or c.shape[1] != 3 or len(c) == 0:
-        return c.copy()
-    x = c - np.mean(c, axis=0, keepdims=True)
+        return np.zeros(3, dtype=np.float64), np.eye(3, dtype=np.float64)
+    centroid = np.mean(c, axis=0)
+    x = c - centroid[None, :]
     if len(x) < 3:
-        return x
+        return centroid, np.eye(3, dtype=np.float64)
     cov = (x.T @ x) / float(len(x))
     eigvals, eigvecs = np.linalg.eigh(cov)
     order = np.argsort(eigvals)[::-1]
@@ -145,7 +155,27 @@ def canonicalize_se3_coords(coords: Any) -> Any:
             rot[:, k] = -rot[:, k]
     if float(np.linalg.det(rot)) < 0.0:
         rot[:, 2] = -rot[:, 2]
-    return x @ rot
+    return centroid, rot
+
+
+def canonicalize_se3_coords(
+    coords: Any,
+    *,
+    frame: tuple[Any, Any] | None = None,
+) -> Any:
+    """Map 3D coordinates ``(N, 3)`` into a deterministic, right-handed SO(3) principal-axis frame.
+
+    When ``frame=(centroid, rot)`` from :func:`canonical_se3_frame` is supplied, transforms
+    ``coords`` into that shared frame (guaranteeing identical Z-slicing planes across bound and
+    unbound partner evaluations).
+    """
+    import numpy as np
+
+    c = _coords_to_f64_numpy(coords)
+    if c.ndim != 2 or c.shape[1] != 3 or len(c) == 0:
+        return c.copy()
+    centroid, rot = canonical_se3_frame(c) if frame is None else frame
+    return (c - np.asarray(centroid, dtype=np.float64)[None, :]) @ np.asarray(rot, dtype=np.float64)
 
 
 def split_interface_chains(

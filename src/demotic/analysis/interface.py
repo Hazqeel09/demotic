@@ -326,10 +326,14 @@ class InterfaceAnalyzer:
             dG_separated = complex_score - separated_score
             dG_separated_std = 0.0
 
-        # 4. FreeSASA dSASA (total, polar, hydrophobic) — evaluated consistently on `scored_pose`
-        sasa_ab = compute_sasa(scored_pose)
-        sasa_a = compute_sasa(pose_a)
-        sasa_b = compute_sasa(pose_b)
+        # 4. FreeSASA dSASA (total, polar, hydrophobic) — evaluated in ONE shared SE(3)-canonical frame
+        #    so bound complex and separated partners slice every atom along identical Lee-Richards Z-planes!
+        from demotic.core.utils import canonical_se3_frame
+
+        sasa_frame = canonical_se3_frame(scored_pose.heavy_atom_coords())
+        sasa_ab = compute_sasa(scored_pose, frame=sasa_frame)
+        sasa_a = compute_sasa(pose_a, frame=sasa_frame)
+        sasa_b = compute_sasa(pose_b, frame=sasa_frame)
         dSASA_int = max(0.0, (sasa_a.total + sasa_b.total) - sasa_ab.total)
         dSASA_polar = max(0.0, (sasa_a.polar + sasa_b.polar) - sasa_ab.polar)
         dSASA_hydrophobic = max(0.0, (sasa_a.apolar + sasa_b.apolar) - sasa_ab.apolar)
@@ -371,9 +375,9 @@ class InterfaceAnalyzer:
             or (mask_b[sb.res_pos] and mask_a[sb.res_neg])
         ]
 
-        buns_ab = find_buried_unsatisfied_hbonds(scored_pose)
-        buns_a = find_buried_unsatisfied_hbonds(pose_a)
-        buns_b = find_buried_unsatisfied_hbonds(pose_b)
+        buns_ab = find_buried_unsatisfied_hbonds(scored_pose, frame=sasa_frame)
+        buns_a = find_buried_unsatisfied_hbonds(pose_a, frame=sasa_frame)
+        buns_b = find_buried_unsatisfied_hbonds(pose_b, frame=sasa_frame)
         unbound_set = {(lbl, aname) for _, lbl, aname, _ in buns_a.unsat_atoms} | {
             (lbl, aname) for _, lbl, aname, _ in buns_b.unsat_atoms
         }

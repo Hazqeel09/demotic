@@ -464,9 +464,12 @@ def analyze_ph_switch(
     pose_a = actual_pose.extract_chains(list(chains_a), no_opt_h=True)
     pose_b = actual_pose.extract_chains(list(chains_b), no_opt_h=True)
 
-    sasa_ab = compute_sasa(pose_ab).per_residue
-    sasa_a = compute_sasa(pose_a).per_residue
-    sasa_b = compute_sasa(pose_b).per_residue
+    from demotic.core.utils import canonical_se3_frame
+
+    sasa_frame = canonical_se3_frame(pose_ab.heavy_atom_coords())
+    sasa_ab = compute_sasa(pose_ab, frame=sasa_frame).per_residue
+    sasa_a = compute_sasa(pose_a, frame=sasa_frame).per_residue
+    sasa_b = compute_sasa(pose_b, frame=sasa_frame).per_residue
     unb_sasa_by_lbl: dict[str, float] = {}
     for r, val in zip(pose_a.residues, sasa_a, strict=True):
         unb_sasa_by_lbl[r.pdb_label] = float(val)

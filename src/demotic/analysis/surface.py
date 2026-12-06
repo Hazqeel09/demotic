@@ -83,6 +83,7 @@ def compute_sasa(
     probe_radius: float = 1.4,
     n_slices: int = 50,
     canonical_frame: bool = True,
+    frame: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> SasaResult:
     """Compute SE(3)-invariant Lee-Richards SASA (total, polar, apolar, per-residue, per-atom) via FreeSASA."""
     try:
@@ -101,7 +102,11 @@ def compute_sasa(
     heavy_res_idx: list[int] = []
     heavy_is_polar: list[bool] = []
     heavy_orig_idx = np.flatnonzero(is_heavy)
-    sasa_coords = canonicalize_se3_coords(heavy.coord) if canonical_frame else heavy.coord
+    sasa_coords = (
+        canonicalize_se3_coords(heavy.coord, frame=frame)
+        if (canonical_frame or frame is not None)
+        else heavy.coord
+    )
 
     kept_orig_idx: list[int] = []
     for pos_in_heavy, (ch, rnum, ic, rname, aname, elem, xyz) in enumerate(

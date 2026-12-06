@@ -46,7 +46,7 @@ from demotic.core.evidence import (
 )
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_pose
-from demotic.core.utils import canonicalize_se3_coords, parse_interface_spec
+from demotic.core.utils import canonical_se3_frame, canonicalize_se3_coords, parse_interface_spec
 from demotic.types import EnergyValue
 
 WaterSiteClass = Literal["bridging_favorable", "polar_satisfied", "frustrated_apolar_cavity"]
@@ -133,7 +133,10 @@ def _pdb_atom_fmt(name: str) -> str:
 
 
 def _per_heavy_atom_sasa(
-    pose: Pose, probe_radius: float = 1.4
+    pose: Pose,
+    probe_radius: float = 1.4,
+    *,
+    frame: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> tuple[np.ndarray, list[tuple[str, str, str, str, np.ndarray]]]:
     """Return ``(sasa [M], meta[(pdb_label, res_name, atom_name, element, xyz)])`` for heavy atoms."""
     try:
@@ -150,7 +153,7 @@ def _per_heavy_atom_sasa(
     # Map arbitrary (including multi-char mmCIF) chain IDs uniquely to single-char FreeSASA slots
     chain_slot_chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyz"
     chain_slot_map: dict[str, str] = {}
-    sasa_coords = canonicalize_se3_coords(heavy.coord)
+    sasa_coords = canonicalize_se3_coords(heavy.coord, frame=frame)
     for ch, rnum, ic, rname, aname, el, xyz, xyz_canon in zip(
         heavy.chain_id,
         heavy.res_id,
@@ -338,9 +341,10 @@ def analyze_interface_solvation(
     pose_a = actual_pose.extract_chains(chains_a, no_opt_h=True)
     pose_b = actual_pose.extract_chains(chains_b, no_opt_h=True)
 
-    sasa_ab, meta_ab = _per_heavy_atom_sasa(pose_ab, probe_radius=probe_radius)
-    sasa_a, meta_a = _per_heavy_atom_sasa(pose_a, probe_radius=probe_radius)
-    sasa_b, meta_b = _per_heavy_atom_sasa(pose_b, probe_radius=probe_radius)
+    sasa_frame = canonical_se3_frame(pose_ab.heavy_atom_coords())
+    sasa_ab, meta_ab = _per_heavy_atom_sasa(pose_ab, probe_radius=probe_radius, frame=sasa_frame)
+    sasa_a, meta_a = _per_heavy_atom_sasa(pose_a, probe_radius=probe_radius, frame=sasa_frame)
+    sasa_b, meta_b = _per_heavy_atom_sasa(pose_b, probe_radius=probe_radius, frame=sasa_frame)
 
     unbound_sasa: dict[tuple[str, str], float] = {}
     for s_val, (lbl, _rn, an, _el, _xyz) in zip(sasa_a, meta_a, strict=True):

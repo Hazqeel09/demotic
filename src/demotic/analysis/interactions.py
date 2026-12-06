@@ -377,6 +377,7 @@ def find_buried_unsatisfied_hbonds(
     sasa_burial_cutoff: float = 0.5,
     probe_radius: float = 1.4,
     residue_mask: np.ndarray | None = None,
+    frame: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> BuriedUnsatResult:
     """Identify buried polar heavy atoms (N/O) lacking any geometric H-bond or salt bridge.
 
@@ -387,7 +388,7 @@ def find_buried_unsatisfied_hbonds(
     """
     arr = pose.to_atom_array()
     atom_res, labels = _atom_to_res_index(pose)
-    sasa_res = compute_sasa(pose, probe_radius=probe_radius)
+    sasa_res = compute_sasa(pose, probe_radius=probe_radius, frame=frame)
     hbonds = find_hbonds(pose)
     salt_bridges = find_salt_bridges(pose)
 
@@ -461,30 +462,44 @@ def _compute_single_buns(
             probe_radius=probe_radius,
         )
 
-    from demotic.core.utils import parse_interface_spec
+    from demotic.core.utils import canonical_se3_frame, parse_interface_spec
 
     pa, pb = parse_interface_spec(pose, interface)
     chains_a = list(pa)
     chains_b = list(pb)
+    active_chains = chains_a + chains_b
+    pose_ab = (
+        pose
+        if set(active_chains) == set(pose.chains)
+        else pose.extract_chains(active_chains, no_opt_h=True)
+    )
+    sasa_frame = canonical_se3_frame(pose_ab.heavy_atom_coords())
 
     iface_mask = InterfaceSelector(
         ChainSelector(chains_a), ChainSelector(chains_b), cutoff=interface_cutoff
-    ).apply(pose)
+    ).apply(pose_ab)
     bound_res = find_buried_unsatisfied_hbonds(
-        pose,
+        pose_ab,
         sasa_burial_cutoff=sasa_burial_cutoff,
         probe_radius=probe_radius,
         residue_mask=iface_mask,
+        frame=sasa_frame,
     )
     bound_keys = {(lbl, aname) for _, lbl, aname, _ in bound_res.unsat_atoms}
 
-    pose_a = pose.extract_chains(chains_a, no_opt_h=True)
-    pose_b = pose.extract_chains(chains_b, no_opt_h=True)
+    pose_a = pose_ab.extract_chains(chains_a, no_opt_h=True)
+    pose_b = pose_ab.extract_chains(chains_b, no_opt_h=True)
     unb_a = find_buried_unsatisfied_hbonds(
-        pose_a, sasa_burial_cutoff=sasa_burial_cutoff, probe_radius=probe_radius
+        pose_a,
+        sasa_burial_cutoff=sasa_burial_cutoff,
+        probe_radius=probe_radius,
+        frame=sasa_frame,
     )
     unb_b = find_buried_unsatisfied_hbonds(
-        pose_b, sasa_burial_cutoff=sasa_burial_cutoff, probe_radius=probe_radius
+        pose_b,
+        sasa_burial_cutoff=sasa_burial_cutoff,
+        probe_radius=probe_radius,
+        frame=sasa_frame,
     )
     unbound_keys = {(lbl, aname) for _, lbl, aname, _ in (unb_a.unsat_atoms + unb_b.unsat_atoms)}
     newly_unsat = bound_keys - unbound_keys

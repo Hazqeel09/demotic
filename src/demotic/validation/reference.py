@@ -673,39 +673,66 @@ def check_geometry_reference_agreement(
                         ),
                     )
                 )
-            # 2. Direct FreeSASA Lee-Richards total SASA comparison (absolute A^2 difference)
+            # 2. Direct FreeSASA Lee-Richards total SASA comparison (SE(3)-canonical n_slices=50 + raw n_slices=20)
+            from demotic.core.utils import canonicalize_se3_coords
             from demotic.selectors.selectors import _pdb_atom_name
 
             freesasa.setVerbosity(freesasa.nowarnings)
             arr = pose_2ptc.to_atom_array()
             heavy = arr[~np.isin(np.char.upper(arr.element.astype(str)), ["H", "D"])]
-            st = freesasa.Structure()
+            canon_coords = canonicalize_se3_coords(heavy.coord)
+            st_canon = freesasa.Structure()
+            st_raw = freesasa.Structure()
             ins_arr = (
                 heavy.ins_code.astype(str)
                 if hasattr(heavy, "ins_code")
                 else np.full(len(heavy), "")
             )
-            for a, ic in zip(heavy, ins_arr, strict=True):
-                st.addAtom(
-                    _pdb_atom_name(str(a.atom_name)),
-                    str(a.res_name).strip(),
-                    f"{int(a.res_id)}{ic.strip()}",
-                    (str(a.chain_id).strip() or "A")[0],
+            for a, ic, cxyz in zip(heavy, ins_arr, canon_coords, strict=True):
+                an_pdb = _pdb_atom_name(str(a.atom_name))
+                rn_s = str(a.res_name).strip()
+                rid_s = f"{int(a.res_id)}{ic.strip()}"
+                ch_s = (str(a.chain_id).strip() or "A")[0]
+                st_canon.addAtom(
+                    an_pdb, rn_s, rid_s, ch_s, float(cxyz[0]), float(cxyz[1]), float(cxyz[2])
+                )
+                st_raw.addAtom(
+                    an_pdb,
+                    rn_s,
+                    rid_s,
+                    ch_s,
                     float(a.coord[0]),
                     float(a.coord[1]),
                     float(a.coord[2]),
                 )
-            ref_sasa = float(freesasa.calc(st).totalArea())
-            err_sasa = abs(float(sasa_res.total) - ref_sasa)
+            p50 = freesasa.Parameters()
+            p50.setProbeRadius(1.4)
+            p50.setNSlices(50)
+            ref_sasa_canon = float(freesasa.calc(st_canon, p50).totalArea())
+            err_sasa = abs(float(sasa_res.total) - ref_sasa_canon)
             cases.append(
                 ReferenceCaseResult(
                     case_id=pose_2ptc.name,
                     metric_name="freesasa_total_A2",
                     demotic_value=float(sasa_res.total),
-                    reference_value=ref_sasa,
+                    reference_value=ref_sasa_canon,
                     abs_error=err_sasa,
                     tolerance=sasa_tolerance,
                     within_tolerance=err_sasa <= sasa_tolerance,
+                )
+            )
+            sasa_raw = compute_sasa(pose_2ptc, n_slices=20, canonical_frame=False)
+            ref_sasa_raw = float(freesasa.calc(st_raw).totalArea())
+            err_sasa_raw = abs(float(sasa_raw.total) - ref_sasa_raw)
+            cases.append(
+                ReferenceCaseResult(
+                    case_id=pose_2ptc.name,
+                    metric_name="freesasa_raw_default_A2",
+                    demotic_value=float(sasa_raw.total),
+                    reference_value=ref_sasa_raw,
+                    abs_error=err_sasa_raw,
+                    tolerance=sasa_tolerance,
+                    within_tolerance=err_sasa_raw <= sasa_tolerance,
                 )
             )
 

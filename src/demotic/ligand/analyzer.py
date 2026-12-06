@@ -161,9 +161,12 @@ class LigandInterfaceAnalyzer:
             strain = 0.0
             dG_separated = e_complex - (e_rec + e_lig_bound_geom)
 
-        # 3. Buried ligand SASA via FreeSASA
-        sasa_complex = compute_sasa(pose)
-        sasa_lig_free = compute_sasa(lig_pose)
+        # 3. Buried ligand SASA via FreeSASA (shared SE(3)-canonical frame across bound & free ligand)
+        from demotic.core.utils import canonical_se3_frame
+
+        sasa_frame = canonical_se3_frame(pose.heavy_atom_coords())
+        sasa_complex = compute_sasa(pose, frame=sasa_frame)
+        sasa_lig_free = compute_sasa(lig_pose, frame=sasa_frame)
         lig_sasa_free = float(sasa_lig_free.total)
         lig_sasa_bound = float(sasa_complex.per_residue[lig_idx])
         buried_sasa = max(0.0, lig_sasa_free - lig_sasa_bound)
