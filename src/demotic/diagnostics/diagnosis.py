@@ -43,7 +43,7 @@ from demotic.core.evidence import (
     lattice_meet,
 )
 from demotic.core.pose import Pose
-from demotic.core.provenance import ProvenanceStamp, capture_provenance
+from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
 from demotic.design.antibody import AntibodyReport, analyze_antibody_interface, annotate_antibody
 from demotic.design.developability import DevelopabilityReport, compute_developability
 from demotic.ligand.analyzer import LigandInterfaceAnalyzer, LigandInterfaceReport
@@ -245,17 +245,104 @@ class DiagnosticReport(DemoticReport):
             )
         return lattice_meet(*labels, allow_mixed_units=True)
 
-    def to_dict(self) -> dict[str, object]:
+    @staticmethod
+    def _summarize_float_series(values: object) -> dict[str, object]:
+        if not isinstance(values, list):
+            return {"n_values": 0}
+        finite = [
+            float(v)
+            for v in values
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and np.isfinite(float(v))
+        ]
+        summary: dict[str, object] = {
+            "n_values": len(values),
+            "n_finite": len(finite),
+            "sha256": hash_payload(values),
+        }
+        if finite:
+            arr = np.asarray(finite, dtype=np.float64)
+            summary["min"] = round(float(np.min(arr)), 4)
+            summary["mean"] = round(float(np.mean(arr)), 4)
+            summary["max"] = round(float(np.max(arr)), 4)
+        return summary
+
+    def to_dict(
+        self,
+        *,
+        detail: Literal["summary", "full"] = "summary",
+        top_k_residues: int = 8,
+    ) -> dict[str, object]:
+        """Serialize diagnostic report using canonical ``*_report`` keys (no duplicate aliases).
+
+        By default (``detail="summary"``), summarizes large per-residue energy tables and
+        angle/SAP arrays into compact top-K + digest statistics suitable for LLM tool payloads.
+        Pass ``detail="full"`` to embed complete per-residue tables inline.
+        """
+        if detail not in ("summary", "full"):
+            raise ValueError(f"detail must be 'summary' or 'full', got {detail!r}.")
         d = super().to_dict()
         d["summary"] = {"pass": self.n_pass, "warn": self.n_warn, "fail": self.n_fail}
-        d["interface"] = d.get("interface_report")
-        d["ligand"] = d.get("ligand_report")
-        d["confidence"] = d.get("confidence_report")
-        d["developability"] = d.get("developability_report")
-        d["solvation"] = d.get("solvation_report")
-        d["antibody"] = d.get("antibody_report")
-        d["stability"] = d.get("stability_report")
         d["epistemic_label"] = self.epistemic_label.to_dict()
+        d["detail_level"] = detail
+        if detail == "summary":
+            k = max(1, int(top_k_residues))
+            items = list(self.residue_energy_attribution.items())
+            by_total_desc = sorted(
+                items,
+                key=lambda kv: float(kv[1].get("total", 0.0)),
+                reverse=True,
+            )
+            by_total_asc = list(reversed(by_total_desc))
+
+            def _compact_terms(term_map: dict[str, float]) -> dict[str, float]:
+                top_terms = sorted(
+                    ((tk, tv) for tk, tv in term_map.items() if tk != "total"),
+                    key=lambda kv: abs(float(kv[1])),
+                    reverse=True,
+                )[:3]
+                out_t: dict[str, float] = {"total": round(float(term_map.get("total", 0.0)), 3)}
+                for tk, tv in top_terms:
+                    out_t[tk] = round(float(tv), 3)
+                return out_t
+
+            d["residue_energy_attribution"] = {
+                "detail": "summary",
+                "n_residues": len(items),
+                "top_unfavorable": {lbl: _compact_terms(vals) for lbl, vals in by_total_desc[:k]},
+                "top_favorable": {
+                    lbl: _compact_terms(vals) for lbl, vals in by_total_asc[: max(1, k // 2)]
+                },
+                "full_table_sha256": hash_payload(self.residue_energy_attribution),
+            }
+            defects_list = d.get("defects")
+            if isinstance(defects_list, list) and len(defects_list) > 12:
+                d["n_defects_total"] = len(defects_list)
+                d["defects"] = defects_list[:12]
+            rama_d = d.get("rama_report")
+            if isinstance(rama_d, dict):
+                rama_compact = dict(rama_d)
+                for col in ("phi_deg", "psi_deg", "omega_deg"):
+                    if col in rama_compact:
+                        rama_compact[col] = self._summarize_float_series(rama_compact[col])
+                d["rama_report"] = rama_compact
+            ps_d = d.get("packstat_report")
+            if isinstance(ps_d, dict) and "per_residue_packstat" in ps_d:
+                ps_compact = dict(ps_d)
+                ps_compact["per_residue_packstat"] = self._summarize_float_series(
+                    ps_compact["per_residue_packstat"]
+                )
+                d["packstat_report"] = ps_compact
+            dev_d = d.get("developability_report")
+            if isinstance(dev_d, dict):
+                dev_compact = dict(dev_d)
+                for col in ("per_residue_sap_5a", "per_residue_sap_10a"):
+                    if col in dev_compact:
+                        dev_compact[col] = self._summarize_float_series(dev_compact[col])
+                liabs = dev_compact.get("liabilities")
+                if isinstance(liabs, list) and len(liabs) > 10:
+                    dev_compact["n_liabilities_total"] = len(liabs)
+                    dev_compact["liabilities"] = liabs[:10]
+                d["developability_report"] = dev_compact
         return d
 
     def to_markdown(self) -> str:

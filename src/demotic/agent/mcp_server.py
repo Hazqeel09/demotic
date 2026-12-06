@@ -8,6 +8,7 @@ ligand profiling, mutational scanning, and Pareto campaign ranking over stdio.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import sys
 from typing import Any, TextIO
@@ -19,6 +20,101 @@ from demotic.core.utils import sanitize_json_value
 
 MCP_PROTOCOL_VERSION = "2025-03-26"
 MAX_MCP_MESSAGE_BYTES = 16 * 1024 * 1024  # 16 MiB stdin line cap (anti-DoS)
+MAX_MCP_RESPONSE_BYTES = 64 * 1024  # 64 KiB default outbound tool-response cap (~16K tokens)
+
+
+def _json_size_bytes(obj: object) -> int:
+    return len(json.dumps(obj, allow_nan=False).encode("utf-8"))
+
+
+def _make_elision_stub(val: object, *, path: str) -> dict[str, object]:
+    raw_bytes = json.dumps(val, sort_keys=True, allow_nan=False).encode("utf-8")
+    digest = hashlib.sha256(raw_bytes).hexdigest()
+    stub: dict[str, object] = {
+        "_elided": True,
+        "path": path,
+        "original_type": type(val).__name__,
+        "original_bytes": len(raw_bytes),
+        "sha256": digest,
+        "hint": (
+            "Field elided to stay within MCP max_response_bytes; pass detail='summary' "
+            "or query workspace artifacts for full tables."
+        ),
+    }
+    if isinstance(val, dict):
+        stub["n_items"] = len(val)
+        stub["sample_keys"] = [str(k) for k in list(val.keys())[:6]]
+    elif isinstance(val, list):
+        stub["n_items"] = len(val)
+    elif isinstance(val, str):
+        stub["n_chars"] = len(val)
+        stub["preview"] = val[:200]
+    return stub
+
+
+def _elide_tool_payload_to_budget(
+    payload: dict[str, object],
+    max_bytes: int,
+) -> tuple[dict[str, object], list[str]]:
+    """Structurally elide the largest nested fields in ``payload['data']`` until JSON fits ``max_bytes``.
+
+    Preserves RFC 8259 JSON validity and never elides top-level control fields (``ok``, ``tool``,
+    ``summary``, ``pose_id``, ``error_type``, ``recovery_hint``, ``guardrails``).
+    """
+    sanitized: dict[str, object] = _sanitize_json(payload)
+    limit = max(2048, int(max_bytes))
+    if _json_size_bytes(sanitized) <= limit:
+        return sanitized, []
+
+    elided_paths: list[str] = []
+    data_obj = sanitized.get("data")
+    if isinstance(data_obj, dict):
+        data_work: dict[str, object] = json.loads(json.dumps(data_obj, allow_nan=False))
+        sanitized["data"] = data_work
+
+        def _largest_candidate(
+            node: dict[str, object], prefix: str
+        ) -> tuple[int, dict[str, object], str, str] | None:
+            best: tuple[int, dict[str, object], str, str] | None = None
+            for k, v in node.items():
+                if isinstance(v, dict) and v.get("_elided") is True:
+                    continue
+                if isinstance(v, (dict, list, str)):
+                    sz = _json_size_bytes(v)
+                    if sz < 512:
+                        continue
+                    full_path = f"{prefix}.{k}" if prefix else str(k)
+                    # Prefer eliding oversized child containers before collapsing a parent dict
+                    if isinstance(v, dict):
+                        child_best = _largest_candidate(v, full_path)
+                        if child_best is not None and child_best[0] >= sz * 0.45:
+                            if best is None or child_best[0] > best[0]:
+                                best = child_best
+                            continue
+                    if best is None or sz > best[0]:
+                        best = (sz, node, str(k), full_path)
+            return best
+
+        for _ in range(32):
+            if _json_size_bytes(sanitized) <= limit:
+                break
+            cand = _largest_candidate(data_work, "data")
+            if cand is None:
+                break
+            _, parent_dict, key, fpath = cand
+            parent_dict[key] = _make_elision_stub(parent_dict[key], path=fpath)
+            elided_paths.append(fpath)
+
+        if _json_size_bytes(sanitized) > limit:
+            sanitized["data"] = _make_elision_stub(data_work, path="data")
+            elided_paths.append("data")
+
+    if elided_paths:
+        sanitized["_elided"] = {
+            "max_response_bytes": limit,
+            "fields": elided_paths,
+        }
+    return sanitized, elided_paths
 
 
 def _sanitize_json(obj: Any) -> Any:
@@ -38,8 +134,14 @@ def _dumps_strict(payload: dict[str, Any]) -> str:
 class DemoticMCPServer:
     """JSON-RPC 2.0 MCP server exposing Demotic's ``AgentToolbox`` and workspace resources."""
 
-    def __init__(self, toolbox: AgentToolbox | None = None) -> None:
+    def __init__(
+        self,
+        toolbox: AgentToolbox | None = None,
+        *,
+        max_response_bytes: int = MAX_MCP_RESPONSE_BYTES,
+    ) -> None:
         self.toolbox = toolbox if toolbox is not None else AgentToolbox(AgentWorkspace())
+        self.max_response_bytes = max(2048, int(max_response_bytes))
 
     def handle_message(self, message: Any) -> dict[str, Any] | None:
         """Process a single parsed JSON-RPC 2.0 request and return the response dict (or None for notifications)."""
@@ -116,13 +218,14 @@ class DemoticMCPServer:
                         },
                     }
                 resp = self.toolbox.call(tool_name, arguments)
+                bounded_dict, _ = _elide_tool_payload_to_budget(
+                    resp.to_dict(), self.max_response_bytes
+                )
                 result = {
                     "content": [
                         {
                             "type": "text",
-                            "text": json.dumps(
-                                _sanitize_json(resp.to_dict()), indent=2, allow_nan=False
-                            ),
+                            "text": json.dumps(bounded_dict, indent=2, allow_nan=False),
                         }
                     ],
                     "isError": not resp.ok,
@@ -142,14 +245,25 @@ class DemoticMCPServer:
                             "description": "Complete SHA-256 parent-child provenance DAG of all modeling operations in this session.",
                             "mimeType": "application/json",
                         },
+                        {
+                            "uri": "demotic://workspace/artifacts",
+                            "name": "Workspace Diagnostic Artifacts",
+                            "description": "Index of offloaded large per-residue tables and diagnostic artifacts stored in the workspace.",
+                            "mimeType": "application/json",
+                        },
                     ]
                 }
             elif method == "resources/read":
                 uri = str(params.get("uri", ""))
                 if uri == "demotic://workspace/poses":
-                    payload = self.toolbox.workspace.list_poses()
+                    payload: object = self.toolbox.workspace.list_poses()
                 elif uri == "demotic://workspace/ledger":
                     payload = self.toolbox.workspace.ledger()
+                elif uri == "demotic://workspace/artifacts":
+                    payload = self.toolbox.workspace.list_artifacts()
+                elif uri.startswith("demotic://workspace/artifacts/"):
+                    art_id = uri.removeprefix("demotic://workspace/artifacts/")
+                    payload = self.toolbox.workspace.get_artifact(art_id)
                 else:
                     return {
                         "jsonrpc": "2.0",

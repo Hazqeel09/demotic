@@ -107,8 +107,57 @@ class AgentWorkspace:
         self.sandbox_root: Path | None = Path(raw_root).resolve() if raw_root is not None else None
         self._poses: dict[str, Pose] = {}
         self._predictions: dict[str, PredictedComplex] = {}
+        self._artifacts: dict[str, dict[str, object]] = {}
         self._ledger: list[LedgerEntry] = []
         self._counter = 0
+
+    def store_artifact(
+        self,
+        artifact_id: str,
+        payload: Mapping[str, object],
+        *,
+        kind: str = "diagnostic_table",
+    ) -> dict[str, object]:
+        """Store a large structured table/array under a compact workspace handle."""
+        sanitized = sanitize_json_value(dict(payload))
+        encoded = json.dumps(
+            sanitized, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode("utf-8")
+        digest = hashlib.sha256(encoded).hexdigest()
+        record: dict[str, object] = {
+            "artifact_id": str(artifact_id),
+            "kind": str(kind),
+            "n_bytes": len(encoded),
+            "sha256": digest,
+            "payload": sanitized,
+        }
+        self._artifacts[str(artifact_id)] = record
+        return {
+            "artifact_id": str(artifact_id),
+            "kind": str(kind),
+            "n_bytes": len(encoded),
+            "sha256": digest,
+        }
+
+    def get_artifact(self, artifact_id: str) -> dict[str, object]:
+        """Retrieve a previously stored workspace artifact record by handle."""
+        if artifact_id not in self._artifacts:
+            raise KeyError(
+                f"Unknown artifact_id {artifact_id!r}. Available artifacts: {sorted(self._artifacts)}."
+            )
+        return self._artifacts[artifact_id]
+
+    def list_artifacts(self) -> list[dict[str, object]]:
+        """List compact summaries of all stored workspace artifacts (without inline payloads)."""
+        return [
+            {
+                "artifact_id": rec["artifact_id"],
+                "kind": rec["kind"],
+                "n_bytes": rec["n_bytes"],
+                "sha256": rec["sha256"],
+            }
+            for rec in self._artifacts.values()
+        ]
 
     def resolve_path(
         self,

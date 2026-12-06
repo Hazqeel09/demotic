@@ -233,8 +233,8 @@ def test_end_to_end_binder_campaign_symphony(tmp_path: Path) -> None:
 
     r_diag = tb.call("diagnose_pose", {"pose_id": "boltz_ptc", "interface": "E_I"})
     assert r_diag.ok
-    assert r_diag.data["confidence"] is not None
-    assert r_diag.data["confidence"]["regime"] == "asymmetric_length_biased"
+    assert r_diag.data["confidence_report"] is not None
+    assert r_diag.data["confidence_report"]["regime"] == "asymmetric_length_biased"
     assert "failure_bucket" in r_diag.data
 
 

@@ -337,6 +337,13 @@ class DiagnosePoseInput(_StrictToolInput):
         description="Also run IMGT antibody/VHH TAP + Germinal CDR helical-collapse audit if Ig chains are present.",
     )
     check_stability: bool = Field(default=False, description="Also run monomer stability gate.")
+    detail: Literal["summary", "full"] = Field(
+        default="summary",
+        description=(
+            "Response verbosity: 'summary' (default, compact LLM-safe top-K residue tables + workspace "
+            "artifact handle for full arrays) or 'full' (inline all per-residue energy/angle/SAP tables)."
+        ),
+    )
 
 
 class ExplainDiffInput(_StrictToolInput):
@@ -2103,6 +2110,13 @@ class CertifyGeneratorVsSelectorInput(_StrictToolInput):
 
 
 class GetCapabilityManifestInput(_StrictToolInput):
+    detail: Literal["summary", "full"] = Field(
+        default="summary",
+        description=(
+            "Manifest verbosity: 'summary' (default, compact counts/IDs + invariant full manifest SHA-256) "
+            "or 'full' (inline all theorem/oracle/donor metadata entries)."
+        ),
+    )
     include_tool_schemas: bool = Field(
         default=False,
         description="Include full JSON input schemas for all registered tools (False keeps payload compact for LLMs).",
@@ -3953,8 +3967,26 @@ class AgentToolbox:
             check_stability=inp.check_stability,
         ).diagnose(target)
         bucket = rep.failure_bucket()
-        payload = rep.to_dict()
+        payload = rep.to_dict(detail=inp.detail)
         payload["failure_bucket"] = bucket.to_dict()
+        if inp.detail == "summary":
+            art_meta = self.workspace.store_artifact(
+                f"{inp.pose_id}:diagnosis_tables",
+                {
+                    "pose_id": inp.pose_id,
+                    "residue_energy_attribution": rep.residue_energy_attribution,
+                    "rama_angles_deg": {
+                        "phi_deg": rep.rama_report.phi_deg.tolist(),
+                        "psi_deg": rep.rama_report.psi_deg.tolist(),
+                        "omega_deg": rep.rama_report.omega_deg.tolist(),
+                    },
+                    "per_residue_packstat": rep.packstat_report.per_residue_packstat.tolist(),
+                    "per_residue_sap_5a": rep.developability_report.per_residue_sap_5a.tolist(),
+                    "per_residue_sap_10a": rep.developability_report.per_residue_sap_10a.tolist(),
+                },
+                kind="diagnosis_per_residue_tables",
+            )
+            payload["full_tables_artifact"] = art_meta
         top_defects = [f"{d.defect_type}@{','.join(d.residues)}" for d in rep.defects[:4]]
         guards: list[str] = []
         if rep.protected_anchors:
@@ -6095,14 +6127,21 @@ class AgentToolbox:
             ),
         )
 
-    def capability_manifest(self, *, include_tool_schemas: bool = False) -> dict[str, object]:
+    def capability_manifest(
+        self,
+        *,
+        include_tool_schemas: bool = False,
+        detail: Literal["summary", "full"] = "summary",
+    ) -> dict[str, object]:
         """Build a deterministic, SHA-256-fingerprinted machine-readable capability manifest for agents & ARAH."""
         import demotic as dm
         from demotic.core.evidence import audit_demotic_self_provenance
         from demotic.theorems import LEAN_PROVENANCE_COMMIT, LEAN_TOOLCHAIN
 
+        if detail not in ("summary", "full"):
+            raise ValueError(f"detail must be 'summary' or 'full', got {detail!r}.")
         self_prov = audit_demotic_self_provenance()
-        core: dict[str, Any] = {
+        full_core: dict[str, object] = {
             "schema_version": "demotic.capability_manifest.v1",
             "demotic_version": dm.__version__,
             "arah_interop": {
@@ -6132,11 +6171,30 @@ class AgentToolbox:
             },
         }
         if include_tool_schemas:
-            core["mcp_tool_schemas"] = self.mcp_tools()
-        manifest_sha = canonical_sha256(core)
-        out: dict[str, object] = dict(core)
-        out["manifest_sha256"] = manifest_sha
-        return out
+            full_core["mcp_tool_schemas"] = self.mcp_tools()
+        manifest_sha = canonical_sha256(full_core)
+        if detail == "full" or include_tool_schemas:
+            out: dict[str, object] = dict(full_core)
+            out["detail_level"] = "full"
+            out["manifest_sha256"] = manifest_sha
+            return out
+        return {
+            "schema_version": full_core["schema_version"],
+            "detail_level": "summary",
+            "demotic_version": full_core["demotic_version"],
+            "arah_interop": full_core["arah_interop"],
+            "lean_provenance": full_core["lean_provenance"],
+            "self_provenance": full_core["self_provenance"],
+            "n_tools": full_core["n_tools"],
+            "tools": full_core["tools"],
+            "n_lean4_theorems": full_core["n_lean4_theorems"],
+            "lean4_theorem_ids": sorted(THEOREM_REGISTRY.keys()),
+            "n_domain_oracles": full_core["n_domain_oracles"],
+            "domain_oracle_ids": sorted(ORACLE_REGISTRY.keys()),
+            "canonical_donor_ids": sorted(CANONICAL_DONOR_CATALOG.keys()),
+            "manifest_sha256": manifest_sha,
+            "note": "Pass detail='full' for inline theorem/oracle/donor specifications.",
+        }
 
     def _handle_project_backbone_kinematics(
         self, inp: ProjectBackboneKinematicsInput
@@ -6283,7 +6341,10 @@ class AgentToolbox:
         )
 
     def _handle_get_capability_manifest(self, inp: GetCapabilityManifestInput) -> ToolResponse:
-        manifest = self.capability_manifest(include_tool_schemas=inp.include_tool_schemas)
+        manifest = self.capability_manifest(
+            include_tool_schemas=inp.include_tool_schemas,
+            detail=inp.detail,
+        )
         return ToolResponse(
             ok=True,
             tool="get_capability_manifest",
