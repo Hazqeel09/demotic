@@ -256,7 +256,21 @@ def clean_atom_array(
     if remove_heterogens:
         # Keep canonical amino acids (and polymer nucleic acids marked hetero=False)
         is_canonical_aa = np.isin(out.res_name, list(CANONICAL_AA3))
-        mask &= (~out.hetero) | is_canonical_aa
+        keep_non_het = (~out.hetero) | is_canonical_aa
+        dropped_het_mask = mask & (~keep_non_het)
+        if np.any(dropped_het_mask):
+            dropped_res = sorted({str(rn).strip() for rn in out.res_name[dropped_het_mask] if str(rn).strip()})
+            if dropped_res:
+                import warnings as _warnings
+
+                _warnings.warn(
+                    f"clean_atom_array(remove_heterogens=True) dropped {int(dropped_het_mask.sum())} "
+                    f"non-water heterogen atom(s) from residue(s) {dropped_res[:8]} "
+                    "(pass remove_heterogens=False or prepare_ligands=True to retain bound ligands/cofactors).",
+                    UserWarning,
+                    stacklevel=3,
+                )
+        mask &= keep_non_het
 
     if remove_hydrogens:
         mask &= ~np.isin(out.element, ["H", "D"])

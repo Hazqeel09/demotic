@@ -146,21 +146,27 @@ def find_hbonds(
     n_bonded_h = np.bincount(d_don, minlength=len(arr))
     donors = list(zip(d_don.tolist(), h_don.tolist(), strict=True))
 
-    # Chemically valid H-bond acceptor mask (vectorized over polar atoms only!)
+    # Chemically valid H-bond acceptor mask (vectorized over polar atoms only!):
+    # Exclude non-acceptor nitrogens AND exclude sulfur (MET SD / CYS SG) from standard H-bond acceptors
+    # per Baker & Hubbard (1984) / Rosetta conventions.
     p_elems = elems[polar_indices]
     p_anames = anames[polar_indices]
     p_rnames = rnames[polar_indices]
     is_n = p_elems == "N"
-    bad_n = is_n & (
-        np.isin(p_anames, list(_NON_ACCEPTOR_NITROGENS))
-        | (np.isin(p_rnames, ["ASN", "GLN"]) & np.isin(p_anames, ["ND2", "NE2"]))
-        | (
-            np.isin(p_rnames, ["HIS", "HID", "HIE", "HIP", "HSP"])
-            & np.isin(p_anames, ["ND1", "NE2"])
-            & (n_bonded_h[polar_indices] > 0)
+    is_s = p_elems == "S"
+    bad_acc = is_s | (
+        is_n
+        & (
+            np.isin(p_anames, list(_NON_ACCEPTOR_NITROGENS))
+            | (np.isin(p_rnames, ["ASN", "GLN"]) & np.isin(p_anames, ["ND2", "NE2"]))
+            | (
+                np.isin(p_rnames, ["HIS", "HID", "HIE", "HIP", "HSP"])
+                & np.isin(p_anames, ["ND1", "NE2"])
+                & (n_bonded_h[polar_indices] > 0)
+            )
         )
     )
-    acc_indices = polar_indices[~bad_n]
+    acc_indices = polar_indices[~bad_acc]
     if len(acc_indices) == 0:
         return []
 

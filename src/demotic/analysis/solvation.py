@@ -100,7 +100,9 @@ def _asp_for_atom(res_name: str, atom_name: str, element: str) -> tuple[float, b
         return _ASP_CAL_MOL_A2["N"], True
     if el in {"S", "P", "F"}:
         return _ASP_CAL_MOL_A2[el], True
-    asp = _ASP_CAL_MOL_A2.get(el, 12.0)
+    # Unknown elements (e.g. metals / non-standard heteroatoms) receive neutral ASP=0.0 rather than
+    # pretending to be hydrophobic carbon (+12.0 cal/mol/A^2)!
+    asp = _ASP_CAL_MOL_A2.get(el, 0.0)
     return asp, (asp < 0.0)
 
 

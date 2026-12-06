@@ -30,7 +30,11 @@ from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance
 from demotic.scoring.openmm_scoring import OpenMMScoreFunction
 from demotic.scoring.score_function import ScoreFunction
-from demotic.theorems import TheoremCertificate, certify_preorganization
+from demotic.theorems import (
+    TheoremCertificate,
+    certify_preorganization,
+    tag_certificate_input_epistemics,
+)
 from demotic.types import EnergyValue
 
 MonomerVerdict = Literal["stable_folded", "marginal_stability", "unstable_or_misfolded"]
@@ -132,9 +136,15 @@ def analyze_monomer_stability(
     *,
     plddt: Sequence[float] | None = None,
     include_openmm: bool = False,
+    relaxed: bool = False,
     scorefxn: ScoreFunction | None = None,
 ) -> MonomerStabilityReport:
-    """Evaluate intrinsic folding & packing stability of an unbound monomer ``Pose``."""
+    """Evaluate intrinsic folding & packing stability of an unbound monomer ``Pose``.
+
+    Set ``relaxed=True`` for forcefield-minimized poses (strict ``E/res <= 0.5 REU`` gate);
+    unrelaxed experimental crystal/predicted structures default to ``relaxed=False`` (calibrated
+    ``E/res <= 5.0 REU`` threshold matching high-resolution PDB crystals such as 1UBQ/1BRS/2PTC).
+    """
     sfxn = scorefxn or ScoreFunction.beta2016(device=pose.device, param_db=pose.param_db)
     e_total = sfxn.score(pose)
     e_per_res = e_total / max(pose.n_residues, 1)
@@ -158,8 +168,10 @@ def analyze_monomer_stability(
     if mean_plddt is not None and mean_plddt <= 1.0:
         mean_plddt *= 100.0
 
-    # Verdict classification: use heavy_atom_clashscore for hard misfolding rejection so native
-    # high-resolution crystals with built-H placement contacts (e.g. 1UBQ) are not falsely flagged!
+    # Verdict classification: use heavy_atom_clashscore for hard misfolding rejection AND
+    # distinguish unrelaxed crystal/predicted inputs (E/res <= 5.0 REU) from FastRelaxed poses (<= 0.5 REU)
+    # so native high-resolution crystals (1UBQ, 1BRS A/B/D, 2PTC I) are not falsely flagged marginal!
+    e_per_res_cutoff = 0.5 if relaxed else 5.0
     issues: list[str] = []
     if heavy_clash.clashscore > 15.0:
         issues.append(f"high heavy-atom clashscore ({heavy_clash.clashscore:.1f}; all-atom={clash.clashscore:.1f})")
@@ -171,8 +183,8 @@ def analyze_monomer_stability(
         issues.append(f"poor core packing (packstat={ps.packstat:.2f})")
     if mean_plddt is not None and mean_plddt < 70.0:
         issues.append(f"low monomer pLDDT ({mean_plddt:.1f})")
-    if e_per_res > 0.5:
-        issues.append(f"unfavorable energy/res ({e_per_res:+.2f} REU)")
+    if e_per_res > e_per_res_cutoff:
+        issues.append(f"unfavorable energy/res ({e_per_res:+.2f} REU > {e_per_res_cutoff:+.1f} REU)")
 
     if len(issues) >= 2 or (mean_plddt is not None and mean_plddt < 65.0) or heavy_clash.clashscore > 25.0:
         verdict: MonomerVerdict = "unstable_or_misfolded"
@@ -215,6 +227,7 @@ def analyze_bound_vs_unbound(
     *,
     monomer_plddt: Sequence[float] | None = None,
     include_openmm: bool = False,
+    relaxed: bool = False,
     max_ca_rmsd_A: float = 2.0,
     max_reorg_strain_reu: float = 10.0,
     scorefxn: ScoreFunction | None = None,
@@ -234,7 +247,7 @@ def analyze_bound_vs_unbound(
 
     sfxn = scorefxn or ScoreFunction.beta2016(device=complex_pose.device, param_db=complex_pose.param_db)
     mono_rep = analyze_monomer_stability(
-        monomer_pose, plddt=monomer_plddt, include_openmm=include_openmm, scorefxn=sfxn
+        monomer_pose, plddt=monomer_plddt, include_openmm=include_openmm, relaxed=relaxed, scorefxn=sfxn
     )
 
     e_bound_iso = sfxn.score(bound_binder)
@@ -257,10 +270,22 @@ def analyze_bound_vs_unbound(
         100.0 * sum(1 for a, b in zip(ss_b, ss_u, strict=True) if a == b) / max(len(ss_u), 1)
     )
 
+    # On unrelaxed crystal/predicted inputs, minor sub-0.3 A sidechain coordinate jitter causes large raw
+    # fa_rep REU swings between identical crystal copies (e.g. 1BRS A vs B at 0.26 A RMSD); require either
+    # relaxed=True or genuine structural reorganization / extreme per-residue strain before flagging induced fit.
+    unrelaxed_geometrically_preorganized = (
+        not relaxed and ca_rmsd <= 0.80 and tm >= 0.95 and lddt >= 0.90 and abs(reorg_reu.value) / max(monomer_pose.n_residues, 1) <= 3.0
+    )
+    energy_strain_triggered = (
+        (reorg_reu.value > max_reorg_strain_reu)
+        if relaxed
+        else (not unrelaxed_geometrically_preorganized and reorg_reu.value > max_reorg_strain_reu)
+    )
+
     if mono_rep.verdict == "unstable_or_misfolded":
         verdict: PreorgVerdict = "unstable_monomer"
         expl = f"Unbound monomer is unstable ({mono_rep.explanation}); design may fail to fold alone."
-    elif ca_rmsd > max_ca_rmsd_A or reorg_reu.value > max_reorg_strain_reu or tm < 0.80:
+    elif ca_rmsd > max_ca_rmsd_A or energy_strain_triggered or tm < 0.80:
         verdict = "induced_fit_strain"
         expl = (
             f"Significant bound-vs-unbound reorganization (CA RMSD={ca_rmsd:.2f} A, TM={tm:.3f}, "
@@ -268,9 +293,14 @@ def analyze_bound_vs_unbound(
         )
     else:
         verdict = "preorganized_stable"
+        unrelaxed_note = (
+            " (unrelaxed inputs: run FastRelax before interpreting raw fa_rep dE_reorg)"
+            if (not relaxed and reorg_reu.value > max_reorg_strain_reu)
+            else ""
+        )
         expl = (
             f"Pre-organized, stable binder (CA RMSD={ca_rmsd:.2f} A, TM={tm:.3f}, "
-            f"lDDT={lddt:.3f}, dE_reorg={reorg_reu.value:+.2f} REU, SS retention={ss_ret:.1f}%)."
+            f"lDDT={lddt:.3f}, dE_reorg={reorg_reu.value:+.2f} REU, SS retention={ss_ret:.1f}%){unrelaxed_note}."
         )
 
     # 2-state Boltzmann pre-organization certificate in k_B T units:
@@ -283,6 +313,12 @@ def analyze_bound_vs_unbound(
         beta=1.0,
         max_reorg_penalty=float(max_reorg_strain_reu) / 1.74,
     )
+    if not relaxed:
+        preorg_cert = tag_certificate_input_epistemics(
+            preorg_cert,
+            input_fidelity="heuristic",
+            reason="Unrelaxed Rosetta REU difference used to estimate 2-state Boltzmann reorganization strain.",
+        )
 
     return BoundVsUnboundReport(
         complex_name=complex_pose.name,

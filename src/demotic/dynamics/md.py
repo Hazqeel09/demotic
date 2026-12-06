@@ -34,7 +34,13 @@ from demotic.scoring.openmm_scoring import (
 from demotic.types import EnergyValue
 
 MDSolventModel = Literal["gbn2", "obc2", "vacuum", "explicit_tip3p"]
-MDStabilityVerdict = Literal["stable", "marginal", "unstable_drift", "interface_dissociated"]
+MDStabilityVerdict = Literal[
+    "stable",
+    "inconclusive_short_probe",
+    "marginal",
+    "unstable_drift",
+    "interface_dissociated",
+]
 
 
 @dataclass(frozen=True)
@@ -159,6 +165,7 @@ class DynamicsRunner:
         report_interval: int = 200,
         minimize_max_iter: int = 250,
         restraint_k_kcal_mol_a2: float = 0.0,
+        release_restraints_after_equilibration: bool = True,
         interface: str | tuple[Sequence[str], Sequence[str]] | None = None,
         compute_ensemble_mmgbsa: bool = True,
         platform: OpenMMPlatformName = "auto",
@@ -181,6 +188,7 @@ class DynamicsRunner:
         self.report_interval = int(report_interval)
         self.minimize_max_iter = int(minimize_max_iter)
         self.restraint_k_kcal_mol_a2 = float(restraint_k_kcal_mol_a2)
+        self.release_restraints_after_equilibration = bool(release_restraints_after_equilibration)
         self.interface = interface
         self.compute_ensemble_mmgbsa = compute_ensemble_mmgbsa
         self.platform_name: OpenMMPlatformName = platform
@@ -341,7 +349,7 @@ class DynamicsRunner:
 
             def _is_hb_acceptor(atom: app.Atom) -> bool:
                 sym = atom.element.symbol if atom.element is not None else ""
-                if sym in {"O", "S"}:
+                if sym == "O":
                     return True
                 if sym == "N":
                     aname_u = atom.name.strip().upper()
@@ -429,10 +437,13 @@ class DynamicsRunner:
                     ctx_a, idx_a_omm = _build_sub_context(topology, ref_pos_nm, pa_chains, mmgbsa_ff, platform)
                     ctx_b, idx_b_omm = _build_sub_context(topology, ref_pos_nm, pb_chains, mmgbsa_ff, platform)
 
-        # Initialize velocities, run optional thermal equilibration, then collect production frames
+        # Initialize velocities, run optional thermal equilibration, then release CA restraints
+        # before unrestrained production sampling (unless explicitly held with release_restraints_after_equilibration=False).
         sim.context.setVelocitiesToTemperature(self.temperature_k * unit.kelvin, self.seed)
         if self.equilibration_steps > 0:
             sim.step(self.equilibration_steps)
+        if self.restraint_k_kcal_mol_a2 > 0.0 and self.release_restraints_after_equilibration:
+            sim.context.setParameter("k", 0.0)
 
         n_frames = max(1, self.n_steps // self.report_interval)
         ca_frames = np.zeros((n_frames, len(ca_indices), 3), dtype=np.float64)
@@ -556,6 +567,8 @@ class DynamicsRunner:
             verdict = "unstable_drift"
         elif mean_rmsd > 2.0 or (contact_pers is not None and contact_pers < 0.65):
             verdict = "marginal"
+        elif is_short_probe:
+            verdict = "inconclusive_short_probe"
         else:
             verdict = "stable"
 

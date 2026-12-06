@@ -25,7 +25,11 @@ def main() -> None:
     diag = dm.DesignDoctor(interface="E_I", designable_chains=["I"], pack_separated=False).diagnose(ptc)
     solv = dm.analyze_interface_solvation(ptc, "E_I")
     ab = dm.analyze_antibody_interface(vhh)
-    print(f"2PTC DesignDoctor: status={diag.overall_status}, bucket={diag.failure_bucket().primary_bucket}")
+    print(
+        f"2PTC DesignDoctor (unrelaxed X-ray crystal, pack_separated=False): "
+        f"status={diag.overall_status}, bucket={diag.failure_bucket().primary_bucket} "
+        f"(Sc={diag.interface_report.sc_value:.3f}, dSASA={diag.interface_report.dSASA:.0f} A^2)"
+    )
     print(
         f"2PTC Solvation: apolar={solv.apolar_burial_gain.value:+.2f} kcal/mol, "
         f"polar_penalty={solv.polar_desolvation_penalty.value:+.2f} kcal/mol, "

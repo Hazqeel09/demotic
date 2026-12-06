@@ -353,6 +353,9 @@ def analyze_conformational_ensemble(
     *,
     energies_kcal_mol: Sequence[float] | None = None,
     log_proposal_densities: Sequence[float] | None = None,
+    sampling_mode: Literal[
+        "boltzmann_at_temperature", "uniform_proposal", "importance_sampled", "auto"
+    ] = "boltzmann_at_temperature",
     temperature_K: float = 300.0,
     cluster_cutoff_A: float = 2.0,
     constrained_indices_0based: Sequence[int] | None = None,
@@ -452,9 +455,15 @@ def analyze_conformational_ensemble(
     boltz_rep: BoltzmannEnsembleReport | None = None
     info_cert: TheoremCertificate | None = None
     if energies_kcal_mol is not None:
+        eff_sampling_mode = (
+            "importance_sampled"
+            if (log_proposal_densities is not None and sampling_mode == "boltzmann_at_temperature")
+            else sampling_mode
+        )
         boltz_rep = reweight_boltzmann_ensemble(
             energies_kcal_mol,
             log_proposal_densities=log_proposal_densities,
+            sampling_mode=eff_sampling_mode,
             temperature_K=temperature_K,
         )
         # Estimate conformational feedback mutual information from entropy drop vs uniform

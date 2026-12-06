@@ -84,8 +84,10 @@ from .stability import (
     analyze_monomer_stability,
 )
 from .surface import (
+    CertifiedScIntervalReport,
     PackStatResult,
     SasaResult,
+    certify_sc_interval,
     compute_packstat,
     compute_sasa,
     compute_shape_complementarity,
@@ -101,6 +103,7 @@ __all__ = [
     "DEFAULT_INTERFACE_FLOORS",
     "BoundVsUnboundReport",
     "BuriedUnsatResult",
+    "CertifiedScIntervalReport",
     "ClashReport",
     "ConfidenceRegime",
     "ConfidenceReport",
@@ -142,6 +145,7 @@ __all__ = [
     "analyze_interface_solvation",
     "analyze_monomer_stability",
     "buns_batch",
+    "certify_sc_interval",
     "check_site_steric_clearance",
     "classify_confidence_regime",
     "compute_clashscore",

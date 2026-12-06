@@ -230,7 +230,8 @@ class InterfaceAnalyzer:
                 if eb < best_bound_e:
                     best_bound_e = eb
                     bound_pose_for_analysis = packed_bound
-            complex_score = float(np.mean(bound_energies))
+            # Use best_bound_e so complex_score matches the exact lowest-energy scored_pose analyzed below!
+            complex_score = float(best_bound_e)
             if bound_pose_for_analysis is None:
                 raise RuntimeError("InterfaceAnalyzer failed to produce a packed bound pose.")
             scored_pose = bound_pose_for_analysis
@@ -305,7 +306,8 @@ class InterfaceAnalyzer:
 
                 sep_energies.append(e_a + e_b)
 
-            separated_score = float(np.mean(sep_energies))
+            # Symmetric best-of-replicates separated score (consistent with best_bound_e above)
+            separated_score = float(min(sep_energies))
             dG_separated = complex_score - separated_score
             dG_separated_std = float(np.std(sep_energies))
         else:

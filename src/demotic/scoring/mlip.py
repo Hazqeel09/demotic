@@ -436,12 +436,18 @@ class MLIPBindingReport:
     pose_name: str
     interface: str
     backend_name: str
-    dG_bind: EnergyValue  # kcal/mol
+    dG_bind: EnergyValue  # rigid/relaxed interaction energy estimate (kcal/mol; NOT solvated experimental dG unless solvent+entropy included!)
     complex_energy: EnergyValue
     partner_a_energy: EnergyValue
     partner_b_energy: EnergyValue
     is_classical_proxy: bool = False
+    energy_semantics: str = "mlip_interaction_energy_estimate"
     provenance: ProvenanceStamp | None = None
+
+    @property
+    def interaction_energy_estimate(self) -> EnergyValue:
+        """Explicit physical alias clarifying ``dG_bind`` is an interaction-energy estimate (no entropy/bulk solvent)."""
+        return self.dG_bind
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -449,6 +455,8 @@ class MLIPBindingReport:
             "interface": self.interface,
             "backend_name": self.backend_name,
             "dG_bind": self.dG_bind.to_dict(),
+            "interaction_energy_estimate": self.dG_bind.to_dict(),
+            "energy_semantics": self.energy_semantics,
             "complex_energy": self.complex_energy.to_dict(),
             "partner_a_energy": self.partner_a_energy.to_dict(),
             "partner_b_energy": self.partner_b_energy.to_dict(),
@@ -458,10 +466,33 @@ class MLIPBindingReport:
 
 
 def _infer_pose_formal_charge(pose: Pose, ph: float = 7.4) -> int:
-    """Estimate integer net formal charge of ``pose`` at physiological pH from canonical residue pKa."""
+    """Estimate integer net formal charge of ``pose`` at physiological pH, excluding disulfide-bonded cystines."""
     from demotic.core.utils import residue_charge_at_ph
 
-    q_sum = sum(residue_charge_at_ph(r.res_name, ph) for r in pose.residues if r.is_polymer)
+    arr = pose._atom_array_readonly()
+    # Identify disulfide-bonded Cys (SG-SG <= 2.6 A) so cystines do NOT contribute free-thiol charge
+    disulfide_keys: set[tuple[str, int, str]] = set()
+    sg_mask = (arr.atom_name == "SG") & np.isin(arr.res_name, ["CYS", "CYX", "CYD"])
+    sg_idxs = np.flatnonzero(sg_mask)
+    if sg_idxs.size >= 2:
+        sg_coords = np.asarray(arr.coord[sg_idxs], dtype=np.float64)
+        sg_keys = [
+            (str(arr.chain_id[i]).strip() or "A", int(arr.res_id[i]), str(arr.ins_code[i]).strip())
+            for i in sg_idxs
+        ]
+        for a, b in cKDTree(sg_coords).query_pairs(r=2.6):
+            if sg_keys[a] != sg_keys[b]:
+                disulfide_keys.add(sg_keys[a])
+                disulfide_keys.add(sg_keys[b])
+
+    q_sum = 0.0
+    for r in pose.residues:
+        if not r.is_polymer:
+            continue
+        rkey = (r.chain_id, r.res_id, r.ins_code)
+        if r.res_name.strip().upper() in ("CYX", "CYD") or rkey in disulfide_keys:
+            continue
+        q_sum += residue_charge_at_ph(r.res_name, ph)
     return int(round(q_sum))
 
 
@@ -564,6 +595,11 @@ class MLIPScoreFunction:
             partner_a_energy=rep_a.energy,
             partner_b_energy=rep_b.energy,
             is_classical_proxy=is_proxy,
+            energy_semantics=(
+                "classical_proxy_interaction_energy_estimate"
+                if is_proxy
+                else "mlip_interaction_energy_estimate"
+            ),
             provenance=prov,
         )
 
@@ -653,6 +689,8 @@ class ConservativeForceAuditReport:
     rms_error_kcal_mol_A: float
     tolerance_kcal_mol_A: float
     summary: str
+    n_components_total: int = 0
+    fraction_components_checked: float = 1.0
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -660,6 +698,8 @@ class ConservativeForceAuditReport:
             "passed": self.passed,
             "step_A": self.step_A,
             "n_components_checked": self.n_components_checked,
+            "n_components_total": self.n_components_total,
+            "fraction_components_checked": round(self.fraction_components_checked, 6),
             "max_abs_error_kcal_mol_A": round(self.max_abs_error_kcal_mol_A, 6),
             "rms_error_kcal_mol_A": round(self.rms_error_kcal_mol_A, 6),
             "tolerance_kcal_mol_A": self.tolerance_kcal_mol_A,
@@ -680,8 +720,9 @@ def audit_conservative_forces(
 ) -> ConservativeForceAuditReport:
     """Verify via central finite differences that MLIP forces satisfy ``F == -grad E(x)``.
 
-    Samples atoms uniformly across the full molecule (not only N-terminal atoms 0..k) so
-    localized non-conservative force heads cannot hide past residue 1.
+    Samples atoms uniformly across the full molecule (not only N-terminal atoms 0..k) and freezes
+    topology exclusion pairs across finite-difference perturbations for ``AnalyticalNonbondedBackend``
+    so pairs near the covalent-bond distance cutoff never jump discontinuously across ``+/- step_A``.
     """
     zs = np.asarray(atomic_numbers, dtype=np.int64)
     xyz = np.asarray(coords_A, dtype=np.float64)
@@ -690,9 +731,33 @@ def audit_conservative_forces(
     if xyz.ndim != 2 or xyz.shape[1] != 3 or len(zs) != xyz.shape[0] or len(zs) == 0:
         raise ValueError("Expected non-empty matching atomic_numbers [N] and coords_A [N, 3].")
 
-    base = backend.evaluate(zs, xyz, total_charge=total_charge)
+    frozen_excl: set[tuple[int, int]] | None = None
+    if isinstance(backend, AnalyticalNonbondedBackend):
+        n_at = len(zs)
+        tree = cKDTree(xyz)
+        raw_pairs = tree.query_pairs(r=backend.cutoff_A)
+        r_cov = np.array([_COV_R_BY_Z.get(int(z), 0.76) for z in zs], dtype=np.float64)
+        adj: list[list[int]] = [[] for _ in range(n_at)]
+        for i, j in raw_pairs:
+            d = float(np.linalg.norm(xyz[i] - xyz[j]))
+            if d <= float(r_cov[i] + r_cov[j]) + 0.30:
+                adj[i].append(j)
+                adj[j].append(i)
+        frozen_excl = set()
+        for i in range(n_at):
+            for j in adj[i]:
+                a, b = (i, j) if i < j else (j, i)
+                frozen_excl.add((a, b))
+                for k in adj[j]:
+                    if k != i:
+                        a2, b2 = (i, k) if i < k else (k, i)
+                        frozen_excl.add((a2, b2))
+        base = backend.evaluate(zs, xyz, total_charge=total_charge, exclusion_pairs=frozen_excl)
+    else:
+        base = backend.evaluate(zs, xyz, total_charge=total_charge)
     f_analytic = np.asarray(base.forces_kcal_mol_A, dtype=np.float64)
     n_atoms = len(zs)
+    n_comp_total = 3 * n_atoms
     n_check = min(n_atoms, max(1, int(max_atoms_to_check)))
     if n_check == n_atoms:
         check_indices = list(range(n_atoms))
@@ -707,23 +772,31 @@ def audit_conservative_forces(
             xm = xyz.copy()
             xp[i, axis] += step_A
             xm[i, axis] -= step_A
-            ep = backend.evaluate(zs, xp, total_charge=total_charge).energy_kcal_mol
-            em = backend.evaluate(zs, xm, total_charge=total_charge).energy_kcal_mol
+            if isinstance(backend, AnalyticalNonbondedBackend) and frozen_excl is not None:
+                ep = backend.evaluate(zs, xp, total_charge=total_charge, exclusion_pairs=frozen_excl).energy_kcal_mol
+                em = backend.evaluate(zs, xm, total_charge=total_charge, exclusion_pairs=frozen_excl).energy_kcal_mol
+            else:
+                ep = backend.evaluate(zs, xp, total_charge=total_charge).energy_kcal_mol
+                em = backend.evaluate(zs, xm, total_charge=total_charge).energy_kcal_mol
             f_fd = -(ep - em) / (2.0 * step_A)
             errs.append(float(abs(f_analytic[i, axis] - f_fd)))
 
     max_err = max(errs)
     rms_err = float(np.sqrt(np.mean(np.square(errs))))
+    frac_checked = float(len(errs)) / float(max(n_comp_total, 1))
     passed = max_err <= float(tolerance_kcal_mol_A)
     summary = (
         f"Conservative-force audit ({backend.name}): {'PASSED' if passed else 'FAILED'} — "
-        f"max|F + grad E| = {max_err:.5f} kcal/(mol*A) (tol={tolerance_kcal_mol_A:.4g}, checked {len(errs)} components)."
+        f"max|F + grad E| = {max_err:.5f} kcal/(mol*A) (tol={tolerance_kcal_mol_A:.4g}, "
+        f"checked {len(errs)}/{n_comp_total} components = {100.0 * frac_checked:.1f}%)."
     )
     return ConservativeForceAuditReport(
         backend_name=backend.name,
         passed=passed,
         step_A=float(step_A),
         n_components_checked=len(errs),
+        n_components_total=n_comp_total,
+        fraction_components_checked=frac_checked,
         max_abs_error_kcal_mol_A=max_err,
         rms_error_kcal_mol_A=rms_err,
         tolerance_kcal_mol_A=float(tolerance_kcal_mol_A),

@@ -185,6 +185,8 @@ def analyze_electrostatics(
 
     starts = struc.get_residue_starts(arr, add_exclusive_stop=True)
     res_span_map: dict[tuple[str, int, str], tuple[int, int]] = {}
+    atom_res_key_idx = np.full(len(arr), -1, dtype=np.int64)
+    res_key_to_int: dict[tuple[str, int, str], int] = {}
     for k in range(len(starts) - 1):
         s0, s1 = int(starts[k]), int(starts[k + 1])
         key = (
@@ -194,20 +196,51 @@ def analyze_electrostatics(
         )
         if key not in res_span_map:
             res_span_map[key] = (s0, s1)
+            res_key_to_int[key] = len(res_key_to_int)
+        atom_res_key_idx[s0:s1] = res_key_to_int[key]
+
+    # Identify disulfide-bonded cystines (SG-SG <= 2.6 A): covalently bridged cystines lack a
+    # titratable free thiol proton and MUST NOT be counted as ionizable Cys(-) sites!
+    disulfide_cys_keys: set[tuple[str, int, str]] = set()
+    cys_sg_coords: list[np.ndarray] = []
+    cys_sg_keys: list[tuple[str, int, str]] = []
+    for res in pose.residues:
+        rn_u = res.res_name.strip().upper()
+        if rn_u in ("CYS", "CYX", "CYD"):
+            key = (res.chain_id, res.res_id, res.ins_code)
+            if rn_u in ("CYX", "CYD"):
+                disulfide_cys_keys.add(key)
+            span = res_span_map.get(key)
+            if span is not None:
+                s0, s1 = span
+                sg_hit = np.flatnonzero(arr.atom_name[s0:s1] == "SG")
+                if sg_hit.size > 0:
+                    cys_sg_coords.append(arr.coord[s0 + int(sg_hit[0])].astype(np.float64))
+                    cys_sg_keys.append(key)
+    if len(cys_sg_coords) >= 2:
+        from scipy.spatial import cKDTree
+
+        sg_tree = cKDTree(np.vstack(cys_sg_coords))
+        for si, sj in sg_tree.query_pairs(r=2.6):
+            if cys_sg_keys[si] != cys_sg_keys[sj]:
+                disulfide_cys_keys.add(cys_sg_keys[si])
+                disulfide_cys_keys.add(cys_sg_keys[sj])
 
     site_labels: list[str] = []
     site_chains: list[str] = []
     site_coords: list[np.ndarray] = []
     site_charges: list[float] = []
     site_alphas: list[float] = []
+    site_res_ints: list[int] = []
     net_q = 0.0
 
     for res in pose.residues:
-        q = float(residue_charge_at_ph(res.res_name, ph=ph))
+        rkey = (res.chain_id, res.res_id, res.ins_code)
+        q = 0.0 if rkey in disulfide_cys_keys else float(residue_charge_at_ph(res.res_name, ph=ph))
         net_q += q
         if abs(q) < 0.05:
             continue
-        span = res_span_map.get((res.chain_id, res.res_id, res.ins_code))
+        span = res_span_map.get(rkey)
         if span is None:
             continue
         s0, s1 = span
@@ -223,6 +256,7 @@ def analyze_electrostatics(
         site_coords.append(arr.coord[idx0].astype(np.float64))
         site_charges.append(q)
         site_alphas.append(float(ATOMIC_POLARIZABILITY_A3.get(elem_j, 1.334)))
+        site_res_ints.append(res_key_to_int.get(rkey, -2))
 
     n_sites = len(site_coords)
     total_e = 0.0
@@ -283,6 +317,8 @@ def analyze_electrostatics(
             q_pts = np.vstack(site_coords)
             qs = np.array(site_charges, dtype=np.float64)
             q_alphas = np.array(site_alphas, dtype=np.float64)  # [S]
+            h_res_idx = atom_res_key_idx[h_idx]
+            q_res_idx = np.asarray(site_res_ints, dtype=np.int64)
 
             pair_arr = cKDTree(h_coords).query_ball_tree(cKDTree(q_pts), r=float(cutoff_A))
             lens = np.fromiter((len(lst) for lst in pair_arr), dtype=np.int64, count=len(pair_arr))
@@ -292,7 +328,8 @@ def analyze_electrostatics(
                 qi_p = np.fromiter((j for lst in pair_arr for j in lst), dtype=np.int64, count=total_pairs)
                 dvec = h_coords[hi_p] - q_pts[qi_p]
                 r2 = np.einsum("ij,ij->i", dvec, dvec)
-                valid = r2 >= (2.2 * 2.2)
+                # Exclude intra-residue self-polarization (same residue as charged site) & r < 2.2 A
+                valid = (r2 >= (2.2 * 2.2)) & (h_res_idx[hi_p] != q_res_idx[qi_p])
                 if np.any(valid):
                     hi_v = hi_p[valid]
                     qi_v = qi_p[valid]

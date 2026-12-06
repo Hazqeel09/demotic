@@ -21,6 +21,7 @@ can steer denoising trajectories away from physical failure basins BEFORE foldin
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -210,13 +211,15 @@ def differentiable_sap_loss(
     hydro_weights: torch.Tensor,
     *,
     burial_cutoff: float = 6.5,
-    burial_n0: float = 20.0,
+    burial_n0: float = 42.0,
     patch_radius: float = 5.0,
 ) -> torch.Tensor:
     """Smooth differentiable 3D Surface Aggregation Propensity (dSAP) penalty ``(B,)``.
 
     Penalizes solvent-exposed hydrophobic patches ``(1 - burial(i)) * hydro(i)`` clustered
     within ``patch_radius`` Angstroms — steering denoising trajectories away from aggregation traps.
+    Calibrated with ``burial_n0 = 42.0`` (matching ``differentiable_buns_loss`` on experimental
+    crystal structures) and zero-pedestal shifted softplus so purely hydrophilic surfaces yield ``0.0``.
     """
     x, _ = _ensure_batched(coords)
     n = x.shape[1]
@@ -236,7 +239,10 @@ def differentiable_sap_loss(
     patch_sap = torch.bmm(patch_w, atom_contrib.unsqueeze(-1)).squeeze(-1) / (
         torch.sum(patch_w, dim=-1) + 1e-6
     )
-    return torch.sum(F.softplus(patch_sap, beta=6.0), dim=1)
+    # Subtract the exact softplus(0, beta=6) = ln(2)/6 pedestal and clamp at 0 so hydrophilic
+    # atoms (patch_sap <= 0) contribute strictly 0.0 instead of O(N * 0.1155) baseline drift!
+    pedestal = math.log(2.0) / 6.0
+    return torch.sum(torch.clamp(F.softplus(patch_sap, beta=6.0) - pedestal, min=0.0), dim=1)
 
 
 @dataclass(frozen=True)
@@ -498,6 +504,8 @@ class PhysicsSteeringGuide:
                 same_residue_mask=self.same_residue_mask,
                 donor_mask=self.donor_mask,
                 acceptor_mask=self.acceptor_mask,
+                partner_a_mask=self.target_mask,
+                partner_b_mask=self.binder_mask,
             )
             terms["buns"] = l_buns
             total = total + self.weights.buns * l_buns

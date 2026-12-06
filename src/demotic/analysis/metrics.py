@@ -348,16 +348,50 @@ _GLY_ALLOWED = (
 def compute_ramachandran(pose: Pose) -> RamachandranReport:
     """Compute backbone (phi, psi, omega) angles and 5-class rectangular Lovell-inspired Ramachandran basins.
 
-    Classifies residues into Gly, Pro, pre-Pro, Ile/Val, and general basins using rectangular
-    approximations inspired by Lovell et al. (2003) (distinct from full kernel-density Top8000 contours).
+    Classifies amino-acid polymer residues into Gly, Pro, pre-Pro, Ile/Val, and general basins using
+    rectangular approximations inspired by Lovell et al. (2003) (distinct from full kernel-density
+    Top8000 contours). Strictly filters to polymer amino acids before calling Biotite
+    ``dihedral_backbone`` so bound ligands/ions/nucleic acids never shift residue alignment.
     """
+    from demotic.core.io import CANONICAL_AA3
+
+    _aa_names = CANONICAL_AA3 | {"CYX", "CYD", "HID", "HIE", "HIP", "HSP", "ASH", "GLH", "LYN"}
     arr = pose.to_atom_array()
-    phi_rad, psi_rad, omega_rad = struc.dihedral_backbone(arr)
+    aa_mask = (~arr.hetero) & np.isin(arr.res_name, list(_aa_names))
+    aa_arr = arr[aa_mask]
+    if len(aa_arr) == 0:
+        empty = np.zeros(0, dtype=np.float64)
+        return RamachandranReport(
+            n_evaluated=0,
+            n_favored=0,
+            n_allowed=0,
+            n_outliers=0,
+            favored_pct=0.0,
+            allowed_pct=0.0,
+            outlier_pct=0.0,
+            n_cis_peptides=0,
+            n_cis_nonpro=0,
+            outlier_residues=[],
+            phi_deg=empty,
+            psi_deg=empty.copy(),
+            omega_deg=empty.copy(),
+        )
+
+    phi_rad, psi_rad, omega_rad = struc.dihedral_backbone(aa_arr)
     phi_deg = np.rad2deg(phi_rad)
     psi_deg = np.rad2deg(psi_rad)
     omega_deg = np.rad2deg(omega_rad)
 
-    residues = pose.residues
+    # Extract aligned per-residue metadata directly from aa_arr starts (1-to-1 with dihedral_backbone!)
+    starts = struc.get_residue_starts(aa_arr, add_exclusive_stop=False)
+    aa_res_meta: list[tuple[str, str, str]] = []
+    for s0 in starts:
+        ch = str(aa_arr.chain_id[int(s0)]).strip() or "A"
+        rnum = int(aa_arr.res_id[int(s0)])
+        ic = str(aa_arr.ins_code[int(s0)]).strip()
+        rname = str(aa_arr.res_name[int(s0)]).strip().upper()
+        aa_res_meta.append((ch, f"{ch}:{rnum}{ic}", rname))
+
     n_eval = 0
     n_fav = 0
     n_all = 0
@@ -366,18 +400,18 @@ def compute_ramachandran(pose: Pose) -> RamachandranReport:
     n_cis_nonpro = 0
     outliers: list[str] = []
 
-    limit = min(len(residues), len(phi_deg))
+    limit = min(len(aa_res_meta), len(phi_deg))
     for i in range(limit):
-        res = residues[i]
+        ch_i, lbl_i, rname_i = aa_res_meta[i]
         w = float(omega_deg[i])
         if np.isfinite(w) and abs(w) < 30.0:
             n_cis += 1
             # Biotite's omega[i] is the peptide bond between residue i and residue i+1 (CA_i-C_i-N_{i+1}-CA_{i+1});
-            # a cis X-Pro peptide bond is therefore indexed by residues[i + 1].res_name == "PRO"!
+            # a cis X-Pro peptide bond is therefore indexed by aa_res_meta[i + 1].res_name == "PRO"!
             next_is_pro = (
-                (i + 1) < len(residues)
-                and residues[i + 1].chain_id == res.chain_id
-                and residues[i + 1].res_name == "PRO"
+                (i + 1) < len(aa_res_meta)
+                and aa_res_meta[i + 1][0] == ch_i
+                and aa_res_meta[i + 1][2] == "PRO"
             )
             if not next_is_pro:
                 n_cis_nonpro += 1
@@ -389,17 +423,17 @@ def compute_ramachandran(pose: Pose) -> RamachandranReport:
         n_eval += 1
 
         next_is_pro_same_chain = (
-            (i + 1) < len(residues)
-            and residues[i + 1].chain_id == res.chain_id
-            and residues[i + 1].res_name == "PRO"
+            (i + 1) < len(aa_res_meta)
+            and aa_res_meta[i + 1][0] == ch_i
+            and aa_res_meta[i + 1][2] == "PRO"
         )
-        if res.res_name == "GLY":
+        if rname_i == "GLY":
             fav_boxes, all_boxes = _GLY_FAVORED, _GLY_ALLOWED
-        elif res.res_name == "PRO":
+        elif rname_i == "PRO":
             fav_boxes, all_boxes = _PRO_FAVORED, _PRO_ALLOWED
         elif next_is_pro_same_chain:
             fav_boxes, all_boxes = _PREPRO_FAVORED, _PREPRO_ALLOWED
-        elif res.res_name in ("ILE", "VAL"):
+        elif rname_i in ("ILE", "VAL"):
             fav_boxes, all_boxes = _ILE_VAL_FAVORED, _ILE_VAL_ALLOWED
         else:
             fav_boxes, all_boxes = _GEN_FAVORED, _GEN_ALLOWED
@@ -410,7 +444,7 @@ def compute_ramachandran(pose: Pose) -> RamachandranReport:
             n_all += 1
         else:
             n_out += 1
-            outliers.append(f"{res.pdb_label}:{res.res_name}({ph:.1f},{ps:.1f})")
+            outliers.append(f"{lbl_i}:{rname_i}({ph:.1f},{ps:.1f})")
 
     denom = max(n_eval, 1)
     return RamachandranReport(
@@ -439,6 +473,9 @@ def _extract_atoms(
     if atom_names is not None:
         allowed_list = [a.strip().upper() for a in atom_names]
         atom_mask = np.isin(arr.atom_name, allowed_list)
+        # Prevent HETATM metal ions (e.g. calcium ion `CA`) from contaminating polymer backbone atom extraction!
+        if set(allowed_list) <= {"N", "CA", "C", "O", "CB"}:
+            atom_mask = atom_mask & (~arr.hetero)
     else:
         atom_mask = ~np.isin(arr.element, ["H", "D"])
 
