@@ -115,16 +115,22 @@ def parse_interface_spec(
     return pa, pb
 
 
-def _coords_to_f64_numpy(coords: Any) -> Any:
+def _coords_to_f64_numpy(coords: object) -> np.ndarray:
     """Convert any array-like or CPU/CUDA PyTorch tensor to a float64 NumPy array without eager torch import."""
-    import numpy as np
-
-    if hasattr(coords, "detach") and hasattr(coords, "cpu"):
-        coords = coords.detach().cpu().numpy()
+    detach = getattr(coords, "detach", None)
+    cpu = getattr(coords, "cpu", None)
+    if callable(detach) and callable(cpu):
+        detached = detach()
+        to_cpu = getattr(detached, "cpu", None)
+        if callable(to_cpu):
+            on_cpu = to_cpu()
+            to_np = getattr(on_cpu, "numpy", None)
+            if callable(to_np):
+                return np.asarray(to_np(), dtype=np.float64)
     return np.asarray(coords, dtype=np.float64)
 
 
-def canonical_se3_frame(coords: Any) -> tuple[Any, Any]:
+def canonical_se3_frame(coords: object) -> tuple[np.ndarray, np.ndarray]:
     """Compute a deterministic, right-handed SO(3) principal-axis frame ``(centroid [3], rot [3, 3])``.
 
     Applying ``(xyz - centroid) @ rot`` maps coordinates into an SE(3)-invariant frame preserving
@@ -132,8 +138,6 @@ def canonical_se3_frame(coords: Any) -> tuple[Any, Any]:
     frame computed on a bound complex to both complex and separated-partner SASA evaluations
     eliminates Lee-Richards Z-axis slicing mismatch between bound and unbound states.
     """
-    import numpy as np
-
     c = _coords_to_f64_numpy(coords)
     if c.ndim != 2 or c.shape[1] != 3 or len(c) == 0:
         return np.zeros(3, dtype=np.float64), np.eye(3, dtype=np.float64)
@@ -159,18 +163,16 @@ def canonical_se3_frame(coords: Any) -> tuple[Any, Any]:
 
 
 def canonicalize_se3_coords(
-    coords: Any,
+    coords: object,
     *,
-    frame: tuple[Any, Any] | None = None,
-) -> Any:
+    frame: tuple[np.ndarray, np.ndarray] | None = None,
+) -> np.ndarray:
     """Map 3D coordinates ``(N, 3)`` into a deterministic, right-handed SO(3) principal-axis frame.
 
     When ``frame=(centroid, rot)`` from :func:`canonical_se3_frame` is supplied, transforms
     ``coords`` into that shared frame (guaranteeing identical Z-slicing planes across bound and
     unbound partner evaluations).
     """
-    import numpy as np
-
     c = _coords_to_f64_numpy(coords)
     if c.ndim != 2 or c.shape[1] != 3 or len(c) == 0:
         return c.copy()
