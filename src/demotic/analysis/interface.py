@@ -30,6 +30,13 @@ from demotic.analysis.surface import (
     compute_shape_complementarity,
     compute_void_packing_score,
 )
+from demotic.core.evidence import (
+    DemoticReport,
+    EpistemicLabel,
+    Evidence,
+    evidence_from_method,
+    lattice_meet,
+)
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance
 from demotic.movers.packing import PackRotamersMover, TaskSpec
@@ -44,7 +51,7 @@ from demotic.types import HYDROPHOBIC_AA1, EnergyValue
 
 
 @dataclass(frozen=True)
-class InterfaceReport:
+class InterfaceReport(DemoticReport):
     """Comprehensive biophysical report for a protein–protein or protein–peptide interface."""
 
     partner_a: tuple[str, ...]
@@ -102,39 +109,39 @@ class InterfaceReport:
             return None
         return EnergyValue(self.openmm_dG_mmgbsa_kcal_mol, "kcal/mol")
 
+    @property
+    def sc_evidence(self) -> Evidence[float]:
+        """Typed epistemic Evidence for Connolly shape complementarity."""
+        return evidence_from_method(float(self.sc_value), "connolly_sc", unit="dimensionless")
+
+    @property
+    def dG_separated_evidence(self) -> Evidence[float]:
+        """Typed epistemic Evidence for Rosetta beta2016 dG_separated."""
+        return evidence_from_method(float(self.dG_separated), "rosetta_beta2016", unit="REU")
+
+    @property
+    def epistemic_label(self) -> EpistemicLabel:
+        """Composed Denning-lattice meet across Sc, Rosetta dG, BUNS, and void packing."""
+        labels: list[EpistemicLabel] = [
+            self.sc_evidence.label,
+            self.dG_separated_evidence.label,
+            evidence_from_method(int(self.delta_unsat_hbonds), "hbonds_and_buns", unit="count").label,
+            evidence_from_method(float(self.packstat), "void_packing_score", unit="dimensionless").label,
+        ]
+        if self.openmm_dG_mmgbsa_kcal_mol is not None:
+            labels.append(
+                evidence_from_method(
+                    float(self.openmm_dG_mmgbsa_kcal_mol),
+                    "openmm_md_stability",
+                    unit="kcal/mol",
+                ).label
+            )
+        return lattice_meet(*labels, allow_mixed_units=True)
+
     def to_dict(self) -> dict[str, object]:
-        return {
-            "partner_a": list(self.partner_a),
-            "partner_b": list(self.partner_b),
-            "dG_separated": self.dG_separated,
-            "dG_separated_std": self.dG_separated_std,
-            "dG_cross": self.dG_cross,
-            "dG_per_dSASA": self.dG_per_dSASA,
-            "complex_score": self.complex_score,
-            "separated_score": self.separated_score,
-            "dSASA_int": self.dSASA_int,
-            "dSASA_polar": self.dSASA_polar,
-            "dSASA_hydrophobic": self.dSASA_hydrophobic,
-            "sc_value": self.sc_value,
-            "sc_median_distance": self.sc_median_distance,
-            "sc_trimmed_area": self.sc_trimmed_area,
-            "packstat": self.packstat,
-            "interface_packstat": self.interface_packstat,
-            "interface_hbonds": self.interface_hbonds,
-            "interface_hbond_energy": self.interface_hbond_energy,
-            "delta_unsat_hbonds": self.delta_unsat_hbonds,
-            "interface_salt_bridges": self.interface_salt_bridges,
-            "interface_nres_a": self.interface_nres_a,
-            "interface_nres_b": self.interface_nres_b,
-            "interface_residues_a": self.interface_residues_a,
-            "interface_residues_b": self.interface_residues_b,
-            "interface_hydrophobicity_pct": self.interface_hydrophobicity_pct,
-            "dG_terms": self.dG_terms,
-            "per_residue_dG": self.per_residue_dG,
-            "unsat_hbond_atoms": self.unsat_hbond_atoms,
-            "openmm_dG_mmgbsa_kcal_mol": self.openmm_dG_mmgbsa_kcal_mol,
-            "provenance": self.provenance.to_dict() if self.provenance else None,
-        }
+        d = super().to_dict()
+        d["epistemic_label"] = self.epistemic_label.to_dict()
+        return d
 
 
 def _parse_interface_spec(

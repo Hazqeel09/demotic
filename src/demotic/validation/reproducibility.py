@@ -23,6 +23,7 @@ from typing import Any, Literal
 import numpy as np
 from scipy.stats import f as f_dist
 
+from demotic.core.evidence import DemoticReport
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
 from demotic.core.utils import wilson_ci95 as _wilson_ci95
 from demotic.theorems import TheoremCertificate, certify_reliability_and_evalue
@@ -559,7 +560,7 @@ def summarize_ensemble_metric(
 
 
 @dataclass(frozen=True)
-class EnsembleScoreReport:
+class EnsembleScoreReport(DemoticReport):
     """Generic multi-draw ensemble scoring report for any stochastic model or biophysical scorer."""
 
     fn_name: str
@@ -569,24 +570,6 @@ class EnsembleScoreReport:
     joint_convergence_ci95: tuple[float, float] | None
     floors: dict[str, tuple[FloorDirection, float]] = field(default_factory=dict)
     provenance: ProvenanceStamp | None = None
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "fn_name": self.fn_name,
-            "n_draws": self.n_draws,
-            "joint_convergence_rate": (
-                None
-                if self.joint_convergence_rate is None
-                else round(self.joint_convergence_rate, 4)
-            ),
-            "joint_convergence_ci95": (
-                None
-                if self.joint_convergence_ci95 is None
-                else [round(self.joint_convergence_ci95[0], 4), round(self.joint_convergence_ci95[1], 4)]
-            ),
-            "metrics": {k: v.to_dict() for k, v in self.metrics.items()},
-            "provenance": self.provenance.to_dict() if self.provenance else None,
-        }
 
 
 def score_ensemble(

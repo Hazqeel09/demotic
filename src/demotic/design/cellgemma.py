@@ -56,7 +56,15 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 import numpy as np
 
-from demotic.core.evidence import MethodProvenance, get_method_provenance
+from demotic.core.evidence import (
+    DemoticReport,
+    EpistemicLabel,
+    Evidence,
+    MethodProvenance,
+    evidence_from_method,
+    get_method_provenance,
+    lattice_meet,
+)
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
 from demotic.types import EpistemicTypeError, ValidationScope
 
@@ -260,7 +268,7 @@ MHC1_PRESENTATION_GENES: tuple[str, ...] = ("HLA-A", "HLA-B", "B2M", "TAP1", "TA
 
 
 @dataclass(frozen=True)
-class CellSentence:
+class CellSentence(DemoticReport):
     """Expression-ranked whole-gene token sequence (CellGemma / Cell2Sentence format)."""
 
     cell_type: str
@@ -280,14 +288,11 @@ class CellSentence:
         return float(self.expression_tpm.get(gene.strip().upper(), 0.0))
 
     def to_dict(self) -> dict[str, object]:
-        return {
-            "cell_type": self.cell_type,
-            "tissue": self.tissue,
-            "donor_id": self.donor_id,
-            "n_genes": len(self.ordered_genes),
-            "top_genes": list(self.ordered_genes[:25]),
-            "sentence_preview": self.as_text(max_genes=32),
-        }
+        d = super().to_dict()
+        d["n_genes"] = len(self.ordered_genes)
+        d["top_genes"] = list(self.ordered_genes[:25])
+        d["sentence_preview"] = self.as_text(max_genes=32)
+        return d
 
 
 def encode_cell_sentence(
@@ -342,7 +347,7 @@ def decode_cell_sentence(sentence_text: str) -> tuple[str, str, tuple[str, ...]]
 
 
 @dataclass(frozen=True)
-class PerturbationSpec:
+class PerturbationSpec(DemoticReport):
     """Strictly typed CellGemma perturbation specification across all 4 classes + combinations."""
 
     name: str
@@ -368,20 +373,13 @@ class PerturbationSpec:
             raise ValueError("crispr PerturbationSpec requires non-empty target_genes.")
 
     def to_dict(self) -> dict[str, object]:
-        return {
-            "name": self.name,
-            "perturbation_class": self.perturbation_class,
-            "smiles": self.smiles,
-            "target_genes": list(self.target_genes),
-            "edit_mode": self.edit_mode,
-            "dose_uM": self.dose_uM,
-            "duration_h": self.duration_h,
-            "n_components": len(self.components),
-        }
+        d = super().to_dict()
+        d["n_components"] = len(self.components)
+        return d
 
 
 @dataclass(frozen=True)
-class DifferentialExpressionShift:
+class DifferentialExpressionShift(DemoticReport):
     """Two-stage CellGemma perturbation shift: Stage-1 ranked residual tokens + Stage-2 continuous LFC/TPM."""
 
     perturbation_name: str
@@ -404,6 +402,19 @@ class DifferentialExpressionShift:
     )
     provenance: ProvenanceStamp | None = None
 
+    @property
+    def shift_evidence(self) -> Evidence[float]:
+        """Typed epistemic Evidence for this shift's antigen-presentation LFC (honors Stage-1 rank_ordinal)."""
+        return Evidence(
+            value=float(self.antigen_presentation_delta_lfc),
+            label=EpistemicLabel(
+                fidelity=self.method_provenance.fidelity,
+                validation_scope=self.method_provenance.validation_scope,
+                unit="log2_fc" if self.is_continuous_lfc else "rank_ordinal",
+                source_method=self.method_provenance.method_id,
+            ),
+        )
+
     def require_continuous_lfc(self, *, context: str = "quantitative LFC/TPM calculation") -> DifferentialExpressionShift:
         """Fail loud with ``EpistemicTypeError`` if this shift carries only dimensionless ``rank_ordinal`` scores."""
         if not self.is_continuous_lfc:
@@ -415,26 +426,11 @@ class DifferentialExpressionShift:
         return self
 
     def to_dict(self) -> dict[str, object]:
-        return {
-            "perturbation_name": self.perturbation_name,
-            "perturbation_class": self.perturbation_class,
-            "cell_type": self.cell_type,
-            "backend_name": self.backend_name,
-            "is_continuous_lfc": self.is_continuous_lfc,
-            "ranked_residual_tokens": list(self.ranked_residual_tokens[:40]),
-            "residual_lfc": {k: round(v, 4) for k, v in self.residual_lfc.items()},
-            "total_lfc": {k: round(v, 4) for k, v in self.total_lfc.items()},
-            "post_expression_tpm": {k: round(v, 3) for k, v in self.post_expression_tpm.items()},
-            "upregulated_genes": [[g, round(v, 4)] for g, v in self.upregulated_genes[:20]],
-            "downregulated_genes": [[g, round(v, 4)] for g, v in self.downregulated_genes[:20]],
-            "activated_resistance_pathways": list(self.activated_resistance_pathways),
-            "antigen_presentation_delta_lfc": round(self.antigen_presentation_delta_lfc, 4),
-            "method_provenance": self.method_provenance.to_dict(),
-            "is_prediction": True,
-            "not_wet_lab_evidence": True,
-            "summary": self.summary,
-            "provenance": self.provenance.to_dict() if self.provenance else None,
-        }
+        d = super().to_dict()
+        d["is_prediction"] = True
+        d["not_wet_lab_evidence"] = True
+        d["epistemic_label"] = self.shift_evidence.label.to_dict()
+        return d
 
 
 # ---------------------------------------------------------------------------
@@ -1321,7 +1317,7 @@ def discover_cellgemma_backend(
 
 
 @dataclass(frozen=True)
-class VirtualCellCoDesignReport:
+class VirtualCellCoDesignReport(DemoticReport):
     """Unified multi-scale report coupling CellGemma perturbation shifts with 3D structure, TME BSB & Lean-4 proofs."""
 
     target_gene: str
@@ -1368,51 +1364,28 @@ class VirtualCellCoDesignReport:
     summary: str
     provenance: ProvenanceStamp | None = None
 
+    @property
+    def epistemic_label(self) -> EpistemicLabel:
+        """Composed Denning-lattice meet across virtual-cell shifts and biophysical transport/electrostatics."""
+        labels: list[EpistemicLabel] = [self.blockade_shift.shift_evidence.label]
+        if self.priming_shift is not None:
+            labels.append(self.priming_shift.shift_evidence.label)
+        if self.acidic_tme_electrostatic_shift_kcal_mol is not None:
+            labels.append(
+                evidence_from_method(
+                    self.acidic_tme_electrostatic_shift_kcal_mol,
+                    "screened_debye_huckel_thole",
+                    unit="kcal/mol",
+                ).label
+            )
+        return lattice_meet(*labels, allow_mixed_units=True)
+
     def to_dict(self) -> dict[str, object]:
-        return {
-            "target_gene": self.target_gene,
-            "backend_name": self.backend_name,
-            "strategy": self.strategy,
-            "pre_tumor_tpm": round(self.pre_tumor_tpm, 3),
-            "post_tumor_tpm": round(self.post_tumor_tpm, 3),
-            "target_fold_lift": round(self.target_fold_lift, 3),
-            "pre_selectivity_ratio": round(self.pre_selectivity_ratio, 3),
-            "post_selectivity_ratio": round(self.post_selectivity_ratio, 3),
-            "worst_healthy_organ": self.worst_healthy_organ,
-            "max_healthy_post_tpm": round(self.max_healthy_post_tpm, 3),
-            "trojan_horse_off_tumor_flag": self.trojan_horse_off_tumor_flag,
-            "preferred_modality": self.preferred_modality,
-            "recommended_modality": self.recommended_modality,
-            "median_vessel_distance_um": round(self.median_vessel_distance_um, 2),
-            "pre_penetration_um_by_modality": {k: round(v, 2) for k, v in self.pre_penetration_um_by_modality.items()},
-            "post_penetration_um_by_modality": {k: round(v, 2) for k, v in self.post_penetration_um_by_modality.items()},
-            "bsb_collapse_detected": self.bsb_collapse_detected,
-            "turing_fisher_certificate": self.turing_fisher_certificate.to_dict(),
-            "spatial_tme_report": self.spatial_tme_report.to_dict() if self.spatial_tme_report else None,
-            "priming_shift": self.priming_shift.to_dict() if self.priming_shift else None,
-            "blockade_shift": self.blockade_shift.to_dict(),
-            "escape_receptors_surface": [[g, round(v, 4)] for g, v in self.escape_receptors_surface],
-            "escape_buffers_intracellular": [[g, round(v, 4)] for g, v in self.escape_buffers_intracellular],
-            "preemptive_bispecific_partners": list(self.preemptive_bispecific_partners),
-            "epistasis_certificate": self.epistasis_certificate.to_dict() if self.epistasis_certificate else None,
-            "resistance_certificate": self.resistance_certificate.to_dict(),
-            "selectivity_certificate": self.selectivity_certificate.to_dict(),
-            "mhc1_presentation_lift_lfc": round(self.mhc1_presentation_lift_lfc, 4),
-            "immunogenicity_amplification_factor": round(self.immunogenicity_amplification_factor, 3),
-            "hla_report": self.hla_report.to_dict() if self.hla_report else None,
-            "effective_amplified_hla_burden": None
-            if self.effective_amplified_hla_burden is None
-            else round(self.effective_amplified_hla_burden, 4),
-            "acidic_tme_electrostatic_shift_kcal_mol": None
-            if self.acidic_tme_electrostatic_shift_kcal_mol is None
-            else round(self.acidic_tme_electrostatic_shift_kcal_mol, 4),
-            "do_not_do": list(self.do_not_do),
-            "recommended_next_calls": [dict(c) for c in self.recommended_next_calls],
-            "is_prediction": True,
-            "not_wet_lab_evidence": True,
-            "summary": self.summary,
-            "provenance": self.provenance.to_dict() if self.provenance else None,
-        }
+        d = super().to_dict()
+        d["is_prediction"] = True
+        d["not_wet_lab_evidence"] = True
+        d["epistemic_label"] = self.epistemic_label.to_dict()
+        return d
 
 
 def _tpm_to_interstitial_antigen_nM(tpm: float, *, nM_per_tpm: float = 20.0) -> float:

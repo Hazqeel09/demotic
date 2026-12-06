@@ -13,7 +13,9 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from typing import ClassVar
 
+from demotic.core.evidence import DemoticReport
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_pose
 from demotic.design.scanning import MutationScanResult, _run_batched_mutations
@@ -50,8 +52,10 @@ class AppliedRepair:
 
 
 @dataclass(frozen=True)
-class RepairReport:
+class RepairReport(DemoticReport):
     """Full open-box provenance of a closed-loop ``DesignRepairer`` run with joint verification & rollback."""
+
+    _NON_SERIALIZED_FIELDS: ClassVar[frozenset[str]] = frozenset({"repaired_pose"})
 
     before_diagnosis: DiagnosticReport
     after_diagnosis: DiagnosticReport
@@ -87,43 +91,23 @@ class RepairReport:
         )
 
     def to_dict(self) -> dict[str, object]:
-        return {
-            "n_candidates_tested": len(self.tested_candidates),
-            "applied_repairs": [r.to_dict() for r in self.applied_repairs],
-            "relaxed": self.relaxed,
-            "joint_verified": self.joint_verified,
-            "rolled_back": self.rolled_back,
-            "goodhart_rollback": self.goodhart_rollback,
-            "rollback_reason": self.rollback_reason,
-            "verify_score_before": (
-                None if self.verify_score_before is None else round(self.verify_score_before, 4)
-            ),
-            "verify_score_after": (
-                None if self.verify_score_after is None else round(self.verify_score_after, 4)
-            ),
-            "geometry_source": self.geometry_source,
-            "epistasis_delta": (
-                None if self.epistasis_delta is None else round(self.epistasis_delta, 4)
-            ),
-            "epistasis_certificate": (
-                self.epistasis_certificate.to_dict() if self.epistasis_certificate is not None else None
-            ),
-            "delta_total_score": round(self.delta_total_score, 3),
-            "delta_dG_separated": (
-                round(self.delta_dG_separated, 3) if self.delta_dG_separated is not None else None
-            ),
-            "gates_before": {
-                "pass": self.before_diagnosis.n_pass,
-                "warn": self.before_diagnosis.n_warn,
-                "fail": self.before_diagnosis.n_fail,
-            },
-            "gates_after": {
-                "pass": self.after_diagnosis.n_pass,
-                "warn": self.after_diagnosis.n_warn,
-                "fail": self.after_diagnosis.n_fail,
-            },
-            "provenance": self.provenance.to_dict() if self.provenance else None,
+        d = super().to_dict()
+        d["n_candidates_tested"] = len(self.tested_candidates)
+        d["delta_total_score"] = round(self.delta_total_score, 3)
+        d["delta_dG_separated"] = (
+            round(self.delta_dG_separated, 3) if self.delta_dG_separated is not None else None
+        )
+        d["gates_before"] = {
+            "pass": self.before_diagnosis.n_pass,
+            "warn": self.before_diagnosis.n_warn,
+            "fail": self.before_diagnosis.n_fail,
         }
+        d["gates_after"] = {
+            "pass": self.after_diagnosis.n_pass,
+            "warn": self.after_diagnosis.n_warn,
+            "fail": self.after_diagnosis.n_fail,
+        }
+        return d
 
 
 class DesignRepairer:

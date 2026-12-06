@@ -33,6 +33,7 @@ from typing import Literal
 import numpy as np
 from scipy.stats import kendalltau, norm
 
+from demotic.core.evidence import DemoticReport
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
 
 ActionKind = Literal[
@@ -50,7 +51,7 @@ ActionKind = Literal[
 
 
 @dataclass(frozen=True)
-class CandidateBelief:
+class CandidateBelief(DemoticReport):
     """Current posterior belief about a candidate design's decision utility."""
 
     candidate_id: str
@@ -58,14 +59,6 @@ class CandidateBelief:
     std_utility: float  # epistemic + measurement uncertainty (>= 0)
     is_vetoed: bool = False
     metadata: dict[str, object] = field(default_factory=dict)
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "candidate_id": self.candidate_id,
-            "mean_utility": round(self.mean_utility, 5),
-            "std_utility": round(self.std_utility, 5),
-            "is_vetoed": self.is_vetoed,
-        }
 
 
 @dataclass(frozen=True)

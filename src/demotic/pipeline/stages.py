@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from demotic.core.evidence import DemoticReport
 from demotic.core.provenance import (
     ProvenanceStamp,
     capture_provenance,
@@ -37,7 +38,7 @@ class StageIntegrityError(DemoticError, RuntimeError):
 
 
 @dataclass(frozen=True)
-class StageRecord:
+class StageRecord(DemoticReport):
     """Immutable metadata record for a single completed pipeline stage."""
 
     name: str
@@ -50,15 +51,9 @@ class StageRecord:
     dependency_hash: str = ""
 
     def to_dict(self) -> dict[str, object]:
-        return {
-            "name": self.name,
-            "inputs_hash": self.inputs_hash,
-            "dependency_hash": self.dependency_hash or self.inputs_hash,
-            "output_hash": self.output_hash,
-            "output_path": self.output_path,
-            "elapsed_s": round(self.elapsed_s, 4),
-            "timestamp_utc": self.timestamp_utc,
-        }
+        d = super().to_dict()
+        d["dependency_hash"] = self.dependency_hash or self.inputs_hash
+        return d
 
 
 def _atomic_write_json(path: Path, payload: Any) -> None:

@@ -13,13 +13,14 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from demotic.core.evidence import DemoticReport
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_pose
 from demotic.theorems import (
@@ -68,8 +69,10 @@ class BackboneKinematicsMetrics:
 
 
 @dataclass(frozen=True)
-class KinematicsProjectionReport:
+class KinematicsProjectionReport(DemoticReport):
     """Before/after physical-validity report from zero-parameter SE(3) POCS/SHAKE-RATTLE projection."""
+
+    _NON_SERIALIZED_FIELDS: ClassVar[frozenset[str]] = frozenset({"projected_pose"})
 
     pose_name: str
     n_iters: int
@@ -82,20 +85,6 @@ class KinematicsProjectionReport:
     projected_pose: Pose
     summary: str
     provenance: ProvenanceStamp | None = None
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "pose_name": self.pose_name,
-            "n_iters": self.n_iters,
-            "n_learned_params": self.n_learned_params,
-            "ca_displacement_rmsd_A": round(self.ca_displacement_rmsd_A, 5),
-            "max_ca_displacement_A": round(self.max_ca_displacement_A, 5),
-            "se3_equivariance_error_A": round(self.se3_equivariance_error_A, 8),
-            "before": self.before.to_dict(),
-            "after": self.after.to_dict(),
-            "summary": self.summary,
-            "provenance": self.provenance.to_dict() if self.provenance else None,
-        }
 
 
 class BackboneKinematicsProjector(nn.Module):

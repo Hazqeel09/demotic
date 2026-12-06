@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import ClassVar
 
 import numpy as np
 from scipy.stats import spearmanr
 
 from demotic.analysis.interface import InterfaceAnalyzer, _parse_interface_spec
 from demotic.analysis.metrics import compute_dockq
+from demotic.core.evidence import DemoticReport
 from demotic.core.pose import Pose
 from demotic.movers.base import MonteCarloMover
 from demotic.movers.geometry import RigidBodyPerturbMover
@@ -20,8 +22,10 @@ from demotic.selectors.selectors import ChainSelector, InterfaceSelector
 
 
 @dataclass(frozen=True)
-class DockingDecoy:
+class DockingDecoy(DemoticReport):
     """Single refined docking trajectory output with energetic and structural quality metrics."""
+
+    _NON_SERIALIZED_FIELDS: ClassVar[frozenset[str]] = frozenset({"pose"})
 
     decoy_id: int
     pose: Pose
@@ -34,20 +38,6 @@ class DockingDecoy:
     irmsd_to_ref: float
     lrmsd_to_ref: float
     dockq_to_ref: float
-
-    def to_dict(self) -> dict[str, float | int]:
-        return {
-            "decoy_id": self.decoy_id,
-            "total_score": round(self.total_score, 3),
-            "dG_separated": round(self.dG_separated, 3),
-            "dG_cross": round(self.dG_cross, 3),
-            "sc_value": round(self.sc_value, 4),
-            "dSASA_int": round(self.dSASA_int, 1),
-            "interface_hbonds": self.interface_hbonds,
-            "irmsd_to_ref": round(self.irmsd_to_ref, 3),
-            "lrmsd_to_ref": round(self.lrmsd_to_ref, 3),
-            "dockq_to_ref": round(self.dockq_to_ref, 4),
-        }
 
 
 @dataclass(frozen=True)

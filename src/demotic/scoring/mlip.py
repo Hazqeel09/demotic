@@ -28,6 +28,7 @@ import numpy as np
 import torch
 from scipy.spatial import cKDTree
 
+from demotic.core.evidence import DemoticReport
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_pose
 from demotic.core.utils import parse_interface_spec
@@ -398,7 +399,7 @@ class AnalyticalNonbondedBackend:
 
 
 @dataclass(frozen=True)
-class MLIPScoreReport:
+class MLIPScoreReport(DemoticReport):
     """Units-typed potential energy & atomic force report from an MLIP backend."""
 
     pose_name: str
@@ -410,18 +411,6 @@ class MLIPScoreReport:
     rms_force_kcal_mol_A: float
     is_classical_proxy: bool = False
     provenance: ProvenanceStamp | None = None
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "pose_name": self.pose_name,
-            "backend_name": self.backend_name,
-            "n_atoms": self.n_atoms,
-            "energy": self.energy.to_dict(),
-            "fmax_kcal_mol_A": round(self.fmax_kcal_mol_A, 4),
-            "rms_force_kcal_mol_A": round(self.rms_force_kcal_mol_A, 4),
-            "is_classical_proxy": self.is_classical_proxy,
-            "provenance": self.provenance.to_dict() if self.provenance else None,
-        }
 
 
 @dataclass(frozen=True)

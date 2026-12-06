@@ -24,12 +24,13 @@ import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Protocol, runtime_checkable
+from typing import ClassVar, Literal, Protocol, runtime_checkable
 
 import numpy as np
 
 from demotic.analysis.interactions import find_disulfides
 from demotic.analysis.interface import InterfaceAnalyzer
+from demotic.core.evidence import DemoticReport
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_pose
 from demotic.movers.packing import MutateResidueMover, MutateSequenceMover
@@ -40,8 +41,10 @@ _DESIGN_AAS: tuple[str, ...] = tuple(a for a in CANONICAL_AA1 if a != "C")
 
 
 @dataclass(frozen=True)
-class InverseFoldSample:
+class InverseFoldSample(DemoticReport):
     """Single fixed-backbone designed sequence sample."""
+
+    _NON_SERIALIZED_FIELDS: ClassVar[frozenset[str]] = frozenset({"pose"})
 
     sample_id: str
     temperature: float
@@ -51,17 +54,6 @@ class InverseFoldSample:
     log_likelihood: float | None = None
     score_reu: float | None = None
     pose: Pose | None = None
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "sample_id": self.sample_id,
-            "temperature": self.temperature,
-            "designed_chain_sequences": dict(self.designed_chain_sequences),
-            "full_sequence": self.full_sequence,
-            "native_sequence_recovery": round(self.native_sequence_recovery, 4),
-            "log_likelihood": None if self.log_likelihood is None else round(self.log_likelihood, 4),
-            "score_reu": None if self.score_reu is None else round(self.score_reu, 3),
-        }
 
 
 @dataclass(frozen=True)

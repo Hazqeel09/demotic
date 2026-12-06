@@ -17,11 +17,12 @@ from __future__ import annotations
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import ClassVar, Literal
 
 import numpy as np
 
 from demotic.analysis.metrics import compute_clashscore, compute_rmsd
+from demotic.core.evidence import DemoticReport
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_pose
 from demotic.movers.packing import PackRotamersMover, TaskSpec
@@ -70,8 +71,10 @@ class PortfolioArmResult:
 
 
 @dataclass(frozen=True)
-class PhysicsPortfolioReport:
+class PhysicsPortfolioReport(DemoticReport):
     """Complete zero-training deterministic physics portfolio refinement & selection report."""
+
+    _NON_SERIALIZED_FIELDS: ClassVar[frozenset[str]] = frozenset({"selected_pose"})
 
     pose_name: str
     selected_arm: str
@@ -85,18 +88,9 @@ class PhysicsPortfolioReport:
     provenance: ProvenanceStamp | None = None
 
     def to_dict(self) -> dict[str, object]:
-        return {
-            "pose_name": self.pose_name,
-            "selected_arm": self.selected_arm,
-            "selected_feasible": self.selected_feasible,
-            "n_arms_evaluated": len(self.arm_results),
-            "arm_results": [r.to_dict() for r in self.arm_results],
-            "kinematics_certificate": self.kinematics_certificate.to_dict(),
-            "steric_certificate": self.steric_certificate.to_dict(),
-            "rigidity_certificate": self.rigidity_certificate.to_dict(),
-            "summary": self.summary,
-            "provenance": self.provenance.to_dict() if self.provenance else None,
-        }
+        d = super().to_dict()
+        d["n_arms_evaluated"] = len(self.arm_results)
+        return d
 
 
 def _count_severe_clashes(pose: Pose, overlap_cutoff_A: float = 1.0) -> tuple[int, float]:

@@ -17,10 +17,11 @@ from __future__ import annotations
 import builtins
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol, cast, runtime_checkable
+from typing import Any, ClassVar, Literal, Protocol, cast, runtime_checkable
 
 import numpy as np
 
+from demotic.core.evidence import DemoticReport
 from demotic.validation.certification import CertificationReport, certify
 
 MetricTier = Literal["binding", "conformational", "manufacturability", "specificity"]
@@ -28,8 +29,10 @@ MetricRole = Literal["rank", "veto", "diagnostic"]
 
 
 @dataclass(frozen=True)
-class MetricSpec:
+class MetricSpec(DemoticReport):
     """Declarative metadata for a biophysical or ML metric."""
+
+    _NON_SERIALIZED_FIELDS: ClassVar[frozenset[str]] = frozenset({"fn"})
 
     name: str
     tier: MetricTier
@@ -40,18 +43,6 @@ class MetricSpec:
     citation: str = ""
     description: str = ""
     fn: Callable[[Any], float] | None = None
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "name": self.name,
-            "tier": self.tier,
-            "role": self.role,
-            "higher_is_better": self.higher_is_better,
-            "unit": self.unit,
-            "default_veto_threshold": self.default_veto_threshold,
-            "citation": self.citation,
-            "description": self.description,
-        }
 
 
 @dataclass(frozen=True)

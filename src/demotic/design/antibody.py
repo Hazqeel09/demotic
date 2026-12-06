@@ -41,6 +41,7 @@ from demotic.analysis.interactions import find_disulfides, find_salt_bridges
 from demotic.analysis.metrics import compute_per_residue_secondary_structure
 from demotic.analysis.surface import compute_sasa
 from demotic.core.adapters import PredictedComplex
+from demotic.core.evidence import DemoticReport
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_pose
 from demotic.core.utils import parse_epitope_spec, residue_charge_at_ph
@@ -134,7 +135,7 @@ def _ca_coords_by_res_idx(pose: Pose) -> dict[int, np.ndarray]:
 
 
 @dataclass(frozen=True)
-class AntibodyChainAnnotation:
+class AntibodyChainAnnotation(DemoticReport):
     """IMGT-grounded structural annotation of an immunoglobulin variable domain (VH/VHH/VL)."""
 
     chain_id: str
@@ -170,18 +171,6 @@ class AntibodyChainAnnotation:
             + self.region_indices.get("FR3", ())
             + self.region_indices.get("FR4", ())
         )
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "chain_id": self.chain_id,
-            "domain_type": self.domain_type,
-            "is_antibody": self.is_antibody,
-            "disulfide_verified_3d": self.disulfide_verified_3d,
-            "vhh_hallmark_score": self.vhh_hallmark_score,
-            "cdr_lengths": dict(self.cdr_lengths),
-            "region_sequences": dict(self.region_sequences),
-            "region_pdb_labels": {k: list(v) for k, v in self.region_pdb_labels.items()},
-        }
 
 
 def annotate_antibody_chain(pose: Pose, chain_id: str) -> AntibodyChainAnnotation:

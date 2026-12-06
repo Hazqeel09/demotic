@@ -32,6 +32,7 @@ import numpy as np
 from demotic.analysis.interface import InterfaceAnalyzer
 from demotic.analysis.surface import compute_sasa
 from demotic.core.adapters import PredictedComplex
+from demotic.core.evidence import DemoticReport
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload, hash_pose
 from demotic.core.system import MolecularState
@@ -113,7 +114,7 @@ class StateEvaluation:
 
 
 @dataclass(frozen=True)
-class LandscapeReport:
+class LandscapeReport(DemoticReport):
     """Exact Boltzmann statistical mechanics & multi-state selectivity report."""
 
     temperature_k: float
@@ -127,22 +128,6 @@ class LandscapeReport:
     positive_vs_negative_ddg: float | None  # min(E_pos) - min(E_neg) (< 0 means positive favored!)
     verdict: Literal["selective_positive", "balanced_ensemble", "negative_or_offstate_favored"]
     provenance: ProvenanceStamp | None = None
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "temperature_k": self.temperature_k,
-            "energy_unit": self.energy_unit,
-            "ensemble_free_energy": round(self.ensemble_free_energy, 4),
-            "conformational_entropy_kcal_mol_k": round(self.conformational_entropy_kcal_mol_k, 5),
-            "positive_boltzmann_occupancy": round(self.positive_boltzmann_occupancy, 5),
-            "negative_boltzmann_occupancy": round(self.negative_boltzmann_occupancy, 5),
-            "positive_vs_negative_ddg": (
-                None if self.positive_vs_negative_ddg is None else round(self.positive_vs_negative_ddg, 4)
-            ),
-            "verdict": self.verdict,
-            "states": [s.to_dict() for s in self.states],
-            "provenance": self.provenance.to_dict() if self.provenance else None,
-        }
 
     def to_markdown(self) -> str:
         ddg_s = (

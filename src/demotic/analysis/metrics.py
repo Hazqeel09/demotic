@@ -12,6 +12,7 @@ from scipy.sparse import csr_matrix
 from scipy.spatial import cKDTree
 
 from demotic.analysis.interface import _parse_interface_spec
+from demotic.core.evidence import DemoticReport, Evidence, evidence_from_method
 from demotic.core.pose import Pose
 from demotic.core.utils import parse_epitope_spec
 from demotic.movers.geometry import kabsch_transform
@@ -61,7 +62,7 @@ class ClashReport:
 
 
 @dataclass(frozen=True)
-class RamachandranReport:
+class RamachandranReport(DemoticReport):
     """Backbone phi/psi/omega torsion validation report."""
 
     n_evaluated: int
@@ -78,19 +79,14 @@ class RamachandranReport:
     psi_deg: np.ndarray
     omega_deg: np.ndarray
 
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "n_evaluated": self.n_evaluated,
-            "n_favored": self.n_favored,
-            "n_allowed": self.n_allowed,
-            "n_outliers": self.n_outliers,
-            "favored_pct": round(self.favored_pct, 2),
-            "allowed_pct": round(self.allowed_pct, 2),
-            "outlier_pct": round(self.outlier_pct, 2),
-            "n_cis_peptides": self.n_cis_peptides,
-            "n_cis_nonpro": self.n_cis_nonpro,
-            "outlier_residues": list(self.outlier_residues),
-        }
+    @property
+    def favored_evidence(self) -> Evidence[float]:
+        """Typed epistemic evidence for Ramachandran favored percentage."""
+        return evidence_from_method(
+            float(self.favored_pct),
+            "ramachandran_lovell_approx",
+            unit="percent",
+        )
 
 
 @dataclass(frozen=True)

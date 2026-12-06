@@ -34,6 +34,7 @@ import numpy as np
 
 from demotic.analysis.interactions import find_disulfides
 from demotic.analysis.surface import compute_sasa
+from demotic.core.evidence import DemoticReport
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload, hash_pose
 from demotic.core.utils import parse_epitope_spec
@@ -2232,7 +2233,7 @@ def check_epitope_reachability(
 
 
 @dataclass(frozen=True)
-class ChainReconciliationReport:
+class ChainReconciliationReport(DemoticReport):
     """Exact sequence-aligned mapping between full-length reference numbering and cropped/renumbered chains."""
 
     ref_chain: str
@@ -2245,18 +2246,6 @@ class ChainReconciliationReport:
     remapped_labels: tuple[str, ...]
     unmapped_labels: tuple[str, ...]
     summary: str
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "ref_chain": self.ref_chain,
-            "query_chain": self.query_chain,
-            "alignment_identity": round(self.alignment_identity, 4),
-            "n_mapped_residues": self.n_mapped_residues,
-            "residue_offset": self.residue_offset,
-            "remapped_labels": list(self.remapped_labels),
-            "unmapped_labels": list(self.unmapped_labels),
-            "summary": self.summary,
-        }
 
 
 def reconcile_chain_residue_numbering(

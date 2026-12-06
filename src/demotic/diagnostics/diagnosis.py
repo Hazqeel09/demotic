@@ -35,7 +35,13 @@ from demotic.analysis.solvation import SolvationReport, analyze_interface_solvat
 from demotic.analysis.stability import MonomerStabilityReport, analyze_monomer_stability
 from demotic.analysis.surface import PackStatResult, compute_void_packing_score
 from demotic.core.adapters import PredictedComplex
-from demotic.core.evidence import EvidenceClaim
+from demotic.core.evidence import (
+    DemoticReport,
+    EpistemicLabel,
+    EvidenceClaim,
+    evidence_from_method,
+    lattice_meet,
+)
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance
 from demotic.design.antibody import AntibodyReport, analyze_antibody_interface, annotate_antibody
@@ -156,7 +162,7 @@ class RecommendedAction:
 
 
 @dataclass(frozen=True)
-class DiagnosticReport:
+class DiagnosticReport(DemoticReport):
     """Complete Glass-Box diagnostic report answering WHAT works, WHY defects occur, and HOW to fix them."""
 
     pose_name: str
@@ -192,36 +198,54 @@ class DiagnosticReport:
 
         return diagnose_failure_bucket(diagnostic=self, **kwargs)
 
+    @property
+    def epistemic_label(self) -> EpistemicLabel:
+        """Composed Denning-lattice meet across every biophysical diagnostic sub-report."""
+        labels: list[EpistemicLabel] = [
+            evidence_from_method(float(self.score_breakdown.total), "rosetta_beta2016", unit="REU").label,
+            evidence_from_method(float(self.clash_report.clashscore), "molprobity_clashscore", unit="per_1000_atoms").label,
+            self.rama_report.favored_evidence.label,
+            self.packstat_report.packstat_evidence.label,
+        ]
+        if self.interface_report is not None:
+            labels.append(self.interface_report.epistemic_label)
+        if self.solvation_report is not None:
+            labels.append(self.solvation_report.solvation_evidence.label)
+        if self.confidence_report is not None:
+            conf_val = (
+                float(self.confidence_report.pdockq)
+                if self.confidence_report.pdockq is not None
+                else float(self.confidence_report.ipsae_max)
+            )
+            labels.append(
+                evidence_from_method(
+                    conf_val,
+                    "interface_confidence_suite",
+                    unit="dimensionless",
+                ).label
+            )
+        if self.stability_report is not None:
+            labels.append(
+                evidence_from_method(
+                    float(self.stability_report.energy_per_residue_reu),
+                    "monomer_stability_suite",
+                    unit="REU",
+                ).label
+            )
+        return lattice_meet(*labels, allow_mixed_units=True)
+
     def to_dict(self) -> dict[str, object]:
-        return {
-            "pose_name": self.pose_name,
-            "overall_status": self.overall_status,
-            "geometry_source": self.geometry_source,
-            "warnings": list(self.warnings),
-            "summary": {"pass": self.n_pass, "warn": self.n_warn, "fail": self.n_fail},
-            "protected_anchors": self.protected_anchors,
-            "gates": [g.to_dict() for g in self.gates],
-            "strengths": [s.to_dict() for s in self.strengths],
-            "defects": [d.to_dict() for d in self.defects],
-            "recommendations": [r.to_dict() for r in self.recommendations],
-            "score_breakdown": self.score_breakdown.to_dict(),
-            "clash_report": self.clash_report.to_dict(),
-            "rama_report": self.rama_report.to_dict(),
-            "packstat_report": self.packstat_report.to_dict(),
-            "residue_energy_attribution": {
-                res_k: {t_k: round(float(v), 4) for t_k, v in terms.items()}
-                for res_k, terms in self.residue_energy_attribution.items()
-            },
-            "interface": self.interface_report.to_dict() if self.interface_report else None,
-            "ligand": self.ligand_report.to_dict() if self.ligand_report else None,
-            "confidence": self.confidence_report.to_dict() if self.confidence_report else None,
-            "developability": self.developability_report.to_dict(),
-            "solvation": self.solvation_report.to_dict() if self.solvation_report else None,
-            "antibody": self.antibody_report.to_dict() if self.antibody_report else None,
-            "stability": self.stability_report.to_dict() if self.stability_report else None,
-            "evidence_claims": [c.to_dict() for c in self.evidence_claims],
-            "provenance": self.provenance.to_dict() if self.provenance else None,
-        }
+        d = super().to_dict()
+        d["summary"] = {"pass": self.n_pass, "warn": self.n_warn, "fail": self.n_fail}
+        d["interface"] = d.get("interface_report")
+        d["ligand"] = d.get("ligand_report")
+        d["confidence"] = d.get("confidence_report")
+        d["developability"] = d.get("developability_report")
+        d["solvation"] = d.get("solvation_report")
+        d["antibody"] = d.get("antibody_report")
+        d["stability"] = d.get("stability_report")
+        d["epistemic_label"] = self.epistemic_label.to_dict()
+        return d
 
     def to_markdown(self) -> str:
         """Render a clear, human-readable Glass-Box diagnostic report in Markdown."""

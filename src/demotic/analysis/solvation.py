@@ -37,7 +37,13 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from demotic.core.adapters import PredictedComplex
-from demotic.core.evidence import MethodProvenance, get_method_provenance
+from demotic.core.evidence import (
+    DemoticReport,
+    Evidence,
+    MethodProvenance,
+    evidence_from_method,
+    get_method_provenance,
+)
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_pose
 from demotic.core.utils import parse_interface_spec
@@ -189,7 +195,7 @@ class InterfacialWaterSite:
 
 
 @dataclass(frozen=True)
-class SolvationReport:
+class SolvationReport(DemoticReport):
     """Interface hydration, Wesson-Eisenberg ASP desolvation, and cavity-water audit report."""
 
     pose_name: str
@@ -210,27 +216,23 @@ class SolvationReport:
     )
     provenance: ProvenanceStamp | None = None
 
+    @property
+    def solvation_evidence(self) -> Evidence[float]:
+        """Typed epistemic evidence for interfacial desolvation + cavity-water estimate."""
+        return evidence_from_method(
+            float(self.net_desolvation_energy.value),
+            "geometric_cavity_water",
+            unit="kcal/mol",
+        )
+
     def to_dict(self) -> dict[str, object]:
-        return {
-            "pose_name": self.pose_name,
-            "interface": self.interface,
-            "apolar_burial_gain": self.apolar_burial_gain.to_dict(),
-            "polar_desolvation_penalty": self.polar_desolvation_penalty.to_dict(),
-            "net_desolvation_energy": self.net_desolvation_energy.to_dict(),
-            "buried_apolar_sasa_A2": round(self.buried_apolar_sasa_A2, 2),
-            "buried_polar_sasa_A2": round(self.buried_polar_sasa_A2, 2),
-            "top_desolvation_penalties": [
-                {"residue": r, "penalty_kcal_mol": round(v, 3)}
-                for r, v in self.top_desolvation_penalties
-            ],
-            "n_bridging_waters": self.n_bridging_waters,
-            "n_frustrated_cavity_waters": self.n_frustrated_cavity_waters,
-            "total_cavity_volume_A3": round(self.total_cavity_volume_A3, 2),
-            "estimated_water_network_kcal_mol": round(self.estimated_water_network_kcal_mol, 3),
-            "water_sites": [w.to_dict() for w in self.water_sites],
-            "method_provenance": self.method_provenance.to_dict(),
-            "provenance": self.provenance.to_dict() if self.provenance else None,
-        }
+        d = super().to_dict()
+        d["top_desolvation_penalties"] = [
+            {"residue": r, "penalty_kcal_mol": round(v, 3)}
+            for r, v in self.top_desolvation_penalties
+        ]
+        d["epistemic_label"] = self.solvation_evidence.label.to_dict()
+        return d
 
     def to_markdown(self) -> str:
         lines = [

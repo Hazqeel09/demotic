@@ -10,7 +10,13 @@ from typing import Literal
 
 import numpy as np
 
-from demotic.core.evidence import MethodProvenance, get_method_provenance
+from demotic.core.evidence import (
+    DemoticReport,
+    Evidence,
+    MethodProvenance,
+    evidence_from_method,
+    get_method_provenance,
+)
 from demotic.core.pose import Pose
 from demotic.native import (
     ShapeComplementarityResult,
@@ -51,7 +57,7 @@ class SasaResult:
 
 
 @dataclass(frozen=True)
-class PackStatResult:
+class PackStatResult(DemoticReport):
     """Multi-probe interstitial void packing quality (inspired by Sheffler & Baker 2009 PackStat)."""
 
     packstat: float
@@ -62,13 +68,10 @@ class PackStatResult:
         default_factory=lambda: get_method_provenance("void_packing_score")
     )
 
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "packstat": round(float(self.packstat), 4),
-            "mean_void_fraction": round(float(self.mean_void_fraction), 4),
-            "n_buried_atoms": int(self.n_buried_atoms),
-            "method_provenance": self.method_provenance.to_dict(),
-        }
+    @property
+    def packstat_evidence(self) -> Evidence[float]:
+        """Typed epistemic evidence for the multi-probe void packing score."""
+        return evidence_from_method(float(self.packstat), "void_packing_score", unit="dimensionless")
 
 
 def compute_sasa(pose: Pose, *, probe_radius: float = 1.4) -> SasaResult:

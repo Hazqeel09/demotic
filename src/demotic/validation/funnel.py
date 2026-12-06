@@ -28,6 +28,7 @@ from scipy.stats import beta as beta_dist
 from scipy.stats import nct, norm
 from scipy.stats import t as t_dist
 
+from demotic.core.evidence import DemoticReport
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
 from demotic.validation.target_calibration import lower_confidence_bound
 
@@ -304,7 +305,7 @@ class RungSummary:
 
 
 @dataclass(frozen=True)
-class FunnelResult:
+class FunnelResult(DemoticReport):
     """Output of a ``SuccessiveHalvingFunnel`` run with compute-savings telemetry."""
 
     n_input: int
@@ -318,17 +319,10 @@ class FunnelResult:
     provenance: ProvenanceStamp | None = None
 
     def to_dict(self) -> dict[str, object]:
-        return {
-            "n_input": self.n_input,
-            "n_finalists": len(self.finalists),
-            "finalists": list(self.finalists),
-            "final_scores": {k: round(v, 4) for k, v in self.final_scores.items()},
-            "total_draws_used": self.total_draws_used,
-            "uniform_draws_equivalent": self.uniform_draws_equivalent,
-            "compute_savings_factor": round(self.compute_savings_factor, 3),
-            "rungs": [r.to_dict() for r in self.rung_summaries],
-            "provenance": self.provenance.to_dict() if self.provenance else None,
-        }
+        d = super().to_dict()
+        d["n_finalists"] = len(self.finalists)
+        d["rungs"] = [r.to_dict() for r in self.rung_summaries]
+        return d
 
 
 class SuccessiveHalvingFunnel:

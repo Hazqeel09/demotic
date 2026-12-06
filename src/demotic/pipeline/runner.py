@@ -30,6 +30,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+from demotic.core.evidence import DemoticReport
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
 
 IsolationMode = Literal["inprocess", "thread", "process"]
@@ -171,7 +172,7 @@ class _PersistentProcessWorker:
 
 
 @dataclass(frozen=True)
-class BatchItemRecord:
+class BatchItemRecord(DemoticReport):
     """Persistent checkpoint record for a single batch item."""
 
     item_id: str
@@ -185,21 +186,13 @@ class BatchItemRecord:
     from_checkpoint: bool = False
 
     def to_dict(self) -> dict[str, object]:
-        return {
-            "type": "item",
-            "item_id": self.item_id,
-            "status": self.status,
-            "input_sha256": self.input_sha256,
-            "result": self.result,
-            "error_type": self.error_type,
-            "error_message": self.error_message,
-            "elapsed_s": round(self.elapsed_s, 4),
-            "timestamp_utc": self.timestamp_utc,
-        }
+        d = super().to_dict()
+        d["type"] = "item"
+        return d
 
 
 @dataclass(frozen=True)
-class BatchRunResult:
+class BatchRunResult(DemoticReport):
     """Aggregated outcome of a resumable ``BatchRunner`` sweep."""
 
     total_items: int
@@ -221,17 +214,9 @@ class BatchRunResult:
         return [k for k, r in self.records.items() if r.status != "ok"]
 
     def to_dict(self) -> dict[str, object]:
-        return {
-            "total_items": self.total_items,
-            "n_succeeded": self.n_succeeded,
-            "n_failed": self.n_failed,
-            "n_timed_out": self.n_timed_out,
-            "n_resumed_from_checkpoint": self.n_resumed_from_checkpoint,
-            "total_elapsed_s": round(self.total_elapsed_s, 4),
-            "checkpoint_path": str(self.checkpoint_path) if self.checkpoint_path else None,
-            "failed_ids": self.failed_ids,
-            "provenance": self.provenance.to_dict(),
-        }
+        d = super().to_dict()
+        d["failed_ids"] = self.failed_ids
+        return d
 
 
 def _default_item_hash(item: Any) -> str:

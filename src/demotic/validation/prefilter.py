@@ -17,11 +17,12 @@ import math
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 import numpy as np
 from scipy.stats import beta as beta_dist
 
+from demotic.core.evidence import DemoticReport
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
 from demotic.theorems import TheoremCertificate, certify_conformal_shift
 
@@ -143,8 +144,10 @@ class LadderCalibrationReport:
 
 
 @dataclass(frozen=True)
-class LadderFilterResult:
+class LadderFilterResult(DemoticReport):
     """Output of lazily running a calibrated ``PrefilterLadder`` over candidate designs."""
+
+    _NON_SERIALIZED_FIELDS: ClassVar[frozenset[str]] = frozenset({"survivors"})
 
     survivors: list[Any]
     survivor_indices: list[int]
@@ -160,16 +163,10 @@ class LadderFilterResult:
         return len(self.survivors) / max(self.n_input, 1)
 
     def to_dict(self) -> dict[str, object]:
-        return {
-            "n_input": self.n_input,
-            "n_survivors": len(self.survivors),
-            "survivor_indices": list(self.survivor_indices),
-            "compression_ratio": round(self.compression_ratio, 4),
-            "per_tier_input_counts": dict(self.per_tier_input_counts),
-            "per_tier_survivor_counts": dict(self.per_tier_survivor_counts),
-            "per_tier_elapsed_s": {k: round(v, 4) for k, v in self.per_tier_elapsed_s.items()},
-            "total_elapsed_s": round(self.total_elapsed_s, 4),
-        }
+        d = super().to_dict()
+        d["n_survivors"] = len(self.survivors)
+        d["compression_ratio"] = round(self.compression_ratio, 4)
+        return d
 
 
 class PrefilterLadder:

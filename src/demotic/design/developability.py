@@ -19,6 +19,7 @@ from scipy.spatial import cKDTree
 
 from demotic.analysis.interactions import find_disulfides
 from demotic.analysis.surface import compute_sasa
+from demotic.core.evidence import DemoticReport
 from demotic.core.pose import Pose
 from demotic.types import BACKBONE_ATOMS
 
@@ -79,7 +80,7 @@ class ChemicalLiability:
 
 
 @dataclass(frozen=True)
-class DevelopabilityReport:
+class DevelopabilityReport(DemoticReport):
     """Comprehensive biologics developability & aggregation profile."""
 
     net_charge: float
@@ -101,24 +102,13 @@ class DevelopabilityReport:
     n_exposed_high_risk_liabilities: int = 0
 
     def to_dict(self) -> dict[str, object]:
-        return {
-            "net_charge": round(self.net_charge, 3),
-            "ph": self.ph,
-            "isoelectric_point": round(self.isoelectric_point, 3),
-            "sap_positive_sum_5a": round(self.sap_positive_sum_5a, 3),
-            "sap_max_5a": round(self.sap_max_5a, 4),
-            "sap_positive_sum_10a": round(self.sap_positive_sum_10a, 3),
-            "sap_max_10a": round(self.sap_max_10a, 4),
-            "top_aggregation_hotspots": [
-                {"pdb_label": lbl, "aa": aa, "sap_5a": round(val, 4)}
-                for lbl, aa, val in self.top_aggregation_hotspots
-            ],
-            "max_positive_patch_10a": round(self.max_positive_patch_10a, 3),
-            "max_negative_patch_10a": round(self.max_negative_patch_10a, 3),
-            "n_liabilities_total": len(self.liabilities),
-            "n_exposed_high_risk_liabilities": self.n_exposed_high_risk_liabilities,
-            "liabilities": [liab.to_dict() for liab in self.liabilities],
-        }
+        d = super().to_dict()
+        d["top_aggregation_hotspots"] = [
+            {"pdb_label": lbl, "aa": aa, "sap_5a": round(val, 4)}
+            for lbl, aa, val in self.top_aggregation_hotspots
+        ]
+        d["n_liabilities_total"] = len(self.liabilities)
+        return d
 
 
 def compute_net_charge(

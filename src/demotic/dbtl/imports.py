@@ -19,6 +19,7 @@ import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from demotic.core.evidence import DemoticReport
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_file
 from demotic.core.system import AssayCondition
 from demotic.dbtl.ledger import (
@@ -127,7 +128,7 @@ class ImportPreviewReport:
 
 
 @dataclass(frozen=True)
-class ImportCommitReport:
+class ImportCommitReport(DemoticReport):
     """Audit summary returned after committing validated experimental rows into DBTLLedger."""
 
     source_path: str
@@ -140,19 +141,6 @@ class ImportCommitReport:
     warnings: tuple[str, ...] = ()
     committed_measurements: tuple[AssayMeasurement, ...] = field(default_factory=tuple)
     provenance: ProvenanceStamp | None = None
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "source_path": self.source_path,
-            "raw_file_sha256": self.raw_file_sha256,
-            "n_committed": self.n_committed,
-            "n_skipped_invalid": self.n_skipped_invalid,
-            "n_skipped_unregistered": self.n_skipped_unregistered,
-            "distinct_conditions": list(self.distinct_conditions),
-            "distinct_labs": list(self.distinct_labs),
-            "warnings": list(self.warnings),
-            "provenance": self.provenance.to_dict() if self.provenance else None,
-        }
 
 
 def _parse_value_and_status(

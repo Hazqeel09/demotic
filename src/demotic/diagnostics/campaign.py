@@ -29,6 +29,7 @@ from scipy.stats import spearmanr
 
 from demotic.analysis.metrics import compute_tm_score
 from demotic.core.adapters import PredictedComplex
+from demotic.core.evidence import DemoticReport
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
 from demotic.diagnostics.diagnosis import DesignDoctor, DiagnosticReport
@@ -143,7 +144,7 @@ class GateBottleneck:
 
 
 @dataclass(frozen=True)
-class CampaignEntry:
+class CampaignEntry(DemoticReport):
     """Evaluated candidate design with Pareto rank, crowding distance, and full metrics."""
 
     name: str
@@ -155,20 +156,6 @@ class CampaignEntry:
     failed_gates: tuple[str, ...]
     report: DiagnosticReport | None = None
     failure_bucket: str = "passes_all"
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "name": self.name,
-            "pareto_rank": self.pareto_rank,
-            "crowding_distance": (
-                None if not np.isfinite(self.crowding_distance) else round(self.crowding_distance, 4)
-            ),
-            "overall_status": self.overall_status,
-            "n_fail": self.n_fail,
-            "failure_bucket": self.failure_bucket,
-            "failed_gates": list(self.failed_gates),
-            "metrics": {k: round(v, 4) for k, v in self.metrics.items()},
-        }
 
 
 @dataclass(frozen=True)

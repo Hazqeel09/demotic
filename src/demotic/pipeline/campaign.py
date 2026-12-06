@@ -37,10 +37,11 @@ from collections import deque
 from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 import torch
 
+from demotic.core.evidence import DemoticReport
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, get_git_state, hash_payload
 from demotic.core.utils import atomic_write_json
@@ -502,8 +503,10 @@ class CampaignStageTelemetry:
 
 
 @dataclass(frozen=True)
-class CampaignRunReport:
+class CampaignRunReport(DemoticReport):
     """Complete auditable summary of a ``CampaignRunner`` execution."""
+
+    _NON_SERIALIZED_FIELDS: ClassVar[frozenset[str]] = frozenset({"stage_outputs", "final_output"})
 
     campaign_name: str
     tag: str
@@ -518,21 +521,6 @@ class CampaignRunReport:
     final_output: Any
     manifest_path: str
     provenance: ProvenanceStamp | None = None
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "campaign_name": self.campaign_name,
-            "tag": self.tag,
-            "out_dir": self.out_dir,
-            "resumed": self.resumed,
-            "committed": self.committed,
-            "total_elapsed_s": round(self.total_elapsed_s, 4),
-            "budget": self.budget.to_dict(),
-            "spec_audit": self.spec_audit.to_dict() if self.spec_audit is not None else None,
-            "stages": [s.to_dict() for s in self.stages],
-            "manifest_path": self.manifest_path,
-            "provenance": self.provenance.to_dict() if self.provenance else None,
-        }
 
     def to_markdown(self) -> str:
         lines = [

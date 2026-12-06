@@ -29,6 +29,7 @@ from typing import Literal
 import numpy as np
 from scipy.stats import beta as beta_dist
 
+from demotic.core.evidence import DemoticReport
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
 
 CampaignAction = Literal[
@@ -44,7 +45,7 @@ DecisionConfidence = Literal["high", "medium", "low"]
 
 
 @dataclass(frozen=True)
-class CampaignDecisionState:
+class CampaignDecisionState(DemoticReport):
     """Compact quantitative state of an ongoing design campaign at a round boundary."""
 
     campaign_name: str = "campaign"
@@ -78,32 +79,9 @@ class CampaignDecisionState:
     estimated_sigma_w: float | None = None
 
     def to_dict(self) -> dict[str, object]:
-        return {
-            "campaign_name": self.campaign_name,
-            "n_cohorts_completed": self.n_cohorts_completed,
-            "n_designs_evaluated": self.n_designs_evaluated,
-            "n_confirmed_pass": self.n_confirmed_pass,
-            "n_under_measured_pass_or_near": self.n_under_measured_pass_or_near,
-            "n_repairable_packing_or_dev": self.n_repairable_packing_or_dev,
-            "n_cross_family_verified": self.n_cross_family_verified,
-            "confirmed_hit_probs": [round(float(p), 4) for p in self.confirmed_hit_probs],
-            "confirmed_similarity": round(float(self.confirmed_similarity), 4),
-            "n_confirmed_sequences": len(self.confirmed_sequences),
-            "target_portfolio_hit_prob": self.target_portfolio_hit_prob,
-            "target_min_confirmed": self.target_min_confirmed,
-            "min_confirm_draws": self.min_confirm_draws,
-            "spec_satisfiable": self.spec_satisfiable,
-            "dominant_failure_cause": self.dominant_failure_cause,
-            "dominant_failure_rate": round(float(self.dominant_failure_rate), 4),
-            "consecutive_zero_yield_cohorts": self.consecutive_zero_yield_cohorts,
-            "max_zero_yield_cohorts": self.max_zero_yield_cohorts,
-            "remaining_budget_usd": round(float(self.remaining_budget_usd), 2),
-            "cost_per_cohort_usd": round(float(self.cost_per_cohort_usd), 2),
-            "designs_per_cohort": self.designs_per_cohort,
-            "cross_family_required": self.cross_family_required,
-            "estimated_true_positive_mean": self.estimated_true_positive_mean,
-            "estimated_sigma_w": self.estimated_sigma_w,
-        }
+        d = super().to_dict()
+        d["n_confirmed_sequences"] = len(self.confirmed_sequences)
+        return d
 
 
 @dataclass(frozen=True)

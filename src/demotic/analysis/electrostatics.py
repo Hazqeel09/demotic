@@ -23,7 +23,13 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from demotic.core.evidence import MethodProvenance, get_method_provenance
+from demotic.core.evidence import (
+    DemoticReport,
+    Evidence,
+    MethodProvenance,
+    evidence_from_method,
+    get_method_provenance,
+)
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_pose
 from demotic.core.utils import parse_interface_spec, residue_charge_at_ph
@@ -86,7 +92,7 @@ class ElectrostaticInteractionPair:
 
 
 @dataclass(frozen=True)
-class ElectrostaticsReport:
+class ElectrostaticsReport(DemoticReport):
     """Screened Debye-Huckel, Thole-damped polarization, and Manning condensation report."""
 
     pose_name: str
@@ -112,35 +118,20 @@ class ElectrostaticsReport:
     )
     provenance: ProvenanceStamp | None = None
 
+    @property
+    def electrostatic_evidence(self) -> Evidence[float]:
+        """Typed epistemic evidence for total screened Debye-Huckel electrostatic energy."""
+        val = (
+            self.interface_screened_coulomb_kcal_mol
+            if self.interface_screened_coulomb_kcal_mol is not None
+            else self.total_screened_coulomb_kcal_mol
+        )
+        return evidence_from_method(float(val), "screened_debye_huckel_thole", unit="kcal/mol")
+
     def to_dict(self) -> dict[str, object]:
-        return {
-            "pose_name": self.pose_name,
-            "ph": self.ph,
-            "ionic_strength_M": self.ionic_strength_M,
-            "dielectric_eff": self.dielectric_eff,
-            "debye_length_A": round(self.debye_length_A, 4),
-            "net_charge_e": round(self.net_charge_e, 3),
-            "n_charged_sites": self.n_charged_sites,
-            "total_screened_coulomb_kcal_mol": round(self.total_screened_coulomb_kcal_mol, 4),
-            "interface_screened_coulomb_kcal_mol": None
-            if self.interface_screened_coulomb_kcal_mol is None
-            else round(self.interface_screened_coulomb_kcal_mol, 4),
-            "thole_polarization_energy_kcal_mol": round(self.thole_polarization_energy_kcal_mol, 4),
-            "n_repulsive_hotspots": self.n_repulsive_hotspots,
-            "manning_xi": None if self.manning_xi is None else round(self.manning_xi, 4),
-            "manning_condensed_fraction": None
-            if self.manning_condensed_fraction is None
-            else round(self.manning_condensed_fraction, 4),
-            "manning_effective_charge_fraction": None
-            if self.manning_effective_charge_fraction is None
-            else round(self.manning_effective_charge_fraction, 4),
-            "top_stabilizing_pairs": [p.to_dict() for p in self.top_stabilizing_pairs],
-            "top_repulsive_pairs": [p.to_dict() for p in self.top_repulsive_pairs],
-            "debye_certificate": self.debye_certificate.to_dict(),
-            "method_provenance": self.method_provenance.to_dict(),
-            "summary": self.summary,
-            "provenance": self.provenance.to_dict() if self.provenance else None,
-        }
+        d = super().to_dict()
+        d["epistemic_label"] = self.electrostatic_evidence.label.to_dict()
+        return d
 
 
 def analyze_electrostatics(

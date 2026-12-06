@@ -13,7 +13,7 @@ from __future__ import annotations
 import io
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, cast
+from typing import Any, ClassVar, Literal, cast
 
 import numpy as np
 import openmm
@@ -21,6 +21,7 @@ from openmm import app
 from openmm import unit as _openmm_unit
 
 from demotic.analysis.metrics import compute_secondary_structure
+from demotic.core.evidence import DemoticReport
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_pose
 from demotic.core.utils import parse_interface_spec
@@ -46,8 +47,10 @@ MDStabilityVerdict = Literal[
 
 
 @dataclass(frozen=True)
-class DynamicsReport:
+class DynamicsReport(DemoticReport):
     """Conformational stability & optional interface MM-GBSA ensemble report from Langevin MD."""
+
+    _NON_SERIALIZED_FIELDS: ClassVar[frozenset[str]] = frozenset({"final_pose"})
 
     n_frames: int
     total_time_ps: float
@@ -85,46 +88,10 @@ class DynamicsReport:
         return EnergyValue(self.ensemble_mmgbsa_dG_mean_kcal_mol, "kcal/mol")
 
     def to_dict(self) -> dict[str, object]:
-        return {
-            "n_frames": self.n_frames,
-            "total_time_ps": round(self.total_time_ps, 3),
-            "equilibration_time_ps": round(self.equilibration_time_ps, 3),
-            "is_short_probe": self.is_short_probe,
-            "sampling_note": self.sampling_note,
-            "temperature_k": self.temperature_k,
-            "platform": self.platform,
-            "solvent_model": self.solvent_model,
-            "stability_verdict": self.stability_verdict,
-            "ca_rmsd_mean_A": round(self.ca_rmsd_mean_A, 3),
-            "ca_rmsd_max_A": round(self.ca_rmsd_max_A, 3),
-            "ca_rmsd_final_A": round(self.ca_rmsd_final_A, 3),
-            "rg_mean_A": round(self.rg_mean_A, 3),
-            "mean_rmsf_A": round(float(self.per_residue_rmsf_A.mean()), 3),
-            "max_rmsf_A": round(float(self.per_residue_rmsf_A.max()), 3),
-            "ss_initial_structured_pct": round(self.ss_initial_structured_pct, 1),
-            "ss_final_structured_pct": round(self.ss_final_structured_pct, 1),
-            "interface_contact_persistence": (
-                round(self.interface_contact_persistence, 4)
-                if self.interface_contact_persistence is not None
-                else None
-            ),
-            "interface_hbond_retention": (
-                round(self.interface_hbond_retention, 4)
-                if self.interface_hbond_retention is not None
-                else None
-            ),
-            "ensemble_mmgbsa_dG_mean_kcal_mol": (
-                round(self.ensemble_mmgbsa_dG_mean_kcal_mol, 2)
-                if self.ensemble_mmgbsa_dG_mean_kcal_mol is not None
-                else None
-            ),
-            "ensemble_mmgbsa_dG_std_kcal_mol": (
-                round(self.ensemble_mmgbsa_dG_std_kcal_mol, 2)
-                if self.ensemble_mmgbsa_dG_std_kcal_mol is not None
-                else None
-            ),
-            "provenance": self.provenance.to_dict() if self.provenance else None,
-        }
+        d = super().to_dict()
+        d["mean_rmsf_A"] = round(float(self.per_residue_rmsf_A.mean()), 3)
+        d["max_rmsf_A"] = round(float(self.per_residue_rmsf_A.max()), 3)
+        return d
 
 
 def _build_sub_context(
