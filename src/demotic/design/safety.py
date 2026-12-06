@@ -15,7 +15,7 @@ a full ~20,000-protein clinical human proteome screen.
 
 from __future__ import annotations
 
-import gzip
+import re
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -25,8 +25,12 @@ from typing import Literal
 from biotite.sequence import ProteinSequence
 from biotite.sequence.align import SubstitutionMatrix, align_optimal
 
+from demotic.core.io import is_gzip_file, read_gzip_bytes_bounded
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
+
+MAX_FASTA_BYTES = 64 * 1024 * 1024  # 64 MiB decompressed proteome FASTA safety cap
+_NON_ALPHA_RE = re.compile(r"[^A-Z]+")
 
 ProteomeSource = Literal["custom_fasta", "reference_dict", "curated_human_sentinel_panel"]
 SelfSimilarityRisk = Literal["low", "moderate", "high_autoimmunity_risk"]
@@ -59,24 +63,39 @@ _HUMAN_SENTINEL_PANEL: dict[str, str] = {
 }
 
 
-def _read_fasta_sequences(path: str | Path) -> dict[str, str]:
-    """Stream-parse a `.fasta`, `.fa`, or `.fa.gz` proteome file into ``{record_id: sequence}``."""
+def _read_fasta_sequences(
+    path: str | Path,
+    *,
+    max_bytes: int = MAX_FASTA_BYTES,
+) -> dict[str, str]:
+    """Read a bounded `.fasta`, `.fa`, or `.fa.gz` proteome file into ``{record_id: sequence}``."""
     p = Path(path)
     if not p.is_file():
         raise FileNotFoundError(f"Proteome FASTA file not found: {p}")
-    opener = gzip.open if p.suffix.lower() == ".gz" else open
+    if max_bytes <= 0:
+        raise ValueError(f"max_bytes must be > 0, got {max_bytes}.")
+    if is_gzip_file(p):
+        raw_text = read_gzip_bytes_bounded(p, max_bytes=max_bytes).decode("utf-8", errors="ignore")
+    else:
+        fsize = p.stat().st_size
+        if fsize > max_bytes:
+            raise ValueError(
+                f"Proteome FASTA file {str(p)!r} size ({fsize} bytes) exceeds safety cap of {max_bytes} bytes."
+            )
+        raw_text = p.read_text(encoding="utf-8", errors="ignore")
     seqs: dict[str, list[str]] = {}
     cur_id: str | None = None
-    with opener(p, "rt", encoding="utf-8", errors="ignore") as fh:
-        for line in fh:
-            s = line.strip()
-            if not s:
-                continue
-            if s.startswith(">"):
-                cur_id = s[1:].split()[0] or f"seq_{len(seqs) + 1}"
-                seqs.setdefault(cur_id, [])
-            elif cur_id is not None:
-                seqs[cur_id].append("".join(c for c in s.upper() if c.isalpha()))
+    for line in raw_text.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        if s.startswith(">"):
+            cur_id = s[1:].split()[0] or f"seq_{len(seqs) + 1}"
+            seqs.setdefault(cur_id, [])
+        elif cur_id is not None:
+            cleaned = _NON_ALPHA_RE.sub("", s.upper())
+            if cleaned:
+                seqs[cur_id].append(cleaned)
     return {k: "".join(v) for k, v in seqs.items() if v}
 
 

@@ -21,6 +21,8 @@ import numpy as np
 _MAX_ATOM_RADIUS = 100.0
 _MAX_PROBE_RADIUS = 50.0
 _MAX_DOT_DENSITY = 500.0
+_MAX_SEPARATION_CUTOFF = 25.0
+_MAX_N_PROBES = 1024
 _MAX_SPHERE_PTS = 100_000
 _COMPILE_TIMEOUT_S = 120.0
 
@@ -103,6 +105,23 @@ def _verify_safe_cache_path(path: Path, *, expect_dir: bool) -> None:
         )
 
 
+def _verify_safe_bundled_path(path: Path) -> None:
+    """Reject symlinks, foreign non-root owners, and group/world-writable bundled wheel binaries."""
+    st = os.lstat(path)
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        raise PermissionError(f"Refusing non-regular or symlink bundled native library: {path}")
+    if hasattr(os, "getuid") and st.st_uid not in (os.getuid(), 0):
+        raise PermissionError(
+            f"Refusing bundled native library {path} owned by uid={st.st_uid} "
+            f"(expected current uid={os.getuid()} or root)."
+        )
+    if (st.st_mode & 0o022) != 0:
+        raise PermissionError(
+            f"Refusing group/world-writable bundled native library {path} "
+            f"(mode={oct(stat.S_IMODE(st.st_mode))})."
+        )
+
+
 def _cache_dir() -> Path:
     env_dir = os.environ.get("DEMOTIC_CACHE_DIR")
     base = Path(env_dir) if env_dir else Path.home() / ".cache" / "demotic"
@@ -114,14 +133,37 @@ def _cache_dir() -> Path:
             raise PermissionError(
                 f"Refusing DEMOTIC_CACHE_DIR {base} owned by uid={st.st_uid} (current uid={os.getuid()})."
             )
-        # Harden legacy user-owned 0775 cache dir to 0700 safely when owned by current user
         if (st.st_mode & 0o022) != 0:
+            if env_dir:
+                raise PermissionError(
+                    f"Refusing group/world-writable custom DEMOTIC_CACHE_DIR {base} "
+                    f"(mode={oct(stat.S_IMODE(st.st_mode))}); chmod 0700 or choose a private directory."
+                )
+            # Only tighten Demotic's own default ~/.cache/demotic dir
             os.chmod(base, 0o700)
     else:
         base.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(base, 0o700)
     _verify_safe_cache_path(base, expect_dir=True)
     return base
+
+
+def _compiler_fingerprint(compiler_cmd: list[str]) -> str:
+    """Hash resolved compiler path, extra flags, and compiler version output to prevent stale cache reuse."""
+    ver_line = ""
+    try:
+        proc = subprocess.run(
+            [compiler_cmd[0], "--version"],
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+        )
+        ver_line = (proc.stdout or proc.stderr or "").splitlines()[0] if (proc.stdout or proc.stderr) else ""
+    except (OSError, subprocess.SubprocessError):
+        ver_line = ""
+    resolved_exe = str(Path(compiler_cmd[0]).resolve()) if Path(compiler_cmd[0]).exists() else compiler_cmd[0]
+    payload = "\0".join([resolved_exe, *compiler_cmd[1:], ver_line])
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
 
 
 def _resolve_compiler_cmd() -> tuple[list[str], str]:
@@ -131,14 +173,16 @@ def _resolve_compiler_cmd() -> tuple[list[str], str]:
         if not parts:
             raise RuntimeError("CXX environment variable is empty.")
         exe = shutil.which(parts[0]) or parts[0]
-        tag = Path(parts[0]).name
-        return [exe, *parts[1:]], tag
+        cmd = [exe, *parts[1:]]
+        tag = f"{Path(parts[0]).name}_{_compiler_fingerprint(cmd)}"
+        return cmd, tag
     found = shutil.which("g++") or shutil.which("clang++")
     if not found:
         raise RuntimeError(
             "No C++17 compiler (g++ or clang++) found to compile Demotic native geometry engine."
         )
-    return [found], Path(found).name
+    cmd = [found]
+    return cmd, f"{Path(found).name}_{_compiler_fingerprint(cmd)}"
 
 
 def _cache_lib_name(src_digest: str, compiler_tag: str, omp_tag: str) -> str:
@@ -168,7 +212,8 @@ def _compile_library(*, skip_bundled: bool = False) -> Path:
     # 1. Prefer pre-compiled binary shipped inside a built Demotic wheel (zero compiler needed at runtime)
     if not skip_bundled:
         for bundled_lib in _bundled_lib_candidates(digest):
-            if bundled_lib.is_file() and not bundled_lib.is_symlink():
+            if bundled_lib.exists() or bundled_lib.is_symlink():
+                _verify_safe_bundled_path(bundled_lib)
                 return bundled_lib
 
     compiler_cmd, compiler_tag = _resolve_compiler_cmd()
@@ -389,6 +434,45 @@ def _sc_c_to_python(res: _ScResultC) -> ShapeComplementarityResult:
     )
 
 
+def _validate_mol_ids(mol_ids: np.ndarray, n_atoms: int, *, prefix: str = "") -> np.ndarray:
+    """Strictly validate ``mol_ids`` as 1D integer array containing only ``0`` or ``1``."""
+    raw = np.asarray(mol_ids)
+    if raw.dtype.kind not in ("i", "u"):
+        raise ValueError(f"{prefix}mol_ids must be an integer array with values in {{0, 1}}, got dtype={raw.dtype}.")
+    m = np.ascontiguousarray(raw, dtype=np.int32)
+    if m.ndim != 1 or m.shape != (n_atoms,):
+        raise ValueError(f"{prefix}mol_ids must have shape ({n_atoms},), got {m.shape}.")
+    if m.size > 0 and not bool(np.all((m == 0) | (m == 1))):
+        bad = np.unique(m[(m != 0) & (m != 1)])[:5].tolist()
+        raise ValueError(f"{prefix}mol_ids must contain only 0 or 1, found invalid values: {bad}.")
+    return m
+
+
+def _canonicalize_csr_sorted(ptr: np.ndarray, idx: np.ndarray, n_atoms: int) -> np.ndarray:
+    """Ensure every CSR row of ``excl_indices`` is sorted ascending for ``std::binary_search``."""
+    if idx.size <= 1 or n_atoms == 0:
+        return idx
+    # Fast check: check whether any row has an inversion
+    needs_sort = False
+    for i in range(n_atoms):
+        a = int(ptr[i])
+        b = int(ptr[i + 1])
+        if b - a > 1:
+            row = idx[a:b]
+            if bool(np.any(row[1:] < row[:-1])):
+                needs_sort = True
+                break
+    if not needs_sort:
+        return idx
+    sorted_idx = idx.copy()
+    for i in range(n_atoms):
+        a = int(ptr[i])
+        b = int(ptr[i + 1])
+        if b - a > 1:
+            sorted_idx[a:b].sort()
+    return sorted_idx
+
+
 def compute_connolly_sc(
     coords: np.ndarray,
     radii: np.ndarray,
@@ -402,14 +486,14 @@ def compute_connolly_sc(
 ) -> ShapeComplementarityResult:
     """Compute exact Lawrence & Colman (1993) Connolly Shape Complementarity (Sc)."""
     c, r = _validate_coords_and_radii(coords, radii)
-    m = np.ascontiguousarray(mol_ids, dtype=np.int32)
-    if m.ndim != 1 or m.shape != (len(c),):
-        raise ValueError(f"mol_ids must have shape ({len(c)},), got {m.shape}.")
+    m = _validate_mol_ids(mol_ids, len(c))
 
     rp = _check_finite_scalar("probe_radius", probe_radius, low=0.0, high=_MAX_PROBE_RADIUS, strict_low=True)
     dd = _check_finite_scalar("dot_density", dot_density, low=0.0, high=_MAX_DOT_DENSITY, strict_low=True)
     pb = _check_finite_scalar("peripheral_band", peripheral_band, low=0.0, high=100.0)
-    sc_cut = _check_finite_scalar("separation_cutoff", separation_cutoff, low=0.0, high=500.0, strict_low=True)
+    sc_cut = _check_finite_scalar(
+        "separation_cutoff", separation_cutoff, low=0.0, high=_MAX_SEPARATION_CUTOFF, strict_low=True
+    )
     gw = _check_finite_scalar("gaussian_w", gaussian_w, low=0.0)
 
     lib = _load_library()
@@ -442,6 +526,8 @@ def compute_multiprobe_sasa_fractions(
     p = np.ascontiguousarray(probe_radii, dtype=np.float64)
     if p.ndim != 1:
         raise ValueError(f"probe_radii must be 1D, got shape {p.shape}.")
+    if p.size > _MAX_N_PROBES:
+        raise ValueError(f"len(probe_radii)={p.size} exceeds safety cap of {_MAX_N_PROBES} probes.")
     if p.size > 0:
         if not np.all(np.isfinite(p)):
             raise ValueError("probe_radii must contain only finite numbers.")
@@ -508,6 +594,7 @@ def compute_native_clashscore(
         )
     if idx.size > 0 and (int(np.min(idx)) < 0 or int(np.max(idx)) >= n):
         raise ValueError(f"excl_indices entries must lie in [0, {n}).")
+    idx = _canonicalize_csr_sorted(ptr, idx, n)
 
     cc = _check_finite_scalar("clash_cutoff", clash_cutoff, low=0.0)
     hba = _check_finite_scalar("hbond_allowance", hbond_allowance, low=0.0)
@@ -569,7 +656,9 @@ def compute_connolly_sc_batch(
     rp = _check_finite_scalar("probe_radius", probe_radius, low=0.0, high=_MAX_PROBE_RADIUS, strict_low=True)
     dd = _check_finite_scalar("dot_density", dot_density, low=0.0, high=_MAX_DOT_DENSITY, strict_low=True)
     pb = _check_finite_scalar("peripheral_band", peripheral_band, low=0.0, high=100.0)
-    sc_cut = _check_finite_scalar("separation_cutoff", separation_cutoff, low=0.0, high=500.0, strict_low=True)
+    sc_cut = _check_finite_scalar(
+        "separation_cutoff", separation_cutoff, low=0.0, high=_MAX_SEPARATION_CUTOFF, strict_low=True
+    )
     gw = _check_finite_scalar("gaussian_w", gaussian_w, low=0.0)
 
     offsets = np.zeros(n_poses + 1, dtype=np.int64)
@@ -578,9 +667,7 @@ def compute_connolly_sc_batch(
     m_parts: list[np.ndarray] = []
     for i in range(n_poses):
         c, r = _validate_coords_and_radii(coords_list[i], radii_list[i], prefix=f"Item {i}: ")
-        m = np.ascontiguousarray(mol_ids_list[i], dtype=np.int32)
-        if m.ndim != 1 or m.shape != (len(c),):
-            raise ValueError(f"Item {i}: mol_ids must match len(coords).")
+        m = _validate_mol_ids(mol_ids_list[i], len(c), prefix=f"Item {i}: ")
         c_parts.append(c)
         r_parts.append(r)
         m_parts.append(m)
@@ -627,6 +714,8 @@ def compute_multiprobe_sasa_fractions_batch(
     p = np.ascontiguousarray(probe_radii, dtype=np.float64)
     if p.ndim != 1:
         raise ValueError(f"probe_radii must be 1D, got shape {p.shape}.")
+    if p.size > _MAX_N_PROBES:
+        raise ValueError(f"len(probe_radii)={p.size} exceeds safety cap of {_MAX_N_PROBES} probes.")
     if p.size > 0:
         if not np.all(np.isfinite(p)):
             raise ValueError("probe_radii must contain only finite numbers.")

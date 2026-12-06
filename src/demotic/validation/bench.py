@@ -141,6 +141,125 @@ class GroupSplitReport:
         }
 
 
+def evaluate_bench_power(
+    *,
+    bench_name: str,
+    n_controls: int,
+    n_decoys: int,
+    n_unique_control_parents: int = 0,
+    n_unique_decoy_parents: int = 0,
+    n_unique_parents: int | None = None,
+    n_ctrl_untracked: int = 0,
+    n_dec_untracked: int = 0,
+    alpha: float = 0.05,
+    power: float = 0.80,
+    target_auc: float = 0.75,
+    max_detectable_auc: float = 0.92,
+    min_samples_per_class: int = 5,
+    min_unique_parents: int | None = None,
+    enforce_parent_power: bool = True,
+) -> BenchPowerReport:
+    """Pure-math statistical power & lineage-pseudoreplication gate (no Pose construction needed)."""
+    import math as _math
+
+    if not (0.5 < float(target_auc) < 1.0):
+        raise ValueError(f"target_auc must be in (0.5, 1.0), got {target_auc}.")
+    if not (0.5 < float(max_detectable_auc) <= 1.0):
+        raise ValueError(f"max_detectable_auc must be in (0.5, 1.0], got {max_detectable_auc}.")
+    n_pos = int(n_controls)
+    n_neg = int(n_decoys)
+    n_ctrl_p = int(n_unique_control_parents)
+    n_dec_p = int(n_unique_decoy_parents)
+    n_all_p = int(n_unique_parents) if n_unique_parents is not None else (n_ctrl_p + n_dec_p)
+
+    exact_min_p = (
+        1.0 / _math.comb(n_pos + n_neg, n_pos) if (n_pos > 0 and n_neg > 0) else 1.0
+    )
+    m_auc = min_detectable_auc(n_pos, n_neg, alpha=alpha, power=power)
+    eff_n_pos = (n_ctrl_p + int(n_ctrl_untracked)) if n_ctrl_p > 0 else n_pos
+    eff_n_neg = (n_dec_p + int(n_dec_untracked)) if n_dec_p > 0 else n_neg
+    eff_m_auc = min_detectable_auc(eff_n_pos, eff_n_neg, alpha=alpha, power=power)
+    req_n = _required_balanced_n_for_auc(target_auc, alpha=alpha, power=power)
+
+    refusals: list[str] = []
+    if n_pos < int(min_samples_per_class):
+        refusals.append(
+            f"Insufficient positive controls ({n_pos} < required {min_samples_per_class})."
+        )
+    if n_neg < int(min_samples_per_class):
+        refusals.append(
+            f"Insufficient negative decoys ({n_neg} < required {min_samples_per_class})."
+        )
+    if exact_min_p > float(alpha):
+        refusals.append(
+            f"Exact Mann-Whitney permutation floor p={exact_min_p:.4f} > alpha={alpha:.3g} "
+            "(mathematically impossible to reach significance even at AUC=1.0)."
+        )
+    if m_auc > float(max_detectable_auc):
+        refusals.append(
+            f"Min detectable AUC ({m_auc:.3f} at {power:.0%} power) exceeds gate ceiling "
+            f"{max_detectable_auc:.2f}; need >= {req_n} positives & {req_n} negatives "
+            f"to power target AUC={target_auc:.2f}."
+        )
+    if (
+        enforce_parent_power
+        and (n_ctrl_p > 0 or n_dec_p > 0)
+        and (eff_n_pos < n_pos or eff_n_neg < n_neg)
+        and eff_m_auc > float(max_detectable_auc)
+    ):
+        refusals.append(
+            f"Parent-clustered pseudoreplication: effective independent lineages ({eff_n_pos} ctrl / "
+            f"{eff_n_neg} decoy) yield effective min detectable AUC={eff_m_auc:.3f} > {max_detectable_auc:.2f}."
+        )
+    if min_unique_parents is not None and n_all_p < int(min_unique_parents):
+        refusals.append(
+            f"Insufficient independent parent lineages ({n_all_p} < required {min_unique_parents})."
+        )
+
+    can_cert = len(refusals) == 0
+    if can_cert:
+        summary = (
+            f"Bench `{bench_name}` passes power gate ({n_pos} controls vs {n_neg} decoys; "
+            f"min detectable AUC={m_auc:.3f} <= {max_detectable_auc:.2f})."
+        )
+    else:
+        summary = (
+            f"Certification REFUSED on `{bench_name}` (underpowered: {n_pos} controls vs {n_neg} decoys, "
+            f"min detectable AUC={m_auc:.3f}; need >= {req_n} per class for AUC={target_auc:.2f})."
+        )
+
+    cert_thm: TheoremCertificate | None = None
+    if 0.0 < float(alpha) < 0.5:
+        cert_n_neg = eff_n_neg if enforce_parent_power else n_neg
+        cert_thm = certify_sample_complexity(
+            alpha=float(alpha),
+            delta=0.05,
+            n_observed_negatives=cert_n_neg if cert_n_neg >= 1 else None,
+        )
+
+    return BenchPowerReport(
+        bench_name=bench_name,
+        n_controls=n_pos,
+        n_decoys=n_neg,
+        n_unique_control_parents=n_ctrl_p,
+        n_unique_decoy_parents=n_dec_p,
+        n_unique_parents=n_all_p,
+        alpha=float(alpha),
+        target_power=float(power),
+        target_auc=float(target_auc),
+        max_detectable_auc=float(max_detectable_auc),
+        exact_min_p_value=float(exact_min_p),
+        min_detectable_auc=float(m_auc),
+        effective_min_detectable_auc=float(eff_m_auc),
+        min_detectable_cliffs_delta=float(2.0 * m_auc - 1.0),
+        required_n_per_class_for_target_auc=req_n,
+        can_certify=can_cert,
+        refusal_reasons=tuple(refusals),
+        summary=summary,
+        certification_certificate=cert_thm,
+    )
+
+
 @dataclass(frozen=True)
 class BenchPowerReport:
     """Statistical power & minimum-detectable-effect gate for a ``CalibrationBench``.
@@ -482,109 +601,26 @@ class CalibrationBench:
         causes ``effective_min_detectable_auc > max_detectable_auc`` (when ``parent_id`` metadata is
         present and ``enforce_parent_power=True``) or violates ``min_unique_parents``.
         """
-        import math as _math
-
-        if not (0.5 < float(target_auc) < 1.0):
-            raise ValueError(f"target_auc must be in (0.5, 1.0), got {target_auc}.")
-        if not (0.5 < float(max_detectable_auc) <= 1.0):
-            raise ValueError(f"max_detectable_auc must be in (0.5, 1.0], got {max_detectable_auc}.")
-        n_pos = len(self.controls)
-        n_neg = len(self.decoys)
-
         ctrl_parents = {it.parent_id for it in self.controls if it.parent_id}
         dec_parents = {it.parent_id for it in self.decoys if it.parent_id}
         n_ctrl_untracked = sum(1 for it in self.controls if not it.parent_id)
         n_dec_untracked = sum(1 for it in self.decoys if not it.parent_id)
-        all_parents = ctrl_parents | dec_parents
-        n_ctrl_p = len(ctrl_parents)
-        n_dec_p = len(dec_parents)
-        n_all_p = len(all_parents)
-
-        exact_min_p = (
-            1.0 / _math.comb(n_pos + n_neg, n_pos) if (n_pos > 0 and n_neg > 0) else 1.0
-        )
-        m_auc = min_detectable_auc(n_pos, n_neg, alpha=alpha, power=power)
-        eff_n_pos = (n_ctrl_p + n_ctrl_untracked) if n_ctrl_p > 0 else n_pos
-        eff_n_neg = (n_dec_p + n_dec_untracked) if n_dec_p > 0 else n_neg
-        eff_m_auc = min_detectable_auc(eff_n_pos, eff_n_neg, alpha=alpha, power=power)
-        req_n = _required_balanced_n_for_auc(target_auc, alpha=alpha, power=power)
-
-        refusals: list[str] = []
-        if n_pos < int(min_samples_per_class):
-            refusals.append(
-                f"Insufficient positive controls ({n_pos} < required {min_samples_per_class})."
-            )
-        if n_neg < int(min_samples_per_class):
-            refusals.append(
-                f"Insufficient negative decoys ({n_neg} < required {min_samples_per_class})."
-            )
-        if exact_min_p > float(alpha):
-            refusals.append(
-                f"Exact Mann-Whitney permutation floor p={exact_min_p:.4f} > alpha={alpha:.3g} "
-                "(mathematically impossible to reach significance even at AUC=1.0)."
-            )
-        if m_auc > float(max_detectable_auc):
-            refusals.append(
-                f"Min detectable AUC ({m_auc:.3f} at {power:.0%} power) exceeds gate ceiling "
-                f"{max_detectable_auc:.2f}; need >= {req_n} positives & {req_n} negatives "
-                f"to power target AUC={target_auc:.2f}."
-            )
-        if (
-            enforce_parent_power
-            and (n_ctrl_p > 0 or n_dec_p > 0)
-            and (eff_n_pos < n_pos or eff_n_neg < n_neg)
-            and eff_m_auc > float(max_detectable_auc)
-        ):
-            refusals.append(
-                f"Parent-clustered pseudoreplication: effective independent lineages ({eff_n_pos} ctrl / "
-                f"{eff_n_neg} decoy) yield effective min detectable AUC={eff_m_auc:.3f} > {max_detectable_auc:.2f}."
-            )
-        if min_unique_parents is not None and n_all_p < int(min_unique_parents):
-            refusals.append(
-                f"Insufficient independent parent lineages ({n_all_p} < required {min_unique_parents})."
-            )
-
-        can_cert = len(refusals) == 0
-        if can_cert:
-            summary = (
-                f"Bench `{self.name}` passes power gate ({n_pos} controls vs {n_neg} decoys; "
-                f"min detectable AUC={m_auc:.3f} <= {max_detectable_auc:.2f})."
-            )
-        else:
-            summary = (
-                f"Certification REFUSED on `{self.name}` (underpowered: {n_pos} controls vs {n_neg} decoys, "
-                f"min detectable AUC={m_auc:.3f}; need >= {req_n} per class for AUC={target_auc:.2f})."
-            )
-
-        cert_thm: TheoremCertificate | None = None
-        if 0.0 < float(alpha) < 0.5:
-            cert_n_neg = eff_n_neg if enforce_parent_power else n_neg
-            cert_thm = certify_sample_complexity(
-                alpha=float(alpha),
-                delta=0.05,
-                n_observed_negatives=cert_n_neg if cert_n_neg >= 1 else None,
-            )
-
-        return BenchPowerReport(
+        return evaluate_bench_power(
             bench_name=self.name,
-            n_controls=n_pos,
-            n_decoys=n_neg,
-            n_unique_control_parents=n_ctrl_p,
-            n_unique_decoy_parents=n_dec_p,
-            n_unique_parents=n_all_p,
-            alpha=float(alpha),
-            target_power=float(power),
-            target_auc=float(target_auc),
-            max_detectable_auc=float(max_detectable_auc),
-            exact_min_p_value=float(exact_min_p),
-            min_detectable_auc=float(m_auc),
-            effective_min_detectable_auc=float(eff_m_auc),
-            min_detectable_cliffs_delta=float(2.0 * m_auc - 1.0),
-            required_n_per_class_for_target_auc=req_n,
-            can_certify=can_cert,
-            refusal_reasons=tuple(refusals),
-            summary=summary,
-            certification_certificate=cert_thm,
+            n_controls=len(self.controls),
+            n_decoys=len(self.decoys),
+            n_unique_control_parents=len(ctrl_parents),
+            n_unique_decoy_parents=len(dec_parents),
+            n_unique_parents=len(ctrl_parents | dec_parents),
+            n_ctrl_untracked=n_ctrl_untracked,
+            n_dec_untracked=n_dec_untracked,
+            alpha=alpha,
+            power=power,
+            target_auc=target_auc,
+            max_detectable_auc=max_detectable_auc,
+            min_samples_per_class=min_samples_per_class,
+            min_unique_parents=min_unique_parents,
+            enforce_parent_power=enforce_parent_power,
         )
 
     def evaluate(

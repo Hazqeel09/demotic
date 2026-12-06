@@ -29,6 +29,7 @@ from tmol.pack import (
     create_dunbrack_sampler_from_database,
 )
 
+from demotic.analysis.interactions import find_disulfides
 from demotic.analysis.interface import _parse_interface_spec
 from demotic.core.pose import Pose
 from demotic.movers.packing import _resolve_residue_index, _to_aa3
@@ -83,6 +84,24 @@ class MutationScanResult:
         }
 
 
+def _disulfide_residue_indices(pose: Pose) -> set[int]:
+    """Return 0-based residue indices involved in covalent disulfides (tmol CYD block or SG-SG bond)."""
+    indices: set[int] = set()
+    for bond in find_disulfides(pose):
+        indices.add(int(bond.res_i))
+        indices.add(int(bond.res_j))
+    ps = pose.pose_stack
+    pbt = ps.packed_block_types
+    bt_inds = ps.block_type_ind[0].detach().cpu().tolist()
+    for idx in range(min(pose.n_residues, len(bt_inds))):
+        bt_i = int(bt_inds[idx])
+        if 0 <= bt_i < len(pbt.active_block_types):
+            bt = pbt.active_block_types[bt_i]
+            if str(bt.name3).upper() == "CYD" or str(bt.name).upper().startswith("CYD"):
+                indices.add(idx)
+    return indices
+
+
 def _run_batched_mutations(
     pose: Pose,
     requests: list[tuple[int, str]],  # list of (res_idx, target_aa3)
@@ -99,6 +118,20 @@ def _run_batched_mutations(
         return []
     if mode == "binding" and interface is None:
         raise ValueError("interface must be specified when mode='binding'.")
+
+    # Fail loud with an actionable message if any requested mutation targets a covalent CYD disulfide
+    disulfide_idxs = _disulfide_residue_indices(pose)
+    bad_cyd = [
+        f"{pose.residues[r_idx].pdb_label} (CYD -> {aa3})"
+        for r_idx, aa3 in requests
+        if r_idx in disulfide_idxs and aa3 != "CYS"
+    ]
+    if bad_cyd:
+        raise ValueError(
+            f"Cannot mutate disulfide-bonded cysteine(s) {bad_cyd[:8]} via PackerTask: "
+            "covalent CYD blocks cannot switch residue identity without first reducing the disulfide bond. "
+            "Pass skip_disulfides=True (default in AlanineScanner) or exclude these residues."
+        )
 
     sfxn = scorefxn or ScoreFunction.beta2016(device=pose.device, param_db=pose.param_db)
     dev = pose.device
@@ -246,6 +279,7 @@ class AlanineScanner:
         shell_radius: float = 6.0,
         n_replicates: int = 3,
         skip_gly_pro_ala: bool = True,
+        skip_disulfides: bool = True,
         seed: int = 42,
     ) -> None:
         self.interface = interface
@@ -255,7 +289,9 @@ class AlanineScanner:
         self.shell_radius = float(shell_radius)
         self.n_replicates = max(1, int(n_replicates))
         self.skip_gly_pro_ala = skip_gly_pro_ala
+        self.skip_disulfides = skip_disulfides
         self.seed = int(seed)
+        self.last_skipped_disulfides: tuple[str, ...] = ()
 
     def scan(self, pose: Pose) -> list[MutationScanResult]:
         """Run batched alanine scan and return results sorted by descending ΔΔG (hotspots first)."""
@@ -268,12 +304,19 @@ class AlanineScanner:
             mask = np.ones(pose.n_residues, dtype=bool)
 
         skip_set = {"GLY", "PRO", "ALA"} if self.skip_gly_pro_ala else {"ALA"}
+        disulfide_idxs = _disulfide_residue_indices(pose) if self.skip_disulfides else set()
+        skipped_ds: list[str] = []
         requests: list[tuple[int, str]] = []
         for idx in np.flatnonzero(mask):
-            res = pose.residues[int(idx)]
+            i = int(idx)
+            res = pose.residues[i]
             if not res.is_polymer or res.res_name in skip_set:
                 continue
-            requests.append((int(idx), "ALA"))
+            if i in disulfide_idxs:
+                skipped_ds.append(res.pdb_label)
+                continue
+            requests.append((i, "ALA"))
+        self.last_skipped_disulfides = tuple(skipped_ds)
 
         results = _run_batched_mutations(
             pose,

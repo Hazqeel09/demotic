@@ -6,6 +6,7 @@ across Layers 2–7 while strictly preserving Demotic's acyclic layered DAG.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
@@ -254,8 +255,14 @@ def _fsync_parent_dir(parent: Path) -> None:
 
 def atomic_write_bytes(path: str | Path, data: bytes) -> Path:
     """Crash-safe atomic binary file write via temporary sibling + ``fsync`` + ``os.replace`` + dir fsync."""
+    import stat
+
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
+    preserved_mode: int | None = None
+    if target.exists() and not target.is_symlink():
+        with contextlib.suppress(OSError):
+            preserved_mode = stat.S_IMODE(target.stat().st_mode)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent))
     tmp_path = Path(tmp_name)
     try:
@@ -263,6 +270,9 @@ def atomic_write_bytes(path: str | Path, data: bytes) -> Path:
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
+        if preserved_mode is not None:
+            with contextlib.suppress(OSError):
+                os.chmod(tmp_path, preserved_mode)
         os.replace(tmp_path, target)
         _fsync_parent_dir(target.parent)
     except Exception:

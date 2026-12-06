@@ -117,6 +117,16 @@ def to_fraction(name: str, value: RationalLike) -> Fraction:
         s = value.strip()
         if not s:
             raise ValueError(f"{name} must be non-empty.")
+        if len(s) > 128:
+            raise ValueError(f"{name} string length ({len(s)}) exceeds safe rational-parser cap of 128 chars.")
+        # Guard against huge scientific-notation exponents (e.g. "1e100000000") causing big-int DoS
+        exp_match = re.search(r"[eE]([+-]?\d+)$", s)
+        if exp_match is not None:
+            exp_val = int(exp_match.group(1))
+            if abs(exp_val) > 1000:
+                raise ValueError(
+                    f"{name} scientific-notation exponent ({exp_val}) exceeds safe cap [-1000, 1000]: {value!r}."
+                )
         try:
             return Fraction(s)
         except (ValueError, ZeroDivisionError) as exc:
@@ -204,6 +214,10 @@ class LeanTheoremRef:
     lean_theorem_names: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
+        if isinstance(self.lean_theorem_names, str):
+            raise TypeError(
+                f"LeanTheoremRef.lean_theorem_names must be a tuple[str, ...], not a bare str ({self.lean_theorem_names!r})."
+            )
         entry = LEAN_MANIFEST.get(self.theorem_id, {})
         if not self.lean_commit:
             object.__setattr__(self, "lean_commit", LEAN_PROVENANCE_COMMIT)
@@ -587,6 +601,15 @@ class TheoremCertificate:
     lean_theorem_names: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
+        if isinstance(self.assumptions, str):
+            raise TypeError(
+                f"TheoremCertificate.assumptions must be a tuple[str, ...], not a bare str ({self.assumptions!r}). "
+                "Did you forget a trailing comma in a 1-tuple?"
+            )
+        if isinstance(self.lean_theorem_names, str):
+            raise TypeError(
+                f"TheoremCertificate.lean_theorem_names must be a tuple[str, ...], not a bare str ({self.lean_theorem_names!r})."
+            )
         entry = LEAN_MANIFEST.get(self.theorem_id, {})
         if not self.lean_commit:
             object.__setattr__(self, "lean_commit", LEAN_PROVENANCE_COMMIT)

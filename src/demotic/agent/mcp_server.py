@@ -26,6 +26,11 @@ def _sanitize_json(obj: Any) -> Any:
     return sanitize_json_value(obj)
 
 
+def _reject_nonfinite_json_constant(token: str) -> Any:
+    """Reject non-RFC-8259 JSON constants (NaN, Infinity, -Infinity) at parse time."""
+    raise ValueError(f"Non-standard JSON constant {token!r} is forbidden (RFC 8259).")
+
+
 def _dumps_strict(payload: dict[str, Any]) -> str:
     return json.dumps(_sanitize_json(payload), allow_nan=False)
 
@@ -210,12 +215,12 @@ class DemoticMCPServer:
                 if not line:
                     continue
                 try:
-                    msg = json.loads(line)
-                except json.JSONDecodeError as exc:
+                    msg = json.loads(line, parse_constant=_reject_nonfinite_json_constant)
+                except (json.JSONDecodeError, RecursionError, ValueError) as exc:
                     err = {
                         "jsonrpc": "2.0",
                         "id": None,
-                        "error": {"code": -32700, "message": f"Parse error: {exc}"},
+                        "error": {"code": -32700, "message": f"Parse error ({type(exc).__name__}): {exc}"},
                     }
                     writer.write(_dumps_strict(err) + "\n")
                     writer.flush()

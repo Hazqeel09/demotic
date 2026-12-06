@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Literal
 if TYPE_CHECKING:
     import torch
 
-DeviceLike = "str | torch.device | None"
+type DeviceLike = str | torch.device | None
 
 
 class DemoticError(Exception):
@@ -155,8 +155,14 @@ def resolve_device(device: DeviceLike = None) -> torch.device:
 
                 if tmol.has_cuda():
                     return torch.device("cuda")
-            except Exception:
-                pass
+            except (ImportError, RuntimeError):
+                import warnings
+
+                warnings.warn(
+                    "tmol CUDA probe failed during auto device resolution; falling back to CPU.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
         return torch.device("cpu")
     resolved = torch.device(device)
     if resolved.type == "cuda" and not torch.cuda.is_available():

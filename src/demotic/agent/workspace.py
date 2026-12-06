@@ -7,11 +7,13 @@ experiment provenance DAG with SHA-256 coordinate checksums.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
 import shutil
 import tempfile
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,6 +22,44 @@ from typing import Any
 from demotic.core.adapters import PredictedComplex
 from demotic.core.pose import Pose
 from demotic.core.provenance import hash_pose
+from demotic.core.utils import _fsync_parent_dir, sanitize_json_value
+
+
+def _compute_ledger_chain(entries: Sequence[dict[str, object]]) -> tuple[str, list[str]]:
+    """Compute a deterministic SHA-256 hash chain over serialized ledger entries."""
+    prev = "0" * 64
+    chain_hashes: list[str] = []
+    for entry in entries:
+        canonical = json.dumps(
+            sanitize_json_value(entry),
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        )
+        prev = hashlib.sha256(f"{prev}|{canonical}".encode()).hexdigest()
+        chain_hashes.append(prev)
+    return prev, chain_hashes
+
+
+def _is_existing_demotic_snapshot_dir(path: Path) -> bool:
+    """Return True iff ``path`` is an existing Demotic workspace snapshot directory."""
+    manifest_path = path / "workspace.json"
+    if not manifest_path.is_file() or manifest_path.is_symlink():
+        return False
+    try:
+        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return False
+    if not isinstance(raw, dict):
+        return False
+    ver = raw.get("schema_version")
+    return (
+        isinstance(ver, int)
+        and not isinstance(ver, bool)
+        and ver in (1, 2)
+        and isinstance(raw.get("poses"), list)
+        and isinstance(raw.get("ledger"), list)
+    )
 
 
 @dataclass(frozen=True)
@@ -70,7 +110,13 @@ class AgentWorkspace:
         self._ledger: list[LedgerEntry] = []
         self._counter = 0
 
-    def resolve_path(self, path: str | Path, *, label: str = "path") -> Path:
+    def resolve_path(
+        self,
+        path: str | Path,
+        *,
+        label: str = "path",
+        allow_sandbox_root: bool = True,
+    ) -> Path:
         """Resolve ``path`` and enforce strict ``sandbox_root`` containment when configured."""
         raw = Path(path)
         if self.sandbox_root is None:
@@ -80,6 +126,11 @@ class AgentWorkspace:
         if not resolved.is_relative_to(self.sandbox_root):
             raise PermissionError(
                 f"Sandbox containment blocked {label}={str(path)!r}: resolves outside sandbox_root={self.sandbox_root}."
+            )
+        if not allow_sandbox_root and resolved == self.sandbox_root:
+            raise PermissionError(
+                f"Sandbox containment blocked {label}={str(path)!r}: cannot overwrite sandbox_root itself "
+                f"({self.sandbox_root}). Choose a subdirectory inside the sandbox."
             )
         return resolved
 
@@ -194,17 +245,51 @@ class AgentWorkspace:
         return atomic_write_json(target, self.ledger())
 
     def save_snapshot(self, directory: str | Path) -> Path:
-        """Persist the entire workspace (Poses, ligands, confidence arrays, ledger) atomically as a directory unit."""
+        """Persist the entire workspace (Poses, ligands, confidence arrays, ledger) atomically as a directory unit.
+
+        Safety invariants:
+        - Refuses targeting ``sandbox_root`` itself (e.g. ``directory='.'`` when sandboxed).
+        - Refuses overwriting any existing non-empty directory that is not already a valid
+          Demotic workspace snapshot (preventing accidental deletion of user files).
+        - Stages temporary and backup directories strictly inside ``sandbox_root`` when configured.
+        """
         import numpy as np
 
+        from demotic.core.provenance import hash_file
         from demotic.core.utils import atomic_write_bytes, atomic_write_json
 
-        snap_dir = self.resolve_path(directory, label="snapshot_directory")
-        snap_dir.parent.mkdir(parents=True, exist_ok=True)
+        snap_dir = self.resolve_path(
+            directory,
+            label="snapshot_directory",
+            allow_sandbox_root=False,
+        )
+        if snap_dir.is_symlink():
+            raise PermissionError(
+                f"Refusing to save workspace snapshot onto symlink path {str(snap_dir)!r}."
+            )
+        if snap_dir.exists():
+            if not snap_dir.is_dir():
+                raise PermissionError(
+                    f"Refusing to overwrite non-directory path {str(snap_dir)!r} with workspace snapshot."
+                )
+            has_entries = any(snap_dir.iterdir())
+            if has_entries and not _is_existing_demotic_snapshot_dir(snap_dir):
+                raise PermissionError(
+                    f"Refusing to overwrite non-empty directory {str(snap_dir)!r}: target is neither empty "
+                    "nor an existing Demotic workspace snapshot (missing valid workspace.json). "
+                    "Choose a new or empty subdirectory."
+                )
 
-        # Stage entire snapshot in a sibling temp directory so crashes never leave half-written
-        # pose files under a stale manifest and dropped poses never leave orphaned files behind!
-        stage_dir = Path(tempfile.mkdtemp(prefix=f".{snap_dir.name}.stage.", dir=str(snap_dir.parent)))
+        stage_parent = snap_dir.parent.resolve()
+        if self.sandbox_root is not None and not stage_parent.is_relative_to(self.sandbox_root):
+            raise PermissionError(
+                f"Sandbox containment blocked staging parent {stage_parent} outside sandbox_root={self.sandbox_root}."
+            )
+        stage_parent.mkdir(parents=True, exist_ok=True)
+
+        # Stage entire snapshot in a sibling temp directory inside stage_parent so crashes never
+        # leave half-written pose files and staging never escapes sandbox_root.
+        stage_dir = Path(tempfile.mkdtemp(prefix=f".{snap_dir.name}.stage.", dir=str(stage_parent)))
         try:
             poses_dir = stage_dir / "poses"
             preds_dir = stage_dir / "predictions"
@@ -218,9 +303,6 @@ class AgentWorkspace:
                 ext = "cif" if has_ligs else "pdb"
                 struct_path = poses_dir / f"{pid}.{ext}"
                 pose.save(struct_path)
-                # Hash the persisted file directly so load_snapshot can verify exact round-trip integrity
-                from demotic.core.provenance import hash_file
-
                 entry_meta: dict[str, object] = {
                     "pose_id": pid,
                     "structure_file": f"poses/{pid}.{ext}",
@@ -241,6 +323,7 @@ class AgentWorkspace:
                         buf = io.BytesIO()
                         np.savez_compressed(buf, **arrays)
                         atomic_write_bytes(npz_path, buf.getvalue())
+                        entry_meta["prediction_npz_sha256"] = hash_file(npz_path, length=None)
                     pred_meta = {
                         "source": pred.source,
                         "iptm": pred.iptm,
@@ -250,22 +333,28 @@ class AgentWorkspace:
                         "metadata": pred.metadata,
                         "has_arrays": bool(arrays),
                     }
-                    atomic_write_json(preds_dir / f"{pid}.json", pred_meta)
+                    pmeta_path = preds_dir / f"{pid}.json"
+                    atomic_write_json(pmeta_path, pred_meta)
+                    entry_meta["prediction_meta_sha256"] = hash_file(pmeta_path, length=None)
                 pose_manifest.append(entry_meta)
 
+            ledger_rows = self.ledger()
+            ledger_head, ledger_chain = _compute_ledger_chain(ledger_rows)
             manifest = {
                 "schema_version": 2,
                 "default_device": str(self.default_device),
                 "counter": self._counter,
                 "poses": pose_manifest,
-                "ledger": self.ledger(),
+                "ledger": ledger_rows,
+                "ledger_chain_sha256": ledger_chain,
+                "ledger_head_sha256": ledger_head,
             }
             atomic_write_json(stage_dir / "workspace.json", manifest)
 
             # Atomic directory swap (safe backup swap if snap_dir already exists)
             if snap_dir.exists():
                 backup_dir = Path(
-                    tempfile.mkdtemp(prefix=f".{snap_dir.name}.old.", dir=str(snap_dir.parent))
+                    tempfile.mkdtemp(prefix=f".{snap_dir.name}.old.", dir=str(stage_parent))
                 )
                 backup_dir.rmdir()
                 os.replace(snap_dir, backup_dir)
@@ -277,6 +366,7 @@ class AgentWorkspace:
                 shutil.rmtree(backup_dir, ignore_errors=True)
             else:
                 os.replace(stage_dir, snap_dir)
+            _fsync_parent_dir(stage_parent)
             return snap_dir
         except Exception:
             shutil.rmtree(stage_dir, ignore_errors=True)
@@ -326,13 +416,17 @@ class AgentWorkspace:
                 raise FileNotFoundError(f"Snapshot structure file missing: {struct_path}")
             if verify_hashes:
                 exp_file_sha = row.get("file_sha256")
-                if isinstance(exp_file_sha, str) and len(exp_file_sha) == 64:
-                    act_file_sha = hash_file(struct_path, length=None)
-                    if act_file_sha != exp_file_sha:
-                        raise ValueError(
-                            f"Snapshot tamper detected for pose {pid!r}: file_sha256 mismatch "
-                            f"(expected {exp_file_sha[:12]}, got {act_file_sha[:12]})."
-                        )
+                if not isinstance(exp_file_sha, str) or len(exp_file_sha) != 64:
+                    raise ValueError(
+                        f"Snapshot integrity failure for pose {pid!r}: missing or invalid 64-hex 'file_sha256' "
+                        "(cannot skip verification when verify_hashes=True)."
+                    )
+                act_file_sha = hash_file(struct_path, length=None)
+                if act_file_sha != exp_file_sha:
+                    raise ValueError(
+                        f"Snapshot tamper detected for pose {pid!r}: file_sha256 mismatch "
+                        f"(expected {exp_file_sha[:12]}, got {act_file_sha[:12]})."
+                    )
             has_ligs = bool(row.get("has_ligands", False))
             pose = Pose.from_file(
                 struct_path,
@@ -341,22 +435,28 @@ class AgentWorkspace:
                 no_opt_h=not has_ligs,
                 name=pid,
             )
-            if verify_hashes and not row.get("file_sha256") and row.get("sha256"):
-                exp_pose_sha = str(row["sha256"])
-                act_pose_sha = hash_pose(pose)
-                if act_pose_sha != exp_pose_sha:
-                    raise ValueError(
-                        f"Snapshot tamper detected for pose {pid!r}: pose sha256 mismatch "
-                        f"(expected {exp_pose_sha}, got {act_pose_sha})."
-                    )
             ws._poses[pid] = pose
             if row.get("has_prediction"):
                 pmeta_path = _contained_snap_path(f"predictions/{pid}.json", "prediction_meta")
+                if verify_hashes and "prediction_meta_sha256" in row:
+                    exp_pm = str(row["prediction_meta_sha256"])
+                    act_pm = hash_file(pmeta_path, length=None)
+                    if act_pm != exp_pm:
+                        raise ValueError(
+                            f"Snapshot tamper detected for pose {pid!r}: prediction_meta_sha256 mismatch."
+                        )
                 pmeta = json.loads(pmeta_path.read_text(encoding="utf-8"))
                 pae = None
                 plddt = None
                 npz_path = _contained_snap_path(f"predictions/{pid}.npz", "prediction_npz")
                 if pmeta.get("has_arrays") and npz_path.is_file():
+                    if verify_hashes and "prediction_npz_sha256" in row:
+                        exp_npz = str(row["prediction_npz_sha256"])
+                        act_npz = hash_file(npz_path, length=None)
+                        if act_npz != exp_npz:
+                            raise ValueError(
+                                f"Snapshot tamper detected for pose {pid!r}: prediction_npz_sha256 mismatch."
+                            )
                     data = np.load(npz_path, allow_pickle=False)
                     if "pae" in data:
                         pae = data["pae"]
@@ -374,19 +474,42 @@ class AgentWorkspace:
                     metadata=dict(pmeta.get("metadata", {})),
                 )
 
-        for le in manifest.get("ledger", []):
-            ws._ledger.append(
-                LedgerEntry(
-                    step=int(le["step"]),
-                    timestamp_utc=str(le["timestamp_utc"]),
-                    pose_id=str(le["pose_id"]),
-                    parent_id=le.get("parent_id"),
-                    operation=str(le["operation"]),
-                    params=dict(le.get("params", {})),
-                    sha256=str(le["sha256"]),
-                    n_residues=int(le["n_residues"]),
-                    chains=tuple(le.get("chains", ())),
-                    metrics=dict(le.get("metrics", {})),
+        raw_ledger = manifest.get("ledger", [])
+        if verify_hashes and "ledger_head_sha256" in manifest:
+            exp_head = str(manifest["ledger_head_sha256"])
+            act_head, act_chain = _compute_ledger_chain(raw_ledger)
+            if act_head != exp_head:
+                raise ValueError(
+                    f"Snapshot ledger hash-chain mismatch (expected head {exp_head[:12]}, got {act_head[:12]})."
                 )
+            declared_chain = manifest.get("ledger_chain_sha256")
+            if declared_chain is not None and list(declared_chain) != act_chain:
+                raise ValueError("Snapshot ledger_chain_sha256 does not match recomputed entry hash chain.")
+
+        latest_ledger_sha_by_pose: dict[str, str] = {}
+        for le in raw_ledger:
+            entry = LedgerEntry(
+                step=int(le["step"]),
+                timestamp_utc=str(le["timestamp_utc"]),
+                pose_id=str(le["pose_id"]),
+                parent_id=le.get("parent_id"),
+                operation=str(le["operation"]),
+                params=dict(le.get("params", {})),
+                sha256=str(le["sha256"]),
+                n_residues=int(le["n_residues"]),
+                chains=tuple(le.get("chains", ())),
+                metrics=dict(le.get("metrics", {})),
             )
+            ws._ledger.append(entry)
+            latest_ledger_sha_by_pose[entry.pose_id] = entry.sha256
+
+        if verify_hashes:
+            for row in manifest.get("poses", []):
+                pid = str(row["pose_id"])
+                row_sha = row.get("sha256")
+                if pid in latest_ledger_sha_by_pose and isinstance(row_sha, str) and row_sha != latest_ledger_sha_by_pose[pid]:
+                    raise ValueError(
+                        f"Snapshot ledger/pose mismatch for {pid!r}: manifest sha256={row_sha[:12]} "
+                        f"!= ledger sha256={latest_ledger_sha_by_pose[pid][:12]}."
+                    )
         return ws

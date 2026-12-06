@@ -133,6 +133,12 @@ def load_atom_array(
         raw_text = raw_bytes.decode("utf-8", errors="replace")
         source_handle: str | io.StringIO = io.StringIO(raw_text)
     else:
+        file_size = path.stat().st_size
+        if file_size > MAX_DECOMPRESSED_STRUCTURE_BYTES:
+            raise ValueError(
+                f"Structure file {str(path)!r} size ({file_size} bytes) exceeds safety cap of "
+                f"{MAX_DECOMPRESSED_STRUCTURE_BYTES} bytes."
+            )
         source_handle = str(path)
 
     if resolved_fmt == "pdb":
@@ -178,6 +184,12 @@ def load_atom_array_from_string(
     convert_mse_to_met: bool = True,
 ) -> struc.AtomArray:
     """Parse an in-memory PDB or mmCIF string into a cleaned ``AtomArray``."""
+    raw_len = len(content.encode("utf-8"))
+    if raw_len > MAX_DECOMPRESSED_STRUCTURE_BYTES:
+        raise ValueError(
+            f"In-memory structure string ({raw_len} bytes) exceeds safety cap of "
+            f"{MAX_DECOMPRESSED_STRUCTURE_BYTES} bytes."
+        )
     buf = io.StringIO(content)
     if format == "pdb":
         pdb_file = pdb_io.PDBFile.read(buf)

@@ -7,6 +7,8 @@ structured data, human-readable summary, ``next_suggested_tools``, and explicit
 
 from __future__ import annotations
 
+import logging
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal, Self
@@ -180,7 +182,7 @@ from demotic.theorems import (
     certify_symplectic_md,
     certify_turing_fisher,
 )
-from demotic.validation.bench import BenchItem, CalibrationBench
+from demotic.validation.bench import evaluate_bench_power
 from demotic.validation.certification import certify
 from demotic.validation.decoy_generator import DecoyKind, make_decoys
 from demotic.validation.multimodal import (
@@ -198,24 +200,53 @@ from demotic.validation.reproducibility import (
     analyze_ensemble_variance,
 )
 
+_LOGGER = logging.getLogger(__name__)
+
 # ---------------------------------------------------------------------------
 # Strict Pydantic Input Schemas (used for validation + LLM JSON schema export)
 # ---------------------------------------------------------------------------
 
 class _StrictToolInput(BaseModel):
-    """Fail-loud base schema for all AgentToolbox tools: forbids unknown args, NaN/Inf, and DoS payloads."""
+    """Fail-loud base schema for all AgentToolbox tools: forbids unknown args, NaN/Inf, and recursive DoS payloads."""
 
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     @model_validator(mode="after")
     def _enforce_resource_caps(self) -> Self:
+        nodes = 0
+        max_nodes = 50_000
+        max_depth = 32
+
+        def _walk(obj: Any, path: str, depth: int) -> None:
+            nonlocal nodes
+            nodes += 1
+            if nodes > max_nodes:
+                raise ValueError(f"Tool input exceeds safety cap of {max_nodes} total nested nodes (at {path!r}).")
+            if depth > max_depth:
+                raise ValueError(f"Tool input exceeds maximum nesting depth of {max_depth} (at {path!r}).")
+            if isinstance(obj, float):
+                if not math.isfinite(obj):
+                    raise ValueError(f"Non-finite float {obj!r} is forbidden in field {path!r}.")
+            elif isinstance(obj, str):
+                if len(obj) > 500_000:
+                    raise ValueError(f"Field {path!r} exceeds safety cap of 500,000 characters.")
+            elif isinstance(obj, (list, tuple)):
+                if len(obj) > 25_000:
+                    raise ValueError(f"Field {path!r} exceeds safety cap of 25,000 items.")
+                for i, item in enumerate(obj):
+                    _walk(item, f"{path}[{i}]", depth + 1)
+            elif isinstance(obj, dict):
+                if len(obj) > 25_000:
+                    raise ValueError(f"Field {path!r} exceeds safety cap of 25,000 mapping entries.")
+                for k, v in obj.items():
+                    _walk(k, f"{path}.<key>", depth + 1)
+                    _walk(v, f"{path}.{k}", depth + 1)
+            elif isinstance(obj, BaseModel):
+                for sub_k, sub_v in obj.__dict__.items():
+                    _walk(sub_v, f"{path}.{sub_k}", depth + 1)
+
         for fname, val in self.__dict__.items():
-            if isinstance(val, str) and len(val) > 500_000:
-                raise ValueError(f"Field {fname!r} exceeds safety cap of 500,000 characters.")
-            if isinstance(val, (list, tuple)) and len(val) > 25_000:
-                raise ValueError(f"Field {fname!r} exceeds safety cap of 25,000 items.")
-            if isinstance(val, dict) and len(val) > 25_000:
-                raise ValueError(f"Field {fname!r} exceeds safety cap of 25,000 mapping entries.")
+            _walk(val, fname, 0)
         return self
 
 
@@ -711,7 +742,7 @@ class RecommendCampaignActionInput(_StrictToolInput):
     confirmed_hit_probs: list[float] = Field(default_factory=list, description="Per-confirmed-design hit probabilities in [0, 1].")
     spec_satisfiable: bool = Field(default=True, description="Whether pre-flight audit_design_spec passed.")
     dominant_failure_cause: str | None = Field(default=None, description="Dominant cohort failure pillar if known.")
-    dominant_failure_rate: float = Field(default=0.0, ge=0.0, le=1.0, description="Fraction of cohort affected by dominant cause.")
+    dominant_failure_rate: float | None = Field(default=None, ge=0.0, le=1.0, description="Fraction of cohort affected by dominant cause (None = infer from artifact, or 0.0 in manual mode).")
     consecutive_zero_yield_cohorts: int = Field(default=0, ge=0, description="Trailing zero-yield cohort streak.")
     remaining_budget_usd: float = Field(default=1000.0, ge=0.0, description="Remaining compute budget (USD).")
     target_portfolio_hit_prob: float = Field(default=0.85, gt=0.0, le=1.0, description="Target portfolio P(>=1 hit).")
@@ -813,7 +844,7 @@ class CheckGlycanShieldInput(_StrictToolInput):
 
 
 class CertifyFwerDrawsInput(_StrictToolInput):
-    n_designs: int = Field(ge=1, description="Number of candidates N screened simultaneously.")
+    n_designs: int = Field(ge=1, le=1_000_000_000, description="Number of candidates N screened simultaneously.")
     sigma: float = Field(gt=0.0, description="Within-design per-draw noise standard deviation.")
     margin: float = Field(gt=0.0, description="Distance |mean - threshold| to certify.")
     delta: float = Field(default=0.05, gt=0.0, lt=0.5, description="Target simultaneous family-wise error rate delta.")
@@ -875,8 +906,8 @@ class CertifyEpistasisAndResistanceInput(_StrictToolInput):
     variant_scores: list[float] | None = Field(default=None, description="Potency/affinity scores across serotypes, isoforms, or escape mutants.")
     minimax_beta: float = Field(default=2.0, gt=0.0, description="Inverse temperature beta for broad-spectrum LSE minimax sandwich.")
     min_breadth_floor: float | None = Field(default=None, description="Optional minimum acceptable broad-spectrum LSE potency.")
-    n_pop: int | None = Field(default=None, ge=1, description="Optional pathogen population size for cross-resistance escape audit.")
-    n_drugs: int | None = Field(default=None, ge=1, description="Number of orthogonal drugs/binders in cocktail.")
+    n_pop: int | None = Field(default=None, ge=1, le=10**12, description="Optional pathogen population size for cross-resistance escape audit.")
+    n_drugs: int | None = Field(default=None, ge=1, le=1000, description="Number of orthogonal drugs/binders in cocktail.")
     mutation_rate: float | None = Field(default=None, gt=0.0, lt=1.0, description="Per-target escape mutation probability mu.")
     cross_resistance_rho: float | None = Field(default=None, gt=0.0, le=1.0, description="Cross-resistance probability rho.")
 
@@ -1346,17 +1377,30 @@ def _recovery_hint_for(exc: Exception, tool_name: str) -> str:
     low = msg.lower()
     if isinstance(exc, ValidationError):
         return f"Fix invalid arguments for `{tool_name}` according to its JSON schema."
+    if isinstance(exc, PermissionError):
+        return "Choose a path strictly inside `sandbox_root` (and never overwrite non-empty non-snapshot directories)."
     if isinstance(exc, KeyError) and "pose_id" in low:
         return "Call `list_poses` to inspect active pose handles, or `load_pose` to load a structure first."
     if "not found" in low and "chain" in low:
         return "Call `inspect_pose` to check valid chain IDs before specifying `interface` or `chains`."
-    if "interface" in low and ("_" in msg or "partner" in low or "format" in low):
+    if "interface" in low and ("format" in low or "must contain" in low or "partner" in low or "split" in low):
         return "Specify `interface` as '<chains_A>_<chains_B>', e.g. 'E_I' or 'HL_A'."
-    if "prepare_ligands" in low or "ligand" in low:
+    if "prepare_ligands" in low or (
+        "ligand" in low and ("not found" in low or "no ligand" in low or "missing" in low or "parameteriz" in low)
+    ):
         return "Reload the mmCIF structure with `load_pose(path=..., prepare_ligands=True)`."
     if isinstance(exc, FileNotFoundError):
         return "Verify the file path exists on disk before calling `load_pose`."
     return f"Inspect the error message and adjust parameters for `{tool_name}`."
+
+
+def _classify_tool_error(exc: Exception) -> str:
+    """Classify errors so agents distinguish bad arguments vs domain/security refusals vs internal bugs."""
+    if isinstance(exc, (ValidationError, KeyError, FileNotFoundError)):
+        return "input_error"
+    if isinstance(exc, (ValueError, PermissionError, RuntimeError)):
+        return "domain_or_runtime_error"
+    return "internal_bug"
 
 
 class AgentToolbox:
@@ -1450,11 +1494,14 @@ class AgentToolbox:
             parsed = spec.input_model.model_validate(arguments or {})
             return spec.handler(parsed)
         except Exception as exc:
+            err_cat = _classify_tool_error(exc)
+            if err_cat == "internal_bug":
+                _LOGGER.exception("Unexpected internal error in AgentToolbox tool %r", tool_name)
             return ToolResponse(
                 ok=False,
                 tool=tool_name,
                 summary=f"Tool `{tool_name}` failed with {type(exc).__name__}: {exc}",
-                data={},
+                data={"error_category": err_cat},
                 error_type=type(exc).__name__,
                 error_message=str(exc),
                 recovery_hint=_recovery_hint_for(exc, tool_name),
@@ -3015,19 +3062,35 @@ class AgentToolbox:
         )
 
     def _handle_load_workspace(self, inp: LoadWorkspaceInput) -> ToolResponse:
+        prev_ids = [str(p["pose_id"]) for p in self.workspace.list_poses()]
         restored = AgentWorkspace.load_snapshot(
             inp.directory,
             device=inp.device,
             sandbox_root=self.workspace.sandbox_root,
         )
-        self.workspace = restored
+        # Update existing AgentWorkspace in-place so external references stay attached!
+        self.workspace.default_device = restored.default_device
+        self.workspace._poses = restored._poses
+        self.workspace._predictions = restored._predictions
+        self.workspace._ledger = restored._ledger
+        self.workspace._counter = restored._counter
         poses = self.workspace.list_poses()
+        guards: tuple[str, ...] = (
+            (f"Replaced {len(prev_ids)} previously loaded pose(s) in-place: {prev_ids}.",)
+            if prev_ids
+            else ()
+        )
         return ToolResponse(
             ok=True,
             tool="load_workspace",
             summary=f"Restored durable workspace snapshot from `{inp.directory}` ({len(poses)} pose(s), {len(self.workspace.ledger())} ledger step(s)).",
-            data={"poses": poses, "n_ledger_entries": len(self.workspace.ledger())},
+            data={
+                "poses": poses,
+                "n_ledger_entries": len(self.workspace.ledger()),
+                "replaced_pose_ids": prev_ids,
+            },
             next_suggested_tools=("list_poses", "diagnose_pose"),
+            guardrails=guards,
         )
 
     def _handle_drop_pose(self, inp: DropPoseInput) -> ToolResponse:
@@ -3350,9 +3413,14 @@ class AgentToolbox:
         if bool(inp.pose_id) == bool(inp.sequence):
             raise ValueError("Provide exactly one of `pose_id` or `sequence`.")
         target: Any = self.workspace.get(inp.pose_id) if inp.pose_id else inp.sequence
+        fasta_path = (
+            self.workspace.resolve_path(inp.proteome_fasta, label="proteome_fasta")
+            if inp.proteome_fasta is not None
+            else None
+        )
         rep = screen_self_similarity(
             target,
-            proteome_fasta=inp.proteome_fasta,
+            proteome_fasta=fasta_path,
             align_top_n=inp.align_top_n,
         )
         return ToolResponse(
@@ -3669,8 +3737,16 @@ class AgentToolbox:
                 target_portfolio_hit_prob=inp.target_portfolio_hit_prob,
                 target_min_confirmed=inp.target_min_confirmed,
                 cross_family_required=inp.cross_family_required,
-                dominant_failure_cause=inp.dominant_failure_cause or attr.dominant_pillar,
-                dominant_failure_rate=inp.dominant_failure_rate or dom_rate,
+                dominant_failure_cause=(
+                    inp.dominant_failure_cause
+                    if inp.dominant_failure_cause is not None
+                    else attr.dominant_pillar
+                ),
+                dominant_failure_rate=(
+                    inp.dominant_failure_rate
+                    if inp.dominant_failure_rate is not None
+                    else dom_rate
+                ),
             )
         else:
             state = CampaignDecisionState(
@@ -3684,7 +3760,9 @@ class AgentToolbox:
                 confirmed_hit_probs=tuple(inp.confirmed_hit_probs),
                 spec_satisfiable=inp.spec_satisfiable,
                 dominant_failure_cause=inp.dominant_failure_cause,
-                dominant_failure_rate=inp.dominant_failure_rate,
+                dominant_failure_rate=(
+                    inp.dominant_failure_rate if inp.dominant_failure_rate is not None else 0.0
+                ),
                 consecutive_zero_yield_cohorts=inp.consecutive_zero_yield_cohorts,
                 remaining_budget_usd=inp.remaining_budget_usd,
                 target_portfolio_hit_prob=inp.target_portfolio_hit_prob,
@@ -3719,35 +3797,22 @@ class AgentToolbox:
         )
 
     def _handle_check_bench_power(self, inp: CheckBenchPowerInput) -> ToolResponse:
-        # Build lightweight placeholder items strictly for exact sample-size / lineage power analysis
-        dummy_pose = Pose.from_sequence("ACDEF", device="cpu", name="power_stub")
-        items: list[BenchItem] = []
-        n_cp = inp.n_unique_control_parents or inp.n_controls
-        n_dp = inp.n_unique_decoy_parents or inp.n_decoys
-        for i in range(inp.n_controls):
-            items.append(
-                BenchItem(
-                    item_id=f"pos_{i}",
-                    pose=dummy_pose,
-                    label=1,
-                    kind="positive_control",
-                    sha256=f"p{i}",
-                    parent_id=f"ctrl_parent_{i % n_cp}",
-                )
-            )
-        for j in range(inp.n_decoys):
-            items.append(
-                BenchItem(
-                    item_id=f"neg_{j}",
-                    pose=dummy_pose,
-                    label=0,
-                    kind="decoy",
-                    sha256=f"n{j}",
-                    parent_id=f"dec_parent_{j % n_dp}",
-                )
-            )
-        bench = CalibrationBench(inp.bench_name, items)
-        rep = bench.power(
+        n_cp = (
+            inp.n_unique_control_parents
+            if inp.n_unique_control_parents is not None
+            else inp.n_controls
+        )
+        n_dp = (
+            inp.n_unique_decoy_parents
+            if inp.n_unique_decoy_parents is not None
+            else inp.n_decoys
+        )
+        rep = evaluate_bench_power(
+            bench_name=inp.bench_name,
+            n_controls=inp.n_controls,
+            n_decoys=inp.n_decoys,
+            n_unique_control_parents=min(n_cp, inp.n_controls),
+            n_unique_decoy_parents=min(n_dp, inp.n_decoys),
             target_auc=inp.target_auc,
             max_detectable_auc=inp.max_detectable_auc,
             min_samples_per_class=inp.min_samples_per_class,
@@ -3867,6 +3932,10 @@ class AgentToolbox:
         data: dict[str, Any] = {"glycan_shield": shield.to_dict()}
         summary = shield.summary
         guards: list[str] = []
+        if inp.sweep_radii_A and not inp.binder_chains:
+            raise ValueError(
+                "`sweep_radii_A` requires `binder_chains` to run a binder-vs-glycan clash sensitivity sweep."
+            )
         if inp.binder_chains:
             clash = check_binder_glycan_clash(
                 pose,
@@ -4568,13 +4637,11 @@ class AgentToolbox:
         )
 
     def _handle_screen_hla_immunogenicity(self, inp: ScreenHLAImmunogenicityInput) -> ToolResponse:
-        src: str | Pose
-        if inp.pose_id is not None:
-            src = self.workspace.get(inp.pose_id)
-        elif inp.sequence is not None:
-            src = inp.sequence
-        else:
-            raise ValueError("Provide either `pose_id` or `sequence` to screen_hla_immunogenicity.")
+        if (inp.pose_id is not None) == (inp.sequence is not None):
+            raise ValueError(
+                "Provide exactly one of `pose_id` or `sequence` to `screen_hla_immunogenicity`, not both or neither."
+            )
+        src: str | Pose = self.workspace.get(inp.pose_id) if inp.pose_id is not None else str(inp.sequence)
         rep = screen_hla_immunogenicity(
             src,
             chain=inp.chain,

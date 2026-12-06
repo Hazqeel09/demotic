@@ -60,34 +60,52 @@ def _persistent_worker_loop(
 class _PersistentProcessWorker:
     """Manages a persistent spawn child process with hard kill & auto-restart on timeout/crash."""
 
-    def __init__(self, fn: Callable[[Any], Any]) -> None:
+    def __init__(
+        self,
+        fn: Callable[[Any], Any],
+        *,
+        start_timeout_s: float = 120.0,
+        max_start_attempts: int = 2,
+    ) -> None:
         self.fn = fn
+        self.start_timeout_s = max(5.0, float(start_timeout_s))
+        self.max_start_attempts = max(1, int(max_start_attempts))
         self._ctx = mp.get_context("spawn")
         self._proc: Any = None
         self._task_parent: Any = None
         self._res_parent: Any = None
 
     def _start(self) -> None:
-        self.close()
-        task_parent, task_child = self._ctx.Pipe(duplex=False)
-        res_parent, res_child = self._ctx.Pipe(duplex=False)
-        # Note: Pipe(duplex=False) returns (recv_conn, send_conn)
-        proc = self._ctx.Process(
-            target=_persistent_worker_loop,
-            args=(self.fn, task_parent, res_child),
-        )
-        proc.start()
-        task_parent.close()
-        res_child.close()
-        # Wait for worker ready signal (not charged to item timeout!)
-        if not res_parent.poll(timeout=60.0):
+        last_err: RuntimeError | None = None
+        for attempt in range(1, self.max_start_attempts + 1):
+            self.close()
+            task_parent, task_child = self._ctx.Pipe(duplex=False)
+            res_parent, res_child = self._ctx.Pipe(duplex=False)
+            # Note: Pipe(duplex=False) returns (recv_conn, send_conn)
+            proc = self._ctx.Process(
+                target=_persistent_worker_loop,
+                args=(self.fn, task_parent, res_child),
+            )
+            proc.start()
+            task_parent.close()
+            res_child.close()
+            # Wait for worker ready signal (not charged to item timeout!)
+            if res_parent.poll(timeout=self.start_timeout_s):
+                _ = res_parent.recv()
+                self._proc = proc
+                self._task_parent = task_child
+                self._res_parent = res_parent
+                return
             proc.kill()
-            proc.join(timeout=1.0)
-            raise RuntimeError("Persistent worker process failed to start within 60s.")
-        _ = res_parent.recv()
-        self._proc = proc
-        self._task_parent = task_child
-        self._res_parent = res_parent
+            proc.join(timeout=2.0)
+            task_child.close()
+            res_parent.close()
+            last_err = RuntimeError(
+                f"Persistent worker process failed to start within {self.start_timeout_s:.1f}s "
+                f"(attempt {attempt}/{self.max_start_attempts})."
+            )
+        if last_err is not None:
+            raise last_err
 
     def execute(self, item: Any, timeout_s: float | None) -> tuple[ItemStatus, Any, str | None, str | None]:
         if self._proc is None or not self._proc.is_alive():
@@ -239,6 +257,7 @@ class BatchRunner:
         hash_fn: Callable[[Any], str] | None = None,
         parameters: Mapping[str, object] | None = None,
         max_workers: int = 1,
+        worker_start_timeout_s: float = 120.0,
     ) -> None:
         if isolation not in {"inprocess", "thread", "process"}:
             raise ValueError(
@@ -248,6 +267,8 @@ class BatchRunner:
             raise ValueError(f"timeout_s must be > 0, got {timeout_s}.")
         if int(max_workers) < 1:
             raise ValueError(f"max_workers must be >= 1, got {max_workers}.")
+        if float(worker_start_timeout_s) <= 0:
+            raise ValueError(f"worker_start_timeout_s must be > 0, got {worker_start_timeout_s}.")
         self.fn = fn
         self.checkpoint_path = Path(checkpoint_path) if checkpoint_path is not None else None
         self.timeout_s = timeout_s
@@ -257,6 +278,7 @@ class BatchRunner:
         self.hash_fn = hash_fn or _default_item_hash
         self.parameters = dict(parameters) if parameters else {}
         self.max_workers = int(max_workers)
+        self.worker_start_timeout_s = float(worker_start_timeout_s)
         self._io_lock = threading.Lock()
 
     def _load_checkpoint(self) -> dict[str, BatchItemRecord]:
@@ -457,7 +479,11 @@ class BatchRunner:
                     if on_item_done is not None:
                         on_item_done(rec, done_count, total)
         else:
-            proc_worker = _PersistentProcessWorker(self.fn) if (self.isolation == "process" and pending) else None
+            proc_worker = (
+                _PersistentProcessWorker(self.fn, start_timeout_s=self.worker_start_timeout_s)
+                if (self.isolation == "process" and pending)
+                else None
+            )
             try:
                 for idx, iid, item, inp_hash in pending:
                     rec = self._run_one(iid, item, inp_hash, proc_worker=proc_worker)

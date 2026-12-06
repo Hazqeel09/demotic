@@ -310,8 +310,30 @@ def _run_external_command(
 
     with gpu_pool.lease(gpu_slots) as leased_gpus:
         child_env = dict(os.environ)
-        # Never leak Demotic HMAC signing secrets into external third-party subprocesses
-        child_env.pop("DEMOTIC_SIGNING_KEY", None)
+        # Strip signing keys and common cloud/API/auth secret env vars so external third-party
+        # subprocesses never inherit ambient credentials (callers may still pass explicit extra_env).
+        _SECRET_EXACT = {
+            "DEMOTIC_SIGNING_KEY",
+            "DEMOTIC_SIGNING_PRIVATE_KEY",
+            "DEMOTIC_ED25519_PRIVATE_KEY",
+            "GOOGLE_APPLICATION_CREDENTIALS",
+            "AWS_ACCESS_KEY_ID",
+            "AWS_SECRET_ACCESS_KEY",
+            "AWS_SESSION_TOKEN",
+            "GH_TOKEN",
+            "GITHUB_TOKEN",
+            "HF_TOKEN",
+            "HUGGING_FACE_HUB_TOKEN",
+            "OPENAI_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "GEMINI_API_KEY",
+            "WANDB_API_KEY",
+        }
+        _SECRET_SUBSTRINGS = ("_API_KEY", "_SECRET", "_TOKEN", "_PASSWORD", "_PRIVATE_KEY", "SIGNING_KEY")
+        for env_k in list(child_env.keys()):
+            up = env_k.upper()
+            if up in _SECRET_EXACT or any(sub in up for sub in _SECRET_SUBSTRINGS):
+                child_env.pop(env_k, None)
         n_t = str(int(budget.omp_threads))
         for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "TORCH_NUM_THREADS"):
             child_env[var] = n_t

@@ -80,6 +80,8 @@ inline bool is_finite_vec3(const Vec3& v) {
 constexpr double kMaxAtomRadius = 100.0;
 constexpr double kMaxProbeRadius = 50.0;
 constexpr double kMaxDotDensity = 500.0;
+constexpr double kMaxSeparationCutoff = 25.0;
+constexpr int kMaxNProbes = 1024;
 constexpr int kMaxSpherePts = 100000;
 constexpr int kMaxGridSpan = 32;
 
@@ -392,7 +394,7 @@ ScResultC demotic_compute_sc(
         if (!std::isfinite(rp) || rp <= 0.0 || rp > kMaxProbeRadius ||
             !std::isfinite(dot_density) || dot_density <= 0.0 || dot_density > kMaxDotDensity ||
             !std::isfinite(peripheral_band) || peripheral_band < 0.0 || peripheral_band > 100.0 ||
-            !std::isfinite(separation_cutoff) || separation_cutoff <= 0.0 || separation_cutoff > 500.0 ||
+            !std::isfinite(separation_cutoff) || separation_cutoff <= 0.0 || separation_cutoff > kMaxSeparationCutoff ||
             !std::isfinite(gaussian_w) || gaussian_w < 0.0) {
             res.status = -1;
             return res;
@@ -411,7 +413,11 @@ ScResultC demotic_compute_sc(
                 res.status = -1;
                 return res;
             }
-            int m = (mol_ids[i] == 1) ? 1 : 0;
+            if (mol_ids[i] != 0 && mol_ids[i] != 1) {
+                res.status = -1;
+                return res;
+            }
+            int m = mol_ids[i];
             atoms[i].coor = c;
             atoms[i].radius = rad;
             atoms[i].density = dot_density;
@@ -989,7 +995,7 @@ int demotic_multiprobe_sasa_fraction(
     double* out_sasa_frac  // [n_atoms * n_probes]
 ) {
     try {
-        if (n_atoms < 0 || n_probes < 0 || n_sphere_pts <= 0 || n_sphere_pts > kMaxSpherePts) {
+        if (n_atoms < 0 || n_probes < 0 || n_probes > kMaxNProbes || n_sphere_pts <= 0 || n_sphere_pts > kMaxSpherePts) {
             return -1;
         }
         if (n_atoms == 0 || n_probes == 0) {
@@ -1183,6 +1189,10 @@ ClashResultC demotic_compute_clashscore(
         }
         for (int i = 0; i < n_atoms; ++i) {
             if (excl_indptr[i] > excl_indptr[i + 1] || excl_indptr[i + 1] > n_excl_indices) {
+                res.status = -1;
+                return res;
+            }
+            if (!std::is_sorted(excl_indices + excl_indptr[i], excl_indices + excl_indptr[i + 1])) {
                 res.status = -1;
                 return res;
             }

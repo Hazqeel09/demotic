@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Annotated
 
-import torch
 import typer
 from rich.console import Console
 from rich.table import Table
@@ -37,6 +37,7 @@ def info() -> None:
     """Show installed engines, GPU/CUDA availability, and OpenMM platforms."""
     import openmm
     import tmol
+    import torch
 
     table = Table(title=f"Demotic v{dm.__version__} Runtime Environment")
     table.add_column("Component", style="cyan")
@@ -437,8 +438,7 @@ def diagnose(
     )
     rep = doctor.diagnose(pose)
     if markdown_out is not None:
-        markdown_out.parent.mkdir(parents=True, exist_ok=True)
-        markdown_out.write_text(rep.to_markdown(), encoding="utf-8")
+        dm.atomic_write_text(markdown_out, rep.to_markdown())
     if json_out:
         typer.echo(_dump_json(rep.to_dict()))
         return
@@ -512,8 +512,7 @@ def campaign(
     poses = [dm.Pose.from_file(p, chains=ch, device=device) for p in structures]
     rep = dm.CampaignAnalyzer(interface=partners).analyze_poses(poses)
     if markdown_out is not None:
-        markdown_out.parent.mkdir(parents=True, exist_ok=True)
-        markdown_out.write_text(rep.to_markdown(), encoding="utf-8")
+        dm.atomic_write_text(markdown_out, rep.to_markdown())
     if json_out:
         typer.echo(_dump_json(rep.to_dict()))
         return
@@ -523,9 +522,31 @@ def campaign(
 @app.command()
 def mcp(
     device: Annotated[str, typer.Option("--device", help="Default compute device: auto, cuda, or cpu.")] = "auto",
+    sandbox_root: Annotated[
+        Path | None,
+        typer.Option(
+            "--sandbox-root",
+            help="Filesystem containment root for MCP file read/write tools (defaults to DEMOTIC_SANDBOX_ROOT or cwd).",
+        ),
+    ] = None,
+    allow_unsandboxed: Annotated[
+        bool,
+        typer.Option(
+            "--allow-unsandboxed",
+            help="Explicitly disable MCP filesystem sandbox containment (NOT recommended for untrusted agents).",
+        ),
+    ] = False,
 ) -> None:
     """Start Demotic's zero-dependency JSON-RPC 2.0 Model Context Protocol (MCP) server over stdio."""
-    ws = dm.AgentWorkspace(default_device=device)
+    resolved_root: Path | None
+    if allow_unsandboxed:
+        resolved_root = None
+    elif sandbox_root is not None:
+        resolved_root = sandbox_root.resolve()
+    else:
+        env_root = os.environ.get("DEMOTIC_SANDBOX_ROOT", "").strip()
+        resolved_root = Path(env_root).resolve() if env_root else Path.cwd().resolve()
+    ws = dm.AgentWorkspace(default_device=device, sandbox_root=resolved_root)
     server = dm.DemoticMCPServer(dm.AgentToolbox(ws))
     server.serve_stdio()
 
@@ -895,8 +916,7 @@ def repair_spec(
         max_paratope_span_A=max_span,
     )
     if out_yaml is not None:
-        out_yaml.parent.mkdir(parents=True, exist_ok=True)
-        out_yaml.write_text(rep.spec.to_yaml(), encoding="utf-8")
+        dm.atomic_write_text(out_yaml, rep.spec.to_yaml())
     if json_out:
         typer.echo(_dump_json(rep.to_dict()))
         return

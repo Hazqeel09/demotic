@@ -403,7 +403,7 @@ def certify_allosteric_coupling(
         exact_rational=exact_rat,
         summary=summary,
         actionable_fix=fix,
-        assumptions=("Concerted MWC / 4-state EAM / serial Ising-like domain coupling"),
+        assumptions=("Concerted MWC / 4-state EAM / serial Ising-like domain coupling",),
         metrics=metrics,
     )
 
@@ -687,7 +687,7 @@ def certify_drug_resistance(
         exact_rational=exact_rat,
         summary=summary,
         actionable_fix=fix,
-        assumptions=("Hill dose-response / independent mutational escape / Log-Sum-Exp minimax duality"),
+        assumptions=("Hill dose-response / independent mutational escape / Log-Sum-Exp minimax duality",),
         metrics=metrics,
     )
 
@@ -709,7 +709,7 @@ def certify_discrete_tur(
 
     # Solve 2 u tanh(u) = sigma by monotone bisection (DiscreteTUR.lean)
     if sigma == 0.0:
-        u0 = 0.0
+        lo = hi = u0 = 0.0
     else:
         lo, hi = 0.0, sigma + 1.0
         for _ in range(100):
@@ -723,6 +723,8 @@ def certify_discrete_tur(
         u0 = 0.5 * (lo + hi)
 
     tight_snr_sq_max = math.sinh(u0) ** 2
+    # Rigorous upper enclosure from monotone bisection bracket [lo, hi] (prevents loose 1e-9 slack!)
+    tight_snr_sq_upper = math.sinh(hi) ** 2 + 1e-12
     hasegawa_snr_sq_max = math.expm1(sigma) / 2.0
     multi_curr_min_ceil = (1.0 / (k_curr - 1)) if k_curr >= 2 else math.inf
 
@@ -738,7 +740,7 @@ def certify_discrete_tur(
     if observed_snr_sq is not None:
         obs = check_finite_float("observed_snr_sq", observed_snr_sq, low=0.0)
         metrics["observed_snr_sq"] = round(obs, 6)
-        if obs > tight_snr_sq_max * (1.0 + 1e-9) + 1e-12:
+        if obs > tight_snr_sq_upper:
             verdict: TheoremVerdict = "impossible"
             summary = (
                 f"IMPOSSIBLE discrete-time precision: observed SNR^2={obs:.4g} exceeds tight fluctuation-theorem "
