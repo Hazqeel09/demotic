@@ -138,16 +138,22 @@ class ProofCarryingAuditReport:
             "blockers": [b.to_dict() for b in self.blockers],
             "next_tool_call": dict(self.next_tool_call),
             "summary": self.summary,
-            "glycan_shield": self.glycan_shield.to_dict() if self.glycan_shield is not None else None,
+            "glycan_shield": self.glycan_shield.to_dict()
+            if self.glycan_shield is not None
+            else None,
             "binder_glycan_clash": (
                 self.binder_glycan_clash.to_dict() if self.binder_glycan_clash is not None else None
             ),
             "spec_audit": self.spec_audit.to_dict() if self.spec_audit is not None else None,
             "epitope_reachability": (
-                self.epitope_reachability.to_dict() if self.epitope_reachability is not None else None
+                self.epitope_reachability.to_dict()
+                if self.epitope_reachability is not None
+                else None
             ),
             "chain_reconciliation": (
-                self.chain_reconciliation.to_dict() if self.chain_reconciliation is not None else None
+                self.chain_reconciliation.to_dict()
+                if self.chain_reconciliation is not None
+                else None
             ),
             "provenance": self.provenance.to_dict() if self.provenance is not None else None,
         }
@@ -275,7 +281,9 @@ def proof_carrying_audit(
     forbidden_patches: Sequence[str] = (),
     hard_forbidden: Sequence[str] = (),
     auto_shield_glycans: bool = True,
-    glycan_constraint_mode: Literal["volumetric_reachability", "contact_prohibition"] = "volumetric_reachability",
+    glycan_constraint_mode: Literal[
+        "volumetric_reachability", "contact_prohibition"
+    ] = "volumetric_reachability",
     explicit_glycan_sites: Sequence[str] = (),
     min_sep_A: float = 10.0,
     max_paratope_span_A: float = 32.0,
@@ -404,7 +412,9 @@ def proof_carrying_audit(
     # 0. Target-fold-collapse guardrail (catches single-sequence MSA omission / missing metal ions)
     if target_mean_plddt is not None:
         if isinstance(target_mean_plddt, bool) or not math.isfinite(float(target_mean_plddt)):
-            raise ValueError(f"target_mean_plddt must be finite numeric, got {target_mean_plddt!r}.")
+            raise ValueError(
+                f"target_mean_plddt must be finite numeric, got {target_mean_plddt!r}."
+            )
         t_plddt = float(target_mean_plddt)
         if 0.0 <= t_plddt <= 1.0:
             t_plddt *= 100.0
@@ -451,8 +461,15 @@ def proof_carrying_audit(
             and glycan_constraint_mode == "contact_prohibition"
             and glycan_shield.masked_target_residues
         ):
-            eff_hard_forb = list(dict.fromkeys([*eff_hard_forb, *glycan_shield.masked_target_residues]))
-        if required_epitope or forbidden_patches or eff_hard_forb or binder_length_range is not None:
+            eff_hard_forb = list(
+                dict.fromkeys([*eff_hard_forb, *glycan_shield.masked_target_residues])
+            )
+        if (
+            required_epitope
+            or forbidden_patches
+            or eff_hard_forb
+            or binder_length_range is not None
+        ):
             spec_rep = audit_design_spec(
                 target_pose,
                 required_epitope=required_epitope,
@@ -525,14 +542,18 @@ def proof_carrying_audit(
 
     if complex_pose is not None:
         if not binder_chains:
-            raise ValueError("complex_pose requires binder_chains to evaluate binder-vs-glycan-cone clash.")
+            raise ValueError(
+                "complex_pose requires binder_chains to evaluate binder-vs-glycan-cone clash."
+            )
         eff_t_chains = (
             list(target_chains)
             if target_chains
             else [c for c in complex_pose.chains if c not in set(binder_chains)]
         )
         if not eff_t_chains:
-            raise ValueError("Could not infer target_chains from complex_pose; specify target_chains explicitly.")
+            raise ValueError(
+                "Could not infer target_chains from complex_pose; specify target_chains explicitly."
+            )
 
         # Automatically reconcile chain labels & mature-domain numbering if target_pose is also supplied!
         eff_explicit_glycans = list(explicit_glycan_sites)
@@ -615,7 +636,9 @@ def proof_carrying_audit(
                 f"got n_designs={n_designs!r}, sigma_w={sigma_w!r}, threshold_margin={threshold_margin!r}."
             )
         if n_designs is None or sigma_w is None or threshold_margin is None:
-            raise ValueError("n_designs, sigma_w, and threshold_margin must all be provided together.")
+            raise ValueError(
+                "n_designs, sigma_w, and threshold_margin must all be provided together."
+            )
         certs["fwer_draws"] = certify_fwer_draws(
             n_designs=n_designs,
             sigma=sigma_w,
@@ -646,7 +669,9 @@ def proof_carrying_audit(
                 f"got p_hit={p_hit!r}, rho={portfolio_correlation_rho!r}, k={portfolio_k!r}."
             )
         if p_hit is None or portfolio_correlation_rho is None or portfolio_k is None:
-            raise ValueError("p_hit, portfolio_correlation_rho, and portfolio_k must all be provided together.")
+            raise ValueError(
+                "p_hit, portfolio_correlation_rho, and portfolio_k must all be provided together."
+            )
         certs["portfolio_correlation"] = certify_portfolio_correlation(
             p_hit=p_hit,
             correlation_rho=portfolio_correlation_rho,
@@ -661,7 +686,9 @@ def proof_carrying_audit(
             "Goodhart audit with proxy_error_std requires either selection_fraction or (p_base, q_selected)."
         )
     if has_gh_dist and proxy_error_std is None:
-        raise ValueError("Goodhart audit with selection_fraction/(p_base, q_selected) requires proxy_error_std.")
+        raise ValueError(
+            "Goodhart audit with selection_fraction/(p_base, q_selected) requires proxy_error_std."
+        )
     if proxy_error_std is not None and has_gh_dist:
         certs["goodhart_risk"] = certify_goodhart_risk(
             proxy_error_std=proxy_error_std,
@@ -746,7 +773,9 @@ def proof_carrying_audit(
 
     # 14. Conformational pre-organization
     if (preorg_unbound_energies is not None) != (preorg_interaction_energies is not None):
-        raise ValueError("Pre-organization audit requires BOTH preorg_unbound_energies and preorg_interaction_energies.")
+        raise ValueError(
+            "Pre-organization audit requires BOTH preorg_unbound_energies and preorg_interaction_energies."
+        )
     if preorg_unbound_energies is not None and preorg_interaction_energies is not None:
         certs["preorganization"] = certify_preorganization(
             preorg_unbound_energies,
@@ -755,7 +784,11 @@ def proof_carrying_audit(
         )
 
     # 15. Allosteric coupling
-    if allosteric_n_sites is not None or allosteric_target_hill is not None or allosteric_eam_gamma is not None:
+    if (
+        allosteric_n_sites is not None
+        or allosteric_target_hill is not None
+        or allosteric_eam_gamma is not None
+    ):
         certs["allosteric_coupling"] = certify_allosteric_coupling(
             n_sites=2 if allosteric_n_sites is None else allosteric_n_sites,
             mwc_c=allosteric_mwc_c,
@@ -846,7 +879,9 @@ def proof_carrying_audit(
                 )
             )
 
-    blockers.sort(key=lambda b: (-_VERDICT_RANK[b.severity], -_STRATUM_RANK[b.causal_stratum], b.source))
+    blockers.sort(
+        key=lambda b: (-_VERDICT_RANK[b.severity], -_STRATUM_RANK[b.causal_stratum], b.source)
+    )
 
     worst_verdict: TheoremVerdict = "certified"
     for cert in certs.values():

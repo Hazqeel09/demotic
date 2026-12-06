@@ -124,17 +124,53 @@ MOLPROBITY_VDW_RADII: dict[str, float] = {
 
 # Aromatic carbon atoms (slightly larger in MolProbity: 1.75 Å vs 1.65-1.70 Å)
 _AROMATIC_CARBONS: set[tuple[str, str]] = {
-    ("PHE", "CG"), ("PHE", "CD1"), ("PHE", "CD2"), ("PHE", "CE1"), ("PHE", "CE2"), ("PHE", "CZ"),
-    ("TYR", "CG"), ("TYR", "CD1"), ("TYR", "CD2"), ("TYR", "CE1"), ("TYR", "CE2"), ("TYR", "CZ"),
-    ("TRP", "CG"), ("TRP", "CD1"), ("TRP", "CD2"), ("TRP", "CE2"), ("TRP", "CE3"),
-    ("TRP", "CZ2"), ("TRP", "CZ3"), ("TRP", "CH2"),
-    ("HIS", "CG"), ("HIS", "CD2"), ("HIS", "CE1"),
+    ("PHE", "CG"),
+    ("PHE", "CD1"),
+    ("PHE", "CD2"),
+    ("PHE", "CE1"),
+    ("PHE", "CE2"),
+    ("PHE", "CZ"),
+    ("TYR", "CG"),
+    ("TYR", "CD1"),
+    ("TYR", "CD2"),
+    ("TYR", "CE1"),
+    ("TYR", "CE2"),
+    ("TYR", "CZ"),
+    ("TRP", "CG"),
+    ("TRP", "CD1"),
+    ("TRP", "CD2"),
+    ("TRP", "CE2"),
+    ("TRP", "CE3"),
+    ("TRP", "CZ2"),
+    ("TRP", "CZ3"),
+    ("TRP", "CH2"),
+    ("HIS", "CG"),
+    ("HIS", "CD2"),
+    ("HIS", "CE1"),
 }
 
 # Polar hydrogen names (bonded to N, O, or S)
 _POLAR_H_PREFIXES: tuple[str, ...] = (
-    "H", "HN", "H1", "H2", "H3", "HT1", "HT2", "HT3",
-    "HE", "HH", "HD1", "HD2", "HE1", "HE2", "HG", "HG1", "HZ", "HZ1", "HZ2", "HZ3",
+    "H",
+    "HN",
+    "H1",
+    "H2",
+    "H3",
+    "HT1",
+    "HT2",
+    "HT3",
+    "HE",
+    "HH",
+    "HD1",
+    "HD2",
+    "HE1",
+    "HE2",
+    "HG",
+    "HG1",
+    "HZ",
+    "HZ1",
+    "HZ2",
+    "HZ3",
 )
 
 
@@ -204,7 +240,9 @@ def assign_molprobity_radii(
             radii[is_h & pol_m] = MOLPROBITY_VDW_RADII["H_POLAR"]
             radii[is_h & ~pol_m] = MOLPROBITY_VDW_RADII["H_NONPOLAR"]
         else:
-            pol_h = is_h & np.isin(anames, ["H", "HN", "H1", "H2", "H3", "HG", "HG1", "HH", "HE", "HE1"])
+            pol_h = is_h & np.isin(
+                anames, ["H", "HN", "H1", "H2", "H3", "HG", "HG1", "HH", "HE", "HE1"]
+            )
             radii[pol_h] = MOLPROBITY_VDW_RADII["H_POLAR"]
             radii[is_h & ~pol_h] = MOLPROBITY_VDW_RADII["H_NONPOLAR"]
 
@@ -217,7 +255,9 @@ def assign_molprobity_radii(
         c_rn = rnames[c_idx]
         is_arom = c_an == "C"
         # Check aromatic residues only (PHE/TYR/TRP/HIS/ASP/ASN/GLU/GLN/ARG)
-        arom_res_mask = np.isin(c_rn, ["PHE", "TYR", "TRP", "HIS", "ASP", "ASN", "GLU", "GLN", "ARG"])
+        arom_res_mask = np.isin(
+            c_rn, ["PHE", "TYR", "TRP", "HIS", "ASP", "ASN", "GLU", "GLN", "ARG"]
+        )
         if np.any(arom_res_mask):
             sub_pos = np.flatnonzero(arom_res_mask)
             for p in sub_pos:

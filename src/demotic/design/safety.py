@@ -253,7 +253,9 @@ def screen_self_similarity(
         raw_q = str(query).replace("/", "")
     q_seq = _clean_protein_seq(raw_q)
     if len(q_seq) < 6:
-        raise ValueError(f"Query sequence must have >= 6 canonical amino acids, got length {len(q_seq)}.")
+        raise ValueError(
+            f"Query sequence must have >= 6 canonical amino acids, got length {len(q_seq)}."
+        )
 
     warnings: list[str] = []
     if proteome_fasta is not None:
@@ -345,14 +347,25 @@ def screen_self_similarity(
         total_8 += c8
         total_12 += c12
         domain_signal = c6 * 3 + c_extra * 2 + c_spaced
-        if c6 > 0 or c8 > 0 or c12 > 0 or c_extra > 0 or c_spaced >= 3 or len(raw_refs) <= align_top_n:
+        if (
+            c6 > 0
+            or c8 > 0
+            or c12 > 0
+            or c_extra > 0
+            or c_spaced >= 3
+            or len(raw_refs) <= align_top_n
+        ):
             hit_counts.append((c12, c8, c6, domain_signal, tid))
 
     # Dual candidate selection: union top-by-long-exact-mer AND top-by-spaced-domain-signal so
     # distributed >=60% domain mimics (even with ZERO exact 6-mers or 8-mers!) are always aligned.
     top_n = max(1, int(align_top_n))
-    by_exact = sorted(hit_counts, key=lambda row: (-row[0], -row[1], -row[2], -row[3], row[4]))[:top_n]
-    by_domain = sorted(hit_counts, key=lambda row: (-row[3], -row[2], -row[1], -row[0], row[4]))[:top_n]
+    by_exact = sorted(hit_counts, key=lambda row: (-row[0], -row[1], -row[2], -row[3], row[4]))[
+        :top_n
+    ]
+    by_domain = sorted(hit_counts, key=lambda row: (-row[3], -row[2], -row[1], -row[0], row[4]))[
+        :top_n
+    ]
     seen_tids: set[str] = set()
     candidates_to_align: list[tuple[int, int, int, int, str]] = []
     for row in (*by_exact, *by_domain):
@@ -369,7 +382,9 @@ def screen_self_similarity(
         if len(t_clean) < 6:
             continue
         t_prot = ProteinSequence(t_clean)
-        alns = align_optimal(q_prot, t_prot, matrix, gap_penalty=(-10, -1), local=True, max_number=1)
+        alns = align_optimal(
+            q_prot, t_prot, matrix, gap_penalty=(-10, -1), local=True, max_number=1
+        )
         if not alns:
             continue
         aln = alns[0]
@@ -378,9 +393,7 @@ def screen_self_similarity(
         if aln_len == 0:
             continue
         n_id = sum(
-            1
-            for qi, ti in trace
-            if qi >= 0 and ti >= 0 and q_seq[int(qi)] == t_clean[int(ti)]
+            1 for qi, ti in trace if qi >= 0 and ti >= 0 and q_seq[int(qi)] == t_clean[int(ti)]
         )
         local_id = float(n_id / aln_len)
         q_idxs = [int(qi) for qi, _ in trace if qi >= 0]
@@ -440,7 +453,7 @@ def screen_self_similarity(
         if lead.fao_who_flag:
             reasons.append("FAO/WHO Codex match")
         if lead.domain_homology_flag:
-            reasons.append(f"domain mimicry ({100*lead.query_coverage:.0f}% query cov)")
+            reasons.append(f"domain mimicry ({100 * lead.query_coverage:.0f}% query cov)")
         if lead.exact_12mer_hits >= 1:
             reasons.append(f"{lead.exact_12mer_hits} exact 12-mer(s)")
         if lead.exact_8mer_hits >= 3:
@@ -448,7 +461,7 @@ def screen_self_similarity(
         reason_s = ", ".join(reasons) or "high local identity"
         warnings.append(
             f"High cross-reactivity/autoimmunity risk against `{lead.target_id}` ({reason_s}; "
-            f"local_id={100*lead.local_identity:.1f}% over {lead.alignment_length} aa). "
+            f"local_id={100 * lead.local_identity:.1f}% over {lead.alignment_length} aa). "
             f"Mutate non-anchor residues within positions {sorted(p + 1 for p in risk_positions_0)[:10]}."
         )
     elif any(h.risk == "moderate" for h in top_hits):

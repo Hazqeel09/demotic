@@ -162,7 +162,11 @@ def refine_structure_portfolio(
                 )
                 cand = packer.apply(pose)
             elif arm == "pocs_pack":
-                base = cached_pocs if cached_pocs is not None else project_pose_backbone(pose, n_iters=pocs_iters).projected_pose
+                base = (
+                    cached_pocs
+                    if cached_pocs is not None
+                    else project_pose_backbone(pose, n_iters=pocs_iters).projected_pose
+                )
                 cached_pocs = base
                 packer = PackRotamersMover(
                     sfxn,
@@ -185,12 +189,19 @@ def refine_structure_portfolio(
             kin = check_backbone_kinematics(cand)
             n_sev, cs = _count_severe_clashes(cand, overlap_cutoff_A=1.0)
             reu = float(sfxn(cand))
-            ca_drift = 0.0 if arm == "raw" else float(compute_rmsd(cand, pose, atom_names=("CA",), superimpose=True))
+            ca_drift = (
+                0.0
+                if arm == "raw"
+                else float(compute_rmsd(cand, pose, atom_names=("CA",), superimpose=True))
+            )
 
             fails: list[str] = []
             if kin.bond_rmsd_A >= max_bond_rmsd_A:
                 fails.append(f"ca_bond_rmsd={kin.bond_rmsd_A:.4f} >= {max_bond_rmsd_A}")
-            if kin.l_chirality_fraction is not None and kin.l_chirality_fraction < min_l_chirality - 1e-9:
+            if (
+                kin.l_chirality_fraction is not None
+                and kin.l_chirality_fraction < min_l_chirality - 1e-9
+            ):
                 fails.append(f"l_chirality={kin.l_chirality_fraction:.4f} < {min_l_chirality}")
             if n_sev > max_severe_clashes:
                 fails.append(f"severe_clashes={n_sev} > {max_severe_clashes}")
@@ -312,7 +323,9 @@ class PhysicsPortfolioRefiner:
         self.pack_trajectories = int(pack_trajectories)
         self.seed = int(seed)
 
-    def refine(self, pose: Pose, *, scorefxn: ScoreFunction | None = None) -> PhysicsPortfolioReport:
+    def refine(
+        self, pose: Pose, *, scorefxn: ScoreFunction | None = None
+    ) -> PhysicsPortfolioReport:
         return refine_structure_portfolio(
             pose,
             arms=self.arms,

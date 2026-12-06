@@ -94,7 +94,9 @@ from demotic.theorems import (
     tag_certificate_input_epistemics,
 )
 
-PerturbationClass = Literal["small_molecule", "cytokine", "crispr", "clinical_treatment", "combination"]
+PerturbationClass = Literal[
+    "small_molecule", "cytokine", "crispr", "clinical_treatment", "combination"
+]
 EditMode = Literal["knockout", "knockdown", "activation", "inhibition", "stimulation"]
 CoDesignStrategy = Literal[
     "direct_monotherapy",
@@ -174,9 +176,9 @@ CURATED_REGULATORY_GRAPH: dict[str, tuple[tuple[str, float], ...]] = {
         ("AKT1", 0.72),
         ("MYC", 0.65),
         ("CCND1", 0.60),
-        ("MET", -0.75),     # Bypass receptor upregulation upon EGFR blockade
-        ("AXL", -0.70),     # EMT/bypass RTK upregulation
-        ("ERBB3", -0.62),   # Compensatory HER3 surge
+        ("MET", -0.75),  # Bypass receptor upregulation upon EGFR blockade
+        ("AXL", -0.70),  # EMT/bypass RTK upregulation
+        ("ERBB3", -0.62),  # Compensatory HER3 surge
         ("IGF1R", -0.45),
     ),
     "ERBB2": (
@@ -252,7 +254,19 @@ DEFAULT_POPULATION_MEAN_SHIFT: dict[str, float] = {
 
 # Druggable cell-surface bypass resistance receptors & immune checkpoints (bispecific targets!)
 SURFACE_ESCAPE_RECEPTORS: frozenset[str] = frozenset(
-    {"MET", "AXL", "ERBB3", "IGF1R", "CD274", "PDCD1LG2", "CD47", "EGFR", "ERBB2", "TACSTD2", "CD276"}
+    {
+        "MET",
+        "AXL",
+        "ERBB3",
+        "IGF1R",
+        "CD274",
+        "PDCD1LG2",
+        "CD47",
+        "EGFR",
+        "ERBB2",
+        "TACSTD2",
+        "CD276",
+    }
 )
 # Intracellular anti-apoptotic / drug-efflux survival buffers (small-molecule co-dose targets!)
 INTRACELLULAR_SURVIVAL_BUFFERS: frozenset[str] = frozenset(
@@ -415,7 +429,9 @@ class DifferentialExpressionShift(DemoticReport):
             ),
         )
 
-    def require_continuous_lfc(self, *, context: str = "quantitative LFC/TPM calculation") -> DifferentialExpressionShift:
+    def require_continuous_lfc(
+        self, *, context: str = "quantitative LFC/TPM calculation"
+    ) -> DifferentialExpressionShift:
         """Fail loud with ``EpistemicTypeError`` if this shift carries only dimensionless ``rank_ordinal`` scores."""
         if not self.is_continuous_lfc:
             raise EpistemicTypeError(
@@ -477,14 +493,26 @@ def _assemble_shift_report(
     method_provenance: MethodProvenance | None = None,
 ) -> DifferentialExpressionShift:
     """Build a canonical two-stage ``DifferentialExpressionShift`` from residual LFC values."""
-    all_genes = sorted(set(cell.expression_tpm.keys()) | set(residual_lfc.keys()) | set(baseline_mean_shift.keys()))
-    base_clean = {g: float(baseline_mean_shift.get(g, 0.0)) for g in all_genes if abs(float(baseline_mean_shift.get(g, 0.0))) > 1e-9}
-    res_clean = {g: float(residual_lfc.get(g, 0.0)) for g in all_genes if abs(float(residual_lfc.get(g, 0.0))) > 1e-6}
+    all_genes = sorted(
+        set(cell.expression_tpm.keys()) | set(residual_lfc.keys()) | set(baseline_mean_shift.keys())
+    )
+    base_clean = {
+        g: float(baseline_mean_shift.get(g, 0.0))
+        for g in all_genes
+        if abs(float(baseline_mean_shift.get(g, 0.0))) > 1e-9
+    }
+    res_clean = {
+        g: float(residual_lfc.get(g, 0.0))
+        for g in all_genes
+        if abs(float(residual_lfc.get(g, 0.0))) > 1e-6
+    }
     total_lfc: dict[str, float] = {}
     post_tpm: dict[str, float] = {}
 
     for g in all_genes:
-        tot = float(residual_lfc.get(g, 0.0)) + (float(baseline_mean_shift.get(g, 0.0)) if is_continuous_lfc else 0.0)
+        tot = float(residual_lfc.get(g, 0.0)) + (
+            float(baseline_mean_shift.get(g, 0.0)) if is_continuous_lfc else 0.0
+        )
         if abs(tot) > 1e-6:
             total_lfc[g] = tot
         if is_continuous_lfc:
@@ -497,8 +525,18 @@ def _assemble_shift_report(
     sig_items = [(g, v) for g, v in res_clean.items() if abs(v) >= float(min_token_abs_lfc)]
     sig_items.sort(key=lambda kv: (-abs(kv[1]), kv[0]))
     tokens = tuple(f"{'+' if v > 0.0 else '-'}{g}" for g, v in sig_items)
-    up = tuple(sorted(((g, v) for g, v in res_clean.items() if v >= float(min_token_abs_lfc)), key=lambda kv: (-kv[1], kv[0])))
-    down = tuple(sorted(((g, v) for g, v in res_clean.items() if v <= -float(min_token_abs_lfc)), key=lambda kv: (kv[1], kv[0])))
+    up = tuple(
+        sorted(
+            ((g, v) for g, v in res_clean.items() if v >= float(min_token_abs_lfc)),
+            key=lambda kv: (-kv[1], kv[0]),
+        )
+    )
+    down = tuple(
+        sorted(
+            ((g, v) for g, v in res_clean.items() if v <= -float(min_token_abs_lfc)),
+            key=lambda kv: (kv[1], kv[0]),
+        )
+    )
 
     # Flag activated resistance & backup survival pathways with honest unit label
     unit_tag = "LFC" if is_continuous_lfc else "rank_ordinal"
@@ -575,7 +613,9 @@ class MechanisticPathwayVirtualCell:
             raise ValueError(f"hop_damping must lie in [0.1, 1.0], got {hop_damping}.")
         self._graph: dict[str, tuple[tuple[str, float], ...]] = {
             k.upper(): tuple((t.upper(), float(w)) for t, w in v)
-            for k, v in (regulatory_graph if regulatory_graph is not None else CURATED_REGULATORY_GRAPH).items()
+            for k, v in (
+                regulatory_graph if regulatory_graph is not None else CURATED_REGULATORY_GRAPH
+            ).items()
         }
         self._n_hops = int(n_hops)
         self._damping = float(hop_damping)
@@ -625,7 +665,9 @@ class MechanisticPathwayVirtualCell:
 
         return seeds
 
-    def _propagate_single(self, cell: CellSentence, perturbation: PerturbationSpec) -> dict[str, float]:
+    def _propagate_single(
+        self, cell: CellSentence, perturbation: PerturbationSpec
+    ) -> dict[str, float]:
         seeds = self._seed_deltas(perturbation)
         if not seeds:
             return {}
@@ -652,7 +694,9 @@ class MechanisticPathwayVirtualCell:
                 if abs(delta) < 1e-4:
                     continue
                 # Lineage/cell-state gating: an inactive upstream regulator cannot strongly drive downstream targets
-                gate = _basal_activity_gate(cell.tpm(src), is_seed_or_cytokine=(exogenous and hop == 0))
+                gate = _basal_activity_gate(
+                    cell.tpm(src), is_seed_or_cytokine=(exogenous and hop == 0)
+                )
                 # If a gene is directly knocked out/inhibited at hop 0, its downstream effect scales with
                 # whether the target pathway was actually active in this cell!
                 eff_delta = delta * gate
@@ -732,8 +776,12 @@ class MechanisticPathwayVirtualCell:
             edit_mode="inhibition",
         )
         shift = self.predict_shift(cell, pert)
-        bypass_pressure = sum(max(0.0, shift.residual_lfc.get(r, 0.0)) for r in SURFACE_ESCAPE_RECEPTORS if r != g)
-        efficacy = max(0.0, min(1.0, 1.0 / (1.0 + math.exp(-(-shift.residual_lfc.get(g, 0.0) - 0.5)))))
+        bypass_pressure = sum(
+            max(0.0, shift.residual_lfc.get(r, 0.0)) for r in SURFACE_ESCAPE_RECEPTORS if r != g
+        )
+        efficacy = max(
+            0.0, min(1.0, 1.0 / (1.0 + math.exp(-(-shift.residual_lfc.get(g, 0.0) - 0.5))))
+        )
         return {
             "efficacy_score": round(efficacy, 4),
             "bypass_escape_pressure_lfc": round(bypass_pressure, 4),
@@ -910,7 +958,12 @@ class PerGeneBMARKHSDecoder:
 
         # Median-distance heuristic bandwidth for RBF/Laplace kernels
         if self.kernel == "rbf":
-            d2 = np.maximum(0.0, np.sum(xn * xn, axis=1, keepdims=True) + np.sum(xn * xn, axis=1) - 2.0 * (xn @ xn.T))
+            d2 = np.maximum(
+                0.0,
+                np.sum(xn * xn, axis=1, keepdims=True)
+                + np.sum(xn * xn, axis=1)
+                - 2.0 * (xn @ xn.T),
+            )
             med = float(np.median(d2[d2 > 1e-12])) if np.any(d2 > 1e-12) else 1.0
             gamma = 1.0 / max(med, 1e-6)
         elif self.kernel == "laplace":
@@ -966,7 +1019,9 @@ class PerGeneBMARKHSDecoder:
         # Cache-contiguous accumulation of BMA LOO predictions (zero 3D einsum overhead!)
         loo_err_bma = np.zeros((n, g), dtype=np.float64)
         for idx_l in range(m_grid):
-            loo_err_bma += (loo_scales[idx_l][:, None] * weights[idx_l][None, :]) * alphas_list[idx_l]
+            loo_err_bma += (loo_scales[idx_l][:, None] * weights[idx_l][None, :]) * alphas_list[
+                idx_l
+            ]
         loo_pred = yc - loo_err_bma
 
         # Practice-LOO R^2 and Shen & Louis (1998) Constrained-Bayes variance restoration
@@ -992,7 +1047,12 @@ class PerGeneBMARKHSDecoder:
         return self
 
     def decode(self, features: np.ndarray) -> np.ndarray:
-        if self._x_train is None or self._dual_coef is None or self._y_mean is None or self._cb_factors is None:
+        if (
+            self._x_train is None
+            or self._dual_coef is None
+            or self._y_mean is None
+            or self._cb_factors is None
+        ):
             raise RuntimeError("PerGeneBMARKHSDecoder must be fitted or loaded before decode().")
         x = np.asarray(features, dtype=np.float64)
         squeeze = x.ndim == 1
@@ -1004,7 +1064,12 @@ class PerGeneBMARKHSDecoder:
         return raw[0] if squeeze else raw
 
     def save(self, path: str | Path) -> Path:
-        if self._x_train is None or self._dual_coef is None or self._y_mean is None or self._cb_factors is None:
+        if (
+            self._x_train is None
+            or self._dual_coef is None
+            or self._y_mean is None
+            or self._cb_factors is None
+        ):
             raise RuntimeError("Cannot save an unfitted PerGeneBMARKHSDecoder.")
         p = Path(path)
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -1109,11 +1174,17 @@ class HuggingFaceCellGemmaBackend:
     ) -> None:
         self.model_id = model_id
         self.revision = revision
-        self.decoder_weights_path = str(decoder_weights_path) if decoder_weights_path is not None else None
+        self.decoder_weights_path = (
+            str(decoder_weights_path) if decoder_weights_path is not None else None
+        )
         self._decoder: ExpressionDecoder | None = (
             expression_decoder
             if expression_decoder is not None
-            else (load_expression_decoder(decoder_weights_path) if decoder_weights_path is not None else None)
+            else (
+                load_expression_decoder(decoder_weights_path)
+                if decoder_weights_path is not None
+                else None
+            )
         )
         self.device = device
         self.max_new_tokens = int(max_new_tokens)
@@ -1127,7 +1198,9 @@ class HuggingFaceCellGemmaBackend:
         return f"cellgemma_hf:{self.model_id}{stage2}"
 
     @staticmethod
-    def format_prompt(cell: CellSentence, perturbation: PerturbationSpec, *, max_genes: int = 512) -> str:
+    def format_prompt(
+        cell: CellSentence, perturbation: PerturbationSpec, *, max_genes: int = 512
+    ) -> str:
         """Format a deterministic CellGemma Stage-1 prompt with cell sentence and perturbation context."""
         lines = [
             "TASK: predict_residual_differential_expression",
@@ -1145,11 +1218,14 @@ class HuggingFaceCellGemmaBackend:
             lines.append("TARGET_GENES: " + " ".join(g.upper() for g in perturbation.target_genes))
         if perturbation.ppi_neighbors:
             ppi_str = "; ".join(
-                f"{k.upper()}:{' '.join(v.upper() for v in vs)}" for k, vs in sorted(perturbation.ppi_neighbors.items())
+                f"{k.upper()}:{' '.join(v.upper() for v in vs)}"
+                for k, vs in sorted(perturbation.ppi_neighbors.items())
             )
             lines.append(f"PPI_CONTEXT: {ppi_str}")
         if perturbation.components:
-            comp_str = " + ".join(f"{c.name}({c.perturbation_class})" for c in perturbation.components)
+            comp_str = " + ".join(
+                f"{c.name}({c.perturbation_class})" for c in perturbation.components
+            )
             lines.append(f"COMBINATION_COMPONENTS: {comp_str}")
         lines.append("OUTPUT_RESIDUAL_TOKENS:")
         return "\n".join(lines) + "\n"
@@ -1178,12 +1254,16 @@ class HuggingFaceCellGemmaBackend:
             for idx, (sign, g) in enumerate(unique)
         }
 
-    def decode_stage2_from_tokens(self, raw_text: str) -> tuple[dict[str, float], bool, MethodProvenance]:
+    def decode_stage2_from_tokens(
+        self, raw_text: str
+    ) -> tuple[dict[str, float], bool, MethodProvenance]:
         """Decode Stage-1 token output through an attached Stage-2 ``ExpressionDecoder`` if available."""
         ordinal = self.parse_residual_tokens(raw_text)
         if self._decoder is None:
             return ordinal, False, get_method_provenance("cellgemma_rank_ordinal")
-        feat = np.array([float(ordinal.get(g, 0.0)) for g in self._decoder.gene_names], dtype=np.float64)
+        feat = np.array(
+            [float(ordinal.get(g, 0.0)) for g in self._decoder.gene_names], dtype=np.float64
+        )
         lfc_vec = self._decoder.decode(feat)
         res = {
             g: float(v)
@@ -1444,7 +1524,9 @@ def codesign_virtual_cell_to_structure(
     if not tg:
         raise ValueError("target_gene must be non-empty.")
     if not healthy_vital_cells:
-        raise ValueError("healthy_vital_cells must contain at least one healthy organ CellSentence.")
+        raise ValueError(
+            "healthy_vital_cells must contain at least one healthy organ CellSentence."
+        )
     if preferred_modality not in _MODALITY_DIFFUSIVITY_UM2_S:
         raise ValueError(f"Unknown preferred_modality {preferred_modality!r}.")
     if median_vessel_distance_um <= 0.0 or not math.isfinite(median_vessel_distance_um):
@@ -1497,13 +1579,11 @@ def codesign_virtual_cell_to_structure(
     healthy_lift_ratios = [
         (post_healthy_map[o] + 0.1) / (pre_healthy_map[o] + 0.1) for o in pre_healthy_map
     ]
-    trojan_horse = (
-        post_tissue.on_target_off_tumor_risk == "high_off_tumor_risk"
-        or (
-            priming_perturbation is not None
-            and max(healthy_lift_ratios) >= 2.0
-            and post_tissue.tumor_to_healthy_selectivity_ratio < 0.85 * pre_tissue.tumor_to_healthy_selectivity_ratio
-        )
+    trojan_horse = post_tissue.on_target_off_tumor_risk == "high_off_tumor_risk" or (
+        priming_perturbation is not None
+        and max(healthy_lift_ratios) >= 2.0
+        and post_tissue.tumor_to_healthy_selectivity_ratio
+        < 0.85 * pre_tissue.tumor_to_healthy_selectivity_ratio
     )
 
     # 2. Antigen-Sensitization vs. Binding-Site Barrier (BSB) Paradox Solver
@@ -1533,19 +1613,17 @@ def codesign_virtual_cell_to_structure(
         )
         for m in modalities_ordered
     }
-    bsb_collapse = (
-        post_pen[preferred_modality] < float(median_vessel_distance_um)
-        and (
-            pre_pen[preferred_modality] >= float(median_vessel_distance_um)
-            or fold_lift >= 1.5
-        )
+    bsb_collapse = post_pen[preferred_modality] < float(median_vessel_distance_um) and (
+        pre_pen[preferred_modality] >= float(median_vessel_distance_um) or fold_lift >= 1.5
     )
 
     # Pick the largest biologic modality (preferring preferred_modality if it clears!) that penetrates post-priming
     if post_pen[preferred_modality] >= float(median_vessel_distance_um):
         rec_modality: ModalityTransport = preferred_modality
     else:
-        clearing = [m for m in modalities_ordered if post_pen[m] >= float(median_vessel_distance_um)]
+        clearing = [
+            m for m in modalities_ordered if post_pen[m] >= float(median_vessel_distance_um)
+        ]
         rec_modality = clearing[0] if clearing else "small_molecule"
 
     spatial_rep: SpatialTMEReport | None = None
@@ -1563,7 +1641,9 @@ def codesign_virtual_cell_to_structure(
         tf_cert = certify_turing_fisher(
             diffusion_D=_MODALITY_DIFFUSIVITY_UM2_S[rec_modality],
             growth_or_clearance_r=max(float(internalization_rate_per_s), 1e-8),
-            min_penetration_speed=0.05 if post_pen[rec_modality] < float(median_vessel_distance_um) else 0.0,
+            min_penetration_speed=0.05
+            if post_pen[rec_modality] < float(median_vessel_distance_um)
+            else 0.0,
         )
 
     # 3. Pre-emptive Transcriptional Escape-to-Bispecific Synthesis & Epistasis Certification
@@ -1596,7 +1676,10 @@ def codesign_virtual_cell_to_structure(
             merged_escape[g] = max(merged_escape.get(g, 0.0), float(lfc))
 
     esc_surface = tuple(
-        sorted(((g, v) for g, v in merged_escape.items() if g in SURFACE_ESCAPE_RECEPTORS), key=lambda kv: (-kv[1], kv[0]))
+        sorted(
+            ((g, v) for g, v in merged_escape.items() if g in SURFACE_ESCAPE_RECEPTORS),
+            key=lambda kv: (-kv[1], kv[0]),
+        )
     )
     esc_intra = tuple(
         sorted(
@@ -1615,12 +1698,17 @@ def codesign_virtual_cell_to_structure(
             components=(priming_perturbation, blockade_spec),
         )
         combo_shift = vc.predict_shift(tumor_cell, combo_spec)
+
         # Define composite therapeutic kill-readiness score on each corner of the 2x2 lattice:
         # higher target sensitization + stronger oncogenic suppression - escape surge
         def _kill_fitness(expr_tpm: Mapping[str, float], delta_map: Mapping[str, float]) -> float:
             targ_sig = math.log1p(max(0.0, float(expr_tpm.get(tg, 0.0))))
-            onco_drop = -0.5 * (float(delta_map.get("MYC", 0.0)) + float(delta_map.get("AKT1", 0.0)))
-            esc_pen = 0.25 * sum(max(0.0, float(delta_map.get(r, 0.0))) for r in SURFACE_ESCAPE_RECEPTORS if r != tg)
+            onco_drop = -0.5 * (
+                float(delta_map.get("MYC", 0.0)) + float(delta_map.get("AKT1", 0.0))
+            )
+            esc_pen = 0.25 * sum(
+                max(0.0, float(delta_map.get(r, 0.0))) for r in SURFACE_ESCAPE_RECEPTORS if r != tg
+            )
             return round(max(0.01, targ_sig + onco_drop - esc_pen), 4)
 
         b_only = vc.predict_shift(tumor_cell, blockade_spec)
@@ -1673,8 +1761,14 @@ def codesign_virtual_cell_to_structure(
     eff_hla_burden: float | None = None
     acidic_shift: float | None = None
     if pose is not None:
-        target_chain_for_hla = binder_chain if binder_chain is not None else (pose.chains[-1] if pose.chains else None)
-        chain_len = sum(1 for r in pose.residues if r.is_polymer and (target_chain_for_hla is None or r.chain_id == target_chain_for_hla))
+        target_chain_for_hla = (
+            binder_chain if binder_chain is not None else (pose.chains[-1] if pose.chains else None)
+        )
+        chain_len = sum(
+            1
+            for r in pose.residues
+            if r.is_polymer and (target_chain_for_hla is None or r.chain_id == target_chain_for_hla)
+        )
         if chain_len >= 9:
             hla_rep = screen_hla_immunogenicity(pose, chain=target_chain_for_hla)
             eff_hla_burden = hla_rep.population_weighted_burden * immuno_amp
@@ -1726,11 +1820,18 @@ def codesign_virtual_cell_to_structure(
         next_calls.append(
             {
                 "tool": "plan_design_campaign",
-                "arguments": {"target_architecture": f"{tg}_x_{bispecific_partners[0]}_bispecific", "modality": rec_modality},
+                "arguments": {
+                    "target_architecture": f"{tg}_x_{bispecific_partners[0]}_bispecific",
+                    "modality": rec_modality,
+                },
             }
         )
     elif bsb_collapse:
-        strategy = "switch_modality_bsb_blocked" if priming_perturbation is None else "prime_and_bind_miniprotein"
+        strategy = (
+            "switch_modality_bsb_blocked"
+            if priming_perturbation is None
+            else "prime_and_bind_miniprotein"
+        )
         do_not_do.append(
             f"DO NOT deploy bulky `{preferred_modality}` (Thiele depth={post_pen[preferred_modality]:.1f} um < "
             f"vessel spacing {median_vessel_distance_um:.0f} um); switch to `{rec_modality}` ({post_pen[rec_modality]:.1f} um)."
@@ -1758,7 +1859,12 @@ def codesign_virtual_cell_to_structure(
             f"DO NOT skip binder de-immunization: priming boosts MHC-I machinery ({mhc_lift:+.2f} LFC, "
             f"{immuno_amp:.2f}x T-cell epitope presentation amplifier)."
         )
-        next_calls.append({"tool": "screen_hla_immunogenicity", "arguments": {"amplification_factor": round(immuno_amp, 2)}})
+        next_calls.append(
+            {
+                "tool": "screen_hla_immunogenicity",
+                "arguments": {"amplification_factor": round(immuno_amp, 2)},
+            }
+        )
 
     if esc_intra:
         do_not_do.append(
@@ -1910,9 +2016,18 @@ def screen_combinatorial_perturbations(
             backend=vc,
         )
         # Joint physical Pareto utility: log2(antigen lift) * log1p(selectivity) * penetration_clearance - escape_penalty
-        pen_ratio = min(1.2, rep.post_penetration_um_by_modality[rep.recommended_modality] / max(median_vessel_distance_um, 1.0))
+        pen_ratio = min(
+            1.2,
+            rep.post_penetration_um_by_modality[rep.recommended_modality]
+            / max(median_vessel_distance_um, 1.0),
+        )
         esc_pen = 0.35 * len(rep.escape_receptors_surface)
-        raw_score = math.log2(max(1.0, rep.target_fold_lift)) * math.log1p(max(0.0, rep.post_selectivity_ratio)) * pen_ratio - esc_pen
+        raw_score = (
+            math.log2(max(1.0, rep.target_fold_lift))
+            * math.log1p(max(0.0, rep.post_selectivity_ratio))
+            * pen_ratio
+            - esc_pen
+        )
         if rep.trojan_horse_off_tumor_flag:
             raw_score -= 100.0
         ranked.append(
@@ -1984,16 +2099,22 @@ class PerturbationBenchmarkReport:
             "strongest_baseline_pearson": round(self.strongest_baseline_pearson, 4),
             "lift_over_strongest_baseline": round(self.lift_over_strongest_baseline, 4),
             "lift_ci95_low": None if self.lift_ci95_low is None else round(self.lift_ci95_low, 4),
-            "lift_ci95_high": None if self.lift_ci95_high is None else round(self.lift_ci95_high, 4),
+            "lift_ci95_high": None
+            if self.lift_ci95_high is None
+            else round(self.lift_ci95_high, 4),
             "beats_strongest_baseline": self.beats_strongest_baseline,
             "mean_cosine_delta": round(self.mean_cosine_delta, 4),
             "pds_l1": None if self.pds_l1 is None else round(self.pds_l1, 4),
             "pds_cosine": None if self.pds_cosine is None else round(self.pds_cosine, 4),
-            "global_residual_r2": None if self.global_residual_r2 is None else round(self.global_residual_r2, 4),
+            "global_residual_r2": None
+            if self.global_residual_r2 is None
+            else round(self.global_residual_r2, 4),
             "trans_only_excluded": self.trans_only_excluded,
             "topk_sign_accuracy": round(self.topk_sign_accuracy, 4),
             "topk_jaccard": round(self.topk_jaccard, 4),
-            "per_perturbation_pearson_delta": {k: round(v, 4) for k, v in self.per_perturbation_pearson_delta.items()},
+            "per_perturbation_pearson_delta": {
+                k: round(v, 4) for k, v in self.per_perturbation_pearson_delta.items()
+            },
             "beats_population_baseline": self.beats_population_baseline,
             "split_leakage_certificate": None
             if self.split_leakage_certificate is None
@@ -2065,10 +2186,14 @@ def evaluate_perturbation_benchmark_matrix(
     obs_mat = np.asarray(observed_matrix, dtype=np.float64)
     pred_mat = np.asarray(predicted_matrix, dtype=np.float64)
     if obs_mat.ndim != 2 or pred_mat.ndim != 2 or obs_mat.shape != pred_mat.shape:
-        raise ValueError(f"observed_matrix {obs_mat.shape} and predicted_matrix {pred_mat.shape} must be equal 2D arrays.")
+        raise ValueError(
+            f"observed_matrix {obs_mat.shape} and predicted_matrix {pred_mat.shape} must be equal 2D arrays."
+        )
     n_p, n_g = obs_mat.shape
     if n_p < 1 or n_g < 3:
-        raise ValueError(f"Benchmark requires N >= 1 perturbations and G >= 3 genes, got ({n_p}, {n_g}).")
+        raise ValueError(
+            f"Benchmark requires N >= 1 perturbations and G >= 3 genes, got ({n_p}, {n_g})."
+        )
     if not (np.all(np.isfinite(obs_mat)) and np.all(np.isfinite(pred_mat))):
         raise ValueError("observed_matrix and predicted_matrix must contain only finite numbers.")
 
@@ -2101,7 +2226,9 @@ def evaluate_perturbation_benchmark_matrix(
     if population_mean_vector is not None:
         fixed_pop = np.asarray(population_mean_vector, dtype=np.float64)
         if fixed_pop.shape != (n_g,):
-            raise ValueError(f"population_mean_vector must have shape ({n_g},), got {fixed_pop.shape}.")
+            raise ValueError(
+                f"population_mean_vector must have shape ({n_g},), got {fixed_pop.shape}."
+            )
         obs_pop_vecs = np.repeat(fixed_pop[None, :], n_p, axis=0)
         pred_pop_vecs = obs_pop_vecs
     elif n_p >= 2:
@@ -2175,8 +2302,12 @@ def evaluate_perturbation_benchmark_matrix(
     for i in range(n_p):
         yr = y_res_mat[i]
         pr = p_res_mat[i]
-        top_true = np.argpartition(-np.abs(yr), k_eff - 1)[:k_eff] if k_eff < n_g else np.arange(n_g)
-        top_pred = np.argpartition(-np.abs(pr), k_eff - 1)[:k_eff] if k_eff < n_g else np.arange(n_g)
+        top_true = (
+            np.argpartition(-np.abs(yr), k_eff - 1)[:k_eff] if k_eff < n_g else np.arange(n_g)
+        )
+        top_pred = (
+            np.argpartition(-np.abs(pr), k_eff - 1)[:k_eff] if k_eff < n_g else np.arange(n_g)
+        )
         st, sp = set(top_true.tolist()), set(top_pred.tolist())
         union = len(st | sp)
         jaccards.append(len(st & sp) / float(union) if union > 0 else 0.0)
@@ -2284,9 +2415,7 @@ def evaluate_perturbation_benchmark_matrix(
         reason="Computed on empirical L1 magnitude profiles of the evaluated benchmark batch (in-sample diagnostic).",
     )
 
-    beats_strongest = bool(
-        lift_strongest > 0.0 and (ci_lo is None or ci_lo > 0.0)
-    )
+    beats_strongest = bool(lift_strongest > 0.0 and (ci_lo is None or ci_lo > 0.0))
     beats = bool(
         mean_r > 0.15
         and lift > 0.0
@@ -2294,9 +2423,7 @@ def evaluate_perturbation_benchmark_matrix(
         and (leak_cert is None or leak_cert.verdict == "certified")
     )
     ci_str = (
-        f" [95% CI {ci_lo:+.4f}..{ci_hi:+.4f}]"
-        if (ci_lo is not None and ci_hi is not None)
-        else ""
+        f" [95% CI {ci_lo:+.4f}..{ci_hi:+.4f}]" if (ci_lo is not None and ci_hi is not None) else ""
     )
     summary = (
         f"CellGemma Perturbation Benchmark (N={n_p} perturbations, G={n_g} genes): "
@@ -2332,7 +2459,9 @@ def evaluate_perturbation_benchmark_matrix(
         lift_ci95_high=ci_hi,
         beats_strongest_baseline=beats_strongest,
         provenance=capture_provenance(
-            input_sha256=hash_payload({"n_p": n_p, "n_g": n_g, "trans": bool(exclude_perturbed_gene)}),
+            input_sha256=hash_payload(
+                {"n_p": n_p, "n_g": n_g, "trans": bool(exclude_perturbed_gene)}
+            ),
             parameters={"top_k": k_eff, "exclude_perturbed_gene": bool(exclude_perturbed_gene)},
         ),
     )
@@ -2362,9 +2491,14 @@ def evaluate_perturbation_benchmark(
     if missing:
         raise ValueError(f"predicted_deltas missing perturbation(s): {missing[:5]}.")
 
-    genes = sorted({g.upper() for m in observed_deltas.values() for g in m} | {g.upper() for m in predicted_deltas.values() for g in m})
+    genes = sorted(
+        {g.upper() for m in observed_deltas.values() for g in m}
+        | {g.upper() for m in predicted_deltas.values() for g in m}
+    )
     if len(genes) < 3:
-        raise ValueError(f"Benchmark requires at least 3 genes for Pearson-Delta correlation, got {len(genes)}.")
+        raise ValueError(
+            f"Benchmark requires at least 3 genes for Pearson-Delta correlation, got {len(genes)}."
+        )
 
     n_p = len(obs_keys)
     obs_mat = np.zeros((n_p, len(genes)), dtype=np.float64)

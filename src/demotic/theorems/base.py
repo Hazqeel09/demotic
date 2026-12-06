@@ -32,7 +32,9 @@ from demotic._version import __version__ as _DEMOTIC_VERSION
 from demotic.core.crypto import sign_dsse_envelope, verify_dsse_envelope
 from demotic.types import MethodFidelity
 
-TheoremVerdict = Literal["certified", "warning", "underpowered", "refused", "impossible", "obstruction"]
+TheoremVerdict = Literal[
+    "certified", "warning", "underpowered", "refused", "impossible", "obstruction"
+]
 THEOREM_CERT_CRYPTO_DOMAIN = "demotic.theorem_certificate.v1"
 
 # Hard-pinned SHA-256 of `lean_manifest.json` bytes (prevents local manifest + proof rewrite forgery)
@@ -126,6 +128,7 @@ def _manifest_file_pinned_ok() -> bool:
         return False
     return hashlib.sha256(_LEAN_MANIFEST_PATH.read_bytes()).hexdigest() == LEAN_MANIFEST_SHA256
 
+
 RationalLike = Fraction | int | float | str | np.integer | np.floating
 
 
@@ -165,7 +168,9 @@ def to_fraction(name: str, value: RationalLike) -> Fraction:
         if not s:
             raise ValueError(f"{name} must be non-empty.")
         if len(s) > 128:
-            raise ValueError(f"{name} string length ({len(s)}) exceeds safe rational-parser cap of 128 chars.")
+            raise ValueError(
+                f"{name} string length ({len(s)}) exceeds safe rational-parser cap of 128 chars."
+            )
         # Guard against huge scientific-notation exponents (e.g. "1e100000000") causing big-int DoS
         exp_match = re.search(r"[eE]([+-]?\d+)$", s)
         if exp_match is not None:
@@ -195,7 +200,15 @@ def check_unit_closed(name: str, value: RationalLike) -> Fraction:
     return frac
 
 
-def check_finite_float(name: str, value: float, *, low: float | None = None, high: float | None = None, strict_low: bool = False, strict_high: bool = False) -> float:
+def check_finite_float(
+    name: str,
+    value: float,
+    *,
+    low: float | None = None,
+    high: float | None = None,
+    strict_low: bool = False,
+    strict_high: bool = False,
+) -> float:
     if isinstance(value, (bool, np.bool_)):
         raise ValueError(f"{name} must not be a boolean, got {value!r}.")
     fv = float(value)
@@ -703,7 +716,9 @@ THEOREM_REGISTRY: dict[str, LeanTheoremRef] = {
 def _compute_certificate_content_sha256(cert: TheoremCertificate) -> str:
     """Compute canonical SHA-256 digest binding every claim/verdict/metric field of ``TheoremCertificate``."""
     bv = float(cert.bound_value)
-    bv_norm: float | str = round(bv, 12) if math.isfinite(bv) else ("nan" if math.isnan(bv) else str(bv))
+    bv_norm: float | str = (
+        round(bv, 12) if math.isfinite(bv) else ("nan" if math.isnan(bv) else str(bv))
+    )
     payload = {
         "theorem_id": cert.theorem_id,
         "lean_module": cert.lean_module,
@@ -756,7 +771,9 @@ class TheoremCertificate:
     lean_theorem_names: tuple[str, ...] = ()
     input_fidelity: MethodFidelity = "faithful"
     input_is_in_sample: bool = False
-    epistemic_status: Literal["formal_bound", "heuristic_input_bound", "in_sample_diagnostic"] = "formal_bound"
+    epistemic_status: Literal["formal_bound", "heuristic_input_bound", "in_sample_diagnostic"] = (
+        "formal_bound"
+    )
     certificate_content_sha256: str = ""
     computation_context: dict[str, Any] = field(default_factory=dict)
     dsse_envelope: dict[str, Any] | None = None
@@ -810,7 +827,9 @@ class TheoremCertificate:
         # Bind content digest only when unset at construction; dataclasses.replace() keeps the
         # old digest so mutating verdict/bound_value/metrics is caught by provenance verification!
         if not self.certificate_content_sha256:
-            object.__setattr__(self, "certificate_content_sha256", _compute_certificate_content_sha256(self))
+            object.__setattr__(
+                self, "certificate_content_sha256", _compute_certificate_content_sha256(self)
+            )
 
     def verify_integrity(
         self,
@@ -838,7 +857,9 @@ class TheoremCertificate:
             "input_fidelity": self.input_fidelity,
             "input_is_in_sample": self.input_is_in_sample,
             "headline_metric": self.headline_metric,
-            "bound_value": round(float(self.bound_value), 6) if math.isfinite(float(self.bound_value)) else None,
+            "bound_value": round(float(self.bound_value), 6)
+            if math.isfinite(float(self.bound_value))
+            else None,
             "exact_rational": self.exact_rational,
             "summary": self.summary,
             "actionable_fix": self.actionable_fix,
@@ -1090,7 +1111,9 @@ def _find_lean_binary() -> str | None:
     return None
 
 
-def _parse_print_axioms_output(stdout: str, expected_qualified: Sequence[str]) -> tuple[bool, dict[str, list[str]], list[str]]:
+def _parse_print_axioms_output(
+    stdout: str, expected_qualified: Sequence[str]
+) -> tuple[bool, dict[str, list[str]], list[str]]:
     """Parse Lean 4 ``#print axioms`` output; return ``(axioms_ok, axioms_by_thm, errors)``."""
     axioms_by_thm: dict[str, list[str]] = {}
     errors: list[str] = []
@@ -1119,7 +1142,9 @@ def _parse_print_axioms_output(stdout: str, expected_qualified: Sequence[str]) -
     return len(errors) == 0 and len(axioms_by_thm) >= len(expected_qualified), axioms_by_thm, errors
 
 
-def verify_local_lean_invariants(*, require_lean: bool = False, timeout_s: float = 60.0) -> dict[str, object]:
+def verify_local_lean_invariants(
+    *, require_lean: bool = False, timeout_s: float = 60.0
+) -> dict[str, object]:
     """Live kernel-check ``DemoticInvariants.lean`` (SHA-256 + tokens BEFORE execution + ``#print axioms``)."""
     inv_path = _LEAN_PROOFS_DIR / "DemoticInvariants.lean"
     if not inv_path.is_file():
@@ -1156,7 +1181,9 @@ def verify_local_lean_invariants(*, require_lean: bool = False, timeout_s: float
     lean_bin = _find_lean_binary()
     if lean_bin is None:
         if require_lean:
-            raise RuntimeError("Lean 4 binary not found on PATH or ~/.elan/bin/lean (require_lean=True).")
+            raise RuntimeError(
+                "Lean 4 binary not found on PATH or ~/.elan/bin/lean (require_lean=True)."
+            )
         return {
             "checked_by_lean_kernel": False,
             "lean_available": False,

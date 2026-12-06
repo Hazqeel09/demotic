@@ -55,7 +55,9 @@ def _persistent_worker_loop(
             val = fn(msg)
             result_conn.send(("ok", val, None, None))
         except Exception as exc:
-            result_conn.send(("error", None, type(exc).__name__, f"{exc}\n{traceback.format_exc()}"))
+            result_conn.send(
+                ("error", None, type(exc).__name__, f"{exc}\n{traceback.format_exc()}")
+            )
 
 
 class _PersistentProcessWorker:
@@ -108,7 +110,9 @@ class _PersistentProcessWorker:
         if last_err is not None:
             raise last_err
 
-    def execute(self, item: Any, timeout_s: float | None) -> tuple[ItemStatus, Any, str | None, str | None]:
+    def execute(
+        self, item: Any, timeout_s: float | None
+    ) -> tuple[ItemStatus, Any, str | None, str | None]:
         if self._proc is None or not self._proc.is_alive():
             self._start()
         if self._task_parent is None or self._res_parent is None:

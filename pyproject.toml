@@ -3,7 +3,8 @@ name = "demotic"
 dynamic = ["version"]
 description = "Source-available (Modified MIT; free for academia & organizations <= $100K/mo revenue, 5% commercial profit-sharing above), GPU-native, differentiable, Glass-Box & proof-carrying macromolecular modeling, design, virtual-cell co-design, and interface analysis platform"
 readme = "README.md"
-license = { file = "LICENSE" }
+license = "LicenseRef-Demotic-Modified-MIT"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.12,<3.14"
 authors = [
     { name = "Demotic Contributors" },
@@ -23,7 +24,6 @@ keywords = [
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Science/Research",
-    "License :: Other/Proprietary License",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Topic :: Scientific/Engineering :: Bio-Informatics",

@@ -138,7 +138,9 @@ def certify_backbone_kinematics(
         exact_rational=exact_q,
         summary=summary,
         actionable_fix=fix,
-        assumptions=("piecewise-linear chain with fixed positive bond lengths in real inner-product space",),
+        assumptions=(
+            "piecewise-linear chain with fixed positive bond lengths in real inner-product space",
+        ),
         metrics={
             "n_links": len(bs),
             "perimeter_A": round(float(perimeter), 6),
@@ -148,8 +150,12 @@ def certify_backbone_kinematics(
             "total_turning_rad": None if total_turning is None else round(total_turning, 6),
             "fenchel_floor_rad": round(2.0 * math.pi, 6),
             "fenchel_satisfied": fenchel_satisfied,
-            "torsion_exact_chord_disp_A": None if exact_chord_disp is None else round(exact_chord_disp, 6),
-            "torsion_linear_upper_bound_A": None if linear_disp_bound is None else round(linear_disp_bound, 6),
+            "torsion_exact_chord_disp_A": None
+            if exact_chord_disp is None
+            else round(exact_chord_disp, 6),
+            "torsion_linear_upper_bound_A": None
+            if linear_disp_bound is None
+            else round(linear_disp_bound, 6),
         },
     )
 
@@ -162,7 +168,8 @@ def certify_backbone_kinematics(
 def certify_se3_frames(
     *,
     rotation_matrices: np.ndarray | Sequence[Sequence[Sequence[float]]] | None = None,
-    pair_matrix_2x2: tuple[tuple[RationalLike, RationalLike], tuple[RationalLike, RationalLike]] | None = None,
+    pair_matrix_2x2: tuple[tuple[RationalLike, RationalLike], tuple[RationalLike, RationalLike]]
+    | None = None,
     orthogonality_tol: float = 1e-4,
 ) -> TheoremCertificate:
     """Certify SE(3) frame orthogonality, L-chirality (det > 0), and 1D-vs-2D Monge representation floor.
@@ -211,7 +218,9 @@ def certify_se3_frames(
             )
         elif max_orth_err > tol:
             verdict = "refused"
-            reasons.append(f"frame orthogonality defect ||R^T R - I||_F = {max_orth_err:.3e} > tol={tol:.3e}")
+            reasons.append(
+                f"frame orthogonality defect ||R^T R - I||_F = {max_orth_err:.3e} > tol={tol:.3e}"
+            )
 
     if pair_matrix_2x2 is not None:
         c00 = to_fraction("pair_matrix_2x2[0][0]", pair_matrix_2x2[0][0])
@@ -320,7 +329,9 @@ def certify_steric_packing(
             )
 
     if observed_enclosing_radius_A is not None:
-        r_obs = check_finite_float("observed_enclosing_radius_A", float(observed_enclosing_radius_A), low=0.0)
+        r_obs = check_finite_float(
+            "observed_enclosing_radius_A", float(observed_enclosing_radius_A), low=0.0
+        )
         if r_obs < enclosing_r_floor - 1e-12:
             verdict = "impossible"
             reasons.append(
@@ -367,7 +378,9 @@ def certify_steric_packing(
             "rg_sq_floor_A2": round(float(rg_sq_floor), 6),
             "rg_floor_A": round(rg_floor, 6),
             "enclosing_radius_floor_A": round(enclosing_r_floor, 6),
-            "min_clash_repair_sq_disp_A2": None if min_repair_sq is None else round(float(min_repair_sq), 6),
+            "min_clash_repair_sq_disp_A2": None
+            if min_repair_sq is None
+            else round(float(min_repair_sq), 6),
         },
     )
 
@@ -399,7 +412,9 @@ def certify_structural_metrics(
     q4 = check_unit_closed("f4", f4)
     q8 = check_unit_closed("f8", f8)
     if not (q1 <= q2 <= q4 <= q8):
-        raise ValueError(f"GDT cutoff fractions must be monotone f1 <= f2 <= f4 <= f8; got ({q1}, {q2}, {q4}, {q8}).")
+        raise ValueError(
+            f"GDT cutoff fractions must be monotone f1 <= f2 <= f4 <= f8; got ({q1}, {q2}, {q4}, {q8})."
+        )
     d0 = to_fraction("d0_A", d0_A)
     if d0 <= 0:
         raise ValueError(f"d0_A must be > 0, got {d0_A}.")
@@ -457,14 +472,18 @@ def certify_structural_metrics(
         exact_rational=str(tm_lo),
         summary=summary,
         actionable_fix=fix,
-        assumptions=("same aligned residue set evaluated for GDT cutoffs (1,2,4,8 A), TM(d0), and RMSD",),
+        assumptions=(
+            "same aligned residue set evaluated for GDT cutoffs (1,2,4,8 A), TM(d0), and RMSD",
+        ),
         metrics={
             "gdt_ts": round(float(gdt_ts), 6),
             "tm_lower_bound": round(float(tm_lo), 6),
             "tm_upper_bound": round(float(tm_hi), 6),
             "tm_lower_exact": str(tm_lo),
             "tm_upper_exact": str(tm_hi),
-            "gdt_markov_floor": None if gdt_markov_floor is None else round(float(gdt_markov_floor), 6),
+            "gdt_markov_floor": None
+            if gdt_markov_floor is None
+            else round(float(gdt_markov_floor), 6),
         },
     )
 
@@ -568,16 +587,16 @@ def certify_generator_selector(
     summary = (
         f"{verdict.upper()} (GenSelect.lean): total shortfall {float(total_gap):.3f} = "
         f"generator_gap({float(gen_gap):.3f}) + selector_regret({float(sel_regret):.3f}) "
-        f"[dominant={dominant_bottleneck}]"
-        + (f"; {'; '.join(reasons)}" if reasons else "")
-        + "."
+        f"[dominant={dominant_bottleneck}]" + (f"; {'; '.join(reasons)}" if reasons else "") + "."
     )
 
     return TheoremCertificate(
         theorem_id=ref.theorem_id,
         lean_module=ref.lean_module,
         verdict=verdict,
-        headline_metric="generator_ceiling_gap" if dominant_bottleneck == "generator_ceiling" else "selector_regret",
+        headline_metric="generator_ceiling_gap"
+        if dominant_bottleneck == "generator_ceiling"
+        else "selector_regret",
         bound_value=float(gen_gap if dominant_bottleneck == "generator_ceiling" else sel_regret),
         exact_rational=str(gen_gap if dominant_bottleneck == "generator_ceiling" else sel_regret),
         summary=summary,
@@ -588,13 +607,19 @@ def certify_generator_selector(
             "selector_regret": round(float(sel_regret), 6),
             "total_shortfall": round(float(total_gap), 6),
             "dominant_bottleneck": dominant_bottleneck,
-            "capture_fraction": None if capture_fraction is None else round(float(capture_fraction), 6),
+            "capture_fraction": None
+            if capture_fraction is None
+            else round(float(capture_fraction), 6),
             "generator_spread": None if gen_spread is None else round(float(gen_spread), 6),
             "best_of_k_lower": None if k_lo is None else round(k_lo, 4),
             "best_of_k_exact": None if k_exact is None else round(k_exact, 4),
             "best_of_k_upper": None if k_hi is None else round(k_hi, 4),
-            "marginal_gain_ceiling": None if marginal_gain_ceiling is None else round(float(marginal_gain_ceiling), 6),
-            "bounded_scorer_max_regret_2eps": None if max_top1_regret is None else round(float(max_top1_regret), 6),
+            "marginal_gain_ceiling": None
+            if marginal_gain_ceiling is None
+            else round(float(marginal_gain_ceiling), 6),
+            "bounded_scorer_max_regret_2eps": None
+            if max_top1_regret is None
+            else round(float(max_top1_regret), 6),
         },
     )
 
@@ -649,7 +674,11 @@ def certify_precision_drift(
         e1 = to_fraction("stage1_error", stage1_error)
         if e1 < 0:
             raise ValueError("stage1_error must be >= 0.")
-        u2 = to_fraction("stage2_unit_roundoff", stage2_unit_roundoff) if stage2_unit_roundoff is not None else u
+        u2 = (
+            to_fraction("stage2_unit_roundoff", stage2_unit_roundoff)
+            if stage2_unit_roundoff is not None
+            else u
+        )
         if u2 < 0:
             raise ValueError("stage2_unit_roundoff must be >= 0.")
         ls = [to_fraction(f"step_lipschitz[{i}]", v) for i, v in enumerate(step_lipschitz)]
@@ -686,7 +715,9 @@ def certify_precision_drift(
             raise ValueError("intermediate_spacing must be >= 0.")
         double_round_bound = (u + d_int) / 2
 
-    primary_q = hybrid_bound if hybrid_bound is not None else (gamma_k if gamma_k is not None else ku)
+    primary_q = (
+        hybrid_bound if hybrid_bound is not None else (gamma_k if gamma_k is not None else ku)
+    )
     if max_tolerable_drift is not None:
         tol = to_fraction("max_tolerable_drift", max_tolerable_drift)
         if tol <= 0:
@@ -714,7 +745,9 @@ def certify_precision_drift(
         theorem_id=ref.theorem_id,
         lean_module=ref.lean_module,
         verdict=verdict,
-        headline_metric="hybrid_precision_drift_bound" if hybrid_bound is not None else "higham_gamma_k",
+        headline_metric="hybrid_precision_drift_bound"
+        if hybrid_bound is not None
+        else "higham_gamma_k",
         bound_value=float(primary_q),
         exact_rational=str(primary_q),
         summary=summary,
@@ -726,6 +759,8 @@ def certify_precision_drift(
             "higham_gamma_k": None if gamma_k is None else float(gamma_k),
             "hybrid_drift_bound": None if hybrid_bound is None else float(hybrid_bound),
             "sub_ulp_stagnated": sub_ulp_stagnated,
-            "double_rounding_bound": None if double_round_bound is None else float(double_round_bound),
+            "double_rounding_bound": None
+            if double_round_bound is None
+            else float(double_round_bound),
         },
     )

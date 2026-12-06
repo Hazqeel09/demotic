@@ -40,41 +40,194 @@ EV_TO_KCAL_MOL: float = 23.06054783061903
 
 # Full 83-element OMol25 / HyFF periodic table (H..Bi, plus D=1) for proteins, nucleic acids, ligands & metals
 ELEMENT_TO_Z: dict[str, int] = {
-    "H": 1, "D": 1, "HE": 2, "LI": 3, "BE": 4, "B": 5, "C": 6, "N": 7, "O": 8, "F": 9, "NE": 10,
-    "NA": 11, "MG": 12, "AL": 13, "SI": 14, "P": 15, "S": 16, "CL": 17, "AR": 18, "K": 19, "CA": 20,
-    "SC": 21, "TI": 22, "V": 23, "CR": 24, "MN": 25, "FE": 26, "CO": 27, "NI": 28, "CU": 29, "ZN": 30,
-    "GA": 31, "GE": 32, "AS": 33, "SE": 34, "BR": 35, "KR": 36, "RB": 37, "SR": 38, "Y": 39, "ZR": 40,
-    "NB": 41, "MO": 42, "TC": 43, "RU": 44, "RH": 45, "PD": 46, "AG": 47, "CD": 48, "IN": 49, "SN": 50,
-    "SB": 51, "TE": 52, "I": 53, "XE": 54, "CS": 55, "BA": 56, "LA": 57, "CE": 58, "PR": 59, "ND": 60,
-    "PM": 61, "SM": 62, "EU": 63, "GD": 64, "TB": 65, "DY": 66, "HO": 67, "ER": 68, "TM": 69, "YB": 70,
-    "LU": 71, "HF": 72, "TA": 73, "W": 74, "RE": 75, "OS": 76, "IR": 77, "PT": 78, "AU": 79, "HG": 80,
-    "TL": 81, "PB": 82, "BI": 83,
+    "H": 1,
+    "D": 1,
+    "HE": 2,
+    "LI": 3,
+    "BE": 4,
+    "B": 5,
+    "C": 6,
+    "N": 7,
+    "O": 8,
+    "F": 9,
+    "NE": 10,
+    "NA": 11,
+    "MG": 12,
+    "AL": 13,
+    "SI": 14,
+    "P": 15,
+    "S": 16,
+    "CL": 17,
+    "AR": 18,
+    "K": 19,
+    "CA": 20,
+    "SC": 21,
+    "TI": 22,
+    "V": 23,
+    "CR": 24,
+    "MN": 25,
+    "FE": 26,
+    "CO": 27,
+    "NI": 28,
+    "CU": 29,
+    "ZN": 30,
+    "GA": 31,
+    "GE": 32,
+    "AS": 33,
+    "SE": 34,
+    "BR": 35,
+    "KR": 36,
+    "RB": 37,
+    "SR": 38,
+    "Y": 39,
+    "ZR": 40,
+    "NB": 41,
+    "MO": 42,
+    "TC": 43,
+    "RU": 44,
+    "RH": 45,
+    "PD": 46,
+    "AG": 47,
+    "CD": 48,
+    "IN": 49,
+    "SN": 50,
+    "SB": 51,
+    "TE": 52,
+    "I": 53,
+    "XE": 54,
+    "CS": 55,
+    "BA": 56,
+    "LA": 57,
+    "CE": 58,
+    "PR": 59,
+    "ND": 60,
+    "PM": 61,
+    "SM": 62,
+    "EU": 63,
+    "GD": 64,
+    "TB": 65,
+    "DY": 66,
+    "HO": 67,
+    "ER": 68,
+    "TM": 69,
+    "YB": 70,
+    "LU": 71,
+    "HF": 72,
+    "TA": 73,
+    "W": 74,
+    "RE": 75,
+    "OS": 76,
+    "IR": 77,
+    "PT": 78,
+    "AU": 79,
+    "HG": 80,
+    "TL": 81,
+    "PB": 82,
+    "BI": 83,
 }
 
 # Single-bond covalent radii (A, Cordero et al. 2008) for topological 1-2/1-3 exclusions
 _COV_R_BY_Z: dict[int, float] = {
-    1: 0.31, 3: 1.28, 5: 0.84, 6: 0.76, 7: 0.71, 8: 0.66, 9: 0.57,
-    11: 1.66, 12: 1.41, 14: 1.11, 15: 1.07, 16: 1.05, 17: 1.02, 19: 2.03,
-    20: 1.76, 25: 1.39, 26: 1.32, 27: 1.26, 28: 1.24, 29: 1.32, 30: 1.22,
-    34: 1.20, 35: 1.20, 53: 1.39, 78: 1.36, 79: 1.36,
+    1: 0.31,
+    3: 1.28,
+    5: 0.84,
+    6: 0.76,
+    7: 0.71,
+    8: 0.66,
+    9: 0.57,
+    11: 1.66,
+    12: 1.41,
+    14: 1.11,
+    15: 1.07,
+    16: 1.05,
+    17: 1.02,
+    19: 2.03,
+    20: 1.76,
+    25: 1.39,
+    26: 1.32,
+    27: 1.26,
+    28: 1.24,
+    29: 1.32,
+    30: 1.22,
+    34: 1.20,
+    35: 1.20,
+    53: 1.39,
+    78: 1.36,
+    79: 1.36,
 }
 
 # Bondi / UFF van der Waals radii (A) and LJ well depths (kcal/mol) by atomic number
 _VDW_R_BY_Z: dict[int, float] = {
-    1: 1.20, 3: 1.82, 5: 1.92, 6: 1.70, 7: 1.55, 8: 1.52, 9: 1.47, 11: 2.27, 12: 1.73,
-    14: 2.10, 15: 1.80, 16: 1.80, 17: 1.75, 19: 2.75, 20: 2.31, 25: 1.61, 26: 1.52,
-    27: 1.52, 28: 1.63, 29: 1.40, 30: 1.39, 34: 1.90, 35: 1.85, 53: 1.98, 78: 1.75, 79: 1.66,
+    1: 1.20,
+    3: 1.82,
+    5: 1.92,
+    6: 1.70,
+    7: 1.55,
+    8: 1.52,
+    9: 1.47,
+    11: 2.27,
+    12: 1.73,
+    14: 2.10,
+    15: 1.80,
+    16: 1.80,
+    17: 1.75,
+    19: 2.75,
+    20: 2.31,
+    25: 1.61,
+    26: 1.52,
+    27: 1.52,
+    28: 1.63,
+    29: 1.40,
+    30: 1.39,
+    34: 1.90,
+    35: 1.85,
+    53: 1.98,
+    78: 1.75,
+    79: 1.66,
 }
 _LJ_EPS_BY_Z: dict[int, float] = {
-    1: 0.020, 3: 0.025, 5: 0.180, 6: 0.105, 7: 0.170, 8: 0.210, 9: 0.061, 11: 0.030, 12: 0.111,
-    14: 0.402, 15: 0.200, 16: 0.250, 17: 0.227, 19: 0.035, 20: 0.238, 25: 0.013,
-    26: 0.013, 27: 0.014, 28: 0.015, 29: 0.005, 30: 0.0125, 34: 0.291,
-    35: 0.251, 53: 0.339, 78: 0.080, 79: 0.039,
+    1: 0.020,
+    3: 0.025,
+    5: 0.180,
+    6: 0.105,
+    7: 0.170,
+    8: 0.210,
+    9: 0.061,
+    11: 0.030,
+    12: 0.111,
+    14: 0.402,
+    15: 0.200,
+    16: 0.250,
+    17: 0.227,
+    19: 0.035,
+    20: 0.238,
+    25: 0.013,
+    26: 0.013,
+    27: 0.014,
+    28: 0.015,
+    29: 0.005,
+    30: 0.0125,
+    34: 0.291,
+    35: 0.251,
+    53: 0.339,
+    78: 0.080,
+    79: 0.039,
 }
 # Approximate element partial charge proxy for analytical nonbonded reference backend
 _PARTIAL_Q_BY_Z: dict[int, float] = {
-    1: 0.12, 6: 0.02, 7: -0.35, 8: -0.42, 9: -0.25, 11: 1.0, 12: 2.0,
-    15: 0.50, 16: -0.15, 17: -0.15, 19: 1.0, 20: 2.0, 30: 2.0,
+    1: 0.12,
+    6: 0.02,
+    7: -0.35,
+    8: -0.42,
+    9: -0.25,
+    11: 1.0,
+    12: 2.0,
+    15: 0.50,
+    16: -0.15,
+    17: -0.15,
+    19: 1.0,
+    20: 2.0,
+    30: 2.0,
 }
 
 
@@ -128,10 +281,7 @@ def _pose_exclusion_pairs(pose: Pose) -> set[tuple[int, int]]:
         return set()
     coords = np.asarray(arr.coord, dtype=np.float64)
     chains = [str(c).strip() or "A" for c in arr.chain_id]
-    res_keys = [
-        (chains[i], int(arr.res_id[i]), str(arr.ins_code[i]).strip())
-        for i in range(n)
-    ]
+    res_keys = [(chains[i], int(arr.res_id[i]), str(arr.ins_code[i]).strip()) for i in range(n)]
     res_order: dict[tuple[str, int, str], int] = {}
     res_idx = np.zeros(n, dtype=np.int64)
     for i, rk in enumerate(res_keys):
@@ -261,9 +411,7 @@ class TorchCallableMLIPBackend:
         total_charge: int = 0,
     ) -> MLIPRawOutput:
         z_t = torch.as_tensor(atomic_numbers, dtype=torch.long, device=self.device)
-        x_t = torch.tensor(
-            coords_A, dtype=torch.float32, device=self.device, requires_grad=True
-        )
+        x_t = torch.tensor(coords_A, dtype=torch.float32, device=self.device, requires_grad=True)
         energy_t = self._fn(z_t, x_t)
         if energy_t.ndim != 0:
             energy_t = energy_t.sum()
@@ -324,7 +472,9 @@ class AnalyticalNonbondedBackend:
 
         if exclusion_pairs is None:
             # Build covalent 1-2 / 1-3 topology exclusions from covalent radii (never drops clashes > 1.85 A!)
-            r_cov = np.array([_COV_R_BY_Z.get(int(z), 0.76) for z in atomic_numbers], dtype=np.float64)
+            r_cov = np.array(
+                [_COV_R_BY_Z.get(int(z), 0.76) for z in atomic_numbers], dtype=np.float64
+            )
             adj: list[list[int]] = [[] for _ in range(n)]
             for i, j in raw_pairs:
                 d = float(np.linalg.norm(coords_np[i] - coords_np[j]))
@@ -360,7 +510,9 @@ class AnalyticalNonbondedBackend:
             dtype=torch.float64,
             device=self.device,
         )
-        q_raw = np.array([_PARTIAL_Q_BY_Z.get(int(z), 0.0) for z in atomic_numbers], dtype=np.float64)
+        q_raw = np.array(
+            [_PARTIAL_Q_BY_Z.get(int(z), 0.0) for z in atomic_numbers], dtype=np.float64
+        )
         # Shift partial charges uniformly to conserve declared total_charge exactly
         q_shift = (float(total_charge) - float(np.sum(q_raw))) / max(n, 1)
         q = torch.tensor(q_raw + q_shift, dtype=torch.float64, device=self.device)
@@ -376,9 +528,9 @@ class AnalyticalNonbondedBackend:
         # Lorentz-Berthelot combining rules + soft-core shift (smooth finite repulsion even for severe clashes)
         sigma = 0.8908987 * (r_vdw[ii] + r_vdw[jj])  # r_min -> sigma
         eps_ij = torch.sqrt(eps[ii] * eps[jj])
-        r_eff = torch.sqrt(r * r + self.softcore_delta_A ** 2)
+        r_eff = torch.sqrt(r * r + self.softcore_delta_A**2)
         sr = sigma / r_eff
-        sr6 = sr ** 6
+        sr6 = sr**6
         e_lj = 4.0 * eps_ij * (sr6 * sr6 - sr6)
 
         # Distance-dependent dielectric Coulomb (332.0637 kcal*A/(mol*e^2), eps(r)=4*r)
@@ -525,7 +677,7 @@ class MLIPScoreFunction:
             energy=EnergyValue(raw.energy_kcal_mol, "kcal/mol"),
             forces_kcal_mol_A=raw.forces_kcal_mol_A,
             fmax_kcal_mol_A=float(np.max(fnorms)),
-            rms_force_kcal_mol_A=float(np.sqrt(np.mean(fnorms ** 2))),
+            rms_force_kcal_mol_A=float(np.sqrt(np.mean(fnorms**2))),
             is_classical_proxy=is_proxy,
             provenance=prov,
         )
@@ -548,7 +700,9 @@ class MLIPScoreFunction:
         spectator chains in multi-chain asymmetric units never contaminate binding energies.
         """
         chains_a, chains_b = parse_interface_spec(pose, interface)
-        iface_label = interface if isinstance(interface, str) else f"{''.join(chains_a)}_{''.join(chains_b)}"
+        iface_label = (
+            interface if isinstance(interface, str) else f"{''.join(chains_a)}_{''.join(chains_b)}"
+        )
         all_iface_chains = list(chains_a) + list(chains_b)
         pose_ab = (
             pose
@@ -613,7 +767,8 @@ class HyFFBackend:
         *,
         variant: str = "andante",
         spin_multiplicity: int = 1,
-        evaluator: Callable[[np.ndarray, np.ndarray, int, int], tuple[float, np.ndarray]] | None = None,
+        evaluator: Callable[[np.ndarray, np.ndarray, int, int], tuple[float, np.ndarray]]
+        | None = None,
         units: str = "eV",
     ) -> None:
         if int(spin_multiplicity) < 1:
@@ -641,7 +796,9 @@ class HyFFBackend:
         xyz = np.asarray(coords_A, dtype=np.float64)
         if np.any((zs < 1) | (zs > 83)):
             bad = sorted(set(zs[(zs < 1) | (zs > 83)].tolist()))
-            raise ValueError(f"HyFF supports 83 OMol25 elements (1 <= Z <= 83); got unsupported Z={bad}.")
+            raise ValueError(
+                f"HyFF supports 83 OMol25 elements (1 <= Z <= 83); got unsupported Z={bad}."
+            )
         spin = self.spin_multiplicity if spin_multiplicity is None else int(spin_multiplicity)
         if self._evaluator is not None:
             e_raw, f_raw = self._evaluator(zs, xyz, int(total_charge), spin)
@@ -750,8 +907,12 @@ def audit_conservative_forces(
             xp[i, axis] += step_A
             xm[i, axis] -= step_A
             if isinstance(backend, AnalyticalNonbondedBackend) and frozen_excl is not None:
-                ep = backend.evaluate(zs, xp, total_charge=total_charge, exclusion_pairs=frozen_excl).energy_kcal_mol
-                em = backend.evaluate(zs, xm, total_charge=total_charge, exclusion_pairs=frozen_excl).energy_kcal_mol
+                ep = backend.evaluate(
+                    zs, xp, total_charge=total_charge, exclusion_pairs=frozen_excl
+                ).energy_kcal_mol
+                em = backend.evaluate(
+                    zs, xm, total_charge=total_charge, exclusion_pairs=frozen_excl
+                ).energy_kcal_mol
             else:
                 ep = backend.evaluate(zs, xp, total_charge=total_charge).energy_kcal_mol
                 em = backend.evaluate(zs, xm, total_charge=total_charge).energy_kcal_mol

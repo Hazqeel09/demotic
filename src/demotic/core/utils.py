@@ -122,7 +122,9 @@ _RANGE_RE = re.compile(r"^(-?\d+[A-Za-z]?)\s*-\s*(-?\d+[A-Za-z]?)$")
 def _parse_res_token(token: str) -> tuple[int, str]:
     m = _RES_NUM_INS_RE.match(token.strip())
     if m is None:
-        raise ValueError(f"Invalid residue identifier token {token!r}; expected e.g. '48', '-5', or '100A'.")
+        raise ValueError(
+            f"Invalid residue identifier token {token!r}; expected e.g. '48', '-5', or '100A'."
+        )
     return int(m.group(1)), m.group(2)
 
 
@@ -181,8 +183,14 @@ def parse_epitope_spec(
 
             # If exact start and end tokens exist in the chain, slice inclusively by sequence order
             # (handles insertion codes like 100A-100E cleanly).
-            start_pos = next((k for k, (_, rn, ic) in enumerate(chain_res) if rn == lo_num and ic == lo_ins), None)
-            end_pos = next((k for k, (_, rn, ic) in enumerate(chain_res) if rn == hi_num and ic == hi_ins), None)
+            start_pos = next(
+                (k for k, (_, rn, ic) in enumerate(chain_res) if rn == lo_num and ic == lo_ins),
+                None,
+            )
+            end_pos = next(
+                (k for k, (_, rn, ic) in enumerate(chain_res) if rn == hi_num and ic == hi_ins),
+                None,
+            )
             matched_any = False
             if start_pos is not None and end_pos is not None:
                 a, b = (start_pos, end_pos) if start_pos <= end_pos else (end_pos, start_pos)
@@ -263,7 +271,9 @@ def atomic_write_bytes(path: str | Path, data: bytes) -> Path:
     if target.exists() and not target.is_symlink():
         with contextlib.suppress(OSError):
             preserved_mode = stat.S_IMODE(target.stat().st_mode)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent))
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent)
+    )
     tmp_path = Path(tmp_name)
     try:
         with os.fdopen(fd, "wb") as fh:

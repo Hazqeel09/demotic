@@ -105,7 +105,9 @@ class TestMovers:
         packed = PackRotamersMover(sfxn, seed=42).apply(pose)
         e_after = sfxn.score(packed)
         assert packed.sequence() == pose.sequence()
-        assert e_after <= e_before + 1.0  # with IncludeCurrentSampler, should never worsen significantly
+        assert (
+            e_after <= e_before + 1.0
+        )  # with IncludeCurrentSampler, should never worsen significantly
 
         # Design 2 residues restricted to {ALA, VAL}
         design_task = TaskSpec(

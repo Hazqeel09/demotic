@@ -7,17 +7,19 @@ import sys
 import types
 from typing import Any
 
-_LAZY_SUBMODULES: frozenset[str] = frozenset({
-    "antibody",
-    "cellgemma",
-    "developability",
-    "docking",
-    "safety",
-    "scanning",
-    "spatial_tme",
-    "symmetry",
-    "translational",
-})
+_LAZY_SUBMODULES: frozenset[str] = frozenset(
+    {
+        "antibody",
+        "cellgemma",
+        "developability",
+        "docking",
+        "safety",
+        "scanning",
+        "spatial_tme",
+        "symmetry",
+        "translational",
+    }
+)
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "AggregationHotspot": ("demotic.design.developability", "AggregationHotspot"),
@@ -54,7 +56,10 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "HLAImmunogenicityReport": ("demotic.design.translational", "HLAImmunogenicityReport"),
     "HLA_SUPERTYPE_MOTIFS": ("demotic.design.translational", "HLA_SUPERTYPE_MOTIFS"),
     "HuggingFaceCellGemmaBackend": ("demotic.design.cellgemma", "HuggingFaceCellGemmaBackend"),
-    "INTRACELLULAR_SURVIVAL_BUFFERS": ("demotic.design.cellgemma", "INTRACELLULAR_SURVIVAL_BUFFERS"),
+    "INTRACELLULAR_SURVIVAL_BUFFERS": (
+        "demotic.design.cellgemma",
+        "INTRACELLULAR_SURVIVAL_BUFFERS",
+    ),
     "ImmunogenicityRisk": ("demotic.design.translational", "ImmunogenicityRisk"),
     "InverseFoldReport": ("demotic.design.inverse_fold", "InverseFoldReport"),
     "InverseFoldSample": ("demotic.design.inverse_fold", "InverseFoldSample"),
@@ -94,22 +99,43 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "analyze_spatial_tme": ("demotic.design.spatial_tme", "analyze_spatial_tme"),
     "annotate_antibody": ("demotic.design.antibody", "annotate_antibody"),
     "annotate_antibody_chain": ("demotic.design.antibody", "annotate_antibody_chain"),
-    "codesign_virtual_cell_to_structure": ("demotic.design.cellgemma", "codesign_virtual_cell_to_structure"),
-    "compute_aggregation_propensity": ("demotic.design.developability", "compute_aggregation_propensity"),
+    "codesign_virtual_cell_to_structure": (
+        "demotic.design.cellgemma",
+        "codesign_virtual_cell_to_structure",
+    ),
+    "compute_aggregation_propensity": (
+        "demotic.design.developability",
+        "compute_aggregation_propensity",
+    ),
     "compute_developability": ("demotic.design.developability", "compute_developability"),
     "compute_isoelectric_point": ("demotic.design.developability", "compute_isoelectric_point"),
     "compute_net_charge": ("demotic.design.developability", "compute_net_charge"),
     "decode_cell_sentence": ("demotic.design.cellgemma", "decode_cell_sentence"),
     "discover_cellgemma_backend": ("demotic.design.cellgemma", "discover_cellgemma_backend"),
     "encode_cell_sentence": ("demotic.design.cellgemma", "encode_cell_sentence"),
-    "evaluate_cellular_tissue_context": ("demotic.design.translational", "evaluate_cellular_tissue_context"),
-    "evaluate_perturbation_benchmark": ("demotic.design.cellgemma", "evaluate_perturbation_benchmark"),
-    "evaluate_perturbation_benchmark_matrix": ("demotic.design.cellgemma", "evaluate_perturbation_benchmark_matrix"),
-    "evaluate_sequence_vs_backbone": ("demotic.design.inverse_fold", "evaluate_sequence_vs_backbone"),
+    "evaluate_cellular_tissue_context": (
+        "demotic.design.translational",
+        "evaluate_cellular_tissue_context",
+    ),
+    "evaluate_perturbation_benchmark": (
+        "demotic.design.cellgemma",
+        "evaluate_perturbation_benchmark",
+    ),
+    "evaluate_perturbation_benchmark_matrix": (
+        "demotic.design.cellgemma",
+        "evaluate_perturbation_benchmark_matrix",
+    ),
+    "evaluate_sequence_vs_backbone": (
+        "demotic.design.inverse_fold",
+        "evaluate_sequence_vs_backbone",
+    ),
     "inverse_fold": ("demotic.design.inverse_fold", "inverse_fold"),
     "load_expression_decoder": ("demotic.design.cellgemma", "load_expression_decoder"),
     "route_to_assay": ("demotic.design.developability", "route_to_assay"),
-    "screen_combinatorial_perturbations": ("demotic.design.cellgemma", "screen_combinatorial_perturbations"),
+    "screen_combinatorial_perturbations": (
+        "demotic.design.cellgemma",
+        "screen_combinatorial_perturbations",
+    ),
     "screen_hla_immunogenicity": ("demotic.design.translational", "screen_hla_immunogenicity"),
     "screen_self_similarity": ("demotic.design.safety", "screen_self_similarity"),
 }

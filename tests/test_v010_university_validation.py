@@ -53,8 +53,12 @@ class TestReferenceValidationAndGroupBenchmarks:
         # Confirm all-tied zero-scorer AP and EF checks ran and passed!
         stat_cases = {(c.case_id, c.metric_name): c for c in domains["statistical_metrics"].cases}
         assert stat_cases[("all_tied_zero_scorer", "average_precision")].within_tolerance is True
-        assert stat_cases[("all_tied_zero_scorer", "average_precision")].demotic_value == pytest.approx(0.20, abs=1e-6)
-        assert stat_cases[("all_tied_zero_scorer", "ef_20pct_tied_null")].demotic_value == pytest.approx(1.0, abs=1e-6)
+        assert stat_cases[
+            ("all_tied_zero_scorer", "average_precision")
+        ].demotic_value == pytest.approx(0.20, abs=1e-6)
+        assert stat_cases[
+            ("all_tied_zero_scorer", "ef_20pct_tied_null")
+        ].demotic_value == pytest.approx(1.0, abs=1e-6)
         assert "Demotic Independent Reference-Agreement Validation Suite" in suite.to_markdown()
 
     def test_lineage_aware_calibration_bench_and_leak_free_group_split(self) -> None:
@@ -77,7 +81,9 @@ class TestReferenceValidationAndGroupBenchmarks:
             for i in range(20)
         ]
         bench_2p = dm.CalibrationBench("clustered_2parents", items_2p)
-        ev = bench_2p.evaluate(lambda p: 1.0, metric_name="const_dummy", higher_is_better=True, n_bootstrap=100)
+        ev = bench_2p.evaluate(
+            lambda p: 1.0, metric_name="const_dummy", higher_is_better=True, n_bootstrap=100
+        )
         assert ev.n_unique_parents == 2
         assert ev.n_unique_families == 2
         assert ev.n_unique_labs == 1
@@ -98,9 +104,15 @@ class TestReferenceValidationAndGroupBenchmarks:
             for v in range(3)
         ]
         bench_6f = dm.CalibrationBench("six_families", items_6f)
-        split = bench_6f.group_split(group_by="target_family", dev_frac=0.5, cal_frac=0.25, eval_frac=0.25, seed=7)
+        split = bench_6f.group_split(
+            group_by="target_family", dev_frac=0.5, cal_frac=0.25, eval_frac=0.25, seed=7
+        )
         assert split.zero_group_overlap_verified is True
-        assert split.development is not None and split.calibration is not None and split.evaluation is not None
+        assert (
+            split.development is not None
+            and split.calibration is not None
+            and split.evaluation is not None
+        )
         g_dev = set(split.groups_by_partition["development"])
         g_cal = set(split.groups_by_partition["calibration"])
         g_eval = set(split.groups_by_partition["evaluation"])
@@ -110,7 +122,9 @@ class TestReferenceValidationAndGroupBenchmarks:
 
 
 class TestClaimScopeAndSelectivePrediction:
-    def test_enforced_claim_tiers_fallback_abstention_consensus_lineage_and_risk_coverage(self) -> None:
+    def test_enforced_claim_tiers_fallback_abstention_consensus_lineage_and_risk_coverage(
+        self,
+    ) -> None:
         # 1. Three-tier claim classification enforces calibrated_probability=None outside supported scope
         raw_claim = dm.EvidenceClaim(
             name="beta2016_dg",
@@ -186,7 +200,9 @@ class TestClaimScopeAndSelectivePrediction:
 
 
 class TestConditionAwareImportsAndProspectiveStudy:
-    def test_two_lab_different_condition_csv_imports_never_silently_pooled(self, tmp_path: Path) -> None:
+    def test_two_lab_different_condition_csv_imports_never_silently_pooled(
+        self, tmp_path: Path
+    ) -> None:
         ledger = dm.DBTLLedger(tmp_path / "ledger.jsonl")
         ledger.register_design("cand_1", sequence="ACDEFGHIK", features={"sc": 0.72})
         ledger.register_design("cand_2", sequence="ACDEFGHIL", features={"sc": 0.65})
@@ -215,7 +231,9 @@ class TestConditionAwareImportsAndProspectiveStudy:
 
         prev_b = dm.preview_experimental_csv(csv_b, ledger=ledger)
         assert prev_b.n_valid == 2
-        assert prev_b.n_unknown_condition_rows == 1  # unrecorded condition stays explicitly 'unknown'!
+        assert (
+            prev_b.n_unknown_condition_rows == 1
+        )  # unrecorded condition stays explicitly 'unknown'!
         c_b = dm.import_experimental_csv(csv_b, ledger)
         assert c_b.n_committed == 2
 
@@ -234,7 +252,9 @@ class TestConditionAwareImportsAndProspectiveStudy:
         assert len(reloaded.assays) == 5
         assert all(m.raw_file_sha256 for m in reloaded.assays)
 
-    def test_enforced_prospective_study_sealing_blinding_tamper_and_denominators(self, tmp_path: Path) -> None:
+    def test_enforced_prospective_study_sealing_blinding_tamper_and_denominators(
+        self, tmp_path: Path
+    ) -> None:
         # 1. Pre-existing outcome MUST be rejected when sealing a strict prospective study!
         dirty_ledger = dm.DBTLLedger()
         dirty_ledger.record_assay("d1", "spr_kd", 10.0, hit_threshold=100.0)
@@ -248,7 +268,9 @@ class TestConditionAwareImportsAndProspectiveStudy:
             comparator_baseline="unranked_random",
         )
         with pytest.raises(dm.ProtocolViolationError, match="already exist"):
-            dirty_mgr.register_and_seal(proto_dirty, {"d1": 0.9, "d2": 0.2}, strict_prospective=True)
+            dirty_mgr.register_and_seal(
+                proto_dirty, {"d1": 0.9, "d2": 0.2}, strict_prospective=True
+            )
 
         # 2. Clean prospective study lifecycle: register -> seal -> lab ack -> blinded ingest -> evaluate
         ledger = dm.DBTLLedger(tmp_path / "study_ledger.jsonl")
@@ -286,11 +308,33 @@ class TestConditionAwareImportsAndProspectiveStudy:
             )
 
         # Ingest valid blinded outcomes: 2 hits (d1, d2), 1 NDB (d3), 1 failed_expression (d4)
-        mgr.ingest_result("BLIND_A", 15.0, hit_threshold=100.0, lab_id="Univ_BioLab", replicate_kind="primary")
-        mgr.ingest_result("BLIND_A", 18.0, hit_threshold=100.0, lab_id="Univ_BioLab", replicate_kind="repeat_confirmation")
-        mgr.ingest_result("BLIND_B", 45.0, hit_threshold=100.0, lab_id="Univ_BioLab", replicate_kind="primary")
-        mgr.ingest_result("BLIND_C", 0.0, outcome_status="no_detected_binding", hit_threshold=100.0, lab_id="Univ_BioLab")
-        mgr.ingest_result("BLIND_D", 0.0, outcome_status="failed_expression", hit_threshold=100.0, lab_id="Univ_BioLab")
+        mgr.ingest_result(
+            "BLIND_A", 15.0, hit_threshold=100.0, lab_id="Univ_BioLab", replicate_kind="primary"
+        )
+        mgr.ingest_result(
+            "BLIND_A",
+            18.0,
+            hit_threshold=100.0,
+            lab_id="Univ_BioLab",
+            replicate_kind="repeat_confirmation",
+        )
+        mgr.ingest_result(
+            "BLIND_B", 45.0, hit_threshold=100.0, lab_id="Univ_BioLab", replicate_kind="primary"
+        )
+        mgr.ingest_result(
+            "BLIND_C",
+            0.0,
+            outcome_status="no_detected_binding",
+            hit_threshold=100.0,
+            lab_id="Univ_BioLab",
+        )
+        mgr.ingest_result(
+            "BLIND_D",
+            0.0,
+            outcome_status="failed_expression",
+            hit_threshold=100.0,
+            lab_id="Univ_BioLab",
+        )
 
         rep = mgr.evaluate_study(comparator_hits=[True, False, False, False])
         assert rep.integrity_verified is True
@@ -314,7 +358,9 @@ class TestConditionAwareImportsAndProspectiveStudy:
 
 
 class TestCandidateEvidenceReportAndROCrateRepro:
-    def test_candidate_evidence_report_consistency_guards_and_cohort_reconciliation(self, tmp_path: Path) -> None:
+    def test_candidate_evidence_report_consistency_guards_and_cohort_reconciliation(
+        self, tmp_path: Path
+    ) -> None:
         ubq = dm.Pose.from_file(UBQ, device="cpu")
         seq = ubq.sequence("A")
 
@@ -327,7 +373,11 @@ class TestCandidateEvidenceReportAndROCrateRepro:
                 target_id="target_X",
                 cohort_id="cohort_2",
                 generation_spec_version="spec_v2",
-                checks=[dm.CandidateCheckResult("ipsae_min", "passed", "ipsae_min (Dunbrack d0res)", value=0.72)],
+                checks=[
+                    dm.CandidateCheckResult(
+                        "ipsae_min", "passed", "ipsae_min (Dunbrack d0res)", value=0.72
+                    )
+                ],
                 expected_sequence_sha256="deadbeef",
             )
 
@@ -339,9 +389,15 @@ class TestCandidateEvidenceReportAndROCrateRepro:
                 target_id="target_X",
                 cohort_id="cohort_2",
                 generation_spec_version="spec_v2",
-                checks=[dm.CandidateCheckResult("ipsae", "passed", "ipsae_min (single draw)", value=0.74)],
+                checks=[
+                    dm.CandidateCheckResult(
+                        "ipsae", "passed", "ipsae_min (single draw)", value=0.74
+                    )
+                ],
                 repeated_predictions=[
-                    dm.RepeatedPredictionSummary("ipsae", "median_ipsae (5 draws)", 5, 0.57, 0.08, 0.50, 0.74)
+                    dm.RepeatedPredictionSummary(
+                        "ipsae", "median_ipsae (5 draws)", 5, 0.57, 0.08, 0.50, 0.74
+                    )
                 ],
             )
 
@@ -374,8 +430,16 @@ class TestCandidateEvidenceReportAndROCrateRepro:
             cohort_id="screening_24",
             generation_spec_version="spec_v2",
             checks=[
-                dm.CandidateCheckResult("ipsae_min", "passed", "ipsae_min (Dunbrack d0res)", value=0.72, threshold_desc=">= 0.61"),
-                dm.CandidateCheckResult("md_stability", "missing", "explicit_tip3p_rmsd_A", threshold_desc="<= 2.5 A"),
+                dm.CandidateCheckResult(
+                    "ipsae_min",
+                    "passed",
+                    "ipsae_min (Dunbrack d0res)",
+                    value=0.72,
+                    threshold_desc=">= 0.61",
+                ),
+                dm.CandidateCheckResult(
+                    "md_stability", "missing", "explicit_tip3p_rmsd_A", threshold_desc="<= 2.5 A"
+                ),
             ],
             cohort_summaries=cohorts,
         )
@@ -389,7 +453,9 @@ class TestCandidateEvidenceReportAndROCrateRepro:
         assert "Candidate Evidence Report" in html_out and "cand_01" in html_out
         assert "Partial screening pass only" in ev_rep.strongest_supported_conclusion
 
-    def test_workflow_run_ro_crate_export_verify_tamper_and_four_new_mcp_tools(self, tmp_path: Path) -> None:
+    def test_workflow_run_ro_crate_export_verify_tamper_and_four_new_mcp_tools(
+        self, tmp_path: Path
+    ) -> None:
         pkg_dir = tmp_path / "repro_2ptc"
         exp = dm.export_reproduction_package(
             pkg_dir,
@@ -412,7 +478,9 @@ class TestCandidateEvidenceReportAndROCrateRepro:
         tb = dm.AgentToolbox(dm.AgentWorkspace(default_device="cpu"))
         assert len(tb.tool_names) >= 60
         assert tb.call("load_pose", {"path": str(PTC), "pose_id": "ptc"}).ok is True
-        r_ref = tb.call("run_reference_validation", {"pose_id": "ptc", "interface": "E_I", "timing_repeats": 1})
+        r_ref = tb.call(
+            "run_reference_validation", {"pose_id": "ptc", "interface": "E_I", "timing_repeats": 1}
+        )
         assert r_ref.ok is True and r_ref.data["all_passed"] is True
 
         html_path = tmp_path / "cand_report.html"
@@ -424,7 +492,14 @@ class TestCandidateEvidenceReportAndROCrateRepro:
                 "target_id": "trypsin",
                 "cohort_id": "cohort_a",
                 "generation_spec_version": "v1",
-                "checks": [{"check_name": "sc", "status": "passed", "score_definition": "connolly_sc", "value": 0.76}],
+                "checks": [
+                    {
+                        "check_name": "sc",
+                        "status": "passed",
+                        "score_definition": "connolly_sc",
+                        "value": 0.76,
+                    }
+                ],
                 "html_output_path": str(html_path),
             },
         )
@@ -440,7 +515,9 @@ class TestCandidateEvidenceReportAndROCrateRepro:
 
         # Tamper with bundled PDB input -> verification MUST catch SHA-256 mismatch!
         bundled_pdb = pkg_dir / "inputs" / "2PTC.pdb"
-        bundled_pdb.write_text(bundled_pdb.read_text(encoding="utf-8") + "\nREMARK TAMPERED\n", encoding="utf-8")
+        bundled_pdb.write_text(
+            bundled_pdb.read_text(encoding="utf-8") + "\nREMARK TAMPERED\n", encoding="utf-8"
+        )
         ver_bad = dm.verify_reproduction_package(pkg_dir)
         assert ver_bad.all_inputs_verified is False
         assert ver_bad.reproduced is False
@@ -448,11 +525,17 @@ class TestCandidateEvidenceReportAndROCrateRepro:
 
 
 class TestAdversarialAuditP0Regressions:
-    def test_condition_grouped_assays_excludes_ndb_and_censored_from_numeric_median(self, tmp_path: Path) -> None:
+    def test_condition_grouped_assays_excludes_ndb_and_censored_from_numeric_median(
+        self, tmp_path: Path
+    ) -> None:
         ledger = dm.DBTLLedger(tmp_path / "ndb_ledger.jsonl")
         cond = dm.AssayCondition(ph=7.4, temperature_k=298.15, buffer="PBS")
-        ledger.record_assay("d1", "spr_kd", 20.0, unit="nM", condition=cond, lab_id="LabA", replicate_id="r1")
-        ledger.record_assay("d1", "spr_kd", 40.0, unit="nM", condition=cond, lab_id="LabA", replicate_id="r2")
+        ledger.record_assay(
+            "d1", "spr_kd", 20.0, unit="nM", condition=cond, lab_id="LabA", replicate_id="r1"
+        )
+        ledger.record_assay(
+            "d1", "spr_kd", 40.0, unit="nM", condition=cond, lab_id="LabA", replicate_id="r2"
+        )
         # NDB (value=0.0) and right-censored (>10000) MUST NOT contaminate numeric median/mean!
         ledger.record_assay(
             "d1",
@@ -524,10 +607,18 @@ class TestAdversarialAuditP0Regressions:
 
         # 2. replicate_policy="median_by_condition": primary=120 (miss), repeats=20 & 30 -> median=30 (HIT!)
         cond = dm.AssayCondition(ph=7.4, temperature_k=298.15, buffer="PBS")
-        mgr.ingest_result("d1", 120.0, hit_threshold=100.0, condition=cond, replicate_kind="primary")
-        mgr.ingest_result("d1", 20.0, hit_threshold=100.0, condition=cond, replicate_kind="repeat_confirmation")
-        mgr.ingest_result("d1", 30.0, hit_threshold=100.0, condition=cond, replicate_kind="technical_replicate")
-        mgr.ingest_result("d2", 500.0, hit_threshold=100.0, condition=cond, replicate_kind="primary")
+        mgr.ingest_result(
+            "d1", 120.0, hit_threshold=100.0, condition=cond, replicate_kind="primary"
+        )
+        mgr.ingest_result(
+            "d1", 20.0, hit_threshold=100.0, condition=cond, replicate_kind="repeat_confirmation"
+        )
+        mgr.ingest_result(
+            "d1", 30.0, hit_threshold=100.0, condition=cond, replicate_kind="technical_replicate"
+        )
+        mgr.ingest_result(
+            "d2", 500.0, hit_threshold=100.0, condition=cond, replicate_kind="primary"
+        )
 
         rep = mgr.evaluate_study()
         assert rep.n_hits == 1
@@ -541,7 +632,9 @@ class TestAdversarialAuditP0Regressions:
         with pytest.raises(dm.StudyIntegrityError):
             mgr.verify_integrity()
 
-    def test_campaign_runner_refuses_overwrite_of_committed_tag_when_resume_false(self, tmp_path: Path) -> None:
+    def test_campaign_runner_refuses_overwrite_of_committed_tag_when_resume_false(
+        self, tmp_path: Path
+    ) -> None:
         stages = [
             dm.CampaignStage(
                 name="step1",
@@ -579,7 +672,9 @@ class TestAdversarialAuditP0Regressions:
         # And the committed manifest/output must remain completely intact!
         assert Path(rep.manifest_path).is_file()
 
-    def test_reproduction_package_catches_expected_outputs_tamper_and_path_traversal(self, tmp_path: Path) -> None:
+    def test_reproduction_package_catches_expected_outputs_tamper_and_path_traversal(
+        self, tmp_path: Path
+    ) -> None:
         pkg_dir = tmp_path / "repro_p0"
         dm.export_reproduction_package(
             pkg_dir,
@@ -610,4 +705,3 @@ class TestAdversarialAuditP0Regressions:
         manifest_path.write_text(json.dumps(man, indent=2), encoding="utf-8")
         with pytest.raises(ValueError, match="escapes|traversal|outside"):
             dm.verify_reproduction_package(pkg_dir)
-

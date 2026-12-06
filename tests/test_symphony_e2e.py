@@ -59,7 +59,11 @@ def test_strict_acyclic_layered_dag_and_report_harmony() -> None:
     for py in sorted(root.rglob("*.py")):
         rel = py.relative_to(root)
         parts = rel.parts
-        pkg = "__init__" if len(parts) == 1 and parts[0] == "__init__.py" else parts[0].replace(".py", "")
+        pkg = (
+            "__init__"
+            if len(parts) == 1 and parts[0] == "__init__.py"
+            else parts[0].replace(".py", "")
+        )
         if pkg != "__init__" and pkg not in PACKAGE_LAYERS:
             unmapped.add(pkg)
         # Current module path components relative to demotic (e.g. ["analysis", "metrics"])
@@ -85,7 +89,12 @@ def test_strict_acyclic_layered_dag_and_report_harmony() -> None:
                         for alias in node.names:
                             full = base + [alias.name]
                             if full:
-                                _record_edge(rel, pkg, full[0], f"from {'.' * node.level} import {alias.name}")
+                                _record_edge(
+                                    rel,
+                                    pkg,
+                                    full[0],
+                                    f"from {'.' * node.level} import {alias.name}",
+                                )
                 elif node.module == "demotic":
                     for alias in node.names:
                         _record_edge(rel, pkg, alias.name, f"from demotic import {alias.name}")
@@ -95,11 +104,15 @@ def test_strict_acyclic_layered_dag_and_report_harmony() -> None:
             elif isinstance(node, ast.Call):
                 # Catch importlib.import_module("demotic.foo...")
                 fn = node.func
-                is_import_mod = (
-                    (isinstance(fn, ast.Attribute) and fn.attr == "import_module")
-                    or (isinstance(fn, ast.Name) and fn.id == "import_module")
+                is_import_mod = (isinstance(fn, ast.Attribute) and fn.attr == "import_module") or (
+                    isinstance(fn, ast.Name) and fn.id == "import_module"
                 )
-                if is_import_mod and node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+                if (
+                    is_import_mod
+                    and node.args
+                    and isinstance(node.args[0], ast.Constant)
+                    and isinstance(node.args[0].value, str)
+                ):
                     mod_arg = node.args[0].value
                     if mod_arg.startswith("demotic."):
                         tgt = mod_arg.split(".")[1]
@@ -114,7 +127,9 @@ def test_strict_acyclic_layered_dag_and_report_harmony() -> None:
                 if "to_dict" not in methods and not inherits_report_base:
                     missing_to_dict.append(f"{rel}:{node.name}")
 
-    assert not unmapped, f"Packages missing from canonical demotic.types.PACKAGE_LAYERS: {sorted(unmapped)}"
+    assert not unmapped, (
+        f"Packages missing from canonical demotic.types.PACKAGE_LAYERS: {sorted(unmapped)}"
+    )
     assert not violations, f"Layered DAG violations detected: {violations}"
     assert not missing_to_dict, f"Report classes missing to_dict(): {missing_to_dict}"
 
@@ -172,7 +187,11 @@ def test_end_to_end_binder_campaign_symphony(tmp_path: Path) -> None:
     # 3. Certified ranking with RankAxis.from_registry + automatic veto-role warning
     rng = np.random.default_rng(42)
     cert_ipsae = dm.certify(
-        None, rng.normal(0.80, 0.04, 10), rng.normal(0.30, 0.05, 15), descriptor_name="ipsae_min", higher_is_better=True
+        None,
+        rng.normal(0.80, 0.04, 10),
+        rng.normal(0.30, 0.05, 15),
+        descriptor_name="ipsae_min",
+        higher_is_better=True,
     )
     rank_rep = dm.aggregate_certified_ranks(
         {
@@ -191,7 +210,9 @@ def test_end_to_end_binder_campaign_symphony(tmp_path: Path) -> None:
 
     # 4. Calibrated posterior P(binder | score) -> Correlated Hit Portfolio -> Immutable StagePipeline
     p_hits = {
-        r.name: float(cert_ipsae.predict_proba(0.78 if r.name == "d1" else (0.74 if r.name == "d2" else 0.42)))
+        r.name: float(
+            cert_ipsae.predict_proba(0.78 if r.name == "d1" else (0.74 if r.name == "d2" else 0.42))
+        )
         for r in rank_rep.rankings
     }
     pipe = dm.StagePipeline(tmp_path / "campaign_stages", tag="symphony_v1")
@@ -215,3 +236,107 @@ def test_end_to_end_binder_campaign_symphony(tmp_path: Path) -> None:
     assert r_diag.data["confidence"] is not None
     assert r_diag.data["confidence"]["regime"] == "asymmetric_length_biased"
     assert "failure_bucket" in r_diag.data
+
+
+def test_architectural_adoption_zero_field_drop_and_version_parity() -> None:
+    """CI v0.17.2 guards: DemoticReport adoption, 0 field drops, Evidence adoption, trust boundaries, 0 type-ignores, CITATION parity."""
+    import re
+
+    repo = Path(__file__).resolve().parents[1]
+    src_root = repo / "src" / "demotic"
+
+    demotic_report_subclasses: list[str] = []
+    field_dropping_classes: list[str] = []
+    evidence_prod_files: set[str] = set()
+    cert_boundary_files: set[str] = set()
+    type_ignore_hits: list[str] = []
+
+    for py in sorted(src_root.rglob("*.py")):
+        rel = str(py.relative_to(src_root))
+        src = py.read_text(encoding="utf-8")
+        if "# type: ignore" in src:
+            type_ignore_hits.append(rel)
+        if rel not in ("core/evidence.py", "core/__init__.py", "__init__.py") and (
+            "lattice_meet" in src or "evidence_from_method" in src
+        ):
+            evidence_prod_files.add(rel)
+        if rel != "theorems/base.py" and (
+            "verify_theorem_certificate_provenance" in src or "verify_integrity" in src
+        ):
+            cert_boundary_files.add(rel)
+
+        tree = ast.parse(src)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ClassDef):
+                continue
+            inherits_dr = any(
+                (isinstance(b, ast.Name) and b.id == "DemoticReport")
+                or (isinstance(b, ast.Attribute) and b.attr == "DemoticReport")
+                for b in node.bases
+            )
+            if inherits_dr:
+                demotic_report_subclasses.append(f"{rel}:{node.name}")
+                continue
+            is_dc = any(
+                (isinstance(d, ast.Name) and d.id == "dataclass")
+                or (
+                    isinstance(d, ast.Call)
+                    and isinstance(d.func, ast.Name)
+                    and d.func.id == "dataclass"
+                )
+                for d in node.decorator_list
+            )
+            if not is_dc:
+                continue
+            fields = [
+                stmt.target.id
+                for stmt in node.body
+                if isinstance(stmt, ast.AnnAssign)
+                and isinstance(stmt.target, ast.Name)
+                and "ClassVar" not in ast.unparse(stmt.annotation)
+            ]
+            td = next(
+                (n for n in node.body if isinstance(n, ast.FunctionDef) and n.name == "to_dict"),
+                None,
+            )
+            if td is None:
+                continue
+            td_src = ast.get_source_segment(src, td) or ""
+            if any(
+                tok in td_src
+                for tok in (
+                    "super().to_dict",
+                    "dataclasses.fields(",
+                    "asdict(",
+                    "fields(self)",
+                    "canonical_payload(",
+                )
+            ):
+                continue
+            missing = [f for f in fields if f not in td_src]
+            if missing:
+                field_dropping_classes.append(f"{rel}:{node.name} drops {missing}")
+
+    assert not type_ignore_hits, (
+        f"Stale # type: ignore comments in src/demotic/: {type_ignore_hits}"
+    )
+    assert not field_dropping_classes, (
+        f"Hand-written to_dict() silently drops fields: {field_dropping_classes}"
+    )
+    assert len(demotic_report_subclasses) >= 35, (
+        f"Expected >=35 DemoticReport subclasses, got {len(demotic_report_subclasses)}"
+    )
+    assert len(evidence_prod_files) >= 7, (
+        f"Expected >=7 production files using Evidence/lattice_meet, got {sorted(evidence_prod_files)}"
+    )
+    assert len(cert_boundary_files) >= 3, (
+        f"Expected >=3 trust-boundary callers verifying TheoremCertificate, got {sorted(cert_boundary_files)}"
+    )
+
+    # CITATION.cff version must stay strictly synchronized with demotic.__version__
+    citation_text = (repo / "CITATION.cff").read_text(encoding="utf-8")
+    m = re.search(r'^version:\s*"([^"]+)"', citation_text, re.MULTILINE)
+    assert m is not None, "Missing version field in CITATION.cff"
+    assert m.group(1) == dm.__version__, (
+        f"CITATION.cff version {m.group(1)!r} != demotic.__version__ {dm.__version__!r}"
+    )

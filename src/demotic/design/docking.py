@@ -46,7 +46,9 @@ class DockingResult:
 
     interface: str
     decoys: list[DockingDecoy]  # sorted by ascending dG_separated (best first)
-    funnel_spearman_r: float | None  # Spearman correlation(iRMSD, dG_separated); positive = good funnel
+    funnel_spearman_r: (
+        float | None
+    )  # Spearman correlation(iRMSD, dG_separated); positive = good funnel
 
     @property
     def best(self) -> DockingDecoy:

@@ -132,7 +132,9 @@ class RepeatedPredictionSummary:
             "max_val": round(self.max_val, 4),
             "lcb": None if self.lcb is None else round(self.lcb, 4),
             "convergence_definition": self.convergence_definition,
-            "convergence_rate": None if self.convergence_rate is None else round(self.convergence_rate, 4),
+            "convergence_rate": None
+            if self.convergence_rate is None
+            else round(self.convergence_rate, 4),
             "source_report_ref": self.source_report_ref,
         }
 
@@ -263,9 +265,10 @@ def reconcile_cohort_summaries(cohorts: Sequence[CohortSummary]) -> CohortReconc
 
     comparable = len(diffs) == 0
     parts = [f"{c.cohort_id}: {c.n_passed}/{c.n_candidates} ({c.gate_set_name})" for c in cohorts]
-    summary = (
-        f"Reconciled {len(cohorts)} cohort(s) [{'; '.join(parts)}]: "
-        + ("cohorts are directly comparable." if comparable else f"NOT directly comparable ({len(diffs)} difference(s), {len(missing_links)} missing link(s)).")
+    summary = f"Reconciled {len(cohorts)} cohort(s) [{'; '.join(parts)}]: " + (
+        "cohorts are directly comparable."
+        if comparable
+        else f"NOT directly comparable ({len(diffs)} difference(s), {len(missing_links)} missing link(s))."
     )
     prov = capture_provenance(
         input_sha256=hash_payload([c.to_dict() for c in cohorts]),
@@ -426,7 +429,9 @@ class CandidateEvidenceReport:
                     f"censoring=`{m.censoring}`, condition=`{m.condition_fingerprint}`, lab=`{m.lab_id or 'unknown'}`)"
                 )
         if self.cohort_reconciliation is not None:
-            lines.extend(["", "## 6. Cohort Reconciliation", "", f"- {self.cohort_reconciliation.summary}"])
+            lines.extend(
+                ["", "## 6. Cohort Reconciliation", "", f"- {self.cohort_reconciliation.summary}"]
+            )
             for d in self.cohort_reconciliation.differences:
                 lines.append(f"  - Difference: {d}")
             for ml in self.cohort_reconciliation.missing_linkage:
@@ -442,7 +447,11 @@ class CandidateEvidenceReport:
     def to_html(self) -> str:
         """Render a self-contained PI-friendly HTML review dashboard with drill-down JSON provenance."""
         esc = html.escape
-        badge_col = "#16a34a" if self.all_required_checks_passed else ("#dc2626" if self.n_failed > 0 else "#d97706")
+        badge_col = (
+            "#16a34a"
+            if self.all_required_checks_passed
+            else ("#dc2626" if self.n_failed > 0 else "#d97706")
+        )
         rows_html = []
         for c in self.checks:
             c_col = {
@@ -460,7 +469,9 @@ class CandidateEvidenceReport:
                 f"<td>{'yes' if c.optimized_by_generator else 'no'}</td>"
                 f"<td><code>{esc(c.source_report_ref or '-')}</code></td></tr>"
             )
-        unresolved_li = "".join(f"<li>{esc(q)}</li>" for q in self.unresolved_questions) or "<li>None</li>"
+        unresolved_li = (
+            "".join(f"<li>{esc(q)}</li>" for q in self.unresolved_questions) or "<li>None</li>"
+        )
         json_blob = esc(json.dumps(self.to_dict(), indent=2))
         return (
             "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>"
@@ -515,15 +526,21 @@ def build_candidate_evidence_report(
     if not candidate_id.strip():
         raise ConsistencyError("candidate_id must be non-empty.")
     if not cohort_id.strip() or not generation_spec_version.strip():
-        raise ConsistencyError("Both cohort_id and generation_spec_version must be explicitly labeled.")
+        raise ConsistencyError(
+            "Both cohort_id and generation_spec_version must be explicitly labeled."
+        )
     resolved_scoring_version = scoring_version or f"demotic=={_package_version('demotic')}"
 
-    seq_raw = sequence if sequence is not None else (
-        "/".join(pose.sequence(c) for c in pose.chains) if pose is not None else ""
+    seq_raw = (
+        sequence
+        if sequence is not None
+        else ("/".join(pose.sequence(c) for c in pose.chains) if pose is not None else "")
     )
     seq_str = "/".join(part.strip().upper() for part in seq_raw.split("/") if part.strip())
     if not seq_str:
-        raise ConsistencyError("Provide a non-empty `sequence` or `pose` so sequence_sha256 can be verified.")
+        raise ConsistencyError(
+            "Provide a non-empty `sequence` or `pose` so sequence_sha256 can be verified."
+        )
     seq_sha = hash_payload({"sequence": seq_str}, length=None)
     struct_sha = hash_pose(pose) if pose is not None else "no_structure_attached"
 
@@ -568,7 +585,9 @@ def build_candidate_evidence_report(
     seen_check_defs: dict[str, str] = {}
     for chk in checks:
         if not chk.score_definition.strip():
-            raise ConsistencyError(f"Check {chk.check_name!r} must declare an explicit `score_definition`.")
+            raise ConsistencyError(
+                f"Check {chk.check_name!r} must declare an explicit `score_definition`."
+            )
         if chk.value is not None and not math.isfinite(float(chk.value)):
             raise ConsistencyError(f"Check {chk.check_name!r} has non-finite value {chk.value!r}.")
         if chk.check_name in seen_check_defs:
@@ -581,10 +600,19 @@ def build_candidate_evidence_report(
     seen_rep_defs: dict[str, str] = {}
     for rp in repeated_predictions:
         if not rp.score_definition.strip():
-            raise ConsistencyError(f"Repeated prediction {rp.metric_name!r} must declare `score_definition`.")
-        for fname, fval in (("median", rp.median), ("iqr", rp.iqr), ("min_val", rp.min_val), ("max_val", rp.max_val)):
+            raise ConsistencyError(
+                f"Repeated prediction {rp.metric_name!r} must declare `score_definition`."
+            )
+        for fname, fval in (
+            ("median", rp.median),
+            ("iqr", rp.iqr),
+            ("min_val", rp.min_val),
+            ("max_val", rp.max_val),
+        ):
             if not math.isfinite(float(fval)):
-                raise ConsistencyError(f"Repeated prediction {rp.metric_name!r}.{fname} must be finite.")
+                raise ConsistencyError(
+                    f"Repeated prediction {rp.metric_name!r}.{fname} must be finite."
+                )
         prev_r = seen_rep_defs.get(rp.metric_name)
         if prev_r is not None and prev_r != rp.score_definition:
             raise ConsistencyError(
@@ -592,7 +620,10 @@ def build_candidate_evidence_report(
                 f"{prev_r!r} vs {rp.score_definition!r}."
             )
         seen_rep_defs[rp.metric_name] = rp.score_definition
-        if rp.metric_name in seen_check_defs and seen_check_defs[rp.metric_name] != rp.score_definition:
+        if (
+            rp.metric_name in seen_check_defs
+            and seen_check_defs[rp.metric_name] != rp.score_definition
+        ):
             raise ConsistencyError(
                 f"Score definition conflict between check `{rp.metric_name}` ({seen_check_defs[rp.metric_name]!r}) "
                 f"and repeated prediction ({rp.score_definition!r})."
@@ -603,7 +634,7 @@ def build_candidate_evidence_report(
     n_fail = sum(1 for c in checks if c.status == "failed")
     n_miss = sum(1 for c in checks if c.status == "missing")
     n_na = sum(1 for c in checks if c.status == "not_applicable")
-    all_passed = (n_pass > 0 and n_fail == 0 and n_miss == 0)
+    all_passed = n_pass > 0 and n_fail == 0 and n_miss == 0
 
     # Filter experimental observations strictly to this candidate_id
     for m in experimental_observations:
@@ -628,7 +659,9 @@ def build_candidate_evidence_report(
     if not experimental_observations:
         unresolved.append("No wet-lab experimental assay observations recorded yet.")
     if control_panel is None:
-        unresolved.append("No benchmark control panel attached to establish metric calibration on this target.")
+        unresolved.append(
+            "No benchmark control panel attached to establish metric calibration on this target."
+        )
     elif control_panel.n_independent_parents < 3:
         warnings.append(
             f"Control panel `{control_panel.panel_name}` spans only {control_panel.n_independent_parents} "
@@ -678,7 +711,9 @@ def build_candidate_evidence_report(
 
     reconcile_rep = reconcile_cohort_summaries(cohort_summaries) if cohort_summaries else None
     prov = capture_provenance(
-        input_sha256=hash_payload([candidate_id, seq_sha, struct_sha, cohort_id, generation_spec_version]),
+        input_sha256=hash_payload(
+            [candidate_id, seq_sha, struct_sha, cohort_id, generation_spec_version]
+        ),
         parameters={"candidate_id": candidate_id, "cohort_id": cohort_id, "all_passed": all_passed},
     )
     return CandidateEvidenceReport(

@@ -151,7 +151,9 @@ class ParameterProvenanceSpec:
         if self.expected_bounds is not None:
             lo, hi = float(self.expected_bounds[0]), float(self.expected_bounds[1])
             if not (math.isfinite(lo) and math.isfinite(hi) and lo <= hi):
-                raise ValueError(f"Parameter {self.name!r}: invalid expected_bounds {self.expected_bounds!r}.")
+                raise ValueError(
+                    f"Parameter {self.name!r}: invalid expected_bounds {self.expected_bounds!r}."
+                )
         if self.theorem_id is not None and self.theorem_id not in THEOREM_REGISTRY:
             raise ValueError(
                 f"Parameter {self.name!r}: unknown theorem_id {self.theorem_id!r} "
@@ -159,7 +161,9 @@ class ParameterProvenanceSpec:
             )
 
     def to_dict(self) -> dict[str, object]:
-        tref: LeanTheoremRef | None = THEOREM_REGISTRY.get(self.theorem_id) if self.theorem_id else None
+        tref: LeanTheoremRef | None = (
+            THEOREM_REGISTRY.get(self.theorem_id) if self.theorem_id else None
+        )
         return {
             "name": self.name,
             "role": self.role,
@@ -169,7 +173,9 @@ class ParameterProvenanceSpec:
             "citation": self.citation,
             "derivation": self.derivation,
             "units": self.units,
-            "expected_bounds": list(self.expected_bounds) if self.expected_bounds is not None else None,
+            "expected_bounds": list(self.expected_bounds)
+            if self.expected_bounds is not None
+            else None,
             "region": self.region,
             "theorem_ref": tref.to_dict() if tref is not None else None,
         }
@@ -487,7 +493,11 @@ def import_arah_checkpoint(
             if not bool(torch.all(torch.isfinite(src.to(torch.float64)))):
                 raise ValueError(f"Imported ARAH tensor {name!r} contains NaN or Inf.")
             actual_sha = tensor_content_digest(src)
-            if expected_digests is not None and name in expected_digests and actual_sha != expected_digests[name]:
+            if (
+                expected_digests is not None
+                and name in expected_digests
+                and actual_sha != expected_digests[name]
+            ):
                 raise ValueError(
                     f"Digest mismatch for imported parameter {name!r}: "
                     f"expected {expected_digests[name]}, got {actual_sha}."
@@ -612,7 +622,7 @@ def compile_theorem_to_arah_recipe(
 
     t_mat = t_f64 if dtype == "float64" else t_f64.to(torch.float32)
     cast_gap = float(torch.max(torch.abs(t_f64 - t_mat.to(torch.float64))).item())
-    unit_roundoff = 2.0 ** -53 if dtype == "float64" else 2.0 ** -24
+    unit_roundoff = 2.0**-53 if dtype == "float64" else 2.0**-24
     prec_cert = certify_precision_drift(
         unit_roundoff=unit_roundoff,
         n_ops=max(1, int(t_mat.numel())),
@@ -642,7 +652,9 @@ def compile_theorem_to_arah_recipe(
     recipe_json: dict[str, Any] = {
         "format": ARAH_RECIPE_FORMAT,
         "spec": {"shape": [int(d) for d in t_mat.shape], "dtype": dtype},
-        "base": _tensor_to_arah_construction(t_f64, source=f"demotic://theorem/{tref.theorem_id}/{tensor_name}"),
+        "base": _tensor_to_arah_construction(
+            t_f64, source=f"demotic://theorem/{tref.theorem_id}/{tensor_name}"
+        ),
         "why": why,
         "author": author,
         "overlays": [],

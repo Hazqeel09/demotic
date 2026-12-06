@@ -172,7 +172,9 @@ def evaluate_landscape(
     if not math.isfinite(float(temperature_k)) or float(temperature_k) <= 0.0:
         raise ValueError(f"temperature_k must be finite and > 0, got {temperature_k}.")
     if energy_unit not in {"REU", "kcal/mol", "kJ/mol"}:
-        raise ValueError(f"Unsupported energy_unit {energy_unit!r}; expected 'REU', 'kcal/mol', or 'kJ/mol'.")
+        raise ValueError(
+            f"Unsupported energy_unit {energy_unit!r}; expected 'REU', 'kcal/mol', or 'kJ/mol'."
+        )
 
     # Normalize MolecularState inputs into StateSpec seamlessly
     norm_states: list[StateSpec] = []
@@ -193,7 +195,9 @@ def evaluate_landscape(
                     role=role_val,
                     interface=str(iface_meta) if iface_meta is not None else None,
                     weight=float(w_meta) if isinstance(w_meta, (int, float, str)) else 1.0,
-                    precomputed_energy=float(e_meta) if isinstance(e_meta, (int, float, str)) else None,
+                    precomputed_energy=float(e_meta)
+                    if isinstance(e_meta, (int, float, str))
+                    else None,
                 )
             )
         else:
@@ -217,7 +221,9 @@ def evaluate_landscape(
     for st in norm_states:
         w = float(st.weight)
         if not math.isfinite(w) or w <= 0.0:
-            raise ValueError(f"State {st.name!r} weight (degeneracy) must be finite and > 0; got {st.weight!r}.")
+            raise ValueError(
+                f"State {st.name!r} weight (degeneracy) must be finite and > 0; got {st.weight!r}."
+            )
         raw_pose = st.pose.pose if isinstance(st.pose, PredictedComplex) else st.pose
         pose_hashes.append(hash_pose(raw_pose))
         if st.precomputed_energy is not None:
@@ -286,9 +292,9 @@ def evaluate_landscape(
 
     if pos_es and neg_es:
         if pos_occ >= 0.70 and (ddg_pn is not None and ddg_pn < -0.5):
-            verdict: Literal["selective_positive", "balanced_ensemble", "negative_or_offstate_favored"] = (
-                "selective_positive"
-            )
+            verdict: Literal[
+                "selective_positive", "balanced_ensemble", "negative_or_offstate_favored"
+            ] = "selective_positive"
         elif neg_occ > pos_occ:
             verdict = "negative_or_offstate_favored"
         else:
@@ -297,11 +303,17 @@ def evaluate_landscape(
         verdict = "selective_positive" if pos_occ >= 0.70 else "balanced_ensemble"
 
     prov = capture_provenance(
-        input_sha256=hash_payload([
-            (st.name, st.role, round(energies[i], 6), round(weights[i], 6), pose_hashes[i])
-            for i, st in enumerate(norm_states)
-        ]),
-        parameters={"temperature_k": temperature_k, "energy_unit": energy_unit, "n_states": len(norm_states)},
+        input_sha256=hash_payload(
+            [
+                (st.name, st.role, round(energies[i], 6), round(weights[i], 6), pose_hashes[i])
+                for i, st in enumerate(norm_states)
+            ]
+        ),
+        parameters={
+            "temperature_k": temperature_k,
+            "energy_unit": energy_unit,
+            "n_states": len(norm_states),
+        },
     )
     return LandscapeReport(
         temperature_k=float(temperature_k),
@@ -357,10 +369,14 @@ class PHSwitchReport:
     ph_low: float
     elec_energy_ph_high: EnergyValue  # kcal/mol
     elec_energy_ph_low: EnergyValue  # kcal/mol
-    ddg_ph_switch: EnergyValue  # E(ph_low) - E(ph_high): > 0 weakens binding at acidic pH (recycling!)
+    ddg_ph_switch: (
+        EnergyValue  # E(ph_low) - E(ph_high): > 0 weakens binding at acidic pH (recycling!)
+    )
     n_interface_histidines: int
     switch_residues: list[PHSwitchResidue]
-    candidate_his_engineering_sites: list[str]  # non-His interfacial residues near positive partner charges
+    candidate_his_engineering_sites: list[
+        str
+    ]  # non-His interfacial residues near positive partner charges
     is_acid_releasing_switch: bool
     provenance: ProvenanceStamp | None = None
     wyman_certificate: TheoremCertificate | None = None
@@ -390,7 +406,9 @@ def _hh_charge(res_name: str, ph: float) -> float:
     return residue_charge_at_ph(base, ph)
 
 
-def _wyman_ddg_at_ph(pka_bound: float, pka_unbound: float, sign: int, ph: float, rt: float) -> float:
+def _wyman_ddg_at_ph(
+    pka_bound: float, pka_unbound: float, sign: int, ph: float, rt: float
+) -> float:
     """Exact Wyman linkage protonation-coupled binding free energy (kcal/mol) at ``ph``.
 
     For a base (``sign = +1``, e.g. HIS): ``-RT * ln((1 + 10^(pKa_b - pH)) / (1 + 10^(pKa_u - pH)))``.
@@ -431,7 +449,9 @@ def analyze_ph_switch(
 
     actual_pose = pose.pose if isinstance(pose, PredictedComplex) else pose
     chains_a, chains_b = parse_interface_spec(actual_pose, interface)
-    iface_label = interface if isinstance(interface, str) else f"{''.join(chains_a)}_{''.join(chains_b)}"
+    iface_label = (
+        interface if isinstance(interface, str) else f"{''.join(chains_a)}_{''.join(chains_b)}"
+    )
     set_a, set_b = set(chains_a), set(chains_b)
 
     # Isolate A+B complex and unbound partners to measure exact per-residue interface burial (Born desolvation)
@@ -526,10 +546,14 @@ def analyze_ph_switch(
 
             if has_iface_contact and base_i == "HIS":
                 iface_his += 1
-            elif has_iface_contact and base_i not in {"HIS", "PRO", "GLY", "CYS"} and (
-                near_pos_other > 0.35 or burial_frac_by_lbl.get(lbl_i, 0.0) >= 0.45
+            elif (
+                has_iface_contact
+                and base_i not in {"HIS", "PRO", "GLY", "CYS"}
+                and (near_pos_other > 0.35 or burial_frac_by_lbl.get(lbl_i, 0.0) >= 0.45)
             ):
-                candidate_his_sites.append((lbl_i, near_pos_other + burial_frac_by_lbl.get(lbl_i, 0.0)))
+                candidate_his_sites.append(
+                    (lbl_i, near_pos_other + burial_frac_by_lbl.get(lbl_i, 0.0))
+                )
 
             if base_i not in _IONIZABLE_PKA:
                 continue
@@ -662,7 +686,9 @@ class EscapeResilienceReport:
             "cvar_25_ddg": round(self.cvar_25_ddg, 4),
             "mutants": [m.to_dict() for m in self.mutants],
             "resistance_certificate": (
-                self.resistance_certificate.to_dict() if self.resistance_certificate is not None else None
+                self.resistance_certificate.to_dict()
+                if self.resistance_certificate is not None
+                else None
             ),
             "provenance": self.provenance.to_dict() if self.provenance else None,
         }
@@ -691,7 +717,9 @@ def analyze_escape_resilience(
     results: list[EscapeMutantResult] = []
     for idx, (target_lbl, new_aa) in enumerate(escape_mutations):
         rinfo = res_by_lbl.get(target_lbl)
-        wt_aa = AA3_TO_AA1.get(rinfo.res_name.split(":", 1)[0].upper(), "") if rinfo is not None else ""
+        wt_aa = (
+            AA3_TO_AA1.get(rinfo.res_name.split(":", 1)[0].upper(), "") if rinfo is not None else ""
+        )
         # Match local repacking protocol between WT sham control and mutant so neighborhood repacking
         # energy never confounds ddG_escape (WT -> WT yields exact 0.0!).
         if wt_aa:

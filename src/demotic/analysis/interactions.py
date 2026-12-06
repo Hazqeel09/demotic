@@ -252,7 +252,13 @@ def find_hbonds(
             dha_angle_deg=float(ang),
         )
         for di, hi, ai, dad, had, ang in zip(
-            d_ok[ang_ok], h_ok[ang_ok], a_ok[ang_ok], da_ok[ang_ok], ha_ok[ang_ok], ang_deg, strict=True
+            d_ok[ang_ok],
+            h_ok[ang_ok],
+            a_ok[ang_ok],
+            da_ok[ang_ok],
+            ha_ok[ang_ok],
+            ang_deg,
+            strict=True,
         )
     ]
     return hbonds
@@ -292,9 +298,7 @@ def find_salt_bridges(
             prot_his = hd1_res & he2_res
             if prot_his:
                 pos_mask |= (
-                    his_mask
-                    & np.isin(anames, ["ND1", "NE2"])
-                    & np.isin(atom_res, list(prot_his))
+                    his_mask & np.isin(anames, ["ND1", "NE2"]) & np.isin(atom_res, list(prot_his))
                 )
 
     neg_mask = valid_res & (
@@ -482,9 +486,7 @@ def _compute_single_buns(
     unb_b = find_buried_unsatisfied_hbonds(
         pose_b, sasa_burial_cutoff=sasa_burial_cutoff, probe_radius=probe_radius
     )
-    unbound_keys = {
-        (lbl, aname) for _, lbl, aname, _ in (unb_a.unsat_atoms + unb_b.unsat_atoms)
-    }
+    unbound_keys = {(lbl, aname) for _, lbl, aname, _ in (unb_a.unsat_atoms + unb_b.unsat_atoms)}
     newly_unsat = bound_keys - unbound_keys
     return DeltaBunsResult(
         bound_buns=bound_res.n_unsat,

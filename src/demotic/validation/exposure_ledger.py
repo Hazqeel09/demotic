@@ -92,14 +92,20 @@ def _merkle_inclusion_path(index: int, leaf_hashes: Sequence[bytes]) -> list[byt
     return _merkle_inclusion_path(index - k, leaf_hashes[k:]) + [_merkle_tree_hash(leaf_hashes[:k])]
 
 
-def _merkle_consistency_subproof(m: int, leaf_hashes: Sequence[bytes], complete: bool) -> list[bytes]:
+def _merkle_consistency_subproof(
+    m: int, leaf_hashes: Sequence[bytes], complete: bool
+) -> list[bytes]:
     n = len(leaf_hashes)
     if m == n:
         return [] if complete else [_merkle_tree_hash(leaf_hashes)]
     k = _largest_power_of_two_less_than(n)
     if m <= k:
-        return _merkle_consistency_subproof(m, leaf_hashes[:k], complete) + [_merkle_tree_hash(leaf_hashes[k:])]
-    return _merkle_consistency_subproof(m - k, leaf_hashes[k:], False) + [_merkle_tree_hash(leaf_hashes[:k])]
+        return _merkle_consistency_subproof(m, leaf_hashes[:k], complete) + [
+            _merkle_tree_hash(leaf_hashes[k:])
+        ]
+    return _merkle_consistency_subproof(m - k, leaf_hashes[k:], False) + [
+        _merkle_tree_hash(leaf_hashes[:k])
+    ]
 
 
 def _canonical_entry_bytes(entry: Mapping[str, object]) -> bytes:
@@ -271,11 +277,15 @@ def verify_sth_lineage(
                 min_witnesses=min_witnesses,
             )
             if not ok:
-                failures.append(f"STH[{idx}] (size={sth.tree_size}) failed signature/witness verification.")
+                failures.append(
+                    f"STH[{idx}] (size={sth.tree_size}) failed signature/witness verification."
+                )
         if idx > 0:
             prev = sth_history[idx - 1]
             if sth.ledger_id != prev.ledger_id:
-                failures.append(f"STH[{idx}] ledger_id mismatch ({sth.ledger_id!r} != {prev.ledger_id!r}).")
+                failures.append(
+                    f"STH[{idx}] ledger_id mismatch ({sth.ledger_id!r} != {prev.ledger_id!r})."
+                )
             if sth.tree_size < prev.tree_size:
                 failures.append(
                     f"STH[{idx}] rollback detected: tree_size={sth.tree_size} < previous {prev.tree_size}."
@@ -294,7 +304,9 @@ def verify_sth_lineage(
                     or cp.new_root_sha256 != sth.root_sha256
                     or not verify_merkle_consistency_proof(cp)
                 ):
-                    failures.append(f"STH[{idx}] failed RFC 6962 consistency proof from STH[{idx - 1}].")
+                    failures.append(
+                        f"STH[{idx}] failed RFC 6962 consistency proof from STH[{idx - 1}]."
+                    )
     return len(failures) == 0, failures
 
 
@@ -497,7 +509,9 @@ class MerkleExposureLedger:
         """Emit current Merkle Tree Head chained to ``prev_sth_root_sha256``, optionally Ed25519-DSSE signed."""
         ts = str(timestamp_utc) if timestamp_utc else datetime.now(UTC).isoformat()
         root = self.root_sha256
-        prev_root = self._last_sth_root if prev_sth_root_sha256 is None else str(prev_sth_root_sha256)
+        prev_root = (
+            self._last_sth_root if prev_sth_root_sha256 is None else str(prev_sth_root_sha256)
+        )
         sth_unsigned = SignedTreeHead(
             ledger_id=self.ledger_id,
             tree_size=self.size,
@@ -644,9 +658,13 @@ class MerkleExposureLedger:
         if sigma is not None and n_panel_samples is not None:
             sd = check_finite_float("sigma", sigma, low=0.0, strict_low=True)
             n_samp = check_int("n_panel_samples", n_panel_samples, low=1)
-            probe_bias = sd * math.sqrt(2.0 * math.log(float(m_eff)) / float(n_samp)) if m_eff > 1 else 0.0
+            probe_bias = (
+                sd * math.sqrt(2.0 * math.log(float(m_eff)) / float(n_samp)) if m_eff > 1 else 0.0
+            )
             if max_tolerable_bias is not None:
-                eps = check_finite_float("max_tolerable_bias", max_tolerable_bias, low=0.0, strict_low=True)
+                eps = check_finite_float(
+                    "max_tolerable_bias", max_tolerable_bias, low=0.0, strict_low=True
+                )
                 exp_arg = min(700.0, (n_samp * eps * eps) / (2.0 * sd * sd))
                 max_safe_m = math.exp(exp_arg)
             if target_effect_size is not None:
@@ -668,7 +686,11 @@ class MerkleExposureLedger:
                 f"{att_cert.summary} Stop or widen the minimum effect size you will claim."
             )
             fix = att_cert.actionable_fix
-        elif max_tolerable_bias is not None and probe_bias is not None and probe_bias >= max_tolerable_bias:
+        elif (
+            max_tolerable_bias is not None
+            and probe_bias is not None
+            and probe_bias >= max_tolerable_bias
+        ):
             verdict = "refused"
             summary = (
                 f"HOLDOUT EXPOSURE BUDGET EXCEEDED: M={m_raw} recorded query(ies) induce adaptive-probe "
@@ -717,10 +739,16 @@ class MerkleExposureLedger:
                 "alpha_eff": float(alpha_eff_f),
                 "exposure_adjusted_ville_barrier": float(barrier_f),
                 "adaptive_probe_bias": None if probe_bias is None else round(probe_bias, 6),
-                "max_safe_exposures_for_tolerance": None if max_safe_m is None else round(max_safe_m, 2),
+                "max_safe_exposures_for_tolerance": None
+                if max_safe_m is None
+                else round(max_safe_m, 2),
                 "foreclosed": foreclosed,
-                "n_min_t_power": att_cert.metrics.get("n_min_t_power") if att_cert is not None else None,
-                "n_min_eprocess": att_cert.metrics.get("n_min_eprocess") if att_cert is not None else None,
+                "n_min_t_power": att_cert.metrics.get("n_min_t_power")
+                if att_cert is not None
+                else None,
+                "n_min_eprocess": att_cert.metrics.get("n_min_eprocess")
+                if att_cert is not None
+                else None,
                 "companion_lean_module": "Formal/Stats/NoisyBisect.lean",
             },
         )
@@ -758,16 +786,22 @@ class MerkleExposureLedger:
             if not isinstance(item, Mapping):
                 raise ValueError(f"Record {expected_idx} must be a JSON object.")
             if int(item.get("index", -1)) != expected_idx:
-                raise ValueError(f"Non-sequential record index at position {expected_idx}: {item.get('index')!r}.")
+                raise ValueError(
+                    f"Non-sequential record index at position {expected_idx}: {item.get('index')!r}."
+                )
             rec = ExposureRecord(
                 index=expected_idx,
                 panel_name=str(item["panel_name"]),
                 query_id=str(item["query_id"]),
                 protocol_sha256=str(item.get("protocol_sha256", "")),
                 metric_name=str(item.get("metric_name", "score")),
-                observed_delta=None if item.get("observed_delta") is None else float(item["observed_delta"]),
+                observed_delta=None
+                if item.get("observed_delta") is None
+                else float(item["observed_delta"]),
                 timestamp_utc=str(item.get("timestamp_utc", "")),
-                metadata=dict(item.get("metadata", {})) if isinstance(item.get("metadata"), Mapping) else {},
+                metadata=dict(item.get("metadata", {}))
+                if isinstance(item.get("metadata"), Mapping)
+                else {},
             )
             ledger._records.append(rec)
             ledger._leaf_hashes.append(_merkle_leaf_hash(_canonical_entry_bytes(rec.to_dict())))
@@ -864,16 +898,24 @@ def certify_negative_result(
     sd = check_finite_float("sigma", sigma, low=0.0, strict_low=True)
     n = check_int("n_samples", n_samples, low=2)
     a_f = check_unit_open("alpha", alpha)
-    pwr = check_finite_float("target_power", target_power, low=0.0, high=1.0, strict_low=True, strict_high=True)
+    pwr = check_finite_float(
+        "target_power", target_power, low=0.0, high=1.0, strict_low=True, strict_high=True
+    )
 
     proto_bytes = (
         protocol_spec.encode("utf-8")
         if isinstance(protocol_spec, str)
-        else json.dumps(protocol_spec, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+        else json.dumps(protocol_spec, sort_keys=True, separators=(",", ":"), default=str).encode(
+            "utf-8"
+        )
     )
     proto_sha = hashlib.sha256(proto_bytes).hexdigest()
 
-    base_sth = prereg_sth if prereg_sth is not None else ledger.signed_tree_head(ed25519_private_key=ed25519_private_key)
+    base_sth = (
+        prereg_sth
+        if prereg_sth is not None
+        else ledger.signed_tree_head(ed25519_private_key=ed25519_private_key)
+    )
     ledger.record_exposure(
         panel_name=panel_name,
         query_id=f"{study_name}_negative_result",

@@ -136,7 +136,9 @@ print(f"OK:{dt_ms:.2f}")
             dm.ExternalStageError,
         ]
         for exc_cls in custom_excs:
-            assert issubclass(exc_cls, dm.DemoticError), f"{exc_cls.__name__} must inherit from DemoticError"
+            assert issubclass(exc_cls, dm.DemoticError), (
+                f"{exc_cls.__name__} must inherit from DemoticError"
+            )
             assert issubclass(exc_cls, Exception)
 
         # Verify PEP 562 submodule auto-binding cannot shadow callable exports (e.g. inverse_fold)
@@ -169,58 +171,155 @@ class TestVendoredLean56Parity:
     def test_all_54_certifiers_cover_all_56_families_with_valid_provenance(self) -> None:
         """Live invocation of every certify_* function covering all 56 Lean 4 theorem families."""
         certs = [
-            dm.certify_allosteric_coupling(n_sites=4, mwc_c=Fraction(1, 100), mwc_L=Fraction(100, 1), ligand_x=Fraction(5, 1)),
-            dm.certify_anytime_lockstep(q_max=10.0, decay_lambda=0.5, delay_cost_L=0.2, elapsed_time=1.0, tick_delta=Fraction(1, 10)),
-            dm.certify_backbone_kinematics([Fraction(38, 10)] * 4, target_end_to_end_A=Fraction(10, 1)),
-            dm.certify_conformal_shift([Fraction(1, 4)] * 4, scores=[Fraction(1, 10), Fraction(2, 10), Fraction(3, 10), Fraction(4, 10)]),
+            dm.certify_allosteric_coupling(
+                n_sites=4, mwc_c=Fraction(1, 100), mwc_L=Fraction(100, 1), ligand_x=Fraction(5, 1)
+            ),
+            dm.certify_anytime_lockstep(
+                q_max=10.0,
+                decay_lambda=0.5,
+                delay_cost_L=0.2,
+                elapsed_time=1.0,
+                tick_delta=Fraction(1, 10),
+            ),
+            dm.certify_backbone_kinematics(
+                [Fraction(38, 10)] * 4, target_end_to_end_A=Fraction(10, 1)
+            ),
+            dm.certify_conformal_shift(
+                [Fraction(1, 4)] * 4,
+                scores=[Fraction(1, 10), Fraction(2, 10), Fraction(3, 10), Fraction(4, 10)],
+            ),
             dm.certify_consensus_scoring([0.75, 0.80, 0.78]),
-            dm.certify_contrastive_and_quantum(contrastive_logits=[2.0, 0.5, 0.1], positive_index=0, dist_p=[0.6, 0.4], dist_q=[0.5, 0.5], query_norm=2.0, key_err=0.1, head_dim=64),
-            dm.certify_crn_variance(sigma_x=Fraction(1, 1), sigma_y=Fraction(1, 1), paired_corr_rho=Fraction(4, 5)),
+            dm.certify_contrastive_and_quantum(
+                contrastive_logits=[2.0, 0.5, 0.1],
+                positive_index=0,
+                dist_p=[0.6, 0.4],
+                dist_q=[0.5, 0.5],
+                query_norm=2.0,
+                key_err=0.1,
+                head_dim=64,
+            ),
+            dm.certify_crn_variance(
+                sigma_x=Fraction(1, 1), sigma_y=Fraction(1, 1), paired_corr_rho=Fraction(4, 5)
+            ),
             dm.certify_d_optimal_batch([[1.0, 0.0], [0.0, 1.0], [0.7, 0.7]], batch_k=2),
-            dm.certify_debye_huckel(ionic_strength_M=0.15, bjerrum_length_A=Fraction(71, 10), charge_spacing_A=Fraction(17, 10)),
+            dm.certify_debye_huckel(
+                ionic_strength_M=0.15,
+                bjerrum_length_A=Fraction(71, 10),
+                charge_spacing_A=Fraction(17, 10),
+            ),
             dm.certify_diffusion_snr([Fraction(9, 10), Fraction(5, 10), Fraction(1, 10)]),
             dm.certify_discrete_tur(entropy_production_sigma=2.0, observed_snr_sq=1.0),
             dm.certify_distance_geometry(Fraction(3, 1), Fraction(4, 1), Fraction(5, 1)),
             dm.certify_distribution_shift([0.5, 0.5], [0.6, 0.4]),
-            dm.certify_docking_funnel(funnel_slope_tan_beta=Fraction(3, 4), roughness_friction_mu=Fraction(1, 4)),
+            dm.certify_docking_funnel(
+                funnel_slope_tan_beta=Fraction(3, 4), roughness_friction_mu=Fraction(1, 4)
+            ),
             dm.certify_drug_resistance(variant_scores=[0.8, 0.7, 0.6]),
-            dm.certify_ensemble_diversity([Fraction(7, 10), Fraction(8, 10), Fraction(9, 10)], target_value=Fraction(8, 10)),
-            dm.certify_enzyme_bioavailability(ki_nM=Fraction(10, 1), substrate_conc=Fraction(20, 1), km_conc=Fraction(20, 1)),
+            dm.certify_ensemble_diversity(
+                [Fraction(7, 10), Fraction(8, 10), Fraction(9, 10)], target_value=Fraction(8, 10)
+            ),
+            dm.certify_enzyme_bioavailability(
+                ki_nM=Fraction(10, 1), substrate_conc=Fraction(20, 1), km_conc=Fraction(20, 1)
+            ),
             dm.certify_epistasis([Fraction(0, 1), Fraction(1, 1), Fraction(1, 1), Fraction(2, 1)]),
             dm.certify_fep_bar_overlap([0.1, 0.2, 0.3], [-0.1, -0.2, -0.25]),
-            dm.certify_flow_matching([Fraction(1, 2), Fraction(1, 2)], observed_endpoint_norm=Fraction(1, 1)),
+            dm.certify_flow_matching(
+                [Fraction(1, 2), Fraction(1, 2)], observed_endpoint_norm=Fraction(1, 1)
+            ),
             dm.certify_fwer_draws(n_designs=10, sigma=0.05, margin=0.05, observed_draws=20),
-            dm.certify_generator_selector(mean_oracle_quality=Fraction(8, 10), mean_selected_quality=Fraction(7, 10), mean_random_quality=Fraction(3, 10)),
-            dm.certify_glycan_shield_lean(total_surface_area_A2=Fraction(1000, 1), glycan_patch_areas_A2=[Fraction(100, 1)]),
+            dm.certify_generator_selector(
+                mean_oracle_quality=Fraction(8, 10),
+                mean_selected_quality=Fraction(7, 10),
+                mean_random_quality=Fraction(3, 10),
+            ),
+            dm.certify_glycan_shield_lean(
+                total_surface_area_A2=Fraction(1000, 1), glycan_patch_areas_A2=[Fraction(100, 1)]
+            ),
             dm.certify_goodhart_risk(proxy_error_std=0.05, selection_fraction=0.2),
-            dm.certify_hessian_quantization(weight_std=Fraction(1, 10), weight_max_abs=Fraction(1, 1), bits=8, group_max_abs=[Fraction(1, 2), Fraction(4, 5)]),
-            dm.certify_info_thermo(delta_f_kcal_mol=Fraction(2, 1), temperature_K=300.0, mutual_info_nats=Fraction(1, 2), extracted_work_kcal_mol=Fraction(1, 1)),
-            dm.certify_kabsch_rigidity([Fraction(1, 1), Fraction(1, 1), Fraction(1, 1)], det_vu_sign=1, n_points=10),
+            dm.certify_hessian_quantization(
+                weight_std=Fraction(1, 10),
+                weight_max_abs=Fraction(1, 1),
+                bits=8,
+                group_max_abs=[Fraction(1, 2), Fraction(4, 5)],
+            ),
+            dm.certify_info_thermo(
+                delta_f_kcal_mol=Fraction(2, 1),
+                temperature_K=300.0,
+                mutual_info_nats=Fraction(1, 2),
+                extracted_work_kcal_mol=Fraction(1, 1),
+            ),
+            dm.certify_kabsch_rigidity(
+                [Fraction(1, 1), Fraction(1, 1), Fraction(1, 1)], det_vu_sign=1, n_points=10
+            ),
             dm.certify_loop_entropy(loop_length_residues=6),
             dm.certify_markov_mixing(spectral_gap_gamma=0.2, pi_min=0.05, observed_steps=50),
             dm.certify_minimax_indistinguishability(effect_delta=Fraction(1, 10), n_samples=100),
             dm.certify_msa_covariation(cluster_sizes=[1, 1, 2, 1], min_neff=Fraction(2, 1)),
-            dm.certify_multifidelity_surrogate(corr_surrogate_truth=Fraction(9, 10), cost_high_fidelity=Fraction(100, 1), cost_low_fidelity=Fraction(1, 1)),
-            dm.certify_noise_scaling(n_samples=100, noise_sigma_sq=Fraction(1, 10), df_small=Fraction(5, 1), df_large=Fraction(20, 1)),
-            dm.certify_pareto_and_procrustes(pareto_front_2d=[(Fraction(1, 1), Fraction(3, 1)), (Fraction(2, 1), Fraction(1, 1))], reference_point_2d=(Fraction(4, 1), Fraction(4, 1)), observed_drmsd_A=0.5, observed_rmsd_A=0.7),
-            dm.certify_pk_compartment(dose_mg=100.0, volume_L=10.0, half_life_h=24.0, dosing_interval_h=24.0, c_eff_mg_L=2.0, c_tox_mg_L=50.0),
+            dm.certify_multifidelity_surrogate(
+                corr_surrogate_truth=Fraction(9, 10),
+                cost_high_fidelity=Fraction(100, 1),
+                cost_low_fidelity=Fraction(1, 1),
+            ),
+            dm.certify_noise_scaling(
+                n_samples=100,
+                noise_sigma_sq=Fraction(1, 10),
+                df_small=Fraction(5, 1),
+                df_large=Fraction(20, 1),
+            ),
+            dm.certify_pareto_and_procrustes(
+                pareto_front_2d=[
+                    (Fraction(1, 1), Fraction(3, 1)),
+                    (Fraction(2, 1), Fraction(1, 1)),
+                ],
+                reference_point_2d=(Fraction(4, 1), Fraction(4, 1)),
+                observed_drmsd_A=0.5,
+                observed_rmsd_A=0.7,
+            ),
+            dm.certify_pk_compartment(
+                dose_mg=100.0,
+                volume_L=10.0,
+                half_life_h=24.0,
+                dosing_interval_h=24.0,
+                c_eff_mg_L=2.0,
+                c_tox_mg_L=50.0,
+            ),
             dm.certify_pocs_projection(cos_friedrichs_angle=Fraction(1, 2), n_steps=6),
-            dm.certify_portfolio_correlation(p_hit=Fraction(1, 5), correlation_rho=Fraction(1, 10), k=5),
+            dm.certify_portfolio_correlation(
+                p_hit=Fraction(1, 5), correlation_rho=Fraction(1, 10), k=5
+            ),
             dm.certify_precision_drift(unit_roundoff=Fraction(1, 1000000), n_ops=10),
             dm.certify_preorganization([0.0, 1.0], [-2.0, -1.5]),
-            dm.certify_proper_calibration([Fraction(1, 2), Fraction(1, 2)], [Fraction(2, 10), Fraction(8, 10)], [Fraction(2, 10), Fraction(8, 10)]),
-            dm.certify_reliability_and_evalue(single_draw_icc=Fraction(4, 5), observed_replicates=4, e_values=[25.0]),
-            dm.certify_sample_complexity(alpha=Fraction(5, 100), delta=Fraction(5, 100), n_observed_negatives=100),
+            dm.certify_proper_calibration(
+                [Fraction(1, 2), Fraction(1, 2)],
+                [Fraction(2, 10), Fraction(8, 10)],
+                [Fraction(2, 10), Fraction(8, 10)],
+            ),
+            dm.certify_reliability_and_evalue(
+                single_draw_icc=Fraction(4, 5), observed_replicates=4, e_values=[25.0]
+            ),
+            dm.certify_sample_complexity(
+                alpha=Fraction(5, 100), delta=Fraction(5, 100), n_observed_negatives=100
+            ),
             dm.certify_se3_frames(rotation_matrices=[np.eye(3)]),
             dm.certify_selectivity_barrier(Fraction(10, 1), current_valency=4),
             dm.certify_separability_ceiling(pi=0.1, tv_distance=0.8),
-            dm.certify_shrinkage_estimation(sample_var_b2=Fraction(1, 4), target_sq_dist_d2=Fraction(1, 1)),
+            dm.certify_shrinkage_estimation(
+                sample_var_b2=Fraction(1, 4), target_sq_dist_d2=Fraction(1, 1)
+            ),
             dm.certify_smc_steering([0.0, -0.1, -0.2, -0.15]),
             dm.certify_spherical_separation([(0.0, 0.0, 0.0)], [(30.0, 0.0, 0.0)]),
             dm.certify_split_leakage([2, 2, 2, 2]),
             dm.certify_steric_packing(n_points=10, d_min_A=Fraction(38, 10)),
-            dm.certify_structural_metrics(f1=Fraction(4, 5), f2=Fraction(9, 10), f4=Fraction(19, 20), f8=Fraction(1, 1), d0_A=Fraction(5, 1)),
-            dm.certify_symplectic_md(max_angular_freq_omega=Fraction(1, 1), timestep_h=Fraction(1, 10)),
+            dm.certify_structural_metrics(
+                f1=Fraction(4, 5),
+                f2=Fraction(9, 10),
+                f4=Fraction(19, 20),
+                f8=Fraction(1, 1),
+                d0_A=Fraction(5, 1),
+            ),
+            dm.certify_symplectic_md(
+                max_angular_freq_omega=Fraction(1, 1), timestep_h=Fraction(1, 10)
+            ),
             dm.certify_turing_fisher(diffusion_D=65.0, growth_or_clearance_r=1e-4),
             dm.certify_wyman_ph_switch(ph_high=7.4, ph_low=6.0, n_ionizable_sites=2, delta_pka=1.5),
         ]
@@ -261,7 +360,9 @@ class TestPublishedLiteratureAnchors:
         # Lawrence & Colman (1993) J. Mol. Biol. 234:946-950 reports Sc = 0.76 for trypsin-BPTI (2PTC)
         assert 0.74 <= sc_ptc.sc <= 0.79, f"Expected 2PTC Sc ~ 0.76, got {sc_ptc.sc:.4f}"
 
-        sc_stp = dm.compute_shape_complementarity(stp_pose, "A", "B") if "B" in stp_pose.chains else None
+        sc_stp = (
+            dm.compute_shape_complementarity(stp_pose, "A", "B") if "B" in stp_pose.chains else None
+        )
         if sc_stp is not None:
             assert sc_stp.sc > 0.5
 
@@ -297,7 +398,9 @@ class TestPublishedLiteratureAnchors:
         # x = 90.0 * 0.8 = 72.0; pDockQ2 = 1.31 / (1 + exp(-0.075 * (72.0 - 84.733))) + 0.005
         expected_pdockq2 = 1.31 / (1.0 + math.exp(-0.075 * (72.0 - 84.733))) + 0.005
         assert conf.pdockq2 is not None
-        assert abs(conf.pdockq2 - expected_pdockq2) < 1e-3, f"Got {conf.pdockq2} vs {expected_pdockq2}"
+        assert abs(conf.pdockq2 - expected_pdockq2) < 1e-3, (
+            f"Got {conf.pdockq2} vs {expected_pdockq2}"
+        )
         assert conf.method_provenance.fidelity == "faithful"
         assert "method_provenance" in conf.to_dict()
 
@@ -306,8 +409,12 @@ class TestPublishedLiteratureAnchors:
         # Barnase H102 and Barstar D39/D35/Y29 (Schreiber & Fersht 1995, J. Mol. Biol. 248:478)
         chains = set(brs_pose.chains)
         assert "A" in chains and "D" in chains
-        d39_idx = [i for i, r in enumerate(brs_pose.residues) if r.chain_id == "D" and r.res_id == 39]
-        h102_idx = [i for i, r in enumerate(brs_pose.residues) if r.chain_id == "A" and r.res_id == 102]
+        d39_idx = [
+            i for i, r in enumerate(brs_pose.residues) if r.chain_id == "D" and r.res_id == 39
+        ]
+        h102_idx = [
+            i for i, r in enumerate(brs_pose.residues) if r.chain_id == "A" and r.res_id == 102
+        ]
         assert d39_idx and h102_idx
         sel = dm.ResidueIndexSelector([d39_idx[0], h102_idx[0]])
         scanner = dm.AlanineScanner(
@@ -319,7 +426,9 @@ class TestPublishedLiteratureAnchors:
         results = scanner.scan(brs_pose)
         assert len(results) == 2
         for res in results:
-            assert res.ddg_mean > 0.5, f"Expected strongly destabilizing hotspot ddG > 0.5 REU, got {res}"
+            assert res.ddg_mean > 0.5, (
+                f"Expected strongly destabilizing hotspot ddG > 0.5 REU, got {res}"
+            )
 
     def test_void_packing_and_solvation_honest_provenance(self, ptc_pose) -> None:
         vp = dm.compute_void_packing_score(ptc_pose)
@@ -354,10 +463,14 @@ class TestFieldProductionBugRegressions:
         assert rep.n_drifted == 1
         assert rep.items[0].status == "claim_number_drifted"
 
-    def test_p0_2_audit_manuscript_claims_detects_cross_artifact_leaf_collision(self, tmp_path: Path) -> None:
+    def test_p0_2_audit_manuscript_claims_detects_cross_artifact_leaf_collision(
+        self, tmp_path: Path
+    ) -> None:
         f1 = tmp_path / "study_results.json"
         f2 = tmp_path / "demotic_certification.json"
-        f1.write_text(json.dumps({"extended_arah_audits": {"epistatic_variance": 0.006827}}), encoding="utf-8")
+        f1.write_text(
+            json.dumps({"extended_arah_audits": {"epistatic_variance": 0.006827}}), encoding="utf-8"
+        )
         f2.write_text(json.dumps({"epistatic_variance": 0.000433}), encoding="utf-8")
 
         # Bare colliding key MUST be flagged ambiguous instead of silently overwritten!
@@ -408,7 +521,9 @@ class TestFieldProductionBugRegressions:
         # MUST NOT collapse e_val -> 0.0 under exact bounded_asymmetric mixture betting!
         n = 200
         cids = tuple(f"pert_{i:03d}" for i in range(n))
-        cond = dm.BenchmarkRunCondition(metric_name="pearson_delta", protocol_params={"cell_line": "jurkat"})
+        cond = dm.BenchmarkRunCondition(
+            metric_name="pearson_delta", protocol_params={"cell_line": "jurkat"}
+        )
         spec = dm.BenchmarkProtocolSpec(
             panel_name="jurkat_outlier_panel",
             case_ids=cids,
@@ -451,7 +566,9 @@ class TestFieldProductionBugRegressions:
         assert rep_sym.verdict == "confirmed_win"
 
         # 3. Domain-agnostic protocol_params mismatch MUST block before scoring!
-        bad_cond = dm.BenchmarkRunCondition(metric_name="pearson_delta", protocol_params={"cell_line": "k562"})
+        bad_cond = dm.BenchmarkRunCondition(
+            metric_name="pearson_delta", protocol_params={"cell_line": "k562"}
+        )
         rep_bad = dm.evaluate_preregistered_comparison(
             spec,
             baseline_scores=base,
@@ -472,7 +589,9 @@ class TestFieldProductionBugRegressions:
             d = np.where(rng.random(59) < 0.98, 0.01, -0.49)
             ev, _ = compute_exact_mixture_eprocess(d, max_abs_delta=1.0)
             skew_e.append(ev)
-        assert float(np.mean(skew_e)) <= 1.15, f"Skewed H0 supermartingale violated: {np.mean(skew_e):.3f}"
+        assert float(np.mean(skew_e)) <= 1.15, (
+            f"Skewed H0 supermartingale violated: {np.mean(skew_e):.3f}"
+        )
         assert float(np.mean(np.array(skew_e) >= 20.0)) <= 0.05
 
     def test_p0_5_6_7_11_rank_axis_hessian_pareto_and_ndarray_repro(self) -> None:
@@ -492,10 +611,14 @@ class TestFieldProductionBugRegressions:
         # Issue #7: certify_pareto_and_procrustes explicit maximization directions
         pts = [(Fraction(2, 1), Fraction(4, 1)), (Fraction(4, 1), Fraction(2, 1))]
         c_min = dm.certify_pareto_and_procrustes(
-            pareto_front_2d=pts, reference_point_2d=(Fraction(5, 1), Fraction(5, 1)), directions=("minimize", "minimize")
+            pareto_front_2d=pts,
+            reference_point_2d=(Fraction(5, 1), Fraction(5, 1)),
+            directions=("minimize", "minimize"),
         )
         c_max = dm.certify_pareto_and_procrustes(
-            pareto_front_2d=pts, reference_point_2d=(Fraction(0, 1), Fraction(0, 1)), directions=("maximize", "maximize")
+            pareto_front_2d=pts,
+            reference_point_2d=(Fraction(0, 1), Fraction(0, 1)),
+            directions=("maximize", "maximize"),
         )
         # Maximize against (0,0): rect [0,2]x[0,4] U [0,4]x[0,2] has exact area 8 + 4 = 12!
         assert abs(float(c_max.metrics["pareto_hypervolume_2d"]) - 12.0) < 1e-9
@@ -511,7 +634,9 @@ class TestFieldProductionBugRegressions:
         assert arr_rep.verdict == "deterministic"
         assert arr_rep.max_abs_delta == 0.0
 
-    def test_p1_8_mintfig_truetype_png_parity_and_seal_publication_figure(self, tmp_path: Path) -> None:
+    def test_p1_8_mintfig_truetype_png_parity_and_seal_publication_figure(
+        self, tmp_path: Path
+    ) -> None:
         # 1. Benchmark shootout with yerr error bars & bar labels
         data_bar = {
             "models": ["Alpha", "Beta", "Gamma"],
@@ -533,10 +658,14 @@ class TestFieldProductionBugRegressions:
         bg = np.array([250, 249, 246])
         # Verify rotated y-axis label ink exists in left margin (x < 45, middle height)
         left_strip = img_arr[150:450, 4:45, :]
-        assert int(np.sum(np.any(left_strip != bg, axis=-1))) > 40, "PNG missing rotated Y-axis label"
+        assert int(np.sum(np.any(left_strip != bg, axis=-1))) > 40, (
+            "PNG missing rotated Y-axis label"
+        )
         # Verify bar x-labels exist below plot axis
         bottom_strip = img_arr[530:575, 112:840, :]
-        assert int(np.sum(np.any(bottom_strip != bg, axis=-1))) > 80, "PNG missing X-axis bar labels"
+        assert int(np.sum(np.any(bottom_strip != bg, axis=-1))) > 80, (
+            "PNG missing X-axis bar labels"
+        )
 
         # 2. Pareto front renders frontier + legend
         rep_pf = dm.mint_publication_figure(
@@ -567,7 +696,9 @@ class TestFieldProductionBugRegressions:
         ext_png.write_bytes(ext_png.read_bytes() + b"\x00")
         assert dm.verify_minted_figure(sealed.sidecar_path).verified is False
 
-    def test_p1_9_10_stage2_decoders_honest_rank_ordinal_and_vcc_matrix_benchmark(self, tmp_path: Path) -> None:
+    def test_p1_9_10_stage2_decoders_honest_rank_ordinal_and_vcc_matrix_benchmark(
+        self, tmp_path: Path
+    ) -> None:
         rng = np.random.default_rng(7)
         n_train, d_emb, n_genes = 24, 6, 12
         gene_names = tuple(f"GENE{i}" for i in range(n_genes))
@@ -578,7 +709,9 @@ class TestFieldProductionBugRegressions:
         Y_test = X_test @ W_true
 
         # 1. PerGeneBMARKHSDecoder (scale-invariant LOO PRESS BMA RKHS + Shen-Louis Constrained Bayes)
-        bma = dm.PerGeneBMARKHSDecoder(constrained_bayes=True).fit(X_train, Y_train, gene_names=gene_names)
+        bma = dm.PerGeneBMARKHSDecoder(constrained_bayes=True).fit(
+            X_train, Y_train, gene_names=gene_names
+        )
         preds_bma = bma.decode(X_test)
         assert preds_bma.shape == Y_test.shape
         corr_bma = float(np.corrcoef(preds_bma.ravel(), Y_test.ravel())[0, 1])
@@ -614,7 +747,9 @@ class TestFieldProductionBugRegressions:
         # Stage-2 decoder trained on token indicator features over the gene vocabulary
         x_tok = rng.normal(size=(n_train, n_genes))
         y_tok = x_tok @ np.eye(n_genes) * 1.5
-        tok_dec = dm.PerGeneBMARKHSDecoder(constrained_bayes=True).fit(x_tok, y_tok, gene_names=gene_names)
+        tok_dec = dm.PerGeneBMARKHSDecoder(constrained_bayes=True).fit(
+            x_tok, y_tok, gene_names=gene_names
+        )
         hf_with_dec = dm.HuggingFaceCellGemmaBackend(expression_decoder=tok_dec)
         lfc_cont, is_cont_dec, prov_dec = hf_with_dec.decode_stage2_from_tokens("+GENE1 -GENE2")
         assert is_cont_dec is True

@@ -259,7 +259,9 @@ def clean_atom_array(
         keep_non_het = (~out.hetero) | is_canonical_aa
         dropped_het_mask = mask & (~keep_non_het)
         if np.any(dropped_het_mask):
-            dropped_res = sorted({str(rn).strip() for rn in out.res_name[dropped_het_mask] if str(rn).strip()})
+            dropped_res = sorted(
+                {str(rn).strip() for rn in out.res_name[dropped_het_mask] if str(rn).strip()}
+            )
             if dropped_res:
                 import warnings as _warnings
 

@@ -207,9 +207,8 @@ class GaussianProcessSurrogate:
                 continue
             # If raw assay is lower-is-better (e.g. KD) and right_censored (>10uM), utility u=-log10(KD) is LEFT-censored (worse than bound).
             # If raw assay is higher-is-better (e.g. Tm) and left_censored (<40C), utility u is LEFT-censored (worse than bound).
-            is_worse_than_bound = (
-                (c == "right_censored" and not self.higher_is_better)
-                or (c == "left_censored" and self.higher_is_better)
+            is_worse_than_bound = (c == "right_censored" and not self.higher_is_better) or (
+                c == "left_censored" and self.higher_is_better
             )
             if is_worse_than_bound:
                 u_adj[i] = u[i] - 0.75 * u_scale
@@ -264,7 +263,9 @@ class GaussianProcessSurrogate:
                 best_res = res
 
         if best_res is None:
-            raise RuntimeError("GP hyperparameter optimization failed to produce any valid solution.")
+            raise RuntimeError(
+                "GP hyperparameter optimization failed to produce any valid solution."
+            )
         self._lengthscale = float(np.exp(best_res.x[0]))
         self._signal_var = float(np.exp(best_res.x[1]))
         self._noise_var = float(np.exp(best_res.x[2]))
@@ -274,7 +275,9 @@ class GaussianProcessSurrogate:
         K[np.diag_indices(n)] += self._noise_var + extra_noise + 1e-6
         c_mat, lower_flag = cho_factor(K, lower=True, check_finite=False)
         self._L_factor = (np.asarray(c_mat, dtype=np.float64), bool(lower_flag))
-        self._alpha = np.asarray(cho_solve(self._L_factor, y_std_vec, check_finite=False), dtype=np.float64)
+        self._alpha = np.asarray(
+            cho_solve(self._L_factor, y_std_vec, check_finite=False), dtype=np.float64
+        )
 
         K_inv = cho_solve(self._L_factor, np.eye(n), check_finite=False)
         diag_kinv = np.maximum(np.diag(K_inv), 1e-12)
@@ -320,12 +323,10 @@ class GaussianProcessSurrogate:
 
         V = np.asarray(cho_solve(self._L_factor, K_star.T, check_finite=False), dtype=np.float64)
         if return_cov:
-            K_ss = self._kernel(
-                X_norm, X_norm, c_seqs, c_seqs, self._lengthscale, self._signal_var
-            )
+            K_ss = self._kernel(X_norm, X_norm, c_seqs, c_seqs, self._lengthscale, self._signal_var)
             cov_std = K_ss - K_star @ V
             cov_std = 0.5 * (cov_std + cov_std.T)
-            cov_u = cov_std * (self._y_std ** 2)
+            cov_u = cov_std * (self._y_std**2)
             return mean_u, cov_u
 
         k_diag = np.full(len(X_norm), self._signal_var, dtype=np.float64)
@@ -512,7 +513,9 @@ class ActiveLearningAdvisor:
                 f"found {len(informative_rows)}."
             )
         if higher_is_better is None:
-            raise RuntimeError("Could not infer assay direction (higher_is_better) from informative rows.")
+            raise RuntimeError(
+                "Could not infer assay direction (higher_is_better) from informative rows."
+            )
 
         # Derive a physically safe worst-case censored bound for `no_detected_binding` records
         # so e.g. `value=0.0, higher_is_better=False, log_transform=True` NEVER becomes +12 super-binder!
@@ -530,8 +533,13 @@ class ActiveLearningAdvisor:
                         if meas.hit_threshold is not None
                         else (min(quant_vals) - 1.0 if quant_vals else float(meas.value))
                     )
-                    val_eff = min(float(meas.value), fallback) if not self.log_transform else max(
-                        min(float(meas.value), fallback) if float(meas.value) > 0 else fallback, 1e-6
+                    val_eff = (
+                        min(float(meas.value), fallback)
+                        if not self.log_transform
+                        else max(
+                            min(float(meas.value), fallback) if float(meas.value) > 0 else fallback,
+                            1e-6,
+                        )
                     )
                     cens_eff: CensoringKind = "left_censored"
                 else:
@@ -539,11 +547,17 @@ class ActiveLearningAdvisor:
                     pos_q = [v for v in quant_vals if v > 0.0]
                     worst_hi = max(
                         [v for v in pos_q]
-                        + ([float(meas.hit_threshold) * 10.0] if meas.hit_threshold is not None else [])
+                        + (
+                            [float(meas.hit_threshold) * 10.0]
+                            if meas.hit_threshold is not None
+                            else []
+                        )
                         + ([float(meas.value)] if float(meas.value) > 0.0 else []),
                         default=1e5,
                     )
-                    val_eff = worst_hi if float(meas.value) <= 0.0 else max(float(meas.value), worst_hi)
+                    val_eff = (
+                        worst_hi if float(meas.value) <= 0.0 else max(float(meas.value), worst_hi)
+                    )
                     cens_eff = "right_censored"
                 train_pairs.append((rec, val_eff, cens_eff))
             else:
@@ -615,7 +629,7 @@ class ActiveLearningAdvisor:
 
         med_sigma0 = float(np.median(sigma0))
         med_mu0 = float(np.median(mu0))
-        obs_noise_u2 = max(gp._noise_var * (gp._y_std ** 2), 1e-12 * max(gp._y_std ** 2, 1e-12))
+        obs_noise_u2 = max(gp._noise_var * (gp._y_std**2), 1e-12 * max(gp._y_std**2, 1e-12))
 
         for step in range(n_pick):
             sig_cur = np.sqrt(np.maximum(np.diag(cov_cur), 1e-12))
@@ -783,7 +797,9 @@ def select_d_optimal_batch(
         design_ids = [str(k) for k in candidates]
         X = np.asarray([list(v) for v in candidates.values()], dtype=np.float64)
         if X.ndim != 2 or X.shape[1] == 0:
-            raise ValueError(f"Candidate feature vectors must form a 2D matrix, got shape {X.shape}.")
+            raise ValueError(
+                f"Candidate feature vectors must form a 2D matrix, got shape {X.shape}."
+            )
         if feature_names is not None:
             f_names = tuple(str(f) for f in feature_names)
             if len(f_names) != X.shape[1]:
@@ -815,7 +831,9 @@ def select_d_optimal_batch(
     col_std = np.std(X, axis=0) if len(X) >= 2 else np.ones(X.shape[1], dtype=np.float64)
     active_cols = [i for i in range(X.shape[1]) if float(col_std[i]) > 1e-9]
     if not active_cols:
-        raise ValueError("All candidate feature columns have zero variance; cannot run D-optimal design.")
+        raise ValueError(
+            "All candidate feature columns have zero variance; cannot run D-optimal design."
+        )
     X_work = X[:, active_cols].copy()
     f_names = tuple(f_names[i] for i in active_cols)
 
@@ -839,7 +857,9 @@ def select_d_optimal_batch(
     opt_w = cert.metrics["optimal_weights"]
     sel_idx = cert.metrics["selected_indices"]
     if not isinstance(opt_w, list) or not isinstance(sel_idx, list):
-        raise RuntimeError("D-optimal batch certificate returned malformed optimal_weights or selected_indices.")
+        raise RuntimeError(
+            "D-optimal batch certificate returned malformed optimal_weights or selected_indices."
+        )
     selected_ids = tuple(design_ids[int(i)] for i in sel_idx[:eff_k])
     weight_map = {design_ids[i]: float(opt_w[i]) for i in range(len(design_ids))}
     gap = float(cert.metrics["kiefer_wolfowitz_duality_gap"])

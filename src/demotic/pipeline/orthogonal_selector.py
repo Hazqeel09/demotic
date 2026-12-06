@@ -210,7 +210,9 @@ def rerank_multimodel_candidates(
     hallucinated high-confidence predictions from beating physically valid models.
     """
     if len(candidates) < 2:
-        raise ValueError(f"rerank_multimodel_candidates requires at least 2 candidates, got {len(candidates)}.")
+        raise ValueError(
+            f"rerank_multimodel_candidates requires at least 2 candidates, got {len(candidates)}."
+        )
     if not (0.0 <= float(physics_weight) <= 1.0):
         raise ValueError(f"physics_weight must lie in [0, 1], got {physics_weight}.")
 
@@ -219,13 +221,17 @@ def rerank_multimodel_candidates(
         if isinstance(obj, Pose):
             loaded[str(cid)] = obj
         else:
-            loaded[str(cid)] = Pose.from_file(obj, device=device, allow_chain_breaks=True, name=str(cid))
+            loaded[str(cid)] = Pose.from_file(
+                obj, device=device, allow_chain_breaks=True, name=str(cid)
+            )
 
     first_pose = next(iter(loaded.values()))
     sfxn = scorefxn if scorefxn is not None else get_fa_scorefxn(device=first_pose.device)
     omm_sfxn = OpenMMScoreFunction(solvent="gbn2") if use_openmm else None
     ia_analyzer = (
-        InterfaceAnalyzer(interface, pack_separated=False, compute_sc=True, compute_packstat_metric=False)
+        InterfaceAnalyzer(
+            interface, pack_separated=False, compute_sc=True, compute_packstat_metric=False
+        )
         if interface is not None
         else None
     )
@@ -258,7 +264,10 @@ def rerank_multimodel_candidates(
         fails: list[str] = []
         if kin.bond_rmsd_A >= max_bond_rmsd_A:
             fails.append(f"ca_bond_rmsd={kin.bond_rmsd_A:.4f} >= {max_bond_rmsd_A}")
-        if kin.l_chirality_fraction is not None and kin.l_chirality_fraction < min_l_chirality - 1e-9:
+        if (
+            kin.l_chirality_fraction is not None
+            and kin.l_chirality_fraction < min_l_chirality - 1e-9
+        ):
             fails.append(f"l_chirality={kin.l_chirality_fraction:.4f} < {min_l_chirality}")
         if n_sev > max_severe_clashes:
             fails.append(f"severe_clashes={n_sev} > {max_severe_clashes}")
@@ -270,7 +279,9 @@ def rerank_multimodel_candidates(
             if (neural_confidences is not None and cid in neural_confidences)
             else None
         )
-        src = str(source_models[cid]) if (source_models is not None and cid in source_models) else cid
+        src = (
+            str(source_models[cid]) if (source_models is not None and cid in source_models) else cid
+        )
         raw_rows.append(
             _CandidateEvalRow(
                 cid=cid,
@@ -295,19 +306,43 @@ def rerank_multimodel_candidates(
     # Standardize on feasible candidates when >= 2 are feasible so catastrophic infeasible outliers
     # cannot inflate variance and wash out physics resolution among valid finalists.
     feas_mask = np.array([r.feasible for r in raw_rows], dtype=bool)
-    z_beta = _safe_zscore(np.array([r.beta for r in raw_rows]), higher_is_better=False, ref_mask=feas_mask)
-    z_clash = _safe_zscore(np.array([r.clash for r in raw_rows]), higher_is_better=False, ref_mask=feas_mask)
-    z_bond = _safe_zscore(np.array([r.bond for r in raw_rows]), higher_is_better=False, ref_mask=feas_mask)
-    z_rama = _safe_zscore(np.array([r.rama_fav for r in raw_rows]), higher_is_better=True, ref_mask=feas_mask)
+    z_beta = _safe_zscore(
+        np.array([r.beta for r in raw_rows]), higher_is_better=False, ref_mask=feas_mask
+    )
+    z_clash = _safe_zscore(
+        np.array([r.clash for r in raw_rows]), higher_is_better=False, ref_mask=feas_mask
+    )
+    z_bond = _safe_zscore(
+        np.array([r.bond for r in raw_rows]), higher_is_better=False, ref_mask=feas_mask
+    )
+    z_rama = _safe_zscore(
+        np.array([r.rama_fav for r in raw_rows]), higher_is_better=True, ref_mask=feas_mask
+    )
 
     phys_scores = 0.35 * z_beta + 0.30 * z_clash + 0.20 * z_bond + 0.15 * z_rama
     if use_openmm:
-        z_omm = _safe_zscore(np.array([r.omm if r.omm is not None else 0.0 for r in raw_rows]), higher_is_better=False, ref_mask=feas_mask)
+        z_omm = _safe_zscore(
+            np.array([r.omm if r.omm is not None else 0.0 for r in raw_rows]),
+            higher_is_better=False,
+            ref_mask=feas_mask,
+        )
         phys_scores = 0.75 * phys_scores + 0.25 * z_omm
     if interface is not None:
-        z_sc = _safe_zscore(np.array([r.sc if r.sc is not None else 0.0 for r in raw_rows]), higher_is_better=True, ref_mask=feas_mask)
-        z_dg = _safe_zscore(np.array([r.dg if r.dg is not None else 0.0 for r in raw_rows]), higher_is_better=False, ref_mask=feas_mask)
-        z_db = _safe_zscore(np.array([float(r.dbuns) if r.dbuns is not None else 0.0 for r in raw_rows]), higher_is_better=False, ref_mask=feas_mask)
+        z_sc = _safe_zscore(
+            np.array([r.sc if r.sc is not None else 0.0 for r in raw_rows]),
+            higher_is_better=True,
+            ref_mask=feas_mask,
+        )
+        z_dg = _safe_zscore(
+            np.array([r.dg if r.dg is not None else 0.0 for r in raw_rows]),
+            higher_is_better=False,
+            ref_mask=feas_mask,
+        )
+        z_db = _safe_zscore(
+            np.array([float(r.dbuns) if r.dbuns is not None else 0.0 for r in raw_rows]),
+            higher_is_better=False,
+            ref_mask=feas_mask,
+        )
         phys_scores = 0.65 * phys_scores + 0.15 * z_sc + 0.12 * z_dg + 0.08 * z_db
 
     # Penalize severe clashes directly on top of z-scores so single-atom blowups cannot hide
@@ -320,7 +355,9 @@ def rerank_multimodel_candidates(
     neural_top1_id: str | None = None
 
     if has_neural:
-        n_arr = np.array([float(r.nconf) for r in raw_rows if r.nconf is not None], dtype=np.float64)
+        n_arr = np.array(
+            [float(r.nconf) for r in raw_rows if r.nconf is not None], dtype=np.float64
+        )
         z_neural = _safe_zscore(n_arr, higher_is_better=True, ref_mask=feas_mask)
         comb_scores = float(physics_weight) * phys_scores + (1.0 - float(physics_weight)) * z_neural
         neural_top1_id = raw_rows[int(np.argmax(n_arr))].cid
@@ -437,7 +474,11 @@ def rerank_multimodel_candidates(
         summary=summary,
         provenance=capture_provenance(
             input_sha256=hash_payload({"cids": cids, "winner": win_id, "r": pearson_r}),
-            parameters={"n_candidates": len(cids), "physics_weight": physics_weight, "interface": interface},
+            parameters={
+                "n_candidates": len(cids),
+                "physics_weight": physics_weight,
+                "interface": interface,
+            },
         ),
     )
 

@@ -44,10 +44,26 @@ from demotic.types import AA3_TO_AA1
 
 # Tien et al. (2013) PLoS ONE theoretical max Gly-X-Gly total SASA (A^2)
 _TIEN_MAX_SASA: dict[str, float] = {
-    "ALA": 129.0, "ARG": 274.0, "ASN": 195.0, "ASP": 193.0, "CYS": 167.0,
-    "GLN": 225.0, "GLU": 223.0, "GLY": 104.0, "HIS": 224.0, "ILE": 197.0,
-    "LEU": 201.0, "LYS": 236.0, "MET": 224.0, "PHE": 240.0, "PRO": 159.0,
-    "SER": 155.0, "THR": 172.0, "TRP": 285.0, "TYR": 263.0, "VAL": 174.0,
+    "ALA": 129.0,
+    "ARG": 274.0,
+    "ASN": 195.0,
+    "ASP": 193.0,
+    "CYS": 167.0,
+    "GLN": 225.0,
+    "GLU": 223.0,
+    "GLY": 104.0,
+    "HIS": 224.0,
+    "ILE": 197.0,
+    "LEU": 201.0,
+    "LYS": 236.0,
+    "MET": 224.0,
+    "PHE": 240.0,
+    "PRO": 159.0,
+    "SER": 155.0,
+    "THR": 172.0,
+    "TRP": 285.0,
+    "TYR": 263.0,
+    "VAL": 174.0,
 }
 
 ConflictKind = Literal[
@@ -162,7 +178,13 @@ class GlycanShieldReport:
             f"- **Summary:** {self.summary}",
         ]
         if self.sites:
-            lines.extend(["", "| Asn Site | Motif | RSA | Axis | Masked Residues |", "| :--- | :--- | ---: | :--- | ---: |"])
+            lines.extend(
+                [
+                    "",
+                    "| Asn Site | Motif | RSA | Axis | Masked Residues |",
+                    "| :--- | :--- | ---: | :--- | ---: |",
+                ]
+            )
             for s in self.sites:
                 lines.append(
                     f"| `{s.asn_label}` | `{s.motif}` | {s.asn_rsa:.2f} | `{s.axis_source}` | {len(s.masked_target_residues)} |"
@@ -193,7 +215,9 @@ class BinderGlycanClashReport:
             "clashing_binder_residues": list(self.clashing_binder_residues),
             "clashes_by_site": {k: list(v) for k, v in self.clashes_by_site.items()},
             "indeterminate_sites": list(self.indeterminate_sites),
-            "min_clearance_A": None if self.min_clearance_A is None else round(self.min_clearance_A, 3),
+            "min_clearance_A": None
+            if self.min_clearance_A is None
+            else round(self.min_clearance_A, 3),
             "verdict": self.verdict,
             "summary": self.summary,
             "provenance": self.provenance.to_dict() if self.provenance else None,
@@ -235,7 +259,9 @@ class DesignSpecAuditReport:
             "reconciled_required": list(self.reconciled_required),
             "dropped_required": list(self.dropped_required),
             "min_req_forb_distance_A": (
-                None if self.min_req_forb_distance_A is None else round(self.min_req_forb_distance_A, 3)
+                None
+                if self.min_req_forb_distance_A is None
+                else round(self.min_req_forb_distance_A, 3)
             ),
             "required_span_A": round(self.required_span_A, 3),
             "n_conflicts": len(self.conflicts),
@@ -243,7 +269,9 @@ class DesignSpecAuditReport:
             "warnings": list(self.warnings),
             "summary": self.summary,
             "spherical_certificate": (
-                self.spherical_certificate.to_dict() if self.spherical_certificate is not None else None
+                self.spherical_certificate.to_dict()
+                if self.spherical_certificate is not None
+                else None
             ),
             "provenance": self.provenance.to_dict() if self.provenance else None,
         }
@@ -290,7 +318,11 @@ def _residue_heavy_coords(pose: Pose) -> dict[int, np.ndarray]:
     arr = pose.to_atom_array()
     elem = np.char.upper(arr.element.astype(str))
     heavy = ~np.isin(elem, ["H", "D"])
-    hetero = np.asarray(arr.hetero, dtype=bool) if hasattr(arr, "hetero") else np.zeros(len(arr), dtype=bool)
+    hetero = (
+        np.asarray(arr.hetero, dtype=bool)
+        if hasattr(arr, "hetero")
+        else np.zeros(len(arr), dtype=bool)
+    )
     coords = np.asarray(arr.coord, dtype=np.float64)
     chains = arr.chain_id.astype(str)
     res_ids = arr.res_id
@@ -327,7 +359,11 @@ def _residue_named_atoms(pose: Pose) -> dict[int, dict[str, np.ndarray]]:
     arr = pose.to_atom_array()
     elem = np.char.upper(arr.element.astype(str))
     heavy = ~np.isin(elem, ["H", "D"])
-    hetero = np.asarray(arr.hetero, dtype=bool) if hasattr(arr, "hetero") else np.zeros(len(arr), dtype=bool)
+    hetero = (
+        np.asarray(arr.hetero, dtype=bool)
+        if hasattr(arr, "hetero")
+        else np.zeros(len(arr), dtype=bool)
+    )
     coords = np.asarray(arr.coord, dtype=np.float64)
     chains = arr.chain_id.astype(str)
     res_ids = arr.res_id
@@ -392,7 +428,10 @@ def _find_exposed_glycan_sequons(
             a2 = AA3_TO_AA1.get(r2.res_name.split(":", 1)[0].upper(), "")
             if a0 != "N" or not a1 or a1 == "P" or a2 not in ("S", "T"):
                 continue
-            if not (_are_peptide_bonded(i0, i1, named_atoms) and _are_peptide_bonded(i1, i2, named_atoms)):
+            if not (
+                _are_peptide_bonded(i0, i1, named_atoms)
+                and _are_peptide_bonded(i1, i2, named_atoms)
+            ):
                 continue
             if rsa_map.get(i0, 0.0) >= float(min_asn_rsa):
                 out.append((i0, f"{a0}{a1}{a2}"))
@@ -480,7 +519,9 @@ def _glycan_volume_clearance(
     dz_lat = z - t_lat * cos_theta
     dr_lat = r - t_lat * sin_theta
     d_lat = np.sqrt(dz_lat * dz_lat + dr_lat * dr_lat)
-    d_cap = np.where((z >= 0.0) & (cos_ang >= cos_theta), np.maximum(0.0, d - cone_length_A), np.inf)
+    d_cap = np.where(
+        (z >= 0.0) & (cos_ang >= cos_theta), np.maximum(0.0, d - cone_length_A), np.inf
+    )
     d_cone = np.minimum(d_lat, d_cap)
 
     clearance = float(np.min(np.minimum(d_core, d_cone)))
@@ -514,7 +555,9 @@ def compute_glycan_cone_mask(
         raise ValueError(
             f"cone_length_A ({cone_length_A}) must be finite and >= core_radius_A ({core_radius_A})."
         )
-    if not math.isfinite(float(cone_half_angle_deg)) or not (0.0 < float(cone_half_angle_deg) < 90.0):
+    if not math.isfinite(float(cone_half_angle_deg)) or not (
+        0.0 < float(cone_half_angle_deg) < 90.0
+    ):
         raise ValueError(f"cone_half_angle_deg must be in (0, 90), got {cone_half_angle_deg}.")
     if not math.isfinite(float(min_asn_rsa)) or not (0.0 <= float(min_asn_rsa) <= 1.0):
         raise ValueError(f"min_asn_rsa must be in [0, 1], got {min_asn_rsa}.")
@@ -525,7 +568,11 @@ def compute_glycan_cone_mask(
         missing = [c for c in t_chains if c not in all_chains]
         if missing:
             raise ValueError(f"target_chains {missing} not found in pose chains {all_chains}.")
-        work_pose = target_pose.extract_chains(t_chains) if set(t_chains) != set(all_chains) else target_pose
+        work_pose = (
+            target_pose.extract_chains(t_chains)
+            if set(t_chains) != set(all_chains)
+            else target_pose
+        )
     else:
         work_pose = target_pose
 
@@ -546,7 +593,9 @@ def compute_glycan_cone_mask(
 
     # Detect canonical exposed peptide-bonded N-X-[S/T] (X != P) sequons + explicit user-supplied sites
     site_motifs: dict[int, str] = dict(
-        _find_exposed_glycan_sequons(work_pose, named_atoms, rsa_map, min_asn_rsa=float(min_asn_rsa))
+        _find_exposed_glycan_sequons(
+            work_pose, named_atoms, rsa_map, min_asn_rsa=float(min_asn_rsa)
+        )
     )
 
     if explicit_sites:
@@ -661,7 +710,9 @@ def check_binder_glycan_clash(
         raise ValueError(f"target_chains and binder_chains overlap on {sorted(overlap)}.")
     missing = [c for c in (t_chains + b_chains) if c not in set(complex_pose.chains)]
     if missing:
-        raise ValueError(f"Chains {missing} not found in complex pose chains {list(complex_pose.chains)}.")
+        raise ValueError(
+            f"Chains {missing} not found in complex pose chains {list(complex_pose.chains)}."
+        )
 
     # Compute glycan sites on UNBOUND target chains so binder occlusion cannot hide exposed Asns!
     shield = compute_glycan_cone_mask(
@@ -703,7 +754,9 @@ def check_binder_glycan_clash(
             min_clearance_A=None,
             verdict="clear",
             summary="Target has zero exposed N-glycan sites; binder is glycan-clear.",
-            provenance=capture_provenance(input_sha256=hash_pose(complex_pose), parameters={"n_sites": 0}),
+            provenance=capture_provenance(
+                input_sha256=hash_pose(complex_pose), parameters={"n_sites": 0}
+            ),
         )
 
     heavy_by_idx = _residue_heavy_coords(complex_pose)
@@ -799,7 +852,9 @@ def _check_requirement_bounds(requirements: Sequence[BehavioralRequirement]) -> 
                 )
             )
             continue
-        by_key[(req.state_id, req.observable, req.unit.strip(), req.condition_summary.strip())].append(req)
+        by_key[
+            (req.state_id, req.observable, req.unit.strip(), req.condition_summary.strip())
+        ].append(req)
 
     for (st, obs, unit, cond), group in by_key.items():
         lo_val, lo_strict, lo_id = -math.inf, False, ""
@@ -954,7 +1009,11 @@ def audit_design_spec(
         if math.isfinite(nearest_any_d):
             min_rf_dist = nearest_any_d if min_rf_dist is None else min(min_rf_dist, nearest_any_d)
 
-        if math.isfinite(nearest_hard_d) and nearest_hard_d < float(min_sep_A) and nearest_hard_fi >= 0:
+        if (
+            math.isfinite(nearest_hard_d)
+            and nearest_hard_d < float(min_sep_A)
+            and nearest_hard_fi >= 0
+        ):
             dropped_set.add(ri)
             nearest_lbl = target_pose.residues[nearest_hard_fi].pdb_label
             conflicts.append(
@@ -973,7 +1032,11 @@ def audit_design_spec(
                     ),
                 )
             )
-        elif math.isfinite(nearest_soft_d) and nearest_soft_d < float(min_sep_A) and nearest_soft_fi >= 0:
+        elif (
+            math.isfinite(nearest_soft_d)
+            and nearest_soft_d < float(min_sep_A)
+            and nearest_soft_fi >= 0
+        ):
             dropped_set.add(ri)
             nearest_lbl = target_pose.residues[nearest_soft_fi].pdb_label
             conflicts.append(
@@ -1062,8 +1125,12 @@ def audit_design_spec(
         chain_centroids: dict[str, np.ndarray] = {}
         for ch, ch_idxs in by_chain.items():
             pts_c = [heavy_by_idx[i] for i in ch_idxs if i in heavy_by_idx]
-            chain_centroids[ch] = np.mean(np.concatenate(pts_c, axis=0), axis=0) if pts_c else np.zeros(3)
-        sequon_indices = _find_exposed_glycan_sequons(target_pose, named_atoms, rsa_map_audit, min_asn_rsa=0.20)
+            chain_centroids[ch] = (
+                np.mean(np.concatenate(pts_c, axis=0), axis=0) if pts_c else np.zeros(3)
+            )
+        sequon_indices = _find_exposed_glycan_sequons(
+            target_pose, named_atoms, rsa_map_audit, min_asn_rsa=0.20
+        )
         cone_len = max(float(glycan_proximity_A), float(glycan_cone_length_A))
         half_rad = math.radians(float(glycan_cone_half_angle_deg))
         for si, motif in sequon_indices:
@@ -1073,7 +1140,9 @@ def audit_design_spec(
             s_res = target_pose.residues[si]
             s_lbl = s_res.pdb_label
             anchor, axis, _axis_src = (
-                _glycan_anchor_and_axis(si, named_atoms, heavy_by_idx, chain_centroids.get(s_res.chain_id, np.zeros(3)))
+                _glycan_anchor_and_axis(
+                    si, named_atoms, heavy_by_idx, chain_centroids.get(s_res.chain_id, np.zeros(3))
+                )
                 if use_glycan_cone
                 else (np.mean(c_seq, axis=0), np.array([0.0, 0.0, 1.0]), "fallback")
             )
@@ -1149,7 +1218,9 @@ def audit_design_spec(
     if binder_length_range is not None:
         lo_len, hi_len = int(binder_length_range[0]), int(binder_length_range[1])
         if lo_len <= 0 or hi_len < lo_len:
-            raise ValueError(f"binder_length_range must satisfy 0 < min <= max, got {binder_length_range!r}.")
+            raise ValueError(
+                f"binder_length_range must satisfy 0 < min <= max, got {binder_length_range!r}."
+            )
         if lo_len <= 76 and hi_len >= 73:
             conflicts.append(
                 SpecConflict(
@@ -1174,7 +1245,9 @@ def audit_design_spec(
 
     reconciled_idx = [ri for ri in req_indices if ri not in dropped_set]
     reconciled_lbls = tuple(target_pose.residues[ri].pdb_label for ri in reconciled_idx)
-    dropped_lbls = tuple(target_pose.residues[ri].pdb_label for ri in req_indices if ri in dropped_set)
+    dropped_lbls = tuple(
+        target_pose.residues[ri].pdb_label for ri in req_indices if ri in dropped_set
+    )
 
     has_obj_contradiction = len(obj_conflicts) > 0
     has_blocking = any(c.severity in ("critical", "high") for c in conflicts)
@@ -1485,9 +1558,13 @@ def _reconcile_requirements(
             continue
         valid.append((idx, req))
 
-    by_key: dict[tuple[str, str, str, str], list[tuple[int, BehavioralRequirement]]] = defaultdict(list)
+    by_key: dict[tuple[str, str, str, str], list[tuple[int, BehavioralRequirement]]] = defaultdict(
+        list
+    )
     for idx, req in valid:
-        by_key[(req.state_id, req.observable, req.unit.strip(), req.condition_summary.strip())].append((idx, req))
+        by_key[
+            (req.state_id, req.observable, req.unit.strip(), req.condition_summary.strip())
+        ].append((idx, req))
 
     dropped_indices: set[int] = set()
     for (_st, _obs, _unit, _cond), group in by_key.items():
@@ -1554,7 +1631,12 @@ def _find_exposed_glycan_sequon_indices(
     del heavy_by_idx
     named_atoms = _residue_named_atoms(pose)
     rsa_map = _compute_rsa_map(pose, per_res_sasa)
-    return [idx for idx, _motif in _find_exposed_glycan_sequons(pose, named_atoms, rsa_map, min_asn_rsa=0.20)]
+    return [
+        idx
+        for idx, _motif in _find_exposed_glycan_sequons(
+            pose, named_atoms, rsa_map, min_asn_rsa=0.20
+        )
+    ]
 
 
 def repair_design_spec(
@@ -1590,9 +1672,15 @@ def repair_design_spec(
       ``forbidden_patches`` and ``hard_forbidden`` as immutable and drops conflicting required
       residues.
     """
-    req_list_arg = [required_epitope] if isinstance(required_epitope, str) else list(required_epitope)
-    forb_list_arg = [forbidden_patches] if isinstance(forbidden_patches, str) else list(forbidden_patches)
-    hard_forb_list_arg = [hard_forbidden] if isinstance(hard_forbidden, str) else list(hard_forbidden)
+    req_list_arg = (
+        [required_epitope] if isinstance(required_epitope, str) else list(required_epitope)
+    )
+    forb_list_arg = (
+        [forbidden_patches] if isinstance(forbidden_patches, str) else list(forbidden_patches)
+    )
+    hard_forb_list_arg = (
+        [hard_forbidden] if isinstance(hard_forbidden, str) else list(hard_forbidden)
+    )
 
     before = audit_design_spec(
         target_pose,
@@ -1657,7 +1745,9 @@ def repair_design_spec(
             cone_half_angle_deg=float(glycan_cone_half_angle_deg),
         )
         lbl_to_i = {r.pdb_label: r.index for r in target_pose.residues}
-        glycan_cone_masked_set = {lbl_to_i[m] for m in shield.masked_target_residues if m in lbl_to_i}
+        glycan_cone_masked_set = {
+            lbl_to_i[m] for m in shield.masked_target_residues if m in lbl_to_i
+        }
 
     def _is_glycan_masked(ri: int) -> bool:
         if ri in glycan_cone_masked_set:
@@ -1666,7 +1756,8 @@ def repair_design_spec(
             return False
         c_r = heavy_by_idx[ri]
         return any(
-            si in heavy_by_idx and _min_heavy_dist(c_r, heavy_by_idx[si]) <= float(glycan_proximity_A)
+            si in heavy_by_idx
+            and _min_heavy_dist(c_r, heavy_by_idx[si]) <= float(glycan_proximity_A)
             for si in glycan_seq_indices
         )
 
@@ -1805,7 +1896,9 @@ def repair_design_spec(
     # Pass 4: Paratope span trimming (exact diameter-bounded densest surface patch)
     if len(kept) >= 2:
         centroids = {ri: np.mean(heavy_by_idx[ri], axis=0) for ri in kept if ri in heavy_by_idx}
-        trimmed = _max_clique_within_diameter(kept, centroids, rsa_by_idx, float(max_paratope_span_A))
+        trimmed = _max_clique_within_diameter(
+            kept, centroids, rsa_by_idx, float(max_paratope_span_A)
+        )
         trimmed_set = set(trimmed)
         for ri in kept:
             if ri not in trimmed_set:
@@ -1929,7 +2022,11 @@ def repair_design_spec(
 
     prov = capture_provenance(
         input_sha256=hash_pose(target_pose),
-        parameters={"n_changes": len(changes), "satisfiable": satisfiable, "spec_sha256": repaired_spec.spec_sha256},
+        parameters={
+            "n_changes": len(changes),
+            "satisfiable": satisfiable,
+            "spec_sha256": repaired_spec.spec_sha256,
+        },
     )
     return SpecRepairReport(
         spec=repaired_spec,
@@ -2115,9 +2212,13 @@ def check_epitope_reachability(
         raise ValueError(f"n_directions must be >= 8, got {n_directions}.")
 
     req_list = [required_epitope] if isinstance(required_epitope, str) else list(required_epitope)
-    req_indices = np.flatnonzero(parse_epitope_spec(target_pose, req_list)).tolist() if req_list else []
+    req_indices = (
+        np.flatnonzero(parse_epitope_spec(target_pose, req_list)).tolist() if req_list else []
+    )
     if not req_indices:
-        raise ValueError("check_epitope_reachability requires at least one resolved required_epitope residue.")
+        raise ValueError(
+            "check_epitope_reachability requires at least one resolved required_epitope residue."
+        )
 
     shield = compute_glycan_cone_mask(
         target_pose,
@@ -2186,7 +2287,9 @@ def check_epitope_reachability(
         n_gly = int(np.sum(glycan_ok))
         frac = n_gly / float(n_directions)
         is_reach = frac >= float(min_reachable_fraction) and n_gly >= 1
-        per_res.append(ResidueReachability(res.pdb_label, int(n_directions), n_ster, n_gly, frac, is_reach))
+        per_res.append(
+            ResidueReachability(res.pdb_label, int(n_directions), n_ster, n_gly, frac, is_reach)
+        )
         if is_reach:
             reachable_lbls.append(res.pdb_label)
         else:
@@ -2269,10 +2372,14 @@ def reconcile_chain_residue_numbering(
     qry_chains = [str(query_chain)] if query_chain is not None else list(query_pose.chains)
     for c in ref_chains:
         if c not in set(reference_pose.chains):
-            raise ValueError(f"ref_chain {c!r} not in reference_pose chains {list(reference_pose.chains)}.")
+            raise ValueError(
+                f"ref_chain {c!r} not in reference_pose chains {list(reference_pose.chains)}."
+            )
     for c in qry_chains:
         if c not in set(query_pose.chains):
-            raise ValueError(f"query_chain {c!r} not in query_pose chains {list(query_pose.chains)}.")
+            raise ValueError(
+                f"query_chain {c!r} not in query_pose chains {list(query_pose.chains)}."
+            )
 
     best_match: tuple[float, int, str, str, list[tuple[int, int]]] | None = None
     for rc in ref_chains:
@@ -2418,7 +2525,9 @@ def rescue_design_spec(
     4. Re-audits satisfiability and directional reachability with full provenance.
     """
     req_list = [required_epitope] if isinstance(required_epitope, str) else list(required_epitope)
-    forb_list = [forbidden_patches] if isinstance(forbidden_patches, str) else list(forbidden_patches)
+    forb_list = (
+        [forbidden_patches] if isinstance(forbidden_patches, str) else list(forbidden_patches)
+    )
     hard_list = [hard_forbidden] if isinstance(hard_forbidden, str) else list(hard_forbidden)
 
     before = audit_design_spec(
@@ -2435,12 +2544,18 @@ def rescue_design_spec(
     glycan_set = set(shield.masked_target_residues)
 
     forb_resolved = (
-        [target_pose.residues[i].pdb_label for i in np.flatnonzero(parse_epitope_spec(target_pose, forb_list))]
+        [
+            target_pose.residues[i].pdb_label
+            for i in np.flatnonzero(parse_epitope_spec(target_pose, forb_list))
+        ]
         if forb_list
         else []
     )
     hard_resolved = (
-        [target_pose.residues[i].pdb_label for i in np.flatnonzero(parse_epitope_spec(target_pose, hard_list))]
+        [
+            target_pose.residues[i].pdb_label
+            for i in np.flatnonzero(parse_epitope_spec(target_pose, hard_list))
+        ]
         if hard_list
         else []
     )
@@ -2482,7 +2597,11 @@ def rescue_design_spec(
     elif rescued:
         summary = (
             f"Spec is satisfiable (`{after.verdict}`, {len(after.reconciled_required)} reconciled required"
-            + (f", reachability={reach.verdict} {reach.n_reachable}/{reach.n_required}" if reach else "")
+            + (
+                f", reachability={reach.verdict} {reach.n_reachable}/{reach.n_required}"
+                if reach
+                else ""
+            )
             + ")."
         )
     else:

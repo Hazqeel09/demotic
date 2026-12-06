@@ -45,39 +45,56 @@ class TestProofCarryingTheorems:
 
     def test_sample_complexity_exact_constants_and_refusal(self) -> None:
         # Exact Lean-4 constants at alpha=0.05, delta=0.05: n*=59, Pinsker=97, BH=100
-        cert = dm.certify_sample_complexity(alpha="0.05", delta="0.05", n_observed_negatives=12, observed_fp=0)
+        cert = dm.certify_sample_complexity(
+            alpha="0.05", delta="0.05", n_observed_negatives=12, observed_fp=0
+        )
         assert cert.theorem_id == "certification_samples"
         assert cert.verdict == "refused"
         assert cert.metrics["exact_min_trials"] == 59
         assert cert.metrics["detection_lower_bound_pinsker"] == 97
         assert cert.metrics["detection_lower_bound_bh"] == 100
         assert cert.metrics["halved_rate_zero_violation_prob"] == pytest.approx(0.975**59, rel=1e-4)
-        assert cert.metrics["exact_fpr_upper_bound"] == pytest.approx(1.0 - 0.05 ** (1.0 / 12.0), rel=1e-4)
+        assert cert.metrics["exact_fpr_upper_bound"] == pytest.approx(
+            1.0 - 0.05 ** (1.0 / 12.0), rel=1e-4
+        )
 
         # At n=60: clears n*=59 zero-violation floor but below BH=100 -> warning; at n=100 -> certified!
-        cert_warn = dm.certify_sample_complexity(alpha="0.05", delta="0.05", n_observed_negatives=60, observed_fp=0)
+        cert_warn = dm.certify_sample_complexity(
+            alpha="0.05", delta="0.05", n_observed_negatives=60, observed_fp=0
+        )
         assert cert_warn.verdict == "warning"
-        cert_ok = dm.certify_sample_complexity(alpha="0.05", delta="0.05", n_observed_negatives=100, observed_fp=0)
+        cert_ok = dm.certify_sample_complexity(
+            alpha="0.05", delta="0.05", n_observed_negatives=100, observed_fp=0
+        )
         assert cert_ok.verdict == "certified"
 
         # With observed FP >= 2, Clopper-Pearson upper bound at n=60 exceeds 0.05 -> refused!
-        cert_fp = dm.certify_sample_complexity(alpha="0.05", delta="0.05", n_observed_negatives=60, observed_fp=2)
+        cert_fp = dm.certify_sample_complexity(
+            alpha="0.05", delta="0.05", n_observed_negatives=60, observed_fp=2
+        )
         assert cert_fp.verdict == "refused"
 
     def test_fwer_draws_separability_and_portfolio_saturation(self) -> None:
         # 1. Simultaneous-FWER draw certificate
-        fwer = dm.certify_fwer_draws(n_designs=12, sigma=0.08, margin=0.06, delta=0.05, observed_draws=5)
+        fwer = dm.certify_fwer_draws(
+            n_designs=12, sigma=0.08, margin=0.06, delta=0.05, observed_draws=5
+        )
         assert fwer.verdict == "refused"
         suff = int(fwer.metrics["fwer_per_arm_sufficient_ceil"])
         assert suff > 5
-        fwer_ok = dm.certify_fwer_draws(n_designs=12, sigma=0.08, margin=0.06, delta=0.05, observed_draws=suff)
+        fwer_ok = dm.certify_fwer_draws(
+            n_designs=12, sigma=0.08, margin=0.06, delta=0.05, observed_draws=suff
+        )
         assert fwer_ok.verdict == "certified"
 
         # 2. Sharp ranking envelopes & synthetic-decoy optimism detector
         sep = dm.certify_separability_ceiling(pi=0.05, tv_distance=0.40, observed_roc_auc=0.95)
         assert sep.verdict == "warning"
         assert sep.metrics["exceeds_tv_ceiling"] is True
-        assert sep.metrics["roc_auc_envelope"] == [pytest.approx(0.7, abs=1e-4), pytest.approx(0.82, abs=1e-4)]
+        assert sep.metrics["roc_auc_envelope"] == [
+            pytest.approx(0.7, abs=1e-4),
+            pytest.approx(0.82, abs=1e-4),
+        ]
         assert float(sep.metrics["implied_min_tv_for_observed_auc"]) == pytest.approx(
             1.0 - math.sqrt(0.10), rel=1e-4
         )
@@ -105,12 +122,16 @@ class TestProofCarryingTheorems:
         assert gh.verdict == "impossible"
         assert gh.exact_rational == "99"
         assert gh.bound_value == pytest.approx(0.10 * math.sqrt(0.85 * 99.0), rel=1e-5)
-        assert float(gh.metrics["effective_proxy_error_std"]) == pytest.approx(0.10 * math.sqrt(0.85), rel=1e-4)
+        assert float(gh.metrics["effective_proxy_error_std"]) == pytest.approx(
+            0.10 * math.sqrt(0.85), rel=1e-4
+        )
 
         # 2. Kiefer-Wolfowitz D-optimal active design
         rng = np.random.default_rng(7)
         X = np.hstack([np.ones((20, 1)), rng.normal(size=(20, 3))])
-        dopt = dm.certify_d_optimal_batch(X.tolist(), batch_k=6, batch_correlation_rho=0.5, snr_s=4.0)
+        dopt = dm.certify_d_optimal_batch(
+            X.tolist(), batch_k=6, batch_correlation_rho=0.5, snr_s=4.0
+        )
         assert dopt.verdict == "certified"
         assert float(dopt.metrics["kiefer_wolfowitz_duality_gap"]) < 1e-4
         assert float(dopt.metrics["effective_independent_batch_size"]) < 6.0
@@ -190,7 +211,9 @@ class TestProofCarryingTheorems:
         with pytest.raises(ValueError):
             dm.certify_spherical_separation(required_coords=[])
 
-    @pytest.mark.skipif(not (SOLVED_ROOT / "solved").is_dir(), reason="Sibling ../solved repo not present in CI")
+    @pytest.mark.skipif(
+        not (SOLVED_ROOT / "solved").is_dir(), reason="Sibling ../solved repo not present in CI"
+    )
     def test_differential_exact_agreement_with_solved_repo(self) -> None:
         """When ../solved is present locally, verify exact numerical parity with Lean-4 reference."""
         sys.path.insert(0, str(SOLVED_ROOT))
@@ -233,17 +256,27 @@ class TestProofCarryingTheorems:
         nec_iv = s_thr.product_separable_cost_lower_iv(20, "0.05", kl_boundary) / 20
         suf_iv = s_thr.equal_allocation_per_arm(20, "0.05", "0.07", "0.10")
         assert float(df.metrics["fwer_per_arm_lower"]) == pytest.approx(float(nec_iv.mid), abs=1e-3)
-        assert float(df.metrics["fwer_per_arm_sufficient"]) == pytest.approx(float(suf_iv.mid), abs=1e-3)
+        assert float(df.metrics["fwer_per_arm_sufficient"]) == pytest.approx(
+            float(suf_iv.mid), abs=1e-3
+        )
 
         # 4. Ranking separability ceilings
         ds = dm.certify_separability_ceiling(0.05, 0.40, chi=0.05, bedroc_alpha=20.0)
-        assert ds.metrics["roc_auc_envelope"][1] == pytest.approx(s_sep.tv_auc_ceiling(0.40), abs=1e-4)
-        assert ds.metrics["pr_auc_envelope"][1] == pytest.approx(s_sep.pr_auc_upper(0.05, 0.40), abs=1e-4)
-        assert float(ds.metrics["bedroc_ceiling"]) == pytest.approx(s_sep.bedroc_ceiling(20.0, 0.05, 0.40), abs=1e-4)
+        assert ds.metrics["roc_auc_envelope"][1] == pytest.approx(
+            s_sep.tv_auc_ceiling(0.40), abs=1e-4
+        )
+        assert ds.metrics["pr_auc_envelope"][1] == pytest.approx(
+            s_sep.pr_auc_upper(0.05, 0.40), abs=1e-4
+        )
+        assert float(ds.metrics["bedroc_ceiling"]) == pytest.approx(
+            s_sep.bedroc_ceiling(20.0, 0.05, 0.40), abs=1e-4
+        )
 
         # 5. Hopfield barrier
         dh = dm.certify_selectivity_barrier(8, theta_on="0.90", theta_off="0.01")
-        assert dh.metrics["min_equilibrium_valency"] == s_hop.min_single_species_valency(8, "0.90", "0.01")
+        assert dh.metrics["min_equilibrium_valency"] == s_hop.min_single_species_valency(
+            8, "0.90", "0.01"
+        )
 
         # 6. Goodhart chi^2 and relative ESS
         dg = dm.certify_goodhart_risk(0.12, p_base=[0.5, 0.3, 0.2], q_selected=[0.9, 0.08, 0.02])
@@ -315,7 +348,9 @@ class TestMedicineUnblockersAndWiredCertificates:
     def test_calibrated_three_tier_proteome_safety_screen(self) -> None:
         # 1. Solitary chance 9-mer in a large reference panel -> advisory "moderate", NOT high_autoimmunity_risk!
         query_base = "MGDKERVLNPQRSTWYACDEFGHIKLMNPQRSWYFHKLMNPQ"
-        shared_9mer = query_base[10:19]  # QRSTWYACD (flanked by P and E -> flank with G and K for pure 9-mer!)
+        shared_9mer = query_base[
+            10:19
+        ]  # QRSTWYACD (flanked by P and E -> flank with G and K for pure 9-mer!)
         refs_chance = {
             "HUMAN_CHANCE_9MER": "AAAAAGGGGG" + shared_9mer + "KKKKKTTTTTSSSSS",
             "HUMAN_UNRELATED": "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW",
@@ -358,7 +393,9 @@ class TestMedicineUnblockersAndWiredCertificates:
         refs_mixed2: dict[str, str] = {"HUMAN_UBQ": ubq_seq}
         for i in range(15):
             refs_mixed2[f"DECOY_8MER_{i:02d}"] = "PPPPPP" + mimic2_seq[0:8] + "GGGGGGGGGG"
-        rep_dom = dm.screen_self_similarity(mimic2_seq, reference_sequences=refs_mixed2, align_top_n=5)
+        rep_dom = dm.screen_self_similarity(
+            mimic2_seq, reference_sequences=refs_mixed2, align_top_n=5
+        )
         assert rep_dom.risk_verdict == "high_autoimmunity_risk"
         assert rep_dom.top_hits[0].target_id == "HUMAN_UBQ"
         assert rep_dom.top_hits[0].exact_8mer_hits == 0
@@ -423,7 +460,8 @@ class TestMedicineUnblockersAndWiredCertificates:
         # 2. CalibrationBench.power() & .evaluate() -> certification & separability certificates
         dummy = dm.Pose.from_sequence("ACDEF", device="cpu", name="stub")
         items = [
-            dm.BenchItem(f"p{i}", dummy, 1, "positive_control", f"sp{i}", parent_id=f"P{i}") for i in range(6)
+            dm.BenchItem(f"p{i}", dummy, 1, "positive_control", f"sp{i}", parent_id=f"P{i}")
+            for i in range(6)
         ] + [
             dm.BenchItem(f"n{i}", dummy, 0, "decoy", f"sn{i}", parent_id=f"N{i}") for i in range(10)
         ]
@@ -468,8 +506,7 @@ class TestMedicineUnblockersAndWiredCertificates:
 
         # 6. select_d_optimal_batch -> Kiefer-Wolfowitz duality certificate
         cand_feats = {
-            f"cand_{i:02d}": [float(i), float((i % 4) ** 2), float(math.sin(i))]
-            for i in range(15)
+            f"cand_{i:02d}": [float(i), float((i % 4) ** 2), float(math.sin(i))] for i in range(15)
         }
         dopt_rep = dm.select_d_optimal_batch(
             cand_feats, feature_names=("f0", "f1", "f2"), batch_k=5, batch_correlation_rho=0.4
@@ -523,7 +560,12 @@ class TestProofCarryingAutopilotMCPAndCLI:
 
         r_gly = tb.call(
             "check_glycan_shield",
-            {"pose_id": "ptc", "target_chains": ["E"], "binder_chains": ["I"], "explicit_sites": ["E:192"]},
+            {
+                "pose_id": "ptc",
+                "target_chains": ["E"],
+                "binder_chains": ["I"],
+                "explicit_sites": ["E:192"],
+            },
         )
         assert r_gly.ok is True
         assert r_gly.data["binder_glycan_clash"]["verdict"] == "clashing"
@@ -624,7 +666,9 @@ class TestProofCarryingAutopilotMCPAndCLI:
 
         # P0-2: 0 A direct overlap in audit_design_spec certifies spherical_certificate as 'impossible'
         ptc = dm.Pose.from_file(PTC, device="cpu")
-        direct = dm.audit_design_spec(ptc, required_epitope=["E:192"], hard_forbidden=["E:192"], min_sep_A=10.0)
+        direct = dm.audit_design_spec(
+            ptc, required_epitope=["E:192"], hard_forbidden=["E:192"], min_sep_A=10.0
+        )
         assert direct.spherical_certificate is not None
         assert direct.spherical_certificate.verdict == "impossible"
 
@@ -637,7 +681,9 @@ class TestProofCarryingAutopilotMCPAndCLI:
         cohort_hard: dict[str, list[float]] = {"easy": [0.99] * 20}
         for i in range(19):
             cohort_hard[f"border_{i:02d}"] = [0.66]
-        sc_hard = dm.screen_and_confirm(cohort_hard, sigma_w=0.08, target_threshold=0.65, min_confirm_draws=3)
+        sc_hard = dm.screen_and_confirm(
+            cohort_hard, sigma_w=0.08, target_threshold=0.65, min_confirm_draws=3
+        )
         assert sc_hard.fwer_certificate is not None
         assert sc_hard.fwer_certificate.verdict == "refused"
 
@@ -654,7 +700,9 @@ class TestProofCarryingAutopilotMCPAndCLI:
         assert rep_no6.risk_verdict == "high_autoimmunity_risk"
         assert rep_no6.top_hits[0].target_id == "HUMAN_UBQ"
 
-        rep_custom_k = dm.screen_self_similarity(ubq_seq, reference_sequences={"HUMAN_UBQ": ubq_seq}, kmer_sizes=(5, 9))
+        rep_custom_k = dm.screen_self_similarity(
+            ubq_seq, reference_sequences={"HUMAN_UBQ": ubq_seq}, kmer_sizes=(5, 9)
+        )
         assert rep_custom_k.risk_verdict == "high_autoimmunity_risk"
 
         # P0-6: Exact Fraction boundary (1 - 0.3)^2 == 0.49 NEVER flips to refused!
@@ -672,9 +720,11 @@ class TestProofCarryingAutopilotMCPAndCLI:
         # P0-9: CalibrationBench.power uses effective unique parents and tolerates alpha=0.5
         dummy = dm.Pose.from_sequence("ACDEF", device="cpu", name="stub")
         cloned_items = [
-            dm.BenchItem(f"p{i}", dummy, 1, "positive_control", f"sp{i}", parent_id=f"P{i}") for i in range(6)
+            dm.BenchItem(f"p{i}", dummy, 1, "positive_control", f"sp{i}", parent_id=f"P{i}")
+            for i in range(6)
         ] + [
-            dm.BenchItem(f"n{i}", dummy, 0, "decoy", f"sn{i}", parent_id="CLONE_PARENT") for i in range(100)
+            dm.BenchItem(f"n{i}", dummy, 0, "decoy", f"sn{i}", parent_id="CLONE_PARENT")
+            for i in range(100)
         ]
         cloned_bench = dm.CalibrationBench("cloned_bench", cloned_items)
         pwr_c = cloned_bench.power()
@@ -686,7 +736,10 @@ class TestProofCarryingAutopilotMCPAndCLI:
         # P0-10: check_glycan_shield with binder_chains & omitted target_chains never leaks binder residues
         tb = dm.AgentToolbox(dm.AgentWorkspace(default_device="cpu"))
         assert tb.call("load_pose", {"path": str(PTC), "pose_id": "ptc"}).ok is True
-        r_gs = tb.call("check_glycan_shield", {"pose_id": "ptc", "binder_chains": ["I"], "explicit_sites": ["E:192"]})
+        r_gs = tb.call(
+            "check_glycan_shield",
+            {"pose_id": "ptc", "binder_chains": ["I"], "explicit_sites": ["E:192"]},
+        )
         assert r_gs.ok is True
         masked = r_gs.data["glycan_shield"]["masked_target_residues"]
         assert all(not lbl.startswith("I:") for lbl in masked)

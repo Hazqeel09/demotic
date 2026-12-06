@@ -50,7 +50,9 @@ class FilterGateRule:
     rescue_hint: str
     suggested_tool: str
 
-    def evaluate(self, value: float | None) -> tuple[Literal["passed", "failed", "missing"], float | None]:
+    def evaluate(
+        self, value: float | None
+    ) -> tuple[Literal["passed", "failed", "missing"], float | None]:
         if value is None:
             return "missing", None
         v = float(value)
@@ -76,52 +78,338 @@ class FilterGateRule:
 
 BINDCRAFT_FILTER_PRESETS: dict[str, tuple[FilterGateRule, ...]] = {
     "miniprotein_default": (
-        FilterGateRule("plddt", ">=", 80.0, "0-100", False, "Redesign core packing via inverse_fold or relax_pose.", "inverse_fold"),
-        FilterGateRule("i_ptm", ">=", 0.50, "0-1", False, "Improve interface hotspot complementarity or run multi-draw screen.", "probe_interface_counterfactuals"),
-        FilterGateRule("i_pae", "<=", 10.0, "A", False, "Tighten interface docking geometry or check epitope reachability.", "check_epitope_reachability"),
-        FilterGateRule("dG_separated", "<=", -15.0, "REU", True, "Strengthen hotspot contacts / relieve interface repulsion via repair_pose.", "repair_pose"),
-        FilterGateRule("sc_value", ">=", 0.55, "0-1", True, "Improve steric shape complementarity via pack/relax or interface mutagenesis.", "repair_pose"),
-        FilterGateRule("dSASA_int", ">=", 800.0, "A^2", True, "Expand binder footprint onto exposed hydrophobic patch.", "discover_epitopes"),
-        FilterGateRule("n_hbonds", ">=", 3.0, "count", True, "Introduce interfacial polar anchors without burying unsatisfied donors.", "probe_interface_counterfactuals"),
-        FilterGateRule("delta_unsat_hbonds", "<=", 4.0, "count", True, "Eliminate buried unsatisfied polar atoms (dBUNS) via steer_pose or repair_pose.", "steer_pose"),
-        FilterGateRule("clashscore", "<=", 15.0, "clashes/1000", True, "Run refine_structure_portfolio (POCS + Pack + OpenMM) to remove clashes.", "refine_structure_portfolio"),
+        FilterGateRule(
+            "plddt",
+            ">=",
+            80.0,
+            "0-100",
+            False,
+            "Redesign core packing via inverse_fold or relax_pose.",
+            "inverse_fold",
+        ),
+        FilterGateRule(
+            "i_ptm",
+            ">=",
+            0.50,
+            "0-1",
+            False,
+            "Improve interface hotspot complementarity or run multi-draw screen.",
+            "probe_interface_counterfactuals",
+        ),
+        FilterGateRule(
+            "i_pae",
+            "<=",
+            10.0,
+            "A",
+            False,
+            "Tighten interface docking geometry or check epitope reachability.",
+            "check_epitope_reachability",
+        ),
+        FilterGateRule(
+            "dG_separated",
+            "<=",
+            -15.0,
+            "REU",
+            True,
+            "Strengthen hotspot contacts / relieve interface repulsion via repair_pose.",
+            "repair_pose",
+        ),
+        FilterGateRule(
+            "sc_value",
+            ">=",
+            0.55,
+            "0-1",
+            True,
+            "Improve steric shape complementarity via pack/relax or interface mutagenesis.",
+            "repair_pose",
+        ),
+        FilterGateRule(
+            "dSASA_int",
+            ">=",
+            800.0,
+            "A^2",
+            True,
+            "Expand binder footprint onto exposed hydrophobic patch.",
+            "discover_epitopes",
+        ),
+        FilterGateRule(
+            "n_hbonds",
+            ">=",
+            3.0,
+            "count",
+            True,
+            "Introduce interfacial polar anchors without burying unsatisfied donors.",
+            "probe_interface_counterfactuals",
+        ),
+        FilterGateRule(
+            "delta_unsat_hbonds",
+            "<=",
+            4.0,
+            "count",
+            True,
+            "Eliminate buried unsatisfied polar atoms (dBUNS) via steer_pose or repair_pose.",
+            "steer_pose",
+        ),
+        FilterGateRule(
+            "clashscore",
+            "<=",
+            15.0,
+            "clashes/1000",
+            True,
+            "Run refine_structure_portfolio (POCS + Pack + OpenMM) to remove clashes.",
+            "refine_structure_portfolio",
+        ),
     ),
     "peptide_strict": (
-        FilterGateRule("plddt", ">=", 70.0, "0-100", False, "Stabilize peptide helicity or cyclization.", "inverse_fold"),
-        FilterGateRule("i_ptm", ">=", 0.45, "0-1", False, "Anchor peptide into target groove hotspots.", "probe_interface_counterfactuals"),
-        FilterGateRule("i_pae", "<=", 12.0, "A", False, "Increase multi-draw verification.", "screen_and_confirm"),
-        FilterGateRule("dG_separated", "<=", -10.0, "REU", True, "Optimize anchor side chains via repair_pose.", "repair_pose"),
-        FilterGateRule("sc_value", ">=", 0.55, "0-1", True, "Refine peptide-pocket steric packing.", "refine_structure_portfolio"),
-        FilterGateRule("dSASA_int", ">=", 450.0, "A^2", True, "Deepen groove engagement.", "dock_pose"),
-        FilterGateRule("n_hbonds", ">=", 2.0, "count", True, "Add backbone/sidechain H-bond anchors.", "probe_interface_counterfactuals"),
-        FilterGateRule("delta_unsat_hbonds", "<=", 3.0, "count", True, "Resolve buried polar donors via steer_pose.", "steer_pose"),
-        FilterGateRule("clashscore", "<=", 15.0, "clashes/1000", True, "Run refine_structure_portfolio.", "refine_structure_portfolio"),
+        FilterGateRule(
+            "plddt",
+            ">=",
+            70.0,
+            "0-100",
+            False,
+            "Stabilize peptide helicity or cyclization.",
+            "inverse_fold",
+        ),
+        FilterGateRule(
+            "i_ptm",
+            ">=",
+            0.45,
+            "0-1",
+            False,
+            "Anchor peptide into target groove hotspots.",
+            "probe_interface_counterfactuals",
+        ),
+        FilterGateRule(
+            "i_pae",
+            "<=",
+            12.0,
+            "A",
+            False,
+            "Increase multi-draw verification.",
+            "screen_and_confirm",
+        ),
+        FilterGateRule(
+            "dG_separated",
+            "<=",
+            -10.0,
+            "REU",
+            True,
+            "Optimize anchor side chains via repair_pose.",
+            "repair_pose",
+        ),
+        FilterGateRule(
+            "sc_value",
+            ">=",
+            0.55,
+            "0-1",
+            True,
+            "Refine peptide-pocket steric packing.",
+            "refine_structure_portfolio",
+        ),
+        FilterGateRule(
+            "dSASA_int", ">=", 450.0, "A^2", True, "Deepen groove engagement.", "dock_pose"
+        ),
+        FilterGateRule(
+            "n_hbonds",
+            ">=",
+            2.0,
+            "count",
+            True,
+            "Add backbone/sidechain H-bond anchors.",
+            "probe_interface_counterfactuals",
+        ),
+        FilterGateRule(
+            "delta_unsat_hbonds",
+            "<=",
+            3.0,
+            "count",
+            True,
+            "Resolve buried polar donors via steer_pose.",
+            "steer_pose",
+        ),
+        FilterGateRule(
+            "clashscore",
+            "<=",
+            15.0,
+            "clashes/1000",
+            True,
+            "Run refine_structure_portfolio.",
+            "refine_structure_portfolio",
+        ),
     ),
     "peptide_relaxed": (
-        FilterGateRule("dG_separated", "<=", -6.0, "REU", True, "Optimize hotspot interactions via repair_pose.", "repair_pose"),
-        FilterGateRule("sc_value", ">=", 0.45, "0-1", True, "Pack and relax interface.", "refine_structure_portfolio"),
-        FilterGateRule("dSASA_int", ">=", 350.0, "A^2", True, "Increase contact area.", "dock_pose"),
-        FilterGateRule("delta_unsat_hbonds", "<=", 5.0, "count", True, "Satisfy buried polar atoms.", "steer_pose"),
-        FilterGateRule("clashscore", "<=", 25.0, "clashes/1000", True, "Run refine_structure_portfolio.", "refine_structure_portfolio"),
+        FilterGateRule(
+            "dG_separated",
+            "<=",
+            -6.0,
+            "REU",
+            True,
+            "Optimize hotspot interactions via repair_pose.",
+            "repair_pose",
+        ),
+        FilterGateRule(
+            "sc_value",
+            ">=",
+            0.45,
+            "0-1",
+            True,
+            "Pack and relax interface.",
+            "refine_structure_portfolio",
+        ),
+        FilterGateRule(
+            "dSASA_int", ">=", 350.0, "A^2", True, "Increase contact area.", "dock_pose"
+        ),
+        FilterGateRule(
+            "delta_unsat_hbonds",
+            "<=",
+            5.0,
+            "count",
+            True,
+            "Satisfy buried polar atoms.",
+            "steer_pose",
+        ),
+        FilterGateRule(
+            "clashscore",
+            "<=",
+            25.0,
+            "clashes/1000",
+            True,
+            "Run refine_structure_portfolio.",
+            "refine_structure_portfolio",
+        ),
     ),
     "challenging_glycoprotein": (
-        FilterGateRule("plddt", ">=", 70.0, "0-100", False, "Verify monomer fold stability.", "diagnose_pose"),
-        FilterGateRule("i_ptm", ">=", 0.40, "0-1", False, "Re-check GlycoSHIELD reachability and switch patch.", "discover_epitopes"),
-        FilterGateRule("dG_separated", "<=", -10.0, "REU", True, "Optimize interface energetics via repair_pose.", "repair_pose"),
-        FilterGateRule("sc_value", ">=", 0.50, "0-1", True, "Improve shape complementarity.", "refine_structure_portfolio"),
-        FilterGateRule("dSASA_int", ">=", 600.0, "A^2", True, "Target wider exposed glycan-free patch.", "discover_epitopes"),
-        FilterGateRule("delta_unsat_hbonds", "<=", 6.0, "count", True, "Reduce buried unsatisfied H-bonds.", "steer_pose"),
-        FilterGateRule("clashscore", "<=", 20.0, "clashes/1000", True, "Run refine_structure_portfolio.", "refine_structure_portfolio"),
+        FilterGateRule(
+            "plddt", ">=", 70.0, "0-100", False, "Verify monomer fold stability.", "diagnose_pose"
+        ),
+        FilterGateRule(
+            "i_ptm",
+            ">=",
+            0.40,
+            "0-1",
+            False,
+            "Re-check GlycoSHIELD reachability and switch patch.",
+            "discover_epitopes",
+        ),
+        FilterGateRule(
+            "dG_separated",
+            "<=",
+            -10.0,
+            "REU",
+            True,
+            "Optimize interface energetics via repair_pose.",
+            "repair_pose",
+        ),
+        FilterGateRule(
+            "sc_value",
+            ">=",
+            0.50,
+            "0-1",
+            True,
+            "Improve shape complementarity.",
+            "refine_structure_portfolio",
+        ),
+        FilterGateRule(
+            "dSASA_int",
+            ">=",
+            600.0,
+            "A^2",
+            True,
+            "Target wider exposed glycan-free patch.",
+            "discover_epitopes",
+        ),
+        FilterGateRule(
+            "delta_unsat_hbonds",
+            "<=",
+            6.0,
+            "count",
+            True,
+            "Reduce buried unsatisfied H-bonds.",
+            "steer_pose",
+        ),
+        FilterGateRule(
+            "clashscore",
+            "<=",
+            20.0,
+            "clashes/1000",
+            True,
+            "Run refine_structure_portfolio.",
+            "refine_structure_portfolio",
+        ),
     ),
     "antibody_vhh": (
-        FilterGateRule("plddt", ">=", 80.0, "0-100", False, "Audit CDR-H3 loop conformation and IMGT framework.", "analyze_antibody"),
-        FilterGateRule("i_ptm", ">=", 0.50, "0-1", False, "Run cross-family verification across Boltz-2 & Chai-1.", "screen_and_confirm"),
-        FilterGateRule("dG_separated", "<=", -14.0, "REU", True, "Affinity-mature CDR paratope via alanine_scan + repair_pose.", "repair_pose"),
-        FilterGateRule("sc_value", ">=", 0.58, "0-1", True, "Optimize CDR shape complementarity.", "refine_structure_portfolio"),
-        FilterGateRule("dSASA_int", ">=", 700.0, "A^2", True, "Broaden CDR contact footprint.", "analyze_antibody"),
-        FilterGateRule("n_hbonds", ">=", 3.0, "count", True, "Add CDR H-bond anchors.", "probe_interface_counterfactuals"),
-        FilterGateRule("delta_unsat_hbonds", "<=", 4.0, "count", True, "Eliminate buried unsatisfied polar CDR residues.", "steer_pose"),
-        FilterGateRule("clashscore", "<=", 15.0, "clashes/1000", True, "Run refine_structure_portfolio.", "refine_structure_portfolio"),
+        FilterGateRule(
+            "plddt",
+            ">=",
+            80.0,
+            "0-100",
+            False,
+            "Audit CDR-H3 loop conformation and IMGT framework.",
+            "analyze_antibody",
+        ),
+        FilterGateRule(
+            "i_ptm",
+            ">=",
+            0.50,
+            "0-1",
+            False,
+            "Run cross-family verification across Boltz-2 & Chai-1.",
+            "screen_and_confirm",
+        ),
+        FilterGateRule(
+            "dG_separated",
+            "<=",
+            -14.0,
+            "REU",
+            True,
+            "Affinity-mature CDR paratope via alanine_scan + repair_pose.",
+            "repair_pose",
+        ),
+        FilterGateRule(
+            "sc_value",
+            ">=",
+            0.58,
+            "0-1",
+            True,
+            "Optimize CDR shape complementarity.",
+            "refine_structure_portfolio",
+        ),
+        FilterGateRule(
+            "dSASA_int",
+            ">=",
+            700.0,
+            "A^2",
+            True,
+            "Broaden CDR contact footprint.",
+            "analyze_antibody",
+        ),
+        FilterGateRule(
+            "n_hbonds",
+            ">=",
+            3.0,
+            "count",
+            True,
+            "Add CDR H-bond anchors.",
+            "probe_interface_counterfactuals",
+        ),
+        FilterGateRule(
+            "delta_unsat_hbonds",
+            "<=",
+            4.0,
+            "count",
+            True,
+            "Eliminate buried unsatisfied polar CDR residues.",
+            "steer_pose",
+        ),
+        FilterGateRule(
+            "clashscore",
+            "<=",
+            15.0,
+            "clashes/1000",
+            True,
+            "Run refine_structure_portfolio.",
+            "refine_structure_portfolio",
+        ),
     ),
 }
 
@@ -190,10 +478,14 @@ class BindCraftFilterReport:
         }
 
 
-def export_bindcraft_filter_json(preset: BindCraftPresetName = "miniprotein_default") -> dict[str, Any]:
+def export_bindcraft_filter_json(
+    preset: BindCraftPresetName = "miniprotein_default",
+) -> dict[str, Any]:
     """Export a Demotic filter preset in standard BindCraft ``*_filters.json`` format."""
     if preset not in BINDCRAFT_FILTER_PRESETS:
-        raise ValueError(f"Unknown preset {preset!r}; expected one of {sorted(BINDCRAFT_FILTER_PRESETS)}.")
+        raise ValueError(
+            f"Unknown preset {preset!r}; expected one of {sorted(BINDCRAFT_FILTER_PRESETS)}."
+        )
     mapping = {
         "plddt": "Average_pLDDT",
         "i_ptm": "Average_i_pTM",
@@ -212,7 +504,9 @@ def export_bindcraft_filter_json(preset: BindCraftPresetName = "miniprotein_defa
     return out
 
 
-def load_bindcraft_filter_json(path_or_dict: str | Path | Mapping[str, Any]) -> tuple[FilterGateRule, ...]:
+def load_bindcraft_filter_json(
+    path_or_dict: str | Path | Mapping[str, Any],
+) -> tuple[FilterGateRule, ...]:
     """Import a standard BindCraft ``*_filters.json`` file or dict into Demotic ``FilterGateRule``s."""
     raw = (
         json.loads(Path(path_or_dict).read_text(encoding="utf-8"))
@@ -272,7 +566,9 @@ def evaluate_bindcraft_filters(
         preset_label = "custom_bindcraft"
     else:
         if preset not in BINDCRAFT_FILTER_PRESETS:
-            raise ValueError(f"Unknown preset {preset!r}; expected one of {sorted(BINDCRAFT_FILTER_PRESETS)}.")
+            raise ValueError(
+                f"Unknown preset {preset!r}; expected one of {sorted(BINDCRAFT_FILTER_PRESETS)}."
+            )
         rules = BINDCRAFT_FILTER_PRESETS[preset]
         preset_label = preset
 
@@ -342,7 +638,11 @@ def evaluate_bindcraft_filters(
     # FunnelDocking.lean capture parameters (tagged input_fidelity='inspired_by' so it
     # NEVER self-reports as a formal CERTIFIED bound!).
     dg_mag = max(0.1, -eval_metrics.get("dG_separated", -10.0) / 10.0)
-    roughness = max(0.05, 0.1 * eval_metrics.get("delta_unsat_hbonds", 1.0) + 0.02 * eval_metrics.get("clashscore", 0.0))
+    roughness = max(
+        0.05,
+        0.1 * eval_metrics.get("delta_unsat_hbonds", 1.0)
+        + 0.02 * eval_metrics.get("clashscore", 0.0),
+    )
     funnel_cert = tag_certificate_input_epistemics(
         certify_docking_funnel(
             funnel_slope_tan_beta=round(dg_mag, 4),

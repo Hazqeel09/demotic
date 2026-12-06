@@ -81,7 +81,11 @@ def target_z_score(
 
     ori_mean = float(np.mean(d_ori))
     ori_med = float(np.median(d_ori))
-    z = (s_ori - ori_mean) / d_std if d_std > 1e-12 else (0.0 if s_ori == ori_mean else math.copysign(10.0, s_ori - ori_mean))
+    z = (
+        (s_ori - ori_mean) / d_std
+        if d_std > 1e-12
+        else (0.0 if s_ori == ori_mean else math.copysign(10.0, s_ori - ori_mean))
+    )
     # Modified Z-score (Iglewicz & Hoaglin 1993): scale MAD by 1.4826 (= 1 / 0.6745)
     mad_scale = 1.4826 * d_mad if d_mad > 1e-12 else d_std
     rz = (s_ori - ori_med) / mad_scale if mad_scale > 1e-12 else z
@@ -123,7 +127,9 @@ class ShrinkageEstimate:
     raw_se: float
     shrunk_mean: float
     shrunk_se: float
-    shrinkage_weight: float  # weight placed on raw observation in [0, 1] (0 = full shrinkage to prior)
+    shrinkage_weight: (
+        float  # weight placed on raw observation in [0, 1] (0 = full shrinkage to prior)
+    )
     prior_mean: float
 
     def to_dict(self) -> dict[str, object]:
@@ -160,7 +166,11 @@ def hierarchical_shrinkage(
     ses_list: list[float] = []
     for k, val in observations.items():
         names.append(str(k))
-        if isinstance(val, tuple) and len(val) == 2 and all(isinstance(x, (int, float, np.number)) for x in val):
+        if (
+            isinstance(val, tuple)
+            and len(val) == 2
+            and all(isinstance(x, (int, float, np.number)) for x in val)
+        ):
             means_list.append(float(val[0]))
             ses_list.append(max(0.0, float(val[1])))
         else:

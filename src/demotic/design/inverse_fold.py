@@ -110,7 +110,10 @@ class CallableInverseFolder:
 
     def __init__(
         self,
-        fn: Callable[[Pose, Sequence[str], int, float, Sequence[str], int], list[tuple[dict[str, str], float | None]]],
+        fn: Callable[
+            [Pose, Sequence[str], int, float, Sequence[str], int],
+            list[tuple[dict[str, str], float | None]],
+        ],
         *,
         name: str = "callable_inverse_folder",
     ) -> None:
@@ -206,7 +209,9 @@ class PhysicsInverseFolder:
                 if aa != wt:
                     requests.append((r.index, AA1_TO_AA3[aa]))
 
-        ddg_by_site: dict[int, dict[str, float]] = {r.index: {AA3_TO_AA1[r.res_name]: 0.0} for r in active_sites}
+        ddg_by_site: dict[int, dict[str, float]] = {
+            r.index: {AA3_TO_AA1[r.res_name]: 0.0} for r in active_sites
+        }
         if requests:
             scan_res = _run_batched_mutations(
                 pose,
@@ -320,25 +325,42 @@ class ProteinMPNNBackend:
                 cmd = [self.python_executable, str(self.repo_path / "protein_mpnn_run.py")]
             else:
                 cmd = ["protein_mpnn_run"]
-            cmd.extend([
-                "--pdb_path", str(pdb_path),
-                "--pdb_path_chains", " ".join(design_chains),
-                "--fixed_positions_jsonl", str(fixed_jsonl),
-                "--out_folder", str(out_dir),
-                "--num_seq_per_target", str(int(n)),
-                "--sampling_temp", str(float(temperature)),
-                "--seed", str(int(seed)),
-                "--model_name", self.model_name,
-                "--batch_size", "1",
-            ])
+            cmd.extend(
+                [
+                    "--pdb_path",
+                    str(pdb_path),
+                    "--pdb_path_chains",
+                    " ".join(design_chains),
+                    "--fixed_positions_jsonl",
+                    str(fixed_jsonl),
+                    "--out_folder",
+                    str(out_dir),
+                    "--num_seq_per_target",
+                    str(int(n)),
+                    "--sampling_temp",
+                    str(float(temperature)),
+                    "--seed",
+                    str(int(seed)),
+                    "--model_name",
+                    self.model_name,
+                    "--batch_size",
+                    "1",
+                ]
+            )
             proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=600.0)
             if proc.returncode != 0:
-                raise RuntimeError(f"ProteinMPNN failed (exit {proc.returncode}): {proc.stderr[:400]}")
+                raise RuntimeError(
+                    f"ProteinMPNN failed (exit {proc.returncode}): {proc.stderr[:400]}"
+                )
 
             fa_files = sorted((out_dir / "seqs").glob("*.fa"))
             if not fa_files:
                 raise RuntimeError(f"ProteinMPNN produced no FASTA output in {out_dir / 'seqs'}.")
-            lines = [ln.strip() for ln in fa_files[0].read_text(encoding="utf-8").splitlines() if ln.strip()]
+            lines = [
+                ln.strip()
+                for ln in fa_files[0].read_text(encoding="utf-8").splitlines()
+                if ln.strip()
+            ]
             results: list[tuple[dict[str, str], float | None]] = []
             # Skip entry 0 (native reference header/sequence)
             for idx in range(2, len(lines), 2):
@@ -375,7 +397,9 @@ def inverse_fold(
         raise ValueError("inverse_fold requires at least one design chain.")
     missing = set(design_chains) - set(pose.chains)
     if missing:
-        raise ValueError(f"Design chain(s) {sorted(missing)} not found in Pose (available: {pose.chains}).")
+        raise ValueError(
+            f"Design chain(s) {sorted(missing)} not found in Pose (available: {pose.chains})."
+        )
     if n < 1:
         raise ValueError(f"n must be >= 1, got {n}.")
     temps = tuple(float(t) for t in temperatures)
@@ -384,7 +408,9 @@ def inverse_fold(
 
     folder: InverseFolder = backend if backend is not None else PhysicsInverseFolder()
     native_by_chain = {ch: pose.sequence(ch) for ch in design_chains}
-    sfxn = ScoreFunction.beta2016(device=pose.device, param_db=pose.param_db) if build_poses else None
+    sfxn = (
+        ScoreFunction.beta2016(device=pose.device, param_db=pose.param_db) if build_poses else None
+    )
 
     samples: list[InverseFoldSample] = []
     per_temp_n = max(1, int(math.ceil(int(n) / len(temps))))
@@ -425,7 +451,9 @@ def inverse_fold(
             if build_poses and sfxn is not None:
                 flat_seq = "".join(full_chars)
                 if not np.any(pose.ligand_mask) and len(flat_seq) == pose.n_residues:
-                    built_pose = MutateSequenceMover(flat_seq, scorefxn=sfxn, seed=int(seed) + sample_idx).apply(pose)
+                    built_pose = MutateSequenceMover(
+                        flat_seq, scorefxn=sfxn, seed=int(seed) + sample_idx
+                    ).apply(pose)
                     built_pose.name = f"{pose.name}_inv{sample_idx}"
                     score_val = float(sfxn.score(built_pose))
                 else:
@@ -439,7 +467,13 @@ def inverse_fold(
                         des = cmap.get(ch, "")
                         for r_idx, aa in zip(by_ch_idx.get(ch, []), des, strict=False):
                             if aa != cur.residues[r_idx].aa1 and aa in CANONICAL_AA1:
-                                cur = MutateResidueMover(r_idx, aa, repack_radius=4.5, scorefxn=sfxn, seed=int(seed) + sample_idx).apply(cur)
+                                cur = MutateResidueMover(
+                                    r_idx,
+                                    aa,
+                                    repack_radius=4.5,
+                                    scorefxn=sfxn,
+                                    seed=int(seed) + sample_idx,
+                                ).apply(cur)
                     built_pose = cur
                     score_val = float(sfxn.score(built_pose))
 
@@ -571,7 +605,9 @@ def evaluate_sequence_vs_backbone(
 
     impr = nat_dg - best_dg  # positive means redesigned sequence improved (lowered) dG_separated
     if best_dg <= dg_pass_threshold and nat_dg > dg_pass_threshold:
-        diag: Literal["backbone_bottleneck", "sequence_improvable", "native_near_optimal"] = "sequence_improvable"
+        diag: Literal["backbone_bottleneck", "sequence_improvable", "native_near_optimal"] = (
+            "sequence_improvable"
+        )
         expl = (
             f"Sequence defect confirmed: native dG={nat_dg:.2f} REU failed threshold {dg_pass_threshold:.1f}, "
             f"but inverse-folded `{best_id}` reached {best_dg:.2f} REU (improvement {impr:+.2f} REU) on the SAME backbone."

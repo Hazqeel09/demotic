@@ -124,7 +124,9 @@ class TestAntibodyVHHAndEpitopePhysics:
 class TestDBTLClosedLoopAndActiveLearning:
     """Prospective wet-lab judge audit, autonomous rule updates, censoring-aware GP & Kriging Believer."""
 
-    def test_dbtl_ledger_persistence_prospective_audit_and_rule_rewriting(self, tmp_path: Path) -> None:
+    def test_dbtl_ledger_persistence_prospective_audit_and_rule_rewriting(
+        self, tmp_path: Path
+    ) -> None:
         ledger_path = tmp_path / "campaign_dbtl.jsonl"
         ledger = dm.DBTLLedger(ledger_path)
         rng = np.random.default_rng(7)
@@ -308,12 +310,16 @@ class TestCoDesignCampaignAnd24ToolAgent:
         ext_dir.mkdir()
         shutil.copy(PTC, ext_dir / "design_model_0.pdb")
         n_res = ptc.n_residues
-        np.savez(ext_dir / "pae_design_model_0.npz", pae=np.full((n_res, n_res), 4.0, dtype=np.float32))
+        np.savez(
+            ext_dir / "pae_design_model_0.npz", pae=np.full((n_res, n_res), 4.0, dtype=np.float32)
+        )
         np.savez(ext_dir / "plddt_design_model_0.npz", plddt=np.full(n_res, 0.90, dtype=np.float32))
         (ext_dir / "confidence_design_model_0.json").write_text(
             json.dumps({"iptm": 0.85, "ptm": 0.88}), encoding="utf-8"
         )
-        adapter = dm.DirectoryProposalAdapter([ext_dir, PTC], generator_name="boltz_ext", device="cpu")
+        adapter = dm.DirectoryProposalAdapter(
+            [ext_dir, PTC], generator_name="boltz_ext", device="cpu"
+        )
         r1 = campaign.run_round([adapter], round_id=1, n_per_generator=2, select_k=2)
         assert r1.selection_mode == "active_learning"
         assert r1.active_learning_report is not None
@@ -325,7 +331,9 @@ class TestCoDesignCampaignAnd24ToolAgent:
         assert len(tb.tool_names) >= 24
 
         # 1. analyze_antibody on real 1MEL VHH crystal structure
-        r_load = tb.call("load_pose", {"path": str(MEL), "chains": ["A", "L"], "pose_id": "vhh_1mel"})
+        r_load = tb.call(
+            "load_pose", {"path": str(MEL), "chains": ["A", "L"], "pose_id": "vhh_1mel"}
+        )
         assert r_load.ok
         r_ab = tb.call("analyze_antibody", {"pose_id": "vhh_1mel"})
         assert r_ab.ok
@@ -369,8 +377,19 @@ class TestCoDesignCampaignAnd24ToolAgent:
                 "assays": [
                     {"design_id": "d1", "value": 8.0, "higher_is_better": False, "is_hit": True},
                     {"design_id": "d2", "value": 25.0, "higher_is_better": False, "is_hit": True},
-                    {"design_id": "d3", "value": 5000.0, "higher_is_better": False, "is_hit": False},
-                    {"design_id": "d4", "value": 10000.0, "higher_is_better": False, "censoring": "right_censored", "is_hit": False},
+                    {
+                        "design_id": "d3",
+                        "value": 5000.0,
+                        "higher_is_better": False,
+                        "is_hit": False,
+                    },
+                    {
+                        "design_id": "d4",
+                        "value": 10000.0,
+                        "higher_is_better": False,
+                        "censoring": "right_censored",
+                        "is_hit": False,
+                    },
                 ],
                 "batch_size": 1,
                 "acquisition": "ei",

@@ -124,7 +124,9 @@ class TestDifferentiablePhysicsSteering:
         )
         # Push a terminal sidechain atom slightly into a nearby non-bonded residue (preserving all peptide bonds)
         sabotaged_arr.coord[sc_idx[5]] = sabotaged_arr.coord[sc_idx[50]] + np.array([0.8, 0.0, 0.0])
-        sabotaged = dm.Pose.from_atom_array(sabotaged_arr, device="cpu", no_opt_h=True, name="ubq_clash")
+        sabotaged = dm.Pose.from_atom_array(
+            sabotaged_arr, device="cpu", no_opt_h=True, name="ubq_clash"
+        )
 
         srep = guide.steer_pose(sabotaged, n_steps=20, lr=0.04, tether_weight=0.1)
         assert srep.final_loss < srep.initial_loss
@@ -203,7 +205,9 @@ class TestMultiStateLandscapePHSwitchAndEscape:
         assert tb.call("load_pose", {"path": str(PTC), "pose_id": "ptc"}).ok
         assert tb.call("load_pose", {"path": str(UBQ), "pose_id": "ubq"}).ok
 
-        r_solv = tb.call("analyze_solvation", {"pose_id": "ptc", "interface": "E_I", "grid_spacing": 1.0})
+        r_solv = tb.call(
+            "analyze_solvation", {"pose_id": "ptc", "interface": "E_I", "grid_spacing": 1.0}
+        )
         assert r_solv.ok and r_solv.data["polar_desolvation_penalty"]["value"] > 0.0
 
         r_steer = tb.call("steer_pose", {"pose_id": "ubq", "n_steps": 5, "output_pose_id": "ubq_s"})

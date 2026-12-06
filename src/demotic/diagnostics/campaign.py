@@ -236,7 +236,9 @@ class CampaignReport:
         if advice_lines:
             lines.extend(["", "### Spec-Level & Counterfactual Guidance", ""])
             for b in advice_lines[:6]:
-                lines.append(f"- **`{b.gate_name}` ({b.failure_regime}):** {b.actionable_spec_advice}")
+                lines.append(
+                    f"- **`{b.gate_name}` ({b.failure_regime}):** {b.actionable_spec_advice}"
+                )
 
         if self.regional_attributions:
             lines.extend(["", "## 2. Structural Regions Driving Cohort Defects", ""])
@@ -251,7 +253,9 @@ class CampaignReport:
             lines.extend(["", "## 3. Recurring Defect Residues Across Cohort", ""])
             for res, dt, cnt in self.recurring_defect_residues[:10]:
                 pct = 100.0 * cnt / max(self.n_designs, 1)
-                lines.append(f"- `{res}` (`{dt}`): present in **{cnt}/{self.n_designs}** designs ({pct:.0f}%)")
+                lines.append(
+                    f"- `{res}` (`{dt}`): present in **{cnt}/{self.n_designs}** designs ({pct:.0f}%)"
+                )
 
         lines.extend(["", "## 4. Pareto Frontier Candidates", ""])
         obj_cols = list(self.objectives.keys())
@@ -364,7 +368,9 @@ def compute_constrained_pareto_ranks(
                 continue
             for pos in range(1, k - 1):
                 if np.isfinite(crowding[order[pos]]):
-                    crowding[order[pos]] += (obj[order[pos + 1], col] - obj[order[pos - 1], col]) / span
+                    crowding[order[pos]] += (
+                        obj[order[pos + 1], col] - obj[order[pos - 1], col]
+                    ) / span
 
     return ranks, crowding
 
@@ -410,7 +416,9 @@ class ShortlistCandidate:
             "cluster_id": self.cluster_id,
             "constrained_pareto_rank": self.constrained_pareto_rank,
             "crowding_distance": (
-                None if not np.isfinite(self.crowding_distance) else round(self.crowding_distance, 4)
+                None
+                if not np.isfinite(self.crowding_distance)
+                else round(self.crowding_distance, 4)
             ),
             "min_distance_to_selected": round(self.min_distance_to_selected, 4),
             "metrics": {k: round(v, 4) for k, v in self.metrics.items()},
@@ -579,7 +587,9 @@ def select_diverse_shortlist(
     obj_dirs = [campaign.objectives[o] for o in obj_names]
     mat = np.array([[e.metrics[o] for o in obj_names] for e in feasible], dtype=np.float64)
     soft_viol = np.array([float(e.n_fail) for e in feasible], dtype=np.float64)
-    c_ranks, c_crowd = compute_constrained_pareto_ranks(mat, obj_dirs, constraint_violations=soft_viol)
+    c_ranks, c_crowd = compute_constrained_pareto_ranks(
+        mat, obj_dirs, constraint_violations=soft_viol
+    )
 
     n_f = len(feasible)
     sim_mat = np.eye(n_f, dtype=np.float64)
@@ -612,7 +622,9 @@ def select_diverse_shortlist(
             if ni not in pose_by_name and ni not in seq_by_name:
                 span = np.ptp(mat, axis=0)
                 span = np.where(span > 1e-9, span, 1.0)
-                dist_norm = float(np.linalg.norm((mat[i] - mat[j]) / span) / np.sqrt(len(obj_names)))
+                dist_norm = float(
+                    np.linalg.norm((mat[i] - mat[j]) / span) / np.sqrt(len(obj_names))
+                )
                 sim_val = float(np.exp(-2.0 * dist_norm))
                 clone_flag = False
             else:
@@ -640,7 +652,12 @@ def select_diverse_shortlist(
     # Greedy Pareto-ordered cluster assignment (medoid = best Pareto candidate seeds each cluster)
     pareto_order = sorted(
         range(n_f),
-        key=lambda idx: (int(c_ranks[idx]), -float(c_crowd[idx]), feasible[idx].n_fail, feasible[idx].name),
+        key=lambda idx: (
+            int(c_ranks[idx]),
+            -float(c_crowd[idx]),
+            feasible[idx].n_fail,
+            feasible[idx].name,
+        ),
     )
     cluster_of = [-1] * n_f
     clusters_idx: dict[int, list[int]] = {}
@@ -955,8 +972,7 @@ class CampaignAnalyzer:
         ranks, crowding = compute_pareto_ranks_and_crowding(mat, obj_dirs)
 
         bucket_reports = [
-            diagnose_failure_bucket(design_name=rep.pose_name, diagnostic=rep)
-            for rep in reports
+            diagnose_failure_bucket(design_name=rep.pose_name, diagnostic=rep) for rep in reports
         ]
         bucket_summary = summarize_cohort_buckets(bucket_reports)
 

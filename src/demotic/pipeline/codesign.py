@@ -498,9 +498,7 @@ class CoDesignCampaign:
         tested_assays = self.ledger.latest_assays(self.assay_name)
         n_tested_in_ledger = sum(1 for did in tested_assays if did in self.ledger.designs)
         untested_this_round = [
-            self.ledger.designs[p.design_id]
-            for p in proposals
-            if p.design_id not in tested_assays
+            self.ledger.designs[p.design_id] for p in proposals if p.design_id not in tested_assays
         ]
 
         al_report: ActiveLearningReport | None = None

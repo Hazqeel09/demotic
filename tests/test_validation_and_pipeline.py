@@ -34,7 +34,9 @@ def _square_or_fail(x: int) -> int:
 
 
 class TestProvenance:
-    def test_universal_provenance_stamp_and_strict_clean_git(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_universal_provenance_stamp_and_strict_clean_git(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         p = dm.Pose.from_file(UBQ, device="cpu")
         stamp = dm.capture_provenance(pose=p, parameters={"mode": "test"})
         assert stamp.demotic_version == dm.__version__
@@ -63,7 +65,9 @@ class TestProvenance:
 
         # Reports embed provenance
         ptc = dm.Pose.from_file(PTC, device="cpu")
-        ir = dm.InterfaceAnalyzer("E_I", pack_separated=False, compute_sc=False, compute_packstat_metric=False).analyze(ptc)
+        ir = dm.InterfaceAnalyzer(
+            "E_I", pack_separated=False, compute_sc=False, compute_packstat_metric=False
+        ).analyze(ptc)
         assert ir.provenance is not None and ir.provenance.input_sha256 == dm.hash_pose(ptc)
 
         dr = dm.DesignDoctor().diagnose(p)
@@ -138,7 +142,9 @@ class TestDecoysAndCertification:
         assert by_kind["greasy_interface"].n_mutations >= 3
         greasy_aas = {"I", "L", "V", "F", "W", "M"}
         wt_greasy = sum(1 for a in wt_seq_i if a in greasy_aas)
-        dec_greasy = sum(1 for a in by_kind["greasy_interface"].pose.sequence("I") if a in greasy_aas)
+        dec_greasy = sum(
+            1 for a in by_kind["greasy_interface"].pose.sequence("I") if a in greasy_aas
+        )
         assert dec_greasy > wt_greasy
 
         # Charge swap flips charges
@@ -234,7 +240,9 @@ class TestReproducibilityAndEnsemble:
         assert rel_rep.identical_pair_fraction == 0.0
         assert rel_rep.icc_1_1 is not None and rel_rep.icc_1_1 > 0.95
         assert rel_rep.verdict == "stochastic_reliable"
-        assert rel_rep.mdd_95 == pytest.approx(1.959963984540054 * np.sqrt(2.0) * rel_rep.within_std, rel=1e-6)
+        assert rel_rep.mdd_95 == pytest.approx(
+            1.959963984540054 * np.sqrt(2.0) * rel_rep.within_std, rel=1e-6
+        )
 
         # 3. Stochastic scorer whose noise swamps between-input signal -> 'stochastic_noisy'
         rng_bad = np.random.default_rng(456)
@@ -247,13 +255,15 @@ class TestReproducibilityAndEnsemble:
         assert bad_rep.icc_1_1 is not None and bad_rep.icc_1_1 < 0.50
 
         # 4. Generic score_ensemble with floors and Wilson 95% CI
-        draws_seq = iter([
-            {"ipsae": 0.72, "dg": -22.0},
-            {"ipsae": 0.68, "dg": -18.0},
-            {"ipsae": 0.55, "dg": -19.0},
-            {"ipsae": 0.75, "dg": -25.0},
-            {"ipsae": 0.70, "dg": -12.0},
-        ])
+        draws_seq = iter(
+            [
+                {"ipsae": 0.72, "dg": -22.0},
+                {"ipsae": 0.68, "dg": -18.0},
+                {"ipsae": 0.55, "dg": -19.0},
+                {"ipsae": 0.75, "dg": -25.0},
+                {"ipsae": 0.70, "dg": -12.0},
+            ]
+        )
         ens = dm.score_ensemble(
             lambda _x: next(draws_seq),
             "design_1",
@@ -291,14 +301,18 @@ class TestSmartShortlistingAndAttribution:
         # 1: infeasible (viol=1.0), best raw score -> MUST still be dominated by feasible 0!
         # 2: infeasible (viol=3.0), even better raw score -> dominated by both 0 and 1!
         # 3: feasible (viol=0), trade-off non-dominated with 0
-        vals = np.array([
-            [-10.0, 0.70],
-            [-50.0, 0.95],
-            [-90.0, 0.99],
-            [-15.0, 0.65],
-        ])
+        vals = np.array(
+            [
+                [-10.0, 0.70],
+                [-50.0, 0.95],
+                [-90.0, 0.99],
+                [-15.0, 0.65],
+            ]
+        )
         viols = np.array([0.0, 1.0, 3.0, 0.0])
-        ranks, _ = dm.compute_constrained_pareto_ranks(vals, ["min", "max"], constraint_violations=viols)
+        ranks, _ = dm.compute_constrained_pareto_ranks(
+            vals, ["min", "max"], constraint_violations=viols
+        )
         assert ranks[0] == 1 and ranks[3] == 1  # both feasible trade-offs on front 1
         assert ranks[1] == 2  # lower violation infeasible on front 2
         assert ranks[2] == 3  # higher violation infeasible on front 3
@@ -312,7 +326,9 @@ class TestSmartShortlistingAndAttribution:
         near_mut.name = "ubq_r42a"
 
         # Sequence-distinct design (scrambled sequence -> low SeqID, same fold -> test with high tm_threshold or seq_id)
-        dec = dm.make_decoys(ubq, kinds=("sequence_scramble",), n_per_kind=1, repack=True, seed=9)[0].pose
+        dec = dm.make_decoys(ubq, kinds=("sequence_scramble",), n_per_kind=1, repack=True, seed=9)[
+            0
+        ].pose
         dec.name = "ubq_scrambled"
 
         poses = [ubq, clone1, near_mut, dec]
@@ -390,7 +406,10 @@ class TestSmartShortlistingAndAttribution:
         ipsae_bn = next(b for b in camp.bottlenecks if b.gate_name == "ipsae_min")
         assert ipsae_bn.fail_rate == pytest.approx(1.0)
         assert ipsae_bn.failure_regime == "systemic_spec_mismatch"
-        assert "over-constrained" in ipsae_bn.actionable_spec_advice or "epitope" in ipsae_bn.actionable_spec_advice
+        assert (
+            "over-constrained" in ipsae_bn.actionable_spec_advice
+            or "epitope" in ipsae_bn.actionable_spec_advice
+        )
         assert len(camp.regional_attributions) >= 1
         assert "Spec-Level & Counterfactual Guidance" in camp.to_markdown()
 
@@ -423,11 +442,13 @@ class TestConformalPrefilterLadder:
             tier_calls["t3"] += 1
             return x[2]
 
-        ladder = dm.PrefilterLadder([
-            dm.PrefilterTier("coarse_geom", s1, higher_is_better=True, cost_hint_ms=1.0),
-            dm.PrefilterTier("fast_energy", s2, higher_is_better=True, cost_hint_ms=15.0),
-            dm.PrefilterTier("full_interface", s3, higher_is_better=True, cost_hint_ms=200.0),
-        ])
+        ladder = dm.PrefilterLadder(
+            [
+                dm.PrefilterTier("coarse_geom", s1, higher_is_better=True, cost_hint_ms=1.0),
+                dm.PrefilterTier("fast_energy", s2, higher_is_better=True, cost_hint_ms=15.0),
+                dm.PrefilterTier("full_interface", s3, higher_is_better=True, cost_hint_ms=200.0),
+            ]
+        )
         cal_rep = ladder.calibrate(cal_pos, cal_neg, min_recall=0.90)
         assert cal_rep.empirical_cascade_recall >= 0.88
         assert cal_rep.overall_neg_rejection_rate > 0.70
@@ -472,7 +493,9 @@ class TestResumableBatchRunner:
                 raise RuntimeError("Transient boom on 3")
             return x * 10
 
-        runner = dm.BatchRunner(worker, checkpoint_path=ckpt, isolation="inprocess", retry_failed=False)
+        runner = dm.BatchRunner(
+            worker, checkpoint_path=ckpt, isolation="inprocess", retry_failed=False
+        )
         r1 = runner.run({"a": 1, "b": 2, "c": 3, "d": 4})
         assert r1.n_succeeded == 3
         assert r1.n_failed == 1
@@ -491,7 +514,9 @@ class TestResumableBatchRunner:
             calls.append(x)
             return x * 10
 
-        runner2 = dm.BatchRunner(fixed_worker, checkpoint_path=ckpt, isolation="inprocess", retry_failed=True)
+        runner2 = dm.BatchRunner(
+            fixed_worker, checkpoint_path=ckpt, isolation="inprocess", retry_failed=True
+        )
         r2 = runner2.run({"a": 1, "b": 22, "c": 3, "d": 4})  # b changed 2 -> 22!
         assert r2.n_succeeded == 4
         assert r2.n_resumed_from_checkpoint == 2  # a and d reused; b invalidated; c retried!

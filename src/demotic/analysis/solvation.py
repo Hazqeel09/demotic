@@ -57,10 +57,10 @@ WaterSiteClass = Literal["bridging_favorable", "polar_satisfied", "frustrated_ap
 # IMPORTANT: ASP desolvation computes the solvent-transfer free energy term ONLY and does NOT
 # subtract compensating intermolecular H-bond or electrostatic stabilization across the interface.
 _ASP_CAL_MOL_A2: dict[str, float] = {
-    "C": 12.0,        # Wesson & Eisenberg (1992)
-    "S": -18.0,       # Wesson & Eisenberg (1992)
-    "N": -116.0,      # Wesson & Eisenberg (1992)
-    "O": -116.0,      # Wesson & Eisenberg (1992)
+    "C": 12.0,  # Wesson & Eisenberg (1992)
+    "S": -18.0,  # Wesson & Eisenberg (1992)
+    "N": -116.0,  # Wesson & Eisenberg (1992)
+    "O": -116.0,  # Wesson & Eisenberg (1992)
     "N_POS": -186.0,  # Wesson & Eisenberg (1992): Lys NZ, Arg NH1/NH2/NE
     "O_NEG": -175.0,  # Wesson & Eisenberg (1992): Asp OD1/OD2, Glu OE1/OE2
     # Heuristic ligand heteroatom extensions (not in original W&E 1992 protein table):
@@ -72,20 +72,35 @@ _ASP_CAL_MOL_A2: dict[str, float] = {
 }
 
 _VDW_RADII: dict[str, float] = {
-    "C": 1.70, "N": 1.55, "O": 1.52, "S": 1.80, "P": 1.80, "F": 1.47, "CL": 1.75, "BR": 1.85, "I": 1.98,
+    "C": 1.70,
+    "N": 1.55,
+    "O": 1.52,
+    "S": 1.80,
+    "P": 1.80,
+    "F": 1.47,
+    "CL": 1.75,
+    "BR": 1.85,
+    "I": 1.98,
 }
 
 # 14 unit rays (6 octahedral axes + 8 cubic diagonals) for solid-angle cavity enclosure verification
 _INV_SQRT3 = 1.0 / np.sqrt(3.0)
 _ENCLOSURE_RAYS = np.array(
     [
-        [1.0, 0.0, 0.0], [-1.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0], [0.0, -1.0, 0.0],
-        [0.0, 0.0, 1.0], [0.0, 0.0, -1.0],
-        [_INV_SQRT3, _INV_SQRT3, _INV_SQRT3], [_INV_SQRT3, _INV_SQRT3, -_INV_SQRT3],
-        [_INV_SQRT3, -_INV_SQRT3, _INV_SQRT3], [_INV_SQRT3, -_INV_SQRT3, -_INV_SQRT3],
-        [-_INV_SQRT3, _INV_SQRT3, _INV_SQRT3], [-_INV_SQRT3, _INV_SQRT3, -_INV_SQRT3],
-        [-_INV_SQRT3, -_INV_SQRT3, _INV_SQRT3], [-_INV_SQRT3, -_INV_SQRT3, -_INV_SQRT3],
+        [1.0, 0.0, 0.0],
+        [-1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, -1.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [0.0, 0.0, -1.0],
+        [_INV_SQRT3, _INV_SQRT3, _INV_SQRT3],
+        [_INV_SQRT3, _INV_SQRT3, -_INV_SQRT3],
+        [_INV_SQRT3, -_INV_SQRT3, _INV_SQRT3],
+        [_INV_SQRT3, -_INV_SQRT3, -_INV_SQRT3],
+        [-_INV_SQRT3, _INV_SQRT3, _INV_SQRT3],
+        [-_INV_SQRT3, _INV_SQRT3, -_INV_SQRT3],
+        [-_INV_SQRT3, -_INV_SQRT3, _INV_SQRT3],
+        [-_INV_SQRT3, -_INV_SQRT3, -_INV_SQRT3],
     ],
     dtype=np.float64,
 )
@@ -117,7 +132,9 @@ def _pdb_atom_fmt(name: str) -> str:
     return s[:4] if len(s) >= 4 else f" {s:<3s}"
 
 
-def _per_heavy_atom_sasa(pose: Pose, probe_radius: float = 1.4) -> tuple[np.ndarray, list[tuple[str, str, str, str, np.ndarray]]]:
+def _per_heavy_atom_sasa(
+    pose: Pose, probe_radius: float = 1.4
+) -> tuple[np.ndarray, list[tuple[str, str, str, str, np.ndarray]]]:
     """Return ``(sasa [M], meta[(pdb_label, res_name, atom_name, element, xyz)])`` for heavy atoms."""
     try:
         import freesasa
@@ -145,7 +162,11 @@ def _per_heavy_atom_sasa(pose: Pose, probe_radius: float = 1.4) -> tuple[np.ndar
     ):
         ch_s = str(ch).strip() or "A"
         if ch_s not in chain_slot_map:
-            slot = ch_s if len(ch_s) == 1 else chain_slot_chars[len(chain_slot_map) % len(chain_slot_chars)]
+            slot = (
+                ch_s
+                if len(ch_s) == 1
+                else chain_slot_chars[len(chain_slot_map) % len(chain_slot_chars)]
+            )
             chain_slot_map[ch_s] = slot
         ic_s = str(ic).strip()
         rn_s = str(rname).strip()
@@ -160,7 +181,9 @@ def _per_heavy_atom_sasa(pose: Pose, probe_radius: float = 1.4) -> tuple[np.ndar
             float(xyz[1]),
             float(xyz[2]),
         )
-        meta.append((f"{ch_s}:{int(rnum)}{ic_s}", rn_s, an_s, el_s, np.asarray(xyz, dtype=np.float64)))
+        meta.append(
+            (f"{ch_s}:{int(rnum)}{ic_s}", rn_s, an_s, el_s, np.asarray(xyz, dtype=np.float64))
+        )
     params = freesasa.Parameters()
     params.setProbeRadius(float(probe_radius))
     res = freesasa.calc(struct, params)
@@ -297,7 +320,9 @@ def analyze_interface_solvation(
     actual_pose = pose.pose if isinstance(pose, PredictedComplex) else pose
     pa, pb = parse_interface_spec(actual_pose, interface)
     chains_a, chains_b = list(pa), list(pb)
-    iface_label = interface if isinstance(interface, str) else f"{''.join(chains_a)}_{''.join(chains_b)}"
+    iface_label = (
+        interface if isinstance(interface, str) else f"{''.join(chains_a)}_{''.join(chains_b)}"
+    )
 
     # Isolate strictly the A+B complex for bound SASA so spectator chains in multi-chain ASUs
     # never contaminate buried SASA or ASP desolvation energies!
@@ -426,9 +451,13 @@ def analyze_interface_solvation(
                         + _ENCLOSURE_RAYS[None, :, None, :] * ray_steps[None, None, :, None]
                     )
                     d_probes, _ = tree_all.query(probes.reshape(-1, 3), k=1)
-                    d_probes = d_probes.reshape(len(void_cand), len(_ENCLOSURE_RAYS), len(ray_steps))
+                    d_probes = d_probes.reshape(
+                        len(void_cand), len(_ENCLOSURE_RAYS), len(ray_steps)
+                    )
                     ray_hit = np.any(d_probes <= 2.35, axis=2)  # (M, 14)
-                    buried_mask = np.sum(ray_hit, axis=1) >= 9  # >= 64% of 4*pi solid angle enclosed
+                    buried_mask = (
+                        np.sum(ray_hit, axis=1) >= 9
+                    )  # >= 64% of 4*pi solid angle enclosed
                     void_pts = void_cand[buried_mask]
                 else:
                     void_pts = void_cand
@@ -436,7 +465,7 @@ def analyze_interface_solvation(
                 clusters = _cluster_void_points(void_pts, cluster_cutoff=step * 1.85)
                 tree_pol_a = cKDTree(np.asarray(polar_a_list)) if polar_a_list else None
                 tree_pol_b = cKDTree(np.asarray(polar_b_list)) if polar_b_list else None
-                voxel_vol = step ** 3
+                voxel_vol = step**3
 
                 site_id = 0
                 for comp in clusters:
@@ -458,13 +487,17 @@ def analyze_interface_solvation(
                     nb = len(tree_pol_b.query_ball_point(center, r=3.6)) if tree_pol_b else 0
                     if na >= 1 and nb >= 1:
                         wclass: WaterSiteClass = "bridging_favorable"
-                        pen = -1.25 * min(n_waters_est, 3)  # stabilizing H-bond bridge across interface
+                        pen = -1.25 * min(
+                            n_waters_est, 3
+                        )  # stabilizing H-bond bridge across interface
                     elif (na + nb) >= 2:
                         wclass = "polar_satisfied"
                         pen = -0.25 * min(n_waters_est, 3)
                     else:
                         wclass = "frustrated_apolar_cavity"
-                        pen = +1.85 * min(n_waters_est, 4)  # geometric heuristic penalty for apolar enclosed cavity
+                        pen = +1.85 * min(
+                            n_waters_est, 4
+                        )  # geometric heuristic penalty for apolar enclosed cavity
                     water_sites.append(
                         InterfacialWaterSite(
                             site_id=site_id,
@@ -489,7 +522,11 @@ def analyze_interface_solvation(
 
     prov = capture_provenance(
         input_sha256=hash_pose(actual_pose),
-        parameters={"interface": iface_label, "grid_spacing": grid_spacing, "probe_radius": probe_radius},
+        parameters={
+            "interface": iface_label,
+            "grid_spacing": grid_spacing,
+            "probe_radius": probe_radius,
+        },
     )
     return SolvationReport(
         pose_name=actual_pose.name,

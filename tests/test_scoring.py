@@ -78,12 +78,14 @@ class TestTmolScoreFunction:
         """Verify PyTorch autograd gradients against numerical central finite differences."""
         pose = Pose.from_sequence("ACDEF", device="cpu")
         sfxn = ScoreFunction.beta2016(device="cpu")
-        restraint = RestraintSet([
-            HarmonicCoordinateRestraint([0, 1, 2], pose.coords[:3] + 0.5, k=2.0),
-            HarmonicDistanceRestraint(0, 10, target_distance=5.0, k=3.0),
-            FlatBottomDistanceRestraint(0, 15, lower=2.0, upper=4.0, k=2.0),
-            DihedralRestraint(0, 1, 2, 3, target_rad=1.0, k=1.5),
-        ])
+        restraint = RestraintSet(
+            [
+                HarmonicCoordinateRestraint([0, 1, 2], pose.coords[:3] + 0.5, k=2.0),
+                HarmonicDistanceRestraint(0, 10, target_distance=5.0, k=3.0),
+                FlatBottomDistanceRestraint(0, 15, lower=2.0, upper=4.0, k=2.0),
+                DihedralRestraint(0, 1, 2, 3, target_rad=1.0, k=1.5),
+            ]
+        )
 
         _, grad = sfxn.score_and_grad(pose, restraint=restraint)
         assert grad.shape == pose.coords.shape
@@ -120,7 +122,10 @@ class TestOpenMMScoreFunction:
         bd = omm.score_breakdown(pose)
         assert np.isfinite(bd.total_kcal_mol)
         assert np.isclose(
-            bd.bonded_kcal_mol + bd.nonbonded_kcal_mol + bd.gb_solvation_kcal_mol + bd.restraint_kcal_mol,
+            bd.bonded_kcal_mol
+            + bd.nonbonded_kcal_mol
+            + bd.gb_solvation_kcal_mol
+            + bd.restraint_kcal_mol,
             bd.total_kcal_mol,
             atol=1e-2,
         )

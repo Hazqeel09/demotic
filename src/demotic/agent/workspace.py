@@ -201,9 +201,7 @@ class AgentWorkspace:
     def get(self, pose_id: str) -> Pose:
         if pose_id not in self._poses:
             avail = sorted(self._poses.keys())
-            raise KeyError(
-                f"Unknown pose_id {pose_id!r}. Available pose handles: {avail}."
-            )
+            raise KeyError(f"Unknown pose_id {pose_id!r}. Available pose handles: {avail}.")
         return self._poses[pose_id]
 
     def get_prediction(self, pose_id: str) -> PredictedComplex | None:
@@ -506,7 +504,9 @@ class AgentWorkspace:
                 )
             declared_chain = manifest.get("ledger_chain_sha256")
             if not isinstance(declared_chain, list) or declared_chain != act_chain:
-                raise ValueError("Snapshot ledger_chain_sha256 missing or does not match recomputed entry hash chain.")
+                raise ValueError(
+                    "Snapshot ledger_chain_sha256 missing or does not match recomputed entry hash chain."
+                )
 
         latest_ledger_sha_by_pose: dict[str, str] = {}
         for le in raw_ledger:
@@ -529,7 +529,11 @@ class AgentWorkspace:
             for row in manifest.get("poses", []):
                 pid = str(row["pose_id"])
                 row_sha = row.get("sha256")
-                if pid in latest_ledger_sha_by_pose and isinstance(row_sha, str) and row_sha != latest_ledger_sha_by_pose[pid]:
+                if (
+                    pid in latest_ledger_sha_by_pose
+                    and isinstance(row_sha, str)
+                    and row_sha != latest_ledger_sha_by_pose[pid]
+                ):
                     raise ValueError(
                         f"Snapshot ledger/pose mismatch for {pid!r}: manifest sha256={row_sha[:12]} "
                         f"!= ledger sha256={latest_ledger_sha_by_pose[pid][:12]}."

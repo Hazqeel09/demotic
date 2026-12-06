@@ -47,7 +47,9 @@ class ProteinArchBlock:
         if not self.block_id or not self.block_id.strip():
             raise ValueError("ProteinArchBlock.block_id must be non-empty.")
         if self.n_params < 0:
-            raise ValueError(f"Block {self.block_id!r}: n_params must be >= 0, got {self.n_params}.")
+            raise ValueError(
+                f"Block {self.block_id!r}: n_params must be >= 0, got {self.n_params}."
+            )
         if self.train_only and self.external_teacher:
             # Allowed (e.g. offline teacher distillation), keep explicit accounting
             pass
@@ -84,7 +86,9 @@ class ProteinArchSpec:
         seen: set[str] = set()
         for b in self.blocks:
             if b.block_id in seen:
-                raise ValueError(f"Duplicate block_id {b.block_id!r} in ProteinArchSpec {self.arch_name!r}.")
+                raise ValueError(
+                    f"Duplicate block_id {b.block_id!r} in ProteinArchSpec {self.arch_name!r}."
+                )
             seen.add(b.block_id)
 
     @property
@@ -189,9 +193,7 @@ def compare_arch_specs(
     removed = tuple(sorted(set(b_map) - set(c_map)))
     modified = tuple(
         sorted(
-            bid
-            for bid in (set(b_map) & set(c_map))
-            if b_map[bid].to_dict() != c_map[bid].to_dict()
+            bid for bid in (set(b_map) & set(c_map)) if b_map[bid].to_dict() != c_map[bid].to_dict()
         )
     )
     b_rt = max(baseline.true_runtime_params, 1)

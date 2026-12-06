@@ -262,12 +262,16 @@ def compute_interface_confidence(
     if interface is None:
         raise ValueError("interface must be provided (e.g. 'E_I' or (['E'], ['I'])).")
     if pae is None:
-        raise ValueError("PAE matrix is required (pass `pae` or a PredictedComplex containing PAE).")
+        raise ValueError(
+            "PAE matrix is required (pass `pae` or a PredictedComplex containing PAE)."
+        )
 
     n_res = actual_pose.n_residues
     pae_mat = np.asarray(pae, dtype=np.float64)
     if pae_mat.shape != (n_res, n_res):
-        raise ValueError(f"PAE matrix shape {pae_mat.shape} does not match Pose n_residues={n_res}.")
+        raise ValueError(
+            f"PAE matrix shape {pae_mat.shape} does not match Pose n_residues={n_res}."
+        )
     if not np.all(np.isfinite(pae_mat)):
         raise ValueError("PAE array must contain only finite values.")
 
@@ -276,7 +280,9 @@ def compute_interface_confidence(
     if plddt is not None:
         plddt_arr = np.asarray(plddt, dtype=np.float64)
         if plddt_arr.shape != (n_res,):
-            raise ValueError(f"pLDDT shape {plddt_arr.shape} does not match Pose n_residues={n_res}.")
+            raise ValueError(
+                f"pLDDT shape {plddt_arr.shape} does not match Pose n_residues={n_res}."
+            )
         if not np.all(np.isfinite(plddt_arr)):
             raise ValueError("pLDDT array must contain only finite values.")
         # Auto-normalize [0, 1] pLDDT (Boltz-2) -> [0, 100]
@@ -313,7 +319,9 @@ def compute_interface_confidence(
         row_counts = valid.sum(axis=1)
         has_valid = row_counts > 0
         ipsae_chn_byres = np.zeros(na, dtype=np.float64)
-        ipsae_chn_byres[has_valid] = (ptm_chn * valid).sum(axis=1)[has_valid] / row_counts[has_valid]
+        ipsae_chn_byres[has_valid] = (ptm_chn * valid).sum(axis=1)[has_valid] / row_counts[
+            has_valid
+        ]
         ipsae_chn = float(np.max(ipsae_chn_byres))
 
         # ipsae_d0dom: unique residues on both sides having at least one pair < pae_cutoff
@@ -321,14 +329,18 @@ def compute_interface_confidence(
         d0_dom = _calc_d0(n0_dom, nucleic_acid=nucleic_acid)
         ptm_dom = _ptm_kernel(sub_pae, d0_dom)
         ipsae_dom_byres = np.zeros(na, dtype=np.float64)
-        ipsae_dom_byres[has_valid] = (ptm_dom * valid).sum(axis=1)[has_valid] / row_counts[has_valid]
+        ipsae_dom_byres[has_valid] = (ptm_dom * valid).sum(axis=1)[has_valid] / row_counts[
+            has_valid
+        ]
         ipsae_dom = float(np.max(ipsae_dom_byres))
 
         # ipsae_d0res (Dunbrack primary ipSAE): per-residue d0 from row_counts[i]
         d0_res = _calc_d0_array(row_counts, nucleic_acid=nucleic_acid)
         ptm_res = _ptm_kernel(sub_pae, d0_res[:, None])
         ipsae_res_byres = np.zeros(na, dtype=np.float64)
-        ipsae_res_byres[has_valid] = (ptm_res * valid).sum(axis=1)[has_valid] / row_counts[has_valid]
+        ipsae_res_byres[has_valid] = (ptm_res * valid).sum(axis=1)[has_valid] / row_counts[
+            has_valid
+        ]
         best_row = int(np.argmax(ipsae_res_byres))
         ipsae_res = float(ipsae_res_byres[best_row])
         d0_best = float(d0_res[best_row])
@@ -393,9 +405,7 @@ def compute_interface_confidence(
         return float(((lis_pae_cutoff - sub_pae[m]) / lis_pae_cutoff).mean())
 
     lis = 0.5 * (_lis_from_mask(pae_ab) + _lis_from_mask(pae_ba))
-    clis = 0.5 * (
-        _lis_from_mask(pae_ab, contact_mask) + _lis_from_mask(pae_ba, contact_mask.T)
-    )
+    clis = 0.5 * (_lis_from_mask(pae_ab, contact_mask) + _lis_from_mask(pae_ba, contact_mask.T))
     ilis = float(math.sqrt(max(0.0, lis * clis)))
 
     return ConfidenceReport(

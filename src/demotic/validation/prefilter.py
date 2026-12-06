@@ -129,7 +129,9 @@ class LadderCalibrationReport:
         ]
         for t in self.tiers:
             op = ">=" if t.higher_is_better else "<="
-            cut = "PASS ALL (underpowered)" if t.conservative_pass_all else f"{op} {t.threshold:.4f}"
+            cut = (
+                "PASS ALL (underpowered)" if t.conservative_pass_all else f"{op} {t.threshold:.4f}"
+            )
             lines.append(
                 f"| `{t.name}` | `{cut}` | {t.alpha_allocated:.4f} | "
                 f"{t.empirical_tier_recall:.1%} | {t.empirical_neg_rejection_rate:.1%} | {t.mean_cost_ms:.2f} |"
@@ -256,7 +258,9 @@ class PrefilterLadder:
             pos_raw = np.array([float(tier.scorer(x)) for x in positives], dtype=np.float64)
             neg_raw = np.array([float(tier.scorer(x)) for x in negatives], dtype=np.float64)
             if not bool(np.all(np.isfinite(pos_raw))) or not bool(np.all(np.isfinite(neg_raw))):
-                raise ValueError(f"Tier {tier.name!r} produced non-finite (NaN/Inf) scores during calibration.")
+                raise ValueError(
+                    f"Tier {tier.name!r} produced non-finite (NaN/Inf) scores during calibration."
+                )
             dt_ms = (time.perf_counter() - t0) * 1000.0 / max(n_pos + n_neg, 1)
             cost_ms = float(tier.cost_hint_ms) if tier.cost_hint_ms is not None else dt_ms
             tier_costs_ms.append(max(cost_ms, 1e-4))
@@ -352,7 +356,9 @@ class PrefilterLadder:
         speedup = full_cost / max(cascade_cost, 1e-9)
 
         prov = capture_provenance(
-            input_sha256=hash_payload({"tiers": [t.name for t in self.tiers], "n_pos": n_pos, "n_neg": n_neg}),
+            input_sha256=hash_payload(
+                {"tiers": [t.name for t in self.tiers], "n_pos": n_pos, "n_neg": n_neg}
+            ),
             parameters={
                 "min_recall": min_recall,
                 "budget_allocation": budget_allocation,

@@ -47,7 +47,9 @@ def certify_wyman_ph_switch(
         raise ValueError(f"Require ph_low < ph_high, got ph_low={ph_lo}, ph_high={ph_hi}.")
     k_sites = check_int("n_ionizable_sites", n_ionizable_sites, low=1)
     dpka = check_finite_float("delta_pka", delta_pka, low=0.0)
-    ret_min = check_finite_float("min_neutral_retention", min_neutral_retention, low=0.0, high=1.0, strict_low=True)
+    ret_min = check_finite_float(
+        "min_neutral_retention", min_neutral_retention, low=0.0, high=1.0, strict_low=True
+    )
 
     delta_ph = ph_hi - ph_lo
     h1 = 10.0 ** (-ph_hi)
@@ -134,7 +136,10 @@ def certify_wyman_ph_switch(
         exact_rational=None,
         summary=summary,
         actionable_fix=fix,
-        assumptions=("Independent or linked Wyman protonation polynomials", "Isothermal acid-base equilibrium"),
+        assumptions=(
+            "Independent or linked Wyman protonation polynomials",
+            "Isothermal acid-base equilibrium",
+        ),
         metrics=metrics,
     )
 
@@ -151,11 +156,14 @@ def certify_preorganization(
     beta: float = 1.0,
     rigidify_subset: Sequence[int] | None = None,
     max_reorg_penalty: float | None = None,
-    cs_if_rates: tuple[RationalLike, RationalLike, RationalLike, RationalLike, RationalLike] | None = None,
+    cs_if_rates: tuple[RationalLike, RationalLike, RationalLike, RationalLike, RationalLike]
+    | None = None,
 ) -> TheoremCertificate:
     """Exact Boltzmann reorganization decomposition, subspace rigidification shift, and CS/IF flux ratio."""
     if not unbound_energies or len(unbound_energies) != len(interaction_energies):
-        raise ValueError("unbound_energies and interaction_energies must be non-empty and equal length.")
+        raise ValueError(
+            "unbound_energies and interaction_energies must be non-empty and equal length."
+        )
     b = check_finite_float("beta", beta, low=0.0, strict_low=True)
     e0 = [check_finite_float("e0", x) for x in unbound_energies]
     v_int = [check_finite_float("v_int", x) for x in interaction_energies]
@@ -195,7 +203,9 @@ def certify_preorganization(
     if rigidify_subset is not None:
         if not rigidify_subset:
             raise ValueError("rigidify_subset must be non-empty when provided.")
-        idx_set = sorted({check_int("subset_idx", i, low=0, high=len(e0) - 1) for i in rigidify_subset})
+        idx_set = sorted(
+            {check_int("subset_idx", i, low=0, high=len(e0) - 1) for i in rigidify_subset}
+        )
         p_a = sum(p0[i] for i in idx_set)
         q_a = sum(p1[i] for i in idx_set)
         _, f0_sub = _boltz([e0[i] for i in idx_set])
@@ -212,12 +222,19 @@ def certify_preorganization(
 
     exact_rat: str | None = None
     if cs_if_rates is not None:
-        k1f, k2f, o1f, o2f, cf = (to_fraction(n, v) for n, v in zip(("k1", "k2*", "kon1", "kon2", "c"), cs_if_rates, strict=True))
+        k1f, k2f, o1f, o2f, cf = (
+            to_fraction(n, v)
+            for n, v in zip(("k1", "k2*", "kon1", "kon2", "c"), cs_if_rates, strict=True)
+        )
         if any(x <= 0 for x in (k1f, k2f, o1f, o2f, cf)):
             raise ValueError("All CS/IF kinetic rates and concentration must be > 0.")
         flux_ratio = (k1f * o2f * (k2f + o1f * cf)) / (k2f * o1f * (k1f + o2f * cf))
         exact_rat = f"{flux_ratio.numerator}/{flux_ratio.denominator}"
-        dominant = "conformational_selection" if flux_ratio > 1 else ("induced_fit" if flux_ratio < 1 else "balanced")
+        dominant = (
+            "conformational_selection"
+            if flux_ratio > 1
+            else ("induced_fit" if flux_ratio < 1 else "balanced")
+        )
         crossover: float | None = None
         if (o2f - o1f) * (k2f - k1f) > 0:
             c_star = (k1f * k2f * (o2f - o1f)) / (o1f * o2f * (k2f - k1f))
@@ -274,7 +291,10 @@ def certify_preorganization(
         exact_rational=exact_rat,
         summary=summary,
         actionable_fix=fix,
-        assumptions=("Boltzmann equilibrium unbound/bound ensembles", "Finite discrete conformational support"),
+        assumptions=(
+            "Boltzmann equilibrium unbound/bound ensembles",
+            "Finite discrete conformational support",
+        ),
         metrics=metrics,
     )
 
@@ -346,7 +366,10 @@ def certify_allosteric_coupling(
     if cascade_couplings_kbt is not None:
         if not cascade_couplings_kbt:
             raise ValueError("cascade_couplings_kbt must be non-empty when provided.")
-        js = [check_finite_float("coupling_kbt", j, low=0.0, strict_low=True) for j in cascade_couplings_kbt]
+        js = [
+            check_finite_float("coupling_kbt", j, low=0.0, strict_low=True)
+            for j in cascade_couplings_kbt
+        ]
         non_unif = math.prod(math.tanh(j / 4.0) for j in js)
         mean_j = sum(js) / len(js)
         cascade_unif = math.tanh(mean_j / 4.0) ** len(js)
@@ -365,13 +388,19 @@ def certify_allosteric_coupling(
         metrics["target_hill_slope"] = th
         if th < 1.0:
             verdict = "impossible"
-            reasons.append(f"Negative cooperativity (Hill={th:.2f} < 1) is impossible in any MWC concerted model (requires KNF sequential coupling).")
+            reasons.append(
+                f"Negative cooperativity (Hill={th:.2f} < 1) is impossible in any MWC concerted model (requires KNF sequential coupling)."
+            )
         elif th > hill_ceiling + 1e-12:
             verdict = "impossible"
-            reasons.append(f"Target Hill slope {th:.3f} exceeds exact {n}-site MWC ceiling {hill_ceiling:.3f} (c={float(c_f):.4g}).")
+            reasons.append(
+                f"Target Hill slope {th:.3f} exceeds exact {n}-site MWC ceiling {hill_ceiling:.3f} (c={float(c_f):.4g})."
+            )
 
     if target_population_shift is not None:
-        tps = check_finite_float("target_population_shift", target_population_shift, low=0.0, high=1.0)
+        tps = check_finite_float(
+            "target_population_shift", target_population_shift, low=0.0, high=1.0
+        )
         metrics["target_population_shift"] = tps
         eff_ceil = min(
             [x for x in (link_ceil, cascade_unif) if x is not None],
@@ -379,7 +408,9 @@ def certify_allosteric_coupling(
         )
         if tps > eff_ceil + 1e-12:
             verdict = "impossible"
-            reasons.append(f"Target allosteric shift {tps:.3f} exceeds exact EAM/cascade ceiling {eff_ceil:.3f}.")
+            reasons.append(
+                f"Target allosteric shift {tps:.3f} exceeds exact EAM/cascade ceiling {eff_ceil:.3f}."
+            )
 
     if verdict == "impossible":
         summary = "IMPOSSIBLE allosteric specification: " + " ".join(reasons)
@@ -429,7 +460,9 @@ def certify_epistasis(
     if n_loci is not None and check_int("n_loci", n_loci, low=1) != l_bits:
         raise ValueError(f"n_loci={n_loci} disagrees with len(fitness_values)={n} (2^{l_bits}).")
     if l_bits > 10:
-        raise ValueError(f"Exact Walsh-Hadamard transform supports L <= 10 (<= 1024 genotypes), got L={l_bits}.")
+        raise ValueError(
+            f"Exact Walsh-Hadamard transform supports L <= 10 (<= 1024 genotypes), got L={l_bits}."
+        )
     max_ef = check_finite_float("max_epistatic_fraction", max_epistatic_fraction, low=0.0, high=1.0)
 
     vals = [to_fraction(f"f[{i}]", v) for i, v in enumerate(fitness_values)]
@@ -459,10 +492,14 @@ def certify_epistasis(
         for x in range(n)
     ]
     wt_mse = sum(((vals[x] - wt_preds[x]) ** 2 for x in range(n)), Fraction(0)) / n
-    c0_bias = sum(((s.bit_count() - 1) * coeffs[s] for s in range(n) if s.bit_count() >= 2), Fraction(0)) ** 2
+    c0_bias = (
+        sum(((s.bit_count() - 1) * coeffs[s] for s in range(n) if s.bit_count() >= 2), Fraction(0))
+        ** 2
+    )
     ci_bias = sum(
         (
-            sum((coeffs[s] for s in range(n) if s.bit_count() >= 2 and ((s >> i) & 1)), Fraction(0)) ** 2
+            sum((coeffs[s] for s in range(n) if s.bit_count() >= 2 and ((s >> i) & 1)), Fraction(0))
+            ** 2
             for i in range(l_bits)
         ),
         Fraction(0),
@@ -534,7 +571,10 @@ def certify_epistasis(
         exact_rational=exact_rat,
         summary=summary,
         actionable_fix=fix,
-        assumptions=("Complete combinatorial fitness measurements on {0,1}^L", "Exact rational Walsh-Hadamard basis"),
+        assumptions=(
+            "Complete combinatorial fitness measurements on {0,1}^L",
+            "Exact rational Walsh-Hadamard basis",
+        ),
         metrics=metrics,
     )
 
@@ -562,7 +602,9 @@ def certify_drug_resistance(
 ) -> TheoremCertificate:
     """Certify broad-spectrum LSE minimax potency, orthogonal vs cross-resistant escape, & therapeutic window."""
     if variant_scores is None and n_pop is None and hill_eff is None:
-        raise ValueError("certify_drug_resistance requires at least one of variant_scores, n_pop+n_drugs+mutation_rate, or hill_eff+hill_tox.")
+        raise ValueError(
+            "certify_drug_resistance requires at least one of variant_scores, n_pop+n_drugs+mutation_rate, or hill_eff+hill_tox."
+        )
 
     metrics: dict[str, object] = {}
     verdict: TheoremVerdict = "certified"
@@ -581,7 +623,9 @@ def certify_drug_resistance(
         else:
             if len(variant_weights) != len(scores):
                 raise ValueError("variant_weights must match variant_scores length.")
-            w_raw = [check_finite_float("weight", w, low=0.0, strict_low=True) for w in variant_weights]
+            w_raw = [
+                check_finite_float("weight", w, low=0.0, strict_low=True) for w in variant_weights
+            ]
             w_tot = sum(w_raw)
             ws = [w / w_tot for w in w_raw]
         s_min = min(scores)
@@ -615,18 +659,24 @@ def certify_drug_resistance(
 
     if n_pop is not None:
         if n_drugs is None or mutation_rate is None or cross_resistance_rho is None:
-            raise ValueError("Cross-resistance audit requires n_pop, n_drugs, mutation_rate, and cross_resistance_rho.")
+            raise ValueError(
+                "Cross-resistance audit requires n_pop, n_drugs, mutation_rate, and cross_resistance_rho."
+            )
         npop = check_int("n_pop", n_pop, low=1)
         kd = check_int("n_drugs", n_drugs, low=1)
         mu = check_unit_open("mutation_rate", mutation_rate)
         rho = to_fraction("cross_resistance_rho", cross_resistance_rho)
         if not (Fraction(0) < rho <= Fraction(1)):
-            raise ValueError(f"cross_resistance_rho must lie in (0, 1], got {cross_resistance_rho!r}.")
+            raise ValueError(
+                f"cross_resistance_rho must lie in (0, 1], got {cross_resistance_rho!r}."
+            )
         p_orth = mu**kd
         p_cross = Fraction(1) - (Fraction(1) - rho * mu) * (Fraction(1) - p_orth)
         amp = p_cross / p_orth
         pop_orth = 1.0 - math.exp(npop * math.log1p(-float(p_orth))) if float(p_orth) < 1.0 else 1.0
-        pop_cross = 1.0 - math.exp(npop * math.log1p(-float(p_cross))) if float(p_cross) < 1.0 else 1.0
+        pop_cross = (
+            1.0 - math.exp(npop * math.log1p(-float(p_cross))) if float(p_cross) < 1.0 else 1.0
+        )
         exact_rat = f"{amp.numerator}/{amp.denominator}"
         if variant_scores is None:
             headline_metric = "cross_resistance_amplification"
@@ -654,15 +704,21 @@ def certify_drug_resistance(
             raise ValueError("Therapeutic window ratio requires both hill_eff and hill_tox.")
         he = check_finite_float("hill_eff", hill_eff, low=0.0, strict_low=True)
         ht = check_finite_float("hill_tox", hill_tox, low=0.0, strict_low=True)
-        ee = check_finite_float("eps_eff", eps_eff, low=0.0, high=1.0, strict_low=True, strict_high=True)
-        dt = check_finite_float("delta_tox", delta_tox, low=0.0, high=1.0, strict_low=True, strict_high=True)
+        ee = check_finite_float(
+            "eps_eff", eps_eff, low=0.0, high=1.0, strict_low=True, strict_high=True
+        )
+        dt = check_finite_float(
+            "delta_tox", delta_tox, low=0.0, high=1.0, strict_low=True, strict_high=True
+        )
         min_sel = ((1.0 - ee) / ee) ** (1.0 / he) * ((1.0 - dt) / dt) ** (1.0 / ht)
         if variant_scores is None and n_pop is None:
             headline_metric = "min_selectivity_ratio"
             bound_val = float(min_sel)
         metrics["min_selectivity_ratio"] = round(min_sel, 4)
         if observed_selectivity_ratio is not None:
-            obs_s = check_finite_float("observed_selectivity_ratio", observed_selectivity_ratio, low=0.0, strict_low=True)
+            obs_s = check_finite_float(
+                "observed_selectivity_ratio", observed_selectivity_ratio, low=0.0, strict_low=True
+            )
             metrics["observed_selectivity_ratio"] = obs_s
             if obs_s < min_sel:
                 verdict = "impossible"
@@ -672,7 +728,9 @@ def certify_drug_resistance(
 
     if verdict == "certified":
         summary = f"Broad-spectrum & resistance-escape bounds satisfied ({headline_metric}={bound_val:.4g})."
-        fix = "Cocktail/pan-variant coverage and therapeutic window satisfy exact resistance bounds."
+        fix = (
+            "Cocktail/pan-variant coverage and therapeutic window satisfy exact resistance bounds."
+        )
     else:
         summary = " ".join(issues)
         fix = "Target non-overlapping epitopes/mechanisms to eliminate cross-resistance or improve weakest serotype/isoform."
@@ -687,7 +745,9 @@ def certify_drug_resistance(
         exact_rational=exact_rat,
         summary=summary,
         actionable_fix=fix,
-        assumptions=("Hill dose-response / independent mutational escape / Log-Sum-Exp minimax duality",),
+        assumptions=(
+            "Hill dose-response / independent mutational escape / Log-Sum-Exp minimax duality",
+        ),
         metrics=metrics,
     )
 
@@ -734,7 +794,9 @@ def certify_discrete_tur(
         "tight_ft_max_snr_sq": round(tight_snr_sq_max, 6),
         "hasegawa_van_vu_max_snr_sq": round(hasegawa_snr_sq_max, 6),
         "n_orthogonal_currents": k_curr,
-        "multi_current_min_snr_sq_ceiling": None if not math.isfinite(multi_curr_min_ceil) else round(multi_curr_min_ceil, 6),
+        "multi_current_min_snr_sq_ceiling": None
+        if not math.isfinite(multi_curr_min_ceil)
+        else round(multi_curr_min_ceil, 6),
     }
 
     if observed_snr_sq is not None:
@@ -772,6 +834,9 @@ def certify_discrete_tur(
         exact_rational=f"1/{k_curr - 1}" if k_curr >= 2 else None,
         summary=summary,
         actionable_fix=fix,
-        assumptions=("Time-reversal symmetric discrete trajectory involution", "Antisymmetric current observable"),
+        assumptions=(
+            "Time-reversal symmetric discrete trajectory involution",
+            "Antisymmetric current observable",
+        ),
         metrics=metrics,
     )

@@ -128,7 +128,9 @@ class TestVolumetricGlycanAndRescue:
             if len(req_near) >= 4:
                 break
 
-        assert len(req_near) >= 2, "Expected reachable residues near glycan cone to collide under 10 A blanket mask."
+        assert len(req_near) >= 2, (
+            "Expected reachable residues near glycan cone to collide under 10 A blanket mask."
+        )
 
         rescued = dm.rescue_design_spec(
             ptc,
@@ -295,7 +297,10 @@ class TestDesignabilityCompiler:
             target_reliability=0.90,
         )
         assert icc_opt.reliability_certificate is not None
-        assert icc_opt.min_reliability_replicates is not None and icc_opt.min_reliability_replicates >= 50
+        assert (
+            icc_opt.min_reliability_replicates is not None
+            and icc_opt.min_reliability_replicates >= 50
+        )
         assert icc_opt.chosen is not None
         assert icc_opt.chosen.draws_per_rung[-1] >= icc_opt.min_reliability_replicates
         assert icc_opt.binding_constraint == "reliability_icc"
@@ -518,10 +523,18 @@ class TestTwoStageSubsetConfirmation:
         ptc = dm.Pose.from_file(PTC_PDB, device="cpu")
         chains = {"E": ptc.sequence("E"), "I": ptc.sequence("I")}
         cands = [
-            dm.SubsetCandidateSpec("d_top", chains, "E_I", stage1_draws=(0.76,), stage1_seeds=(42,), target_id="t1"),
-            dm.SubsetCandidateSpec("d_mid", chains, "E_I", stage1_draws=(0.64,), stage1_seeds=(42,), target_id="t1"),
-            dm.SubsetCandidateSpec("d_fluke", chains, "E_I", stage1_draws=(0.74,), stage1_seeds=(42,), target_id="t2"),
-            dm.SubsetCandidateSpec("d_low", chains, "E_I", stage1_draws=(0.30,), stage1_seeds=(42,), target_id="t2"),
+            dm.SubsetCandidateSpec(
+                "d_top", chains, "E_I", stage1_draws=(0.76,), stage1_seeds=(42,), target_id="t1"
+            ),
+            dm.SubsetCandidateSpec(
+                "d_mid", chains, "E_I", stage1_draws=(0.64,), stage1_seeds=(42,), target_id="t1"
+            ),
+            dm.SubsetCandidateSpec(
+                "d_fluke", chains, "E_I", stage1_draws=(0.74,), stage1_seeds=(42,), target_id="t2"
+            ),
+            dm.SubsetCandidateSpec(
+                "d_low", chains, "E_I", stage1_draws=(0.30,), stage1_seeds=(42,), target_id="t2"
+            ),
         ]
 
         # 1. provisional_and_borderline selects d_top, d_fluke, d_mid (skips d_low!)
@@ -578,9 +591,15 @@ class TestTwoStageSubsetConfirmation:
         chains = {"E": ptc.sequence("E"), "I": ptc.sequence("I")}
 
         cands = [
-            dm.SubsetCandidateSpec("true_hit", chains, "E_I", stage1_draws=(0.79,), stage1_seeds=(1,)),
-            dm.SubsetCandidateSpec("fluke_hit", chains, "E_I", stage1_draws=(0.74,), stage1_seeds=(1,)),
-            dm.SubsetCandidateSpec("clear_fail", chains, "E_I", stage1_draws=(0.20,), stage1_seeds=(1,)),
+            dm.SubsetCandidateSpec(
+                "true_hit", chains, "E_I", stage1_draws=(0.79,), stage1_seeds=(1,)
+            ),
+            dm.SubsetCandidateSpec(
+                "fluke_hit", chains, "E_I", stage1_draws=(0.74,), stage1_seeds=(1,)
+            ),
+            dm.SubsetCandidateSpec(
+                "clear_fail", chains, "E_I", stage1_draws=(0.20,), stage1_seeds=(1,)
+            ),
         ]
         plan = dm.select_confirmation_subset(
             cands,
@@ -593,7 +612,9 @@ class TestTwoStageSubsetConfirmation:
 
         folded_names: list[str] = []
 
-        def _mock_fold(ch_map: dict[str, str], name: str, seed: int, device: object) -> dm.PredictedComplex:
+        def _mock_fold(
+            ch_map: dict[str, str], name: str, seed: int, device: object
+        ) -> dm.PredictedComplex:
             folded_names.append(name)
             # Low PAE (~1.0 A) -> high ipSAE (> 0.85) for true_hit; high PAE (~9.0 A) -> low ipSAE for fluke_hit
             if name.startswith("true_hit"):
@@ -655,7 +676,13 @@ class TestV012MCPAndCLI:
 
         r_disc = tb.call(
             "discover_epitopes",
-            {"pose_id": "ptc", "target_chains": ["E"], "patch_size": 6, "top_k": 2, "n_directions": 24},
+            {
+                "pose_id": "ptc",
+                "target_chains": ["E"],
+                "patch_size": 6,
+                "top_k": 2,
+                "n_directions": 24,
+            },
         )
         assert r_disc.ok
         assert len(r_disc.data["epitopes"]) >= 1
@@ -710,8 +737,18 @@ class TestV012MCPAndCLI:
             "plan_confirmation_subset",
             {
                 "candidates": [
-                    {"candidate_id": "c1", "chains": {"A": "ACDE", "B": "FGHI"}, "interface": "A_B", "stage1_draws": [0.75]},
-                    {"candidate_id": "c2", "chains": {"A": "ACDE", "B": "KLMN"}, "interface": "A_B", "stage1_draws": [0.25]},
+                    {
+                        "candidate_id": "c1",
+                        "chains": {"A": "ACDE", "B": "FGHI"},
+                        "interface": "A_B",
+                        "stage1_draws": [0.75],
+                    },
+                    {
+                        "candidate_id": "c2",
+                        "chains": {"A": "ACDE", "B": "KLMN"},
+                        "interface": "A_B",
+                        "stage1_draws": [0.25],
+                    },
                 ],
                 "target_threshold": 0.70,
                 "sigma_w": 0.05,
@@ -731,14 +768,32 @@ class TestV012MCPAndCLI:
 
         res_disc = runner.invoke(
             app,
-            ["discover-epitopes", str(PTC_PDB), "--target-chains", "E", "--patch-size", "6", "--top-k", "2", "--json"],
+            [
+                "discover-epitopes",
+                str(PTC_PDB),
+                "--target-chains",
+                "E",
+                "--patch-size",
+                "6",
+                "--top-k",
+                "2",
+                "--json",
+            ],
         )
         assert res_disc.exit_code == 0, res_disc.output
         assert len(json.loads(res_disc.output)["epitopes"]) >= 1
 
         res_plan = runner.invoke(
             app,
-            ["plan-campaign", str(PTC_PDB), "--n-designs", "32", "--modality", "miniprotein", "--json"],
+            [
+                "plan-campaign",
+                str(PTC_PDB),
+                "--n-designs",
+                "32",
+                "--modality",
+                "miniprotein",
+                "--json",
+            ],
         )
         assert res_plan.exit_code == 0, res_plan.output
         assert json.loads(res_plan.output)["recommended_binder_length_range"] == [50, 64]
@@ -764,22 +819,41 @@ class TestV012MCPAndCLI:
 
         cohort_file = tmp_path / "cohort.json"
         cohort_file.write_text(
-            json.dumps({
-                "d1": {"1": [0.70, 0.74, 0.68], "2": [0.71, 0.69, 0.73]},
-                "d2": {"1": [0.40, 0.44, 0.38], "2": [0.41, 0.39, 0.43]},
-            }),
+            json.dumps(
+                {
+                    "d1": {"1": [0.70, 0.74, 0.68], "2": [0.71, 0.69, 0.73]},
+                    "d2": {"1": [0.40, 0.44, 0.38], "2": [0.41, 0.39, 0.43]},
+                }
+            ),
             encoding="utf-8",
         )
-        res_icc = runner.invoke(app, ["icc-variance", str(cohort_file), "--floor", "0.65", "--json"])
+        res_icc = runner.invoke(
+            app, ["icc-variance", str(cohort_file), "--floor", "0.65", "--json"]
+        )
         assert res_icc.exit_code == 0, res_icc.output
-        assert json.loads(res_icc.output)["variance_split"]["sampling_recommendation"] == "add_samples_per_seed"
+        assert (
+            json.loads(res_icc.output)["variance_split"]["sampling_recommendation"]
+            == "add_samples_per_seed"
+        )
 
         cands_file = tmp_path / "cands.json"
         cands_file.write_text(
-            json.dumps([
-                {"candidate_id": "c1", "chains": {"A": "ACDE", "B": "FGHI"}, "interface": "A_B", "stage1_draws": [0.75]},
-                {"candidate_id": "c2", "chains": {"A": "ACDE", "B": "KLMN"}, "interface": "A_B", "stage1_draws": [0.25]},
-            ]),
+            json.dumps(
+                [
+                    {
+                        "candidate_id": "c1",
+                        "chains": {"A": "ACDE", "B": "FGHI"},
+                        "interface": "A_B",
+                        "stage1_draws": [0.75],
+                    },
+                    {
+                        "candidate_id": "c2",
+                        "chains": {"A": "ACDE", "B": "KLMN"},
+                        "interface": "A_B",
+                        "stage1_draws": [0.25],
+                    },
+                ]
+            ),
             encoding="utf-8",
         )
         out_manifest = tmp_path / "cli_manifest.json"
@@ -810,7 +884,9 @@ class TestV012MCPAndCLI:
 # 7. Native Chai-1 PAE/pLDDT Adapter, CIF B-Factor Fallback & Python API Script
 # ---------------------------------------------------------------------------
 class TestChaiFullConfidenceSupport:
-    def test_load_chai_complex_with_saved_pae_plddt_and_bfactor_fallback(self, tmp_path: Path) -> None:
+    def test_load_chai_complex_with_saved_pae_plddt_and_bfactor_fallback(
+        self, tmp_path: Path
+    ) -> None:
         ptc = dm.Pose.from_file(PTC_PDB, device="cpu")
         n = ptc.n_residues
         chai_dir = tmp_path / "chai_run"
@@ -860,15 +936,21 @@ class TestChaiFullConfidenceSupport:
         assert conf.ipsae_min > 0.60 and conf.ipsae_max > 0.85 and conf.pdockq2 > 0.75
 
         # DirectoryPredictorBackend(source_format="chai", family="chai") plugs directly into cross_family_verify!
-        chai_dir_backend = dm.DirectoryPredictorBackend(chai_dir, source_format="chai", family="chai")
+        chai_dir_backend = dm.DirectoryPredictorBackend(
+            chai_dir, source_format="chai", family="chai"
+        )
         assert chai_dir_backend.family == "chai"
-        pc_via_dir = chai_dir_backend.predict_complex({"E": ptc.sequence("E"), "I": ptc.sequence("I")}, device="cpu")
+        pc_via_dir = chai_dir_backend.predict_complex(
+            {"E": ptc.sequence("E"), "I": ptc.sequence("I")}, device="cpu"
+        )
         assert pc_via_dir.source == "chai" and pc_via_dir.pae is not None
 
         # AgentToolbox load_pose(chai_dir=...) works cleanly
         ws = dm.AgentWorkspace(default_device="cpu")
         tb = dm.AgentToolbox(ws)
-        r_load = tb.call("load_pose", {"chai_dir": str(chai_dir), "pose_id": "chai_ptc", "device": "cpu"})
+        r_load = tb.call(
+            "load_pose", {"chai_dir": str(chai_dir), "pose_id": "chai_ptc", "device": "cpu"}
+        )
         assert r_load.ok and r_load.pose_id == "chai_ptc"
 
         # Python API fold script compiles cleanly & forwards seed + saves pae/plddt
@@ -876,5 +958,8 @@ class TestChaiFullConfidenceSupport:
             tmp_path / "in.fasta", chai_dir, seed=123, num_trunk_recycles=3
         )
         compile(script, "<chai_fold_script>", "exec")
-        assert "run_inference" in script and "pae.model_idx_" in script and "plddt.model_idx_" in script
-
+        assert (
+            "run_inference" in script
+            and "pae.model_idx_" in script
+            and "plddt.model_idx_" in script
+        )

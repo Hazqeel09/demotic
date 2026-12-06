@@ -163,7 +163,9 @@ def _decode_key_bytes(key: str | bytes, *, label: str, expected_len: int = 32) -
         try:
             raw = bytes.fromhex(s)
         except ValueError as exc:
-            raise ValueError(f"{label} must be {expected_len * 2} hex characters (got invalid hex).") from exc
+            raise ValueError(
+                f"{label} must be {expected_len * 2} hex characters (got invalid hex)."
+            ) from exc
     else:
         raise TypeError(f"{label} must be hex str or bytes, got {type(key).__name__}.")
     if len(raw) != expected_len:
@@ -244,7 +246,13 @@ def ed25519_verify(message: bytes, signature: bytes, public_key: str | bytes) ->
 def _dsse_pae(payload_type: str, payload: bytes) -> bytes:
     """Compute exact DSSE Pre-Authentication Encoding (PAE)."""
     pt_bytes = payload_type.encode("utf-8")
-    return b"DSSEv1 " + f"{len(pt_bytes)} ".encode("ascii") + pt_bytes + f" {len(payload)} ".encode("ascii") + payload
+    return (
+        b"DSSEv1 "
+        + f"{len(pt_bytes)} ".encode("ascii")
+        + pt_bytes
+        + f" {len(payload)} ".encode("ascii")
+        + payload
+    )
 
 
 def build_in_toto_statement(
@@ -310,7 +318,13 @@ def verify_dsse_envelope(
     pt = envelope.get("payloadType")
     b64_payload = envelope.get("payload")
     sigs = envelope.get("signatures")
-    if not isinstance(pt, str) or not pt or not isinstance(b64_payload, str) or not isinstance(sigs, list) or not sigs:
+    if (
+        not isinstance(pt, str)
+        or not pt
+        or not isinstance(b64_payload, str)
+        or not isinstance(sigs, list)
+        or not sigs
+    ):
         return False, None, "Malformed DSSE envelope (missing payloadType, payload, or signatures)."
     if expected_artifact_domain is not None:
         expected_suffix = f";domain={expected_artifact_domain}"
@@ -324,7 +338,9 @@ def verify_dsse_envelope(
         payload = base64.b64decode(b64_payload.encode("ascii"), validate=True)
     except (ValueError, UnicodeEncodeError):
         return False, None, "Invalid base64 encoding in DSSE payload."
-    if expected_payload_bytes is not None and not hmac.compare_digest(payload, expected_payload_bytes):
+    if expected_payload_bytes is not None and not hmac.compare_digest(
+        payload, expected_payload_bytes
+    ):
         return False, None, "DSSE payload bytes do not match expected artifact payload."
 
     try:
@@ -351,7 +367,11 @@ def verify_dsse_envelope(
             if isinstance(decl_kid, str) and decl_kid != expected_kid:
                 return False, None, f"DSSE keyid mismatch ({decl_kid!r} != {expected_kid!r})."
             return True, payload, None
-    return False, None, "Ed25519 DSSE signature verification failed (forged artifact or wrong public key)."
+    return (
+        False,
+        None,
+        "Ed25519 DSSE signature verification failed (forged artifact or wrong public key).",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -449,7 +469,9 @@ def verify_hmac_sha256(
     return hmac.compare_digest(actual, expected_hex.lower())
 
 
-def compute_verification_status(checks_ok: bool, integrity_mode: IntegrityMode) -> VerificationStatus:
+def compute_verification_status(
+    checks_ok: bool, integrity_mode: IntegrityMode
+) -> VerificationStatus:
     """Derive explicit 4-state verification status separating asymmetric Ed25519 from symmetric HMAC.
 
     - ``attested_asymmetric``: third-party verifiable RFC 8032 Ed25519 DSSE signature (verifier cannot forge).
@@ -496,7 +518,11 @@ def verify_sealed_bytes(
     Returns ``(ok, integrity_mode, error_reason_or_none)``.
     """
     if not isinstance(expected_sha256, str) or len(expected_sha256) != 64:
-        return False, "integrity_only_unkeyed_sha256", "Invalid or truncated SHA-256 digest (64 hex chars required)."
+        return (
+            False,
+            "integrity_only_unkeyed_sha256",
+            "Invalid or truncated SHA-256 digest (64 hex chars required).",
+        )
     actual_sha = compute_sha256_hex(payload_bytes)
     if not hmac.compare_digest(actual_sha, expected_sha256.lower()):
         return False, "integrity_only_unkeyed_sha256", "SHA-256 digest mismatch."
@@ -538,7 +564,11 @@ def verify_sealed_bytes(
                 )
             return True, "integrity_only_unkeyed_sha256", None
         if not verify_hmac_sha256(payload_bytes, expected_hmac, key, domain=domain):
-            return False, "authenticated_hmac_sha256", "HMAC-SHA256 authentication tag mismatch (forged, wrong domain, or wrong signing key)."
+            return (
+                False,
+                "authenticated_hmac_sha256",
+                "HMAC-SHA256 authentication tag mismatch (forged, wrong domain, or wrong signing key).",
+            )
         return True, "authenticated_hmac_sha256", None
 
     if require_authenticated or key is not None:

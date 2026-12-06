@@ -261,8 +261,14 @@ def recommend_campaign_action(state: CampaignDecisionState) -> CampaignDecisionR
         ("dominant_failure_rate", state.dominant_failure_rate),
     ):
         if isinstance(fval, bool) or not math.isfinite(float(fval)) or float(fval) < 0.0:
-            raise ValueError(f"CampaignDecisionState.{fname} must be finite and >= 0, got {fval!r}.")
-    if isinstance(state.target_portfolio_hit_prob, bool) or not math.isfinite(float(state.target_portfolio_hit_prob)) or not (0.0 < state.target_portfolio_hit_prob <= 1.0):
+            raise ValueError(
+                f"CampaignDecisionState.{fname} must be finite and >= 0, got {fval!r}."
+            )
+    if (
+        isinstance(state.target_portfolio_hit_prob, bool)
+        or not math.isfinite(float(state.target_portfolio_hit_prob))
+        or not (0.0 < state.target_portfolio_hit_prob <= 1.0)
+    ):
         raise ValueError(
             f"target_portfolio_hit_prob must be in (0, 1], got {state.target_portfolio_hit_prob}."
         )
@@ -276,7 +282,9 @@ def recommend_campaign_action(state: CampaignDecisionState) -> CampaignDecisionR
         ("consecutive_zero_yield_cohorts", state.consecutive_zero_yield_cohorts),
     ):
         if isinstance(cval, bool) or int(cval) < 0:
-            raise ValueError(f"CampaignDecisionState.{cname} must be a non-negative integer, got {cval!r}.")
+            raise ValueError(
+                f"CampaignDecisionState.{cname} must be a non-negative integer, got {cval!r}."
+            )
 
     if (
         isinstance(state.confirmed_similarity, bool)
@@ -294,7 +302,10 @@ def recommend_campaign_action(state: CampaignDecisionState) -> CampaignDecisionR
         confirmed_similarity_matrix=state.confirmed_similarity_matrix,
     )
     # Effective remaining headroom accounts for BOTH probability shortfall AND count shortfall
-    count_shortfall = max(0.0, (state.target_min_confirmed - state.n_confirmed_pass) / max(state.target_min_confirmed, 1))
+    count_shortfall = max(
+        0.0,
+        (state.target_min_confirmed - state.n_confirmed_pass) / max(state.target_min_confirmed, 1),
+    )
     prob_headroom = max(1.0 - p_curr, 0.25 * count_shortfall)
     gap = max(0.0, float(state.target_portfolio_hit_prob) - p_curr)
 
@@ -361,7 +372,10 @@ def recommend_campaign_action(state: CampaignDecisionState) -> CampaignDecisionR
             posterior_cohort_yield_ci95=yield_ci95,
             blocking_evidence=tuple(blocking),
             ranked_alternatives=(opt_spec,),
-            next_tool_call={"tool": "repair_design_spec", "arguments": {"suggest_surface_substitutes": True}},
+            next_tool_call={
+                "tool": "repair_design_spec",
+                "arguments": {"suggest_surface_substitutes": True},
+            },
             provenance=prov,
         )
 
@@ -408,13 +422,19 @@ def recommend_campaign_action(state: CampaignDecisionState) -> CampaignDecisionR
             posterior_cohort_yield_ci95=yield_ci95,
             blocking_evidence=(),
             ranked_alternatives=(opt_adv,),
-            next_tool_call={"tool": "export_campaign_dossier", "arguments": {"out_dir": "./dossier_out"}},
+            next_tool_call={
+                "tool": "export_campaign_dossier",
+                "arguments": {"out_dir": "./dossier_out"},
+            },
             provenance=prov,
         )
 
     # 3. Evaluate Option A: Confirm under-measured candidates or missing cross-family verification
     n_to_confirm = state.n_under_measured_pass_or_near + (
-        max(0, min(state.n_confirmed_pass, state.target_min_confirmed) - state.n_cross_family_verified)
+        max(
+            0,
+            min(state.n_confirmed_pass, state.target_min_confirmed) - state.n_cross_family_verified,
+        )
         if need_xfamily
         else 0
     )
@@ -475,7 +495,9 @@ def recommend_campaign_action(state: CampaignDecisionState) -> CampaignDecisionR
     # 5. Evaluate Option C: Run another generative cohort (Bayesian Beta-Binomial yield lift)
     cost_coh = max(0.01, float(state.cost_per_cohort_usd))
     p_per_design_hit = yield_mean * 0.35
-    exp_gain_coh = float(prob_headroom * (1.0 - (1.0 - p_per_design_hit) ** max(1, state.designs_per_cohort)))
+    exp_gain_coh = float(
+        prob_headroom * (1.0 - (1.0 - p_per_design_hit) ** max(1, state.designs_per_cohort))
+    )
     ceiling_hit = state.consecutive_zero_yield_cohorts >= state.max_zero_yield_cohorts
     if not ceiling_hit:
         options.append(
@@ -490,7 +512,11 @@ def recommend_campaign_action(state: CampaignDecisionState) -> CampaignDecisionR
                     f"Generate cohort #{state.n_cohorts_completed + 1} ({state.designs_per_cohort} designs, "
                     f"est. ${cost_coh:.2f}): Bayesian yield posterior={yield_mean:.1%} projects "
                     f"+{exp_gain_coh:.3f} portfolio P(>=1 hit) lift"
-                    + (f"; address dominant failure `{state.dominant_failure_cause}`." if state.dominant_failure_cause else ".")
+                    + (
+                        f"; address dominant failure `{state.dominant_failure_cause}`."
+                        if state.dominant_failure_cause
+                        else "."
+                    )
                 ),
             )
         )
@@ -511,7 +537,9 @@ def recommend_campaign_action(state: CampaignDecisionState) -> CampaignDecisionR
         "stop_budget_exhausted": 6,
     }
     options.sort(key=lambda o: (not o.affordable, -o.gain_per_100usd, priority_tie[o.action]))
-    affordable_opts = [o for o in options if o.affordable and o.gain_per_100usd >= state.min_gain_per_100usd]
+    affordable_opts = [
+        o for o in options if o.affordable and o.gain_per_100usd >= state.min_gain_per_100usd
+    ]
 
     if affordable_opts:
         chosen = affordable_opts[0]
@@ -526,10 +554,7 @@ def recommend_campaign_action(state: CampaignDecisionState) -> CampaignDecisionR
             next_cohort_args["true_positive_mean"] = float(state.estimated_true_positive_mean)
         if state.estimated_sigma_w is not None:
             next_cohort_args["sigma_w"] = float(state.estimated_sigma_w)
-        if (
-            state.estimated_true_positive_mean is None
-            or state.estimated_sigma_w is None
-        ):
+        if state.estimated_true_positive_mean is None or state.estimated_sigma_w is None:
             next_cohort_args["calibration_required"] = (
                 "Estimate true_positive_mean and sigma_w from your target's `check_reproducibility` / "
                 "`analyze_icc_variance` audit before calling `plan_funnel`."
@@ -573,7 +598,11 @@ def recommend_campaign_action(state: CampaignDecisionState) -> CampaignDecisionR
             (
                 f"Escalate to human scientist: {state.consecutive_zero_yield_cohorts} consecutive zero-yield "
                 f"cohorts ({state.n_designs_evaluated} designs) indicate a structural/scaffold/target bottleneck"
-                + (f" dominated by `{state.dominant_failure_cause}` ({state.dominant_failure_rate:.0%})." if state.dominant_failure_cause else ".")
+                + (
+                    f" dominated by `{state.dominant_failure_cause}` ({state.dominant_failure_rate:.0%})."
+                    if state.dominant_failure_cause
+                    else "."
+                )
             )
             if ceiling_hit
             else (
@@ -607,7 +636,10 @@ def recommend_campaign_action(state: CampaignDecisionState) -> CampaignDecisionR
             posterior_cohort_yield_ci95=yield_ci95,
             blocking_evidence=tuple(blocking),
             ranked_alternatives=tuple([esc_opt, *options]),
-            next_tool_call={"tool": "export_campaign_dossier", "arguments": {"out_dir": "./dossier_out"}},
+            next_tool_call={
+                "tool": "export_campaign_dossier",
+                "arguments": {"out_dir": "./dossier_out"},
+            },
             provenance=prov,
         )
 
@@ -641,7 +673,10 @@ def recommend_campaign_action(state: CampaignDecisionState) -> CampaignDecisionR
         posterior_cohort_yield_ci95=yield_ci95,
         blocking_evidence=tuple(blocking),
         ranked_alternatives=tuple([stop_opt, *options]),
-        next_tool_call={"tool": "export_campaign_dossier", "arguments": {"out_dir": "./dossier_out"}},
+        next_tool_call={
+            "tool": "export_campaign_dossier",
+            "arguments": {"out_dir": "./dossier_out"},
+        },
         provenance=prov,
     )
 

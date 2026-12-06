@@ -96,7 +96,17 @@ class DemoticBuildHook(BuildHookInterface):
 
         # Prefer OpenMP on every platform (including macOS with Homebrew libomp), falling back cleanly
         attempts: list[list[str]] = [
-            [*compiler_cmd, "-O3", "-std=c++17", "-fopenmp", "-shared", "-fPIC", str(src), "-o", str(tmp_out)],
+            [
+                *compiler_cmd,
+                "-O3",
+                "-std=c++17",
+                "-fopenmp",
+                "-shared",
+                "-fPIC",
+                str(src),
+                "-o",
+                str(tmp_out),
+            ],
             [*compiler_cmd, "-O3", "-std=c++17", "-shared", "-fPIC", str(src), "-o", str(tmp_out)],
         ]
         last_err = ""
@@ -127,7 +137,10 @@ class DemoticBuildHook(BuildHookInterface):
             self._staging_dir = None
             if require_native:
                 raise RuntimeError(f"DEMOTIC_REQUIRE_NATIVE=1: {msg}")
-            print(f"WARNING: {msg} (falling back to pure-Python wheel with runtime JIT).", file=sys.stderr)
+            print(
+                f"WARNING: {msg} (falling back to pure-Python wheel with runtime JIT).",
+                file=sys.stderr,
+            )
             return
 
         # ctypes shared library does NOT depend on CPython C-API -> py3-none-<platform>

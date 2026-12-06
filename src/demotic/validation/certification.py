@@ -375,13 +375,15 @@ class CertificationReport:
             f"- **Distributions:** Controls median=`{self.control_median:.4f}` (IQR `{self.control_iqr:.4f}`) vs Decoys median=`{self.decoy_median:.4f}` (IQR `{self.decoy_iqr:.4f}`)",
         ]
         if self.per_decoy_kind:
-            lines.extend([
-                "",
-                "## Per-Decoy-Class Breakdown",
-                "",
-                "| Decoy Kind | N | AUC | BEDROC(20) | Cliff's d | Decoy Median | Status |",
-                "| :--- | ---: | ---: | ---: | ---: | ---: | :--- |",
-            ])
+            lines.extend(
+                [
+                    "",
+                    "## Per-Decoy-Class Breakdown",
+                    "",
+                    "| Decoy Kind | N | AUC | BEDROC(20) | Cliff's d | Decoy Median | Status |",
+                    "| :--- | ---: | ---: | ---: | ---: | ---: | :--- |",
+                ]
+            )
             for m in self.per_decoy_kind.values():
                 lines.append(
                     f"| `{m.kind}` | {m.n_decoys} | {m.auc:.3f} | {m.bedroc_20:.3f} | "
@@ -503,11 +505,20 @@ def certify(
 
     # BCa bias correction z0 and jackknife acceleration a_hat (falls back cleanly to percentile if degenerate)
     prop_less = float(np.mean(boot_aucs < auc)) + 0.5 * float(np.mean(boot_aucs == auc))
-    if 1e-4 < prop_less < 1.0 - 1e-4 and n_pos >= 2 and n_neg >= 2 and float(np.std(boot_aucs)) > 1e-12:
+    if (
+        1e-4 < prop_less < 1.0 - 1e-4
+        and n_pos >= 2
+        and n_neg >= 2
+        and float(np.std(boot_aucs)) > 1e-12
+    ):
         z0 = float(_scipy_norm.ppf(prop_less))
         # Stratified jackknife leave-one-out AUC values across positives and negatives
-        jk_pos = np.array([_exact_roc_auc(np.delete(pos, i), neg) for i in range(n_pos)], dtype=np.float64)
-        jk_neg = np.array([_exact_roc_auc(pos, np.delete(neg, j)) for j in range(n_neg)], dtype=np.float64)
+        jk_pos = np.array(
+            [_exact_roc_auc(np.delete(pos, i), neg) for i in range(n_pos)], dtype=np.float64
+        )
+        jk_neg = np.array(
+            [_exact_roc_auc(pos, np.delete(neg, j)) for j in range(n_neg)], dtype=np.float64
+        )
         u_pos = float(np.mean(jk_pos)) - jk_pos
         u_neg = float(np.mean(jk_neg)) - jk_neg
         num = float(np.sum(u_pos**3)) / (n_pos**3) + float(np.sum(u_neg**3)) / (n_neg**3)
@@ -520,11 +531,20 @@ def certify(
         if abs(d_lo) > 1e-9 and abs(d_hi) > 1e-9:
             q_lo = float(np.clip(_scipy_norm.cdf(z0 + (z0 + z_lo) / d_lo), 0.0, 1.0))
             q_hi = float(np.clip(_scipy_norm.cdf(z0 + (z0 + z_hi) / d_hi), 0.0, 1.0))
-            ci_low, ci_high = (float(np.quantile(boot_aucs, q_lo)), float(np.quantile(boot_aucs, q_hi)))
+            ci_low, ci_high = (
+                float(np.quantile(boot_aucs, q_lo)),
+                float(np.quantile(boot_aucs, q_hi)),
+            )
         else:
-            ci_low, ci_high = (float(np.quantile(boot_aucs, 0.025)), float(np.quantile(boot_aucs, 0.975)))
+            ci_low, ci_high = (
+                float(np.quantile(boot_aucs, 0.025)),
+                float(np.quantile(boot_aucs, 0.975)),
+            )
     else:
-        ci_low, ci_high = (float(np.quantile(boot_aucs, 0.025)), float(np.quantile(boot_aucs, 0.975)))
+        ci_low, ci_high = (
+            float(np.quantile(boot_aucs, 0.025)),
+            float(np.quantile(boot_aucs, 0.975)),
+        )
 
     # Permutation test for H0: AUC = 0.5 (two-sided when direction was inferred from data!)
     pooled = np.concatenate([pos, neg])
@@ -631,7 +651,9 @@ def certify(
     d_q25, d_med, d_q75 = (float(x) for x in np.quantile(raw_neg, [0.25, 0.5, 0.75]))
 
     prov = capture_provenance(
-        input_sha256=hash_payload({"pos": raw_pos.round(6).tolist(), "neg": raw_neg.round(6).tolist()}),
+        input_sha256=hash_payload(
+            {"pos": raw_pos.round(6).tolist(), "neg": raw_neg.round(6).tolist()}
+        ),
         parameters={
             "descriptor_name": name,
             "target_fpr": target_fpr,

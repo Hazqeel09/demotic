@@ -249,7 +249,11 @@ def _extract_target_contact_residues(
     t_chains = chain_arr[t_mask]
     t_res_ids = arr.res_id[t_mask]
     t_res_names = arr.res_name[t_mask].astype(str)
-    t_ins = arr.ins_code[t_mask].astype(str) if hasattr(arr, "ins_code") else np.full(len(t_res_ids), "")
+    t_ins = (
+        arr.ins_code[t_mask].astype(str)
+        if hasattr(arr, "ins_code")
+        else np.full(len(t_res_ids), "")
+    )
 
     # Group heavy atom indices by target residue label
     res_atoms: dict[str, list[int]] = defaultdict(list)
@@ -451,7 +455,9 @@ def analyze_epitope_usage(
     n_good = int(np.sum(good_flags))
     n_bad = n_designs - n_good
 
-    mean_centroids: dict[str, np.ndarray] = {lbl: ref_centroids[lbl] for lbl in all_contacted_labels}
+    mean_centroids: dict[str, np.ndarray] = {
+        lbl: ref_centroids[lbl] for lbl in all_contacted_labels
+    }
 
     # Per-residue contingency table, Fisher's exact test, Haldane-Anscombe OR & Spearman
     raw_p: list[float] = []
@@ -522,17 +528,34 @@ def analyze_epitope_usage(
             )
         )
 
-    residue_reports.sort(key=lambda r: (r.fisher_p_value, -abs(r.good_rate - r.bad_rate), r.pdb_label))
+    residue_reports.sort(
+        key=lambda r: (r.fisher_p_value, -abs(r.good_rate - r.bad_rate), r.pdb_label)
+    )
 
     # 3D spatial patch clustering
     clusters = _cluster_residues_3d(all_contacted_labels, mean_centroids, patch_cluster_cutoff_A)
     patch_p_raw: list[float] = []
-    patch_pre: list[tuple[str, tuple[str, ...], tuple[float, float, float], int, int, float, float, float, float, np.ndarray]] = []
+    patch_pre: list[
+        tuple[
+            str,
+            tuple[str, ...],
+            tuple[float, float, float],
+            int,
+            int,
+            float,
+            float,
+            float,
+            float,
+            np.ndarray,
+        ]
+    ] = []
 
     for idx, cl in enumerate(clusters, start=1):
         cl_set = set(cl)
         # Design contacts patch if it contacts >= 1 residue in the patch; overlap fraction measures binding strength
-        overlap = np.array([len(s & cl_set) / len(cl_set) for s in per_design_contacts], dtype=np.float64)
+        overlap = np.array(
+            [len(s & cl_set) / len(cl_set) for s in per_design_contacts], dtype=np.float64
+        )
         touches = overlap > 0.0
         pg = int(np.sum(touches & good_flags))
         pb = int(np.sum(touches & ~good_flags))
@@ -624,7 +647,9 @@ def analyze_epitope_usage(
         req_idx = np.flatnonzero(parse_epitope_spec(ref_pose, required_epitope)).tolist()
         req_lbls = {ref_pose.residues[i].pdb_label for i in req_idx}
         good_hitting_req = sum(
-            1 for s, is_g in zip(per_design_contacts, good_flags, strict=True) if is_g and (s & req_lbls)
+            1
+            for s, is_g in zip(per_design_contacts, good_flags, strict=True)
+            if is_g and (s & req_lbls)
         )
         if good_hitting_req == 0:
             contradictions.append(
@@ -640,7 +665,9 @@ def analyze_epitope_usage(
         forb_idx = np.flatnonzero(parse_epitope_spec(ref_pose, forbidden_patches)).tolist()
         forb_lbls = {ref_pose.residues[i].pdb_label for i in forb_idx}
         good_hitting_forb = sum(
-            1 for s, is_g in zip(per_design_contacts, good_flags, strict=True) if is_g and (s & forb_lbls)
+            1
+            for s, is_g in zip(per_design_contacts, good_flags, strict=True)
+            if is_g and (s & forb_lbls)
         )
         if good_hitting_forb / n_good >= 0.50:
             contradictions.append(
@@ -659,14 +686,11 @@ def analyze_epitope_usage(
         )
     elif verdict == "discriminative_epitope_found":
         best_p = patch_reports[0] if patch_reports else None
-        summary = (
-            f"Discriminative binding mode detected (best patch AUC={best_auc:.2f}): "
-            + (
-                f"`{best_p.patch_id}` ({best_p.dominant_role}, {best_p.n_good_designs} good vs "
-                f"{best_p.n_bad_designs} bad, p={best_p.fisher_p_value:.3g})."
-                if best_p is not None
-                else "enriched residues separate good vs bad cohorts."
-            )
+        summary = f"Discriminative binding mode detected (best patch AUC={best_auc:.2f}): " + (
+            f"`{best_p.patch_id}` ({best_p.dominant_role}, {best_p.n_good_designs} good vs "
+            f"{best_p.n_bad_designs} bad, p={best_p.fisher_p_value:.3g})."
+            if best_p is not None
+            else "enriched residues separate good vs bad cohorts."
         )
     else:
         summary = (

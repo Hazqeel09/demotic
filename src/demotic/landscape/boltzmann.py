@@ -71,7 +71,9 @@ class BoltzmannEnsembleReport:
     free_energy_F_kcal_mol: float
     mean_energy_kcal_mol: float
     energy_std_kcal_mol: float
-    conformational_entropy_kcal_mol_K: float  # Discrete sample-weight Shannon entropy (-k_B sum w ln w <= k_B ln N)
+    conformational_entropy_kcal_mol_K: (
+        float  # Discrete sample-weight Shannon entropy (-k_B sum w ln w <= k_B ln N)
+    )
     heat_capacity_Cv_kcal_mol_K: float
     kish_ess: float
     ess_fraction: float
@@ -82,7 +84,9 @@ class BoltzmannEnsembleReport:
     smc_ess_certificate: TheoremCertificate
     diversity_certificate: TheoremCertificate
     summary: str
-    sampling_mode: Literal["unweighted_energies", "boltzmann_at_temperature", "importance_with_proposal"] = "unweighted_energies"
+    sampling_mode: Literal[
+        "unweighted_energies", "boltzmann_at_temperature", "importance_with_proposal"
+    ] = "unweighted_energies"
     weight_shannon_entropy_nats: float = 0.0
     provenance: ProvenanceStamp | None = None
 
@@ -111,7 +115,9 @@ class BoltzmannEnsembleReport:
         }
 
 
-SamplingMode = Literal["unweighted_energies", "boltzmann_at_temperature", "importance_with_proposal"]
+SamplingMode = Literal[
+    "unweighted_energies", "boltzmann_at_temperature", "importance_with_proposal"
+]
 
 
 def reweight_boltzmann_ensemble(
@@ -150,13 +156,17 @@ def reweight_boltzmann_ensemble(
     if proposal_temperature_K is not None and (
         proposal_temperature_K <= 0.0 or not math.isfinite(proposal_temperature_K)
     ):
-        raise ValueError(f"proposal_temperature_K must be > 0 and finite, got {proposal_temperature_K}.")
+        raise ValueError(
+            f"proposal_temperature_K must be > 0 and finite, got {proposal_temperature_K}."
+        )
     if not (0.0 < float(min_ess_fraction) <= 1.0):
         raise ValueError(f"min_ess_fraction must lie in (0, 1], got {min_ess_fraction}.")
 
     if energies_kcal_mol is None:
         if not poses:
-            raise ValueError("Provide either `energies_kcal_mol` or a non-empty sequence of `poses`.")
+            raise ValueError(
+                "Provide either `energies_kcal_mol` or a non-empty sequence of `poses`."
+            )
         sfxn = scorefxn if scorefxn is not None else get_fa_scorefxn(device=poses[0].device)
         e_arr = np.array([float(sfxn(p)) for p in poses], dtype=np.float64)
         ids = [str(p.name) if p.name else f"state_{i}" for i, p in enumerate(poses)]
@@ -172,7 +182,9 @@ def reweight_boltzmann_ensemble(
 
     n = int(e_arr.size)
     if n < 2:
-        raise ValueError(f"Boltzmann reweighting requires at least 2 conformational states, got {n}.")
+        raise ValueError(
+            f"Boltzmann reweighting requires at least 2 conformational states, got {n}."
+        )
     if len(ids) != n:
         raise ValueError(f"state_ids length ({len(ids)}) must match number of states ({n}).")
     if not np.all(np.isfinite(e_arr)):
@@ -180,18 +192,24 @@ def reweight_boltzmann_ensemble(
 
     kT = KB_KCAL_MOL_K * float(temperature_K)
     if log_proposal_densities is not None:
-        eff_mode: Literal["unweighted_energies", "boltzmann_at_temperature", "importance_with_proposal"] = (
-            "importance_with_proposal"
-        )
+        eff_mode: Literal[
+            "unweighted_energies", "boltzmann_at_temperature", "importance_with_proposal"
+        ] = "importance_with_proposal"
         log_q = np.asarray(log_proposal_densities, dtype=np.float64)
         if log_q.shape != (n,) or not np.all(np.isfinite(log_q)):
             raise ValueError(f"log_proposal_densities must be finite of shape ({n},).")
         log_w_raw = -(e_arr / kT) - log_q
     elif sampling_mode == "importance_with_proposal":
-        raise ValueError("sampling_mode='importance_with_proposal' requires `log_proposal_densities`.")
+        raise ValueError(
+            "sampling_mode='importance_with_proposal' requires `log_proposal_densities`."
+        )
     elif sampling_mode == "boltzmann_at_temperature" or proposal_temperature_K is not None:
         eff_mode = "boltzmann_at_temperature"
-        t0 = float(proposal_temperature_K) if proposal_temperature_K is not None else float(temperature_K)
+        t0 = (
+            float(proposal_temperature_K)
+            if proposal_temperature_K is not None
+            else float(temperature_K)
+        )
         kT0 = KB_KCAL_MOL_K * t0
         log_q = -(e_arr / kT0)
         if abs(t0 - float(temperature_K)) <= 1e-12:
@@ -294,7 +312,11 @@ def reweight_boltzmann_ensemble(
         weight_shannon_entropy_nats=h_nats,
         provenance=capture_provenance(
             input_sha256=hash_payload({"n": n, "T": temperature_K, "F": round(free_energy_F, 5)}),
-            parameters={"n_states": n, "temperature_K": temperature_K, "min_ess_fraction": min_ess_fraction},
+            parameters={
+                "n_states": n,
+                "temperature_K": temperature_K,
+                "min_ess_fraction": min_ess_fraction,
+            },
         ),
     )
 
@@ -371,7 +393,9 @@ def analyze_conformational_ensemble(
     OpenProtein Gibbs, Prefix-Conditioned Boltzmann Generators (``pbg``), Boltz-2, or OpenMM MD.
     """
     if len(ca_frames) < 2:
-        raise ValueError(f"analyze_conformational_ensemble requires at least 2 frames, got {len(ca_frames)}.")
+        raise ValueError(
+            f"analyze_conformational_ensemble requires at least 2 frames, got {len(ca_frames)}."
+        )
 
     coords_list: list[np.ndarray] = []
     for f in ca_frames:
@@ -470,7 +494,9 @@ def analyze_conformational_ensemble(
             temperature_K=temperature_K,
         )
         # Estimate conformational feedback mutual information from entropy drop vs uniform
-        mi_nats = max(0.0, math.log(float(k)) - boltz_rep.conformational_entropy_kcal_mol_K / KB_KCAL_MOL_K)
+        mi_nats = max(
+            0.0, math.log(float(k)) - boltz_rep.conformational_entropy_kcal_mol_K / KB_KCAL_MOL_K
+        )
         info_cert = certify_info_thermo(
             delta_f_kcal_mol=round(boltz_rep.free_energy_F_kcal_mol, 5),
             temperature_K=temperature_K,
@@ -486,7 +512,9 @@ def analyze_conformational_ensemble(
             else "."
         )
     )
-    cluster_pops = tuple(float(c) / float(k) for c in (np.bincount(cluster_ids, minlength=n_clusters).tolist()))
+    cluster_pops = tuple(
+        float(c) / float(k) for c in (np.bincount(cluster_ids, minlength=n_clusters).tolist())
+    )
     return ConformationalEnsembleReport(
         n_frames=k,
         n_residues=n_res,
@@ -504,6 +532,10 @@ def analyze_conformational_ensemble(
         cluster_populations=cluster_pops,
         provenance=capture_provenance(
             input_sha256=hash_payload({"k": k, "L": n_res, "mean_rmsd": round(mean_rmsd, 4)}),
-            parameters={"n_frames": k, "cluster_cutoff_A": cluster_cutoff_A, "temperature_K": temperature_K},
+            parameters={
+                "n_frames": k,
+                "cluster_cutoff_A": cluster_cutoff_A,
+                "temperature_K": temperature_K,
+            },
         ),
     )

@@ -125,8 +125,12 @@ class InterfaceReport(DemoticReport):
         labels: list[EpistemicLabel] = [
             self.sc_evidence.label,
             self.dG_separated_evidence.label,
-            evidence_from_method(int(self.delta_unsat_hbonds), "hbonds_and_buns", unit="count").label,
-            evidence_from_method(float(self.packstat), "void_packing_score", unit="dimensionless").label,
+            evidence_from_method(
+                int(self.delta_unsat_hbonds), "hbonds_and_buns", unit="count"
+            ).label,
+            evidence_from_method(
+                float(self.packstat), "void_packing_score", unit="dimensionless"
+            ).label,
         ]
         if self.openmm_dG_mmgbsa_kcal_mol is not None:
             labels.append(
@@ -490,7 +494,9 @@ class InterfaceEnsembleMetric:
             )
             out["convergence_ci95"] = [
                 None if self.convergence_ci95_low is None else round(self.convergence_ci95_low, 4),
-                None if self.convergence_ci95_high is None else round(self.convergence_ci95_high, 4),
+                None
+                if self.convergence_ci95_high is None
+                else round(self.convergence_ci95_high, 4),
             ]
         return out
 

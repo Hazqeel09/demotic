@@ -178,7 +178,9 @@ class TestMathAndEpistemicHardening:
 
     def test_nan_safe_policy_voi_single_candidate_tail_and_requirements(self) -> None:
         # NaN primary score MUST be rejected
-        pol = dm.SelectionPolicy(primary_rules=(dm.MetricRule("ipsae", direction="max", min_gain=0.05),))
+        pol = dm.SelectionPolicy(
+            primary_rules=(dm.MetricRule("ipsae", direction="max", min_gain=0.05),)
+        )
         dec = dm.accept_improvement({"ipsae": 0.60}, {"ipsae": float("nan")}, pol)
         assert dec.accepted is False
 
@@ -197,7 +199,7 @@ class TestMathAndEpistemicHardening:
         from scipy.stats import norm
 
         tail_val = _kg_f(-38.0)
-        asymp = float(norm.pdf(-38.0) / (38.0 ** 2))
+        asymp = float(norm.pdf(-38.0) / (38.0**2))
         assert tail_val == pytest.approx(asymp, rel=1e-2)
 
         # Flat constant scores in check_ranking_fragility must yield tau=0.0 and empty robust_core
@@ -211,7 +213,11 @@ class TestMathAndEpistemicHardening:
         # Experimental requirements emit pass_experimental / fail_experimental (never pass_in_silico!)
         plan = dm.compile_requirements(
             "test",
-            [dm.BehavioralRequirement("r1", "SPR", "kd_nm", "<=", 50.0, "nM", evaluable_in_silico=False)],
+            [
+                dm.BehavioralRequirement(
+                    "r1", "SPR", "kd_nm", "<=", 50.0, "nM", evaluable_in_silico=False
+                )
+            ],
         )
         ev = plan.evaluate_candidate({}, experimental_observables={"kd_nm": 12.0})
         assert ev["evaluations"][0]["verdict"] == "pass_experimental"
@@ -219,14 +225,18 @@ class TestMathAndEpistemicHardening:
     def test_portfolio_2hop_permutation_invariance_monotonicity_and_nan_rejection(self) -> None:
         # 2-hop regular counterexample that broke 1-hop row-sorted canonicalization!
         p = np.array([0.9, 0.2, 0.5, 0.5])
-        sim = np.array([
-            [1.0, 0.0, 0.9, 0.1],
-            [0.0, 1.0, 0.1, 0.9],
-            [0.9, 0.1, 1.0, 0.0],
-            [0.1, 0.9, 0.0, 1.0],
-        ])
+        sim = np.array(
+            [
+                [1.0, 0.0, 0.9, 0.1],
+                [0.0, 1.0, 0.1, 0.9],
+                [0.9, 0.1, 1.0, 0.0],
+                [0.1, 0.9, 0.0, 1.0],
+            ]
+        )
         perm = [0, 1, 3, 2]
-        v_orig = dm.evaluate_joint_hit_probability(p, sim, correlation=0.85, n_qmc_samples=2048, seed=42)
+        v_orig = dm.evaluate_joint_hit_probability(
+            p, sim, correlation=0.85, n_qmc_samples=2048, seed=42
+        )
         v_perm = dm.evaluate_joint_hit_probability(
             p[perm], sim[np.ix_(perm, perm)], correlation=0.85, n_qmc_samples=2048, seed=42
         )
@@ -236,13 +246,17 @@ class TestMathAndEpistemicHardening:
         probs = {"d0": 0.80, **{f"d{i}": 0.01 for i in range(1, 6)}}
         s_mat = np.full((6, 6), 0.99)
         np.fill_diagonal(s_mat, 1.0)
-        port = dm.select_hit_portfolio(probs, k=4, similarity_matrix=s_mat, correlation=0.99, n_qmc_samples=1024)
+        port = dm.select_hit_portfolio(
+            probs, k=4, similarity_matrix=s_mat, correlation=0.99, n_qmc_samples=1024
+        )
         cums = [c.cumulative_p_at_least_one for c in port.selected]
         assert all(cums[i + 1] >= cums[i] - 1e-12 for i in range(len(cums) - 1))
 
         # NaN probability raises ValueError
         with pytest.raises(ValueError, match="finite"):
-            dm.evaluate_joint_hit_probability([float("nan"), 0.5], np.array([[1.0, 0.5], [0.5, 1.0]]))
+            dm.evaluate_joint_hit_probability(
+                [float("nan"), 0.5], np.array([[1.0, 0.5], [0.5, 1.0]])
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -251,12 +265,18 @@ class TestMathAndEpistemicHardening:
 
 
 class TestPhysicsAndCoreHardening:
-    def test_stage_pipeline_track_code_version_and_codesign_autorepair_no_crash(self, tmp_path: Path) -> None:
+    def test_stage_pipeline_track_code_version_and_codesign_autorepair_no_crash(
+        self, tmp_path: Path
+    ) -> None:
         # Previously crashed with ValueError: too many values to unpack (expected 4)!
         pipe = dm.StagePipeline(tmp_path, "v10_code_ver")
-        res, rec = pipe.run_stage("s1", lambda: {"ok": True}, inputs={"a": 1}, track_code_version=True)
+        res, rec = pipe.run_stage(
+            "s1", lambda: {"ok": True}, inputs={"a": 1}, track_code_version=True
+        )
         assert res == {"ok": True} and rec.from_cache is False
-        res2, rec2 = pipe.run_stage("s1", lambda: {"ok": False}, inputs={"a": 1}, track_code_version=True)
+        res2, rec2 = pipe.run_stage(
+            "s1", lambda: {"ok": False}, inputs={"a": 1}, track_code_version=True
+        )
         assert res2 == {"ok": True} and rec2.from_cache is True
 
         # CoDesignCampaign(auto_repair_packing_failures=True) previously crashed with TypeError(max_mutations)!
@@ -295,14 +315,20 @@ class TestPhysicsAndCoreHardening:
         b_mask = torch.cat([torch.ones(nb, dtype=torch.bool), torch.zeros(2, dtype=torch.bool)])
         t_mask = ~b_mask
         ep_mask = t_mask.clone()
-        loss = dm.differentiable_interface_contact_loss(coords, b_mask, t_mask, epitope_mask=ep_mask)
+        loss = dm.differentiable_interface_contact_loss(
+            coords, b_mask, t_mask, epitope_mask=ep_mask
+        )
         (g,) = torch.autograd.grad(loss.sum(), coords)
-        assert float(g.abs().sum().item()) > 0.5  # strong non-zero gradient pulling binder onto epitope!
+        assert (
+            float(g.abs().sum().item()) > 0.5
+        )  # strong non-zero gradient pulling binder onto epitope!
 
         # Zero-weight guide must NOT crash torch.autograd.grad
         ubq = dm.Pose.from_file(UBQ, device="cpu")
         guide = dm.PhysicsSteeringGuide.from_pose(
-            ubq, weights=dm.SteeringWeights(clash=0.0, interface_contact=0.0, buns=0.0, sap=0.0), device="cpu"
+            ubq,
+            weights=dm.SteeringWeights(clash=0.0, interface_contact=0.0, buns=0.0, sap=0.0),
+            device="cpu",
         )
         arr = ubq.to_atom_array()
         heavy = arr[~np.isin(arr.element, ["H", "D"])]
@@ -315,7 +341,9 @@ class TestPhysicsAndCoreHardening:
         s_full = dm.analyze_interface_solvation(brs, "A_D")
         s_iso = dm.analyze_interface_solvation(brs.extract_chains(["A", "D"]), "A_D")
         assert s_full.buried_apolar_sasa_A2 == pytest.approx(s_iso.buried_apolar_sasa_A2, rel=1e-2)
-        assert s_full.net_desolvation_energy.value == pytest.approx(s_iso.net_desolvation_energy.value, abs=0.5)
+        assert s_full.net_desolvation_energy.value == pytest.approx(
+            s_iso.net_desolvation_energy.value, abs=0.5
+        )
 
         # Wyman pH switch: sum of per-residue ddG equals total ddG (ZERO 2x double counting!)
         ph_rep = dm.analyze_ph_switch(brs.extract_chains(["A", "D"]), "A_D")
@@ -373,7 +401,9 @@ class TestV010NewCapabilitiesAndFoolproofAgent:
         assert sim_fa.max_local_identity == pytest.approx(1.0)
 
         # 3. Fixed-backbone inverse folding (built-in GPU/CPU PhysicsInverseFolder, zero external weights!)
-        inv = dm.inverse_fold(ubq, ["A"], n=3, temperatures=(0.1, 0.25), fixed_positions=["A:1", "A:2"], seed=42)
+        inv = dm.inverse_fold(
+            ubq, ["A"], n=3, temperatures=(0.1, 0.25), fixed_positions=["A:1", "A:2"], seed=42
+        )
         assert inv.n_samples == 3
         assert 0.0 <= inv.mean_native_recovery <= 1.0
         for s in inv.samples:
@@ -407,7 +437,9 @@ class TestV010NewCapabilitiesAndFoolproofAgent:
         pae_good = np.full((n, n), 1.5, dtype=np.float64)
         plddt_good = np.full(n, 92.0, dtype=np.float64)
         pc_boltz = dm.PredictedComplex(pose=ptc, pae=pae_good, plddt=plddt_good, source="boltz")
-        pc_protenix = dm.PredictedComplex(pose=ptc, pae=pae_good + 0.2, plddt=plddt_good, source="protenix")
+        pc_protenix = dm.PredictedComplex(
+            pose=ptc, pae=pae_good + 0.2, plddt=plddt_good, source="protenix"
+        )
 
         # Single-family echo chamber flagged!
         echo = dm.cross_family_verify(
@@ -426,7 +458,9 @@ class TestV010NewCapabilitiesAndFoolproofAgent:
         assert confirmed.n_distinct_families == 2
         assert confirmed.verdict == "cross_family_confirmed"
 
-    def test_foolproof_guided_triage_workspace_ligand_roundtrip_and_disulfide_guard(self, tmp_path: Path) -> None:
+    def test_foolproof_guided_triage_workspace_ligand_roundtrip_and_disulfide_guard(
+        self, tmp_path: Path
+    ) -> None:
         tb = dm.AgentToolbox(dm.AgentWorkspace(default_device="cpu"))
 
         # 1. One-call guided_triage autopilot on 2PTC (auto-infers E_I interface, DO-NOT-MUTATE list, action plan!)
@@ -445,7 +479,9 @@ class TestV010NewCapabilitiesAndFoolproofAgent:
         assert bad_mut.ok is False and "disulfide" in (bad_mut.error_message or "").lower()
 
         # 3. Ligand-preserving save_workspace / load_workspace round-trip via mmCIF!
-        r_lig = tb.call("load_pose", {"path": str(STP), "pose_id": "stp_lig", "prepare_ligands": True})
+        r_lig = tb.call(
+            "load_pose", {"path": str(STP), "pose_id": "stp_lig", "prepare_ligands": True}
+        )
         assert r_lig.ok is True and len(r_lig.data["ligands"]) >= 1
         snap_dir = tmp_path / "ws_snap"
         r_save = tb.call("save_workspace", {"directory": str(snap_dir)})
@@ -461,14 +497,19 @@ class TestV010NewCapabilitiesAndFoolproofAgent:
         assert tb.call("aggregation_propensity", {"pose_id": "ptc_auto"}).ok is True
         assert tb.call("self_similarity_screen", {"pose_id": "ptc_auto"}).ok is True
         assert tb.call("discover_predictors", {}).ok is True
-        assert tb.call(
-            "plan_funnel",
-            {
-                "rungs": [{"name": "r1", "total_draws": 3, "threshold": 0.65, "acceptance": "any_max"}],
-                "true_positive_mean": 0.70,
-                "sigma_w": 0.08,
-            },
-        ).ok is True
+        assert (
+            tb.call(
+                "plan_funnel",
+                {
+                    "rungs": [
+                        {"name": "r1", "total_draws": 3, "threshold": 0.65, "acceptance": "any_max"}
+                    ],
+                    "true_positive_mean": 0.70,
+                    "sigma_w": 0.08,
+                },
+            ).ok
+            is True
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -499,7 +540,11 @@ class TestCoPilotProcessIntelligence:
         far_lbl = None
         for r in reversed(e_res):
             r_pts = c_arr.coord[(c_arr.chain_id == "E") & (c_arr.res_id == r.res_id)]
-            if len(r_pts) > 0 and float(np.min(np.linalg.norm(r_pts[:, None, :] - e40_pts[None, :, :], axis=-1))) > 22.0:
+            if (
+                len(r_pts) > 0
+                and float(np.min(np.linalg.norm(r_pts[:, None, :] - e40_pts[None, :, :], axis=-1)))
+                > 22.0
+            ):
                 far_lbl = r.pdb_label
                 break
         assert far_lbl is not None
@@ -536,12 +581,19 @@ class TestCoPilotProcessIntelligence:
         # 1. Exact analytical order statistics: E[max(Z_1, Z_2)] = 1/sqrt(pi), E[max(Z_1..Z_3)] = 3/(2*sqrt(pi))
         inf2 = dm.expected_max_inflation(1.0, k=2, n_candidates=1)
         inf3 = dm.expected_max_inflation(1.0, k=3, n_candidates=1)
-        assert inf2.expected_within_design_inflation == pytest.approx(1.0 / math.sqrt(math.pi), abs=1e-6)
-        assert inf3.expected_within_design_inflation == pytest.approx(3.0 / (2.0 * math.sqrt(math.pi)), abs=1e-6)
+        assert inf2.expected_within_design_inflation == pytest.approx(
+            1.0 / math.sqrt(math.pi), abs=1e-6
+        )
+        assert inf3.expected_within_design_inflation == pytest.approx(
+            3.0 / (2.0 * math.sqrt(math.pi)), abs=1e-6
+        )
 
         inf_cohort = dm.expected_max_inflation(0.063, k=1, n_candidates=50, sigma_between=0.05)
         assert inf_cohort.expected_cohort_max_inflation > 0.12
-        assert inf_cohort.shrinkage_reliability is not None and 0.0 < inf_cohort.shrinkage_reliability < 1.0
+        assert (
+            inf_cohort.shrinkage_reliability is not None
+            and 0.0 < inf_cohort.shrinkage_reliability < 1.0
+        )
 
         # 2. Hard Winner's Curse guard: single-draw 0.738 pass MUST NOT be marked confirmed!
         sc_single = dm.screen_and_confirm(
@@ -578,7 +630,9 @@ class TestCoPilotProcessIntelligence:
         assert sc_conf.confirmed == ("real_hit",)
         assert sc_conf.rejected_regression_to_mean == ("fluke",)
         assert sc_conf.rejected == ("weak",)
-        assert call_counts["weak"] == 0  # never wasted confirmation draws on clearly weak candidate!
+        assert (
+            call_counts["weak"] == 0
+        )  # never wasted confirmation draws on clearly weak candidate!
 
         # 4. plan_funnel ending on any_max(total_draws=3) emits explicit Winner's Curse warning
         p_wc = dm.plan_funnel(
@@ -607,7 +661,9 @@ class TestCoPilotProcessIntelligence:
         # 1. Separable cohort: 5 native good designs vs 5 opposite-face bad designs
         poses_sep = {f"good_{k}": ptc for k in range(5)} | {f"bad_{k}": ptc_opp for k in range(5)}
         labels_sep = {f"good_{k}": True for k in range(5)} | {f"bad_{k}": False for k in range(5)}
-        ep_sep = dm.analyze_epitope_usage(poses_sep, labels_sep, interface="E_I", target_chains=["E"])
+        ep_sep = dm.analyze_epitope_usage(
+            poses_sep, labels_sep, interface="E_I", target_chains=["E"]
+        )
         assert ep_sep.separable_epitope_exists is True
         assert ep_sep.verdict == "discriminative_epitope_found"
         assert ep_sep.best_patch_auc >= 0.90
@@ -617,19 +673,27 @@ class TestCoPilotProcessIntelligence:
         # Cross-check constraint contradiction: forbid a residue contacted by all good designs!
         forb_res = ep_sep.top_good_residues[0]
         ep_contra = dm.analyze_epitope_usage(
-            poses_sep, labels_sep, interface="E_I", target_chains=["E"], forbidden_patches=[forb_res]
+            poses_sep,
+            labels_sep,
+            interface="E_I",
+            target_chains=["E"],
+            forbidden_patches=[forb_res],
         )
         assert len(ep_contra.constraint_contradictions) >= 1
 
         # 2. Non-separable cohort: good and bad designs bind the exact same epitope
         poses_same = {f"d{k}": ptc for k in range(8)}
         labels_same = {f"d{k}": (k < 4) for k in range(8)}
-        ep_same = dm.analyze_epitope_usage(poses_same, labels_same, interface="E_I", target_chains=["E"])
+        ep_same = dm.analyze_epitope_usage(
+            poses_same, labels_same, interface="E_I", target_chains=["E"]
+        )
         assert ep_same.separable_epitope_exists is False
         assert ep_same.verdict == "no_separable_epitope"
         assert ep_same.best_patch_auc == pytest.approx(0.5, abs=1e-6)
 
-    def test_campaign_runner_preflight_abort_memory_guard_and_resumable_map_stages(self, tmp_path: Path) -> None:
+    def test_campaign_runner_preflight_abort_memory_guard_and_resumable_map_stages(
+        self, tmp_path: Path
+    ) -> None:
         ptc = dm.Pose.from_file(PTC, device="cpu")
 
         # 1. Pre-flight spec audit aborts BEFORE Stage 0 executes!
@@ -720,14 +784,24 @@ class TestCoPilotProcessIntelligence:
 
         r_sc = tb.call(
             "screen_and_confirm",
-            {"cohort_scores": {"c1": 0.738, "c2": 0.30}, "sigma_w": 0.063, "target_threshold": 0.65},
+            {
+                "cohort_scores": {"c1": 0.738, "c2": 0.30},
+                "sigma_w": 0.063,
+                "target_threshold": 0.65,
+            },
         )
-        assert r_sc.ok is True and r_sc.data["confirmed"] == [] and r_sc.data["provisional"] == ["c1"]
+        assert (
+            r_sc.ok is True and r_sc.data["confirmed"] == [] and r_sc.data["provisional"] == ["c1"]
+        )
 
         tb.workspace.register(ptc, pose_id="p_g1", operation="test")
         tb.workspace.register(ptc, pose_id="p_g2", operation="test")
         r_ep = tb.call(
             "analyze_epitope_usage",
-            {"pose_ids": ["p_g1", "p_g2"], "labels": {"p_g1": True, "p_g2": False}, "interface": "E_I"},
+            {
+                "pose_ids": ["p_g1", "p_g2"],
+                "labels": {"p_g1": True, "p_g2": False},
+                "interface": "E_I",
+            },
         )
         assert r_ep.ok is True and r_ep.data["n_designs"] == 2

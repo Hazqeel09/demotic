@@ -39,62 +39,142 @@ ImmunogenicityRisk = Literal["low", "moderate", "high_immunogenicity_risk"]
 # Published global HLA-I (9-mer, primary anchors P2 & P9; secondary P1/P3) and HLA-II (9-mer core,
 # primary anchors P1, P4, P6, P9) supertype binding pocket preference tables (Sidney et al. 2008; IEDB).
 # Each entry maps allele -> (mhc_class, population_freq, {position_0based: {aa: log_odds_weight}}).
-HLA_SUPERTYPE_MOTIFS: dict[str, tuple[Literal["MHC-I", "MHC-II"], float, dict[int, dict[str, float]]]] = {
-    "HLA-A*02:01": ("MHC-I", 0.39, {
-        1: {"L": 2.4, "M": 2.2, "I": 1.6, "V": 1.2, "Q": 0.9, "T": 0.6, "D": -1.8, "E": -1.8, "K": -1.5, "R": -1.5, "P": -2.0},
-        8: {"V": 2.3, "L": 2.1, "I": 1.7, "A": 0.9, "M": 1.0, "D": -2.0, "E": -2.0, "K": -1.8, "R": -1.8, "P": -2.0},
-        2: {"W": 0.8, "Y": 0.7, "F": 0.7, "L": 0.5, "M": 0.5},
-    }),
-    "HLA-A*01:01": ("MHC-I", 0.21, {
-        1: {"T": 1.9, "S": 1.7, "D": 1.2, "E": 1.1, "M": 0.9, "K": -1.5, "R": -1.5, "P": -1.8},
-        2: {"D": 2.0, "E": 1.8},
-        8: {"Y": 2.7, "F": 1.4, "W": 1.0, "D": -1.8, "E": -1.8, "K": -1.6, "R": -1.6},
-    }),
-    "HLA-A*03:01": ("MHC-I", 0.22, {
-        1: {"L": 1.8, "V": 1.7, "M": 1.6, "I": 1.5, "T": 1.1, "D": -1.6, "E": -1.6},
-        8: {"K": 2.5, "R": 2.3, "Y": 1.2, "D": -2.0, "E": -2.0},
-    }),
-    "HLA-A*24:02": ("MHC-I", 0.26, {
-        1: {"Y": 2.5, "F": 2.1, "W": 1.5, "M": 0.8, "D": -1.8, "E": -1.8, "K": -1.5},
-        8: {"F": 2.2, "L": 2.0, "I": 1.7, "W": 1.4, "D": -1.8, "E": -1.8},
-    }),
-    "HLA-B*07:02": ("MHC-I", 0.19, {
-        1: {"P": 2.8, "A": 0.8, "D": -1.8, "E": -1.8, "K": -1.5},
-        8: {"L": 2.2, "M": 1.8, "F": 1.5, "I": 1.3, "V": 1.1, "D": -1.8, "E": -1.8},
-    }),
-    "HLA-B*08:01": ("MHC-I", 0.14, {
-        2: {"K": 2.1, "R": 2.0},
-        4: {"K": 2.2, "R": 2.1},
-        8: {"L": 2.1, "I": 1.7, "V": 1.4, "F": 1.3, "D": -1.8, "E": -1.8},
-    }),
-    "HLA-B*44:02": ("MHC-I", 0.16, {
-        1: {"E": 2.6, "D": 1.8, "K": -2.0, "R": -2.0},
-        8: {"F": 2.2, "Y": 2.1, "W": 1.8, "L": 1.1, "D": -1.8, "E": -1.8},
-    }),
-    "HLA-DRB1*01:01": ("MHC-II", 0.18, {
-        0: {"Y": 2.2, "F": 2.1, "W": 2.0, "L": 1.7, "I": 1.5, "V": 1.2, "M": 1.5, "D": -2.0, "E": -2.0, "K": -1.8},
-        3: {"L": 1.4, "A": 1.3, "M": 1.2, "I": 1.1, "V": 1.0, "D": -1.5, "E": -1.5},
-        5: {"A": 1.4, "G": 1.1, "S": 1.1, "T": 1.0, "P": 0.9},
-        8: {"L": 1.5, "A": 1.2, "V": 1.2, "I": 1.1, "F": 1.0, "D": -1.5, "E": -1.5},
-    }),
-    "HLA-DRB1*04:01": ("MHC-II", 0.17, {
-        0: {"F": 2.2, "Y": 2.1, "W": 1.9, "I": 1.5, "L": 1.5, "V": 1.3, "D": -2.0, "E": -2.0},
-        3: {"D": 1.5, "E": 1.4, "M": 1.1, "L": 1.0, "K": -1.5, "R": -1.5},
-        5: {"T": 1.5, "S": 1.4, "N": 1.2, "Q": 1.0},
-        8: {"A": 1.2, "S": 1.1, "V": 1.1, "L": 1.1},
-    }),
-    "HLA-DRB1*07:01": ("MHC-II", 0.19, {
-        0: {"F": 2.2, "Y": 2.1, "W": 1.9, "L": 1.6, "I": 1.5, "V": 1.2, "D": -2.0, "E": -2.0},
-        3: {"V": 1.4, "I": 1.4, "L": 1.3, "M": 1.2},
-        5: {"N": 1.4, "T": 1.3, "S": 1.2, "A": 1.0},
-        8: {"V": 1.4, "I": 1.3, "L": 1.3, "F": 1.1},
-    }),
-    "HLA-DRB1*15:01": ("MHC-II", 0.21, {
-        0: {"I": 2.0, "L": 2.0, "V": 1.8, "F": 1.6, "M": 1.5, "D": -2.0, "E": -2.0},
-        3: {"F": 2.1, "Y": 2.0, "W": 1.8, "I": 1.2, "D": -1.6},
-        6: {"I": 1.3, "L": 1.3, "V": 1.2, "M": 1.1},
-        8: {"L": 1.4, "V": 1.3, "I": 1.2, "A": 1.0},
-    }),
+HLA_SUPERTYPE_MOTIFS: dict[
+    str, tuple[Literal["MHC-I", "MHC-II"], float, dict[int, dict[str, float]]]
+] = {
+    "HLA-A*02:01": (
+        "MHC-I",
+        0.39,
+        {
+            1: {
+                "L": 2.4,
+                "M": 2.2,
+                "I": 1.6,
+                "V": 1.2,
+                "Q": 0.9,
+                "T": 0.6,
+                "D": -1.8,
+                "E": -1.8,
+                "K": -1.5,
+                "R": -1.5,
+                "P": -2.0,
+            },
+            8: {
+                "V": 2.3,
+                "L": 2.1,
+                "I": 1.7,
+                "A": 0.9,
+                "M": 1.0,
+                "D": -2.0,
+                "E": -2.0,
+                "K": -1.8,
+                "R": -1.8,
+                "P": -2.0,
+            },
+            2: {"W": 0.8, "Y": 0.7, "F": 0.7, "L": 0.5, "M": 0.5},
+        },
+    ),
+    "HLA-A*01:01": (
+        "MHC-I",
+        0.21,
+        {
+            1: {"T": 1.9, "S": 1.7, "D": 1.2, "E": 1.1, "M": 0.9, "K": -1.5, "R": -1.5, "P": -1.8},
+            2: {"D": 2.0, "E": 1.8},
+            8: {"Y": 2.7, "F": 1.4, "W": 1.0, "D": -1.8, "E": -1.8, "K": -1.6, "R": -1.6},
+        },
+    ),
+    "HLA-A*03:01": (
+        "MHC-I",
+        0.22,
+        {
+            1: {"L": 1.8, "V": 1.7, "M": 1.6, "I": 1.5, "T": 1.1, "D": -1.6, "E": -1.6},
+            8: {"K": 2.5, "R": 2.3, "Y": 1.2, "D": -2.0, "E": -2.0},
+        },
+    ),
+    "HLA-A*24:02": (
+        "MHC-I",
+        0.26,
+        {
+            1: {"Y": 2.5, "F": 2.1, "W": 1.5, "M": 0.8, "D": -1.8, "E": -1.8, "K": -1.5},
+            8: {"F": 2.2, "L": 2.0, "I": 1.7, "W": 1.4, "D": -1.8, "E": -1.8},
+        },
+    ),
+    "HLA-B*07:02": (
+        "MHC-I",
+        0.19,
+        {
+            1: {"P": 2.8, "A": 0.8, "D": -1.8, "E": -1.8, "K": -1.5},
+            8: {"L": 2.2, "M": 1.8, "F": 1.5, "I": 1.3, "V": 1.1, "D": -1.8, "E": -1.8},
+        },
+    ),
+    "HLA-B*08:01": (
+        "MHC-I",
+        0.14,
+        {
+            2: {"K": 2.1, "R": 2.0},
+            4: {"K": 2.2, "R": 2.1},
+            8: {"L": 2.1, "I": 1.7, "V": 1.4, "F": 1.3, "D": -1.8, "E": -1.8},
+        },
+    ),
+    "HLA-B*44:02": (
+        "MHC-I",
+        0.16,
+        {
+            1: {"E": 2.6, "D": 1.8, "K": -2.0, "R": -2.0},
+            8: {"F": 2.2, "Y": 2.1, "W": 1.8, "L": 1.1, "D": -1.8, "E": -1.8},
+        },
+    ),
+    "HLA-DRB1*01:01": (
+        "MHC-II",
+        0.18,
+        {
+            0: {
+                "Y": 2.2,
+                "F": 2.1,
+                "W": 2.0,
+                "L": 1.7,
+                "I": 1.5,
+                "V": 1.2,
+                "M": 1.5,
+                "D": -2.0,
+                "E": -2.0,
+                "K": -1.8,
+            },
+            3: {"L": 1.4, "A": 1.3, "M": 1.2, "I": 1.1, "V": 1.0, "D": -1.5, "E": -1.5},
+            5: {"A": 1.4, "G": 1.1, "S": 1.1, "T": 1.0, "P": 0.9},
+            8: {"L": 1.5, "A": 1.2, "V": 1.2, "I": 1.1, "F": 1.0, "D": -1.5, "E": -1.5},
+        },
+    ),
+    "HLA-DRB1*04:01": (
+        "MHC-II",
+        0.17,
+        {
+            0: {"F": 2.2, "Y": 2.1, "W": 1.9, "I": 1.5, "L": 1.5, "V": 1.3, "D": -2.0, "E": -2.0},
+            3: {"D": 1.5, "E": 1.4, "M": 1.1, "L": 1.0, "K": -1.5, "R": -1.5},
+            5: {"T": 1.5, "S": 1.4, "N": 1.2, "Q": 1.0},
+            8: {"A": 1.2, "S": 1.1, "V": 1.1, "L": 1.1},
+        },
+    ),
+    "HLA-DRB1*07:01": (
+        "MHC-II",
+        0.19,
+        {
+            0: {"F": 2.2, "Y": 2.1, "W": 1.9, "L": 1.6, "I": 1.5, "V": 1.2, "D": -2.0, "E": -2.0},
+            3: {"V": 1.4, "I": 1.4, "L": 1.3, "M": 1.2},
+            5: {"N": 1.4, "T": 1.3, "S": 1.2, "A": 1.0},
+            8: {"V": 1.4, "I": 1.3, "L": 1.3, "F": 1.1},
+        },
+    ),
+    "HLA-DRB1*15:01": (
+        "MHC-II",
+        0.21,
+        {
+            0: {"I": 2.0, "L": 2.0, "V": 1.8, "F": 1.6, "M": 1.5, "D": -2.0, "E": -2.0},
+            3: {"F": 2.1, "Y": 2.0, "W": 1.8, "I": 1.2, "D": -1.6},
+            6: {"I": 1.3, "L": 1.3, "V": 1.2, "M": 1.1},
+            8: {"L": 1.4, "V": 1.3, "I": 1.2, "A": 1.0},
+        },
+    ),
 }
 
 
@@ -223,7 +303,9 @@ def screen_hla_immunogenicity(
         seq = "".join(c for c in sequence_or_pose.strip().upper() if c.isalpha())
     else:
         if chain is not None:
-            seq = "".join(r.aa1 for r in sequence_or_pose.residues if r.chain_id == chain and r.is_polymer)
+            seq = "".join(
+                r.aa1 for r in sequence_or_pose.residues if r.chain_id == chain and r.is_polymer
+            )
         else:
             seq = "".join(r.aa1 for r in sequence_or_pose.residues if r.is_polymer)
 
@@ -235,7 +317,9 @@ def screen_hla_immunogenicity(
     allele_list = list(alleles) if alleles is not None else sorted(HLA_SUPERTYPE_MOTIFS.keys())
     unknown = [a for a in allele_list if a not in HLA_SUPERTYPE_MOTIFS and epic_backend is None]
     if unknown:
-        raise ValueError(f"Unknown HLA allele(s) {unknown}; available: {sorted(HLA_SUPERTYPE_MOTIFS)}.")
+        raise ValueError(
+            f"Unknown HLA allele(s) {unknown}; available: {sorted(HLA_SUPERTYPE_MOTIFS)}."
+        )
 
     protected = set(int(p) for p in protected_positions_1based)
     density = [0] * len(seq)
@@ -269,7 +353,10 @@ def screen_hla_immunogenicity(
                 for p_idx in range(i, i + 9):
                     density[p_idx] += 1
 
-    hits.sort(key=lambda h: (h.presentation_score * h.population_frequency, h.presentation_score), reverse=True)
+    hits.sort(
+        key=lambda h: (h.presentation_score * h.population_frequency, h.presentation_score),
+        reverse=True,
+    )
     n_m1 = sum(1 for h in hits if h.mhc_class == "MHC-I")
     n_m2 = sum(1 for h in hits if h.mhc_class == "MHC-II")
     # Length-normalized population-weighted epitope burden (hits per 100 residues weighted by allele frequency)
@@ -336,8 +423,14 @@ def screen_hla_immunogenicity(
         deimmunization_proposals=tuple(proposals),
         summary=summary,
         provenance=capture_provenance(
-            input_sha256=hash_payload({"seq": seq, "alleles": allele_list, "thr": strong_threshold}),
-            parameters={"backend": backend_name, "n_alleles": len(allele_list), "strong_threshold": strong_threshold},
+            input_sha256=hash_payload(
+                {"seq": seq, "alleles": allele_list, "thr": strong_threshold}
+            ),
+            parameters={
+                "backend": backend_name,
+                "n_alleles": len(allele_list),
+                "strong_threshold": strong_threshold,
+            },
         ),
     )
 
@@ -410,7 +503,9 @@ def evaluate_cellular_tissue_context(
     if tumor_expression_tpm < 0.0:
         raise ValueError("tumor_expression_tpm must be >= 0.")
     if not healthy_tissue_tpm:
-        raise ValueError("healthy_tissue_tpm must contain at least one healthy tissue expression measurement.")
+        raise ValueError(
+            "healthy_tissue_tpm must contain at least one healthy tissue expression measurement."
+        )
 
     vital_vals = {
         k: float(v) for k, v in healthy_tissue_tpm.items() if k.strip().lower() in _VITAL_ORGANS
@@ -430,7 +525,12 @@ def evaluate_cellular_tissue_context(
     pert: dict[str, float] = {}
     bname = "demotic_spatial_selectivity_v1"
     if cellgemma_backend is not None:
-        pert = {str(k): float(v) for k, v in cellgemma_backend.predict_perturbation_response(target_gene, cell_state, modality).items()}
+        pert = {
+            str(k): float(v)
+            for k, v in cellgemma_backend.predict_perturbation_response(
+                target_gene, cell_state, modality
+            ).items()
+        }
         bname = cellgemma_backend.name
 
     summary = (
@@ -560,7 +660,9 @@ def analyze_clinical_pk_window(
         pk_certificate=cert,
         summary=cert.summary,
         provenance=capture_provenance(
-            input_sha256=hash_payload({"D": dose_mg, "V": volume_L, "t12": half_life_h, "tau": dosing_interval_h}),
+            input_sha256=hash_payload(
+                {"D": dose_mg, "V": volume_L, "t12": half_life_h, "tau": dosing_interval_h}
+            ),
             parameters={"use_loading_dose": use_loading_dose, "n_doses_simulate": n_d},
         ),
     )

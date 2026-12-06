@@ -112,11 +112,7 @@ def _betainc(a: float, b: float, x: float) -> float:
     if x >= 1.0:
         return 1.0
     log_bt = (
-        math.lgamma(a + b)
-        - math.lgamma(a)
-        - math.lgamma(b)
-        + a * math.log(x)
-        + b * math.log1p(-x)
+        math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b) + a * math.log(x) + b * math.log1p(-x)
     )
     bt = math.exp(log_bt) if log_bt > -700.0 else 0.0
     if x < (a + 1.0) / (a + b + 2.0):
@@ -211,7 +207,9 @@ def certify_attainability(
     sd = check_finite_float("sigma", sigma, low=0.0, strict_low=True)
     n = check_int("n_samples", n_samples, low=1)
     a_f = check_unit_open("alpha", alpha)
-    pwr_target = check_finite_float("target_power", target_power, low=0.0, high=1.0, strict_low=True, strict_high=True)
+    pwr_target = check_finite_float(
+        "target_power", target_power, low=0.0, high=1.0, strict_low=True, strict_high=True
+    )
     m_exp = check_int("n_exposures", n_exposures, low=1)
     m_bound: float | None = None
     if max_abs_delta is not None:
@@ -336,7 +334,11 @@ def certify_attainability(
         verdict: TheoremVerdict = "impossible"
         bound_note = (
             f" (bounded M={m_bound:g} zero-variance ceiling requires n>={bounded_zero_var_min_n})"
-            if (m_bound is not None and bounded_zero_var_min_n is not None and n < bounded_zero_var_min_n)
+            if (
+                m_bound is not None
+                and bounded_zero_var_min_n is not None
+                and n < bounded_zero_var_min_n
+            )
             else ""
         )
         summary = (
@@ -344,13 +346,10 @@ def certify_attainability(
             f"at delta={delta:.4g}, sigma={sd:.4g}{bound_note}; "
             f"Student-t power={achieved_power:.3f} (needs n>={n_min_t_power} for {pwr_target:.0%})."
         )
-        fix = (
-            f"Increase sample size to n >= {max(n_min_eprocess, n_min_t_power)}"
-            + (
-                f", tighten pre-registered max_abs_delta below {m_bound:g}, or verify symmetry and use null_assumption='symmetric_paired'."
-                if m_bound is not None
-                else f" (or target a larger effect size; current t-wall at n={n} is {t_margin_sigma:.2f}*sigma)."
-            )
+        fix = f"Increase sample size to n >= {max(n_min_eprocess, n_min_t_power)}" + (
+            f", tighten pre-registered max_abs_delta below {m_bound:g}, or verify symmetry and use null_assumption='symmetric_paired'."
+            if m_bound is not None
+            else f" (or target a larger effect size; current t-wall at n={n} is {t_margin_sigma:.2f}*sigma)."
         )
     elif not eproc_attainable or not power_attainable:
         verdict = "underpowered"
@@ -435,7 +434,9 @@ def min_detectable_effect_size(
     sd = check_finite_float("sigma", sigma, low=0.0, strict_low=True)
     n = check_int("n_samples", n_samples, low=2)
     a_f = check_unit_open("alpha", alpha)
-    pwr_target = check_finite_float("target_power", target_power, low=0.0, high=1.0, strict_low=True, strict_high=True)
+    pwr_target = check_finite_float(
+        "target_power", target_power, low=0.0, high=1.0, strict_low=True, strict_high=True
+    )
     m_exp = check_int("n_exposures", n_exposures, low=1)
     alpha_eff = float(a_f / Fraction(m_exp, 1))
     crit_t = _student_t_ppf_upper(alpha_eff, n - 1)
@@ -581,7 +582,9 @@ class EBHDiscoveryReport:
             "n_discoveries": self.n_discoveries,
             "discovered_ids": list(self.discovered_ids),
             "k_star": self.k_star,
-            "rejection_threshold": None if self.rejection_threshold is None else round(self.rejection_threshold, 6),
+            "rejection_threshold": None
+            if self.rejection_threshold is None
+            else round(self.rejection_threshold, 6),
             "fdr_upper_bound": round(self.fdr_upper_bound, 6),
             "ranked_e_values": [
                 {"id": cid, "e_value": round(ev, 6), "discovered": disc}
@@ -633,9 +636,7 @@ def e_bh_discoveries(
 
     discovered = tuple(cid for cid, _ in ranked[:k_star])
     rej_thr = (float(k_tot) / (alpha_f * float(k_star))) if k_star > 0 else None
-    ranked_rows = tuple(
-        (cid, ev, idx < k_star) for idx, (cid, ev) in enumerate(ranked)
-    )
+    ranked_rows = tuple((cid, ev, idx < k_star) for idx, (cid, ev) in enumerate(ranked))
     bonf_thr = float(k_tot) / alpha_f
     n_bonf = sum(1 for _, ev in ranked if ev + 1e-12 >= bonf_thr)
 
@@ -650,7 +651,11 @@ def e_bh_discoveries(
         summary=(
             f"e-BH FDR <= {alpha_f:.4g} certified under arbitrary dependence across K={k_tot} hypotheses: "
             f"{k_star} discovery(ies) (vs {n_bonf} under e-Bonferroni; "
-            + (f"threshold E >= {rej_thr:.3f})." if rej_thr is not None else "no hypothesis crossed K/(alpha*k)).")
+            + (
+                f"threshold E >= {rej_thr:.3f})."
+                if rej_thr is not None
+                else "no hypothesis crossed K/(alpha*k))."
+            )
         ),
         actionable_fix=(
             "Advance e-BH discoveries cleanly without needing independence or PRDS assumptions."
@@ -714,7 +719,10 @@ def certify_information_ceiling(
     p0 = check_finite_float("prior_variance", prior_variance, low=0.0, strict_low=True)
     if not sensor_variances:
         raise ValueError("sensor_variances must be non-empty.")
-    r_list = [check_finite_float(f"sensor_variances[{i}]", v, low=0.0, strict_low=True) for i, v in enumerate(sensor_variances)]
+    r_list = [
+        check_finite_float(f"sensor_variances[{i}]", v, low=0.0, strict_low=True)
+        for i, v in enumerate(sensor_variances)
+    ]
     rho = check_finite_float("error_correlation_rho", error_correlation_rho, low=-0.999, high=0.999)
 
     j_indep = (1.0 / p0) + sum(1.0 / r for r in r_list)
@@ -763,7 +771,9 @@ def certify_information_ceiling(
         if cm >= v_at_0:
             for _ in range(60):
                 mid = 0.5 * (lo_r + hi_r)
-                v_mid = (s0 * s0 * s1 * s1 * (1.0 - mid * mid)) / max(s0 * s0 + s1 * s1 - 2.0 * mid * s0 * s1, 1e-15)
+                v_mid = (s0 * s0 * s1 * s1 * (1.0 - mid * mid)) / max(
+                    s0 * s0 + s1 * s1 - 2.0 * mid * s0 * s1, 1e-15
+                )
                 if v_mid < cm:
                     lo_r = mid
                 else:
@@ -780,7 +790,11 @@ def certify_information_ceiling(
             summary = (
                 f"INFORMATION CEILING VIOLATED: claimed_mse={cm:.6g} < certified floor {effective_floor:.6g} "
                 f"(Kalman fusion floor={p_corr:.6g}"
-                + (f", finite-corpus OOD floor={corpus_floor:.6g}" if corpus_floor is not None else "")
+                + (
+                    f", finite-corpus OOD floor={corpus_floor:.6g}"
+                    if corpus_floor is not None
+                    else ""
+                )
                 + "). Check for train/test leakage or shared noise double-counting."
             )
             fix = "Audit feature/split leakage and cross-predictor error correlation; a valid fusion cannot beat the precision floor."
@@ -794,7 +808,11 @@ def certify_information_ceiling(
         summary = (
             f"Multi-sensor information ceiling: {m} sensor(s) + prior P0={p0:.4g} yield "
             f"independent fusion MSE floor={p_indep:.6g}, correlated(rho={rho:.2f}) floor={p_corr:.6g}"
-            + (f", finite-corpus OOD floor={corpus_floor:.6g}." if corpus_floor is not None else ".")
+            + (
+                f", finite-corpus OOD floor={corpus_floor:.6g}."
+                if corpus_floor is not None
+                else "."
+            )
         )
         fix = "Use inverse-covariance fusion weights and evaluate on held-out OOD strata."
 
@@ -852,7 +870,9 @@ def certify_bivalent_avidity_hook(
     """
     k1 = check_finite_float("kd1_m", kd1_m, low=0.0, strict_low=True)
     k2 = k1 if kd2_m is None else check_finite_float("kd2_m", kd2_m, low=0.0, strict_low=True)
-    alpha_c = check_finite_float("cooperativity_alpha", cooperativity_alpha, low=0.0, strict_low=True)
+    alpha_c = check_finite_float(
+        "cooperativity_alpha", cooperativity_alpha, low=0.0, strict_low=True
+    )
 
     l_star = math.sqrt(k1 * k2)
     keff_peak = alpha_c / ((math.sqrt(k1) + math.sqrt(k2)) ** 2)
@@ -911,7 +931,9 @@ def certify_bivalent_avidity_hook(
         if f_chelate_max <= 0.5:
             if verdict == "certified":
                 verdict = "warning"
-            notes.append(f"C_eff={ceff:.2e} M <= 4*Kd={4.0 * k1:.2e} M caps chelation at {f_chelate_max:.1%} <= 50%")
+            notes.append(
+                f"C_eff={ceff:.2e} M <= 4*Kd={4.0 * k1:.2e} M caps chelation at {f_chelate_max:.1%} <= 50%"
+            )
 
     ref = THEOREM_REGISTRY["avidity_hook_barriers"]
     return TheoremCertificate(
@@ -960,16 +982,23 @@ def certify_online_elond(
 
     if gamma_weights is None:
         # Canonical convergent alpha-investing sequence: gamma_t = 6 / (pi^2 * t^2) normalized to sum <= 1
-        raw_g = [6.0 / ((math.pi ** 2) * ((t + 1) ** 2)) for t in range(t_len)]
+        raw_g = [6.0 / ((math.pi**2) * ((t + 1) ** 2)) for t in range(t_len)]
         # Guarantee strict sum <= 1.0 even under floating-point rounding
         g_sum = sum(raw_g)
         gammas = [g / max(g_sum, 1.0) for g in raw_g]
     else:
         if len(gamma_weights) != t_len:
-            raise ValueError(f"gamma_weights length ({len(gamma_weights)}) must match e_values length ({t_len}).")
-        gammas = [check_finite_float(f"gamma_weights[{i}]", g, low=0.0) for i, g in enumerate(gamma_weights)]
+            raise ValueError(
+                f"gamma_weights length ({len(gamma_weights)}) must match e_values length ({t_len})."
+            )
+        gammas = [
+            check_finite_float(f"gamma_weights[{i}]", g, low=0.0)
+            for i, g in enumerate(gamma_weights)
+        ]
         if sum(gammas) > 1.0 + 1e-12:
-            raise ValueError(f"sum(gamma_weights) = {sum(gammas):.6f} exceeds 1.0 (violates alpha-investing budget).")
+            raise ValueError(
+                f"sum(gamma_weights) = {sum(gammas):.6f} exceeds 1.0 (violates alpha-investing budget)."
+            )
 
     r_prev = 0
     discovered_indices: list[int] = []
@@ -1023,7 +1052,9 @@ def certify_online_elond(
 # ---------------------------------------------------------------------------
 
 
-def certify_potts_gauge(coupling_matrix: np.ndarray | Sequence[Sequence[float]]) -> TheoremCertificate:
+def certify_potts_gauge(
+    coupling_matrix: np.ndarray | Sequence[Sequence[float]],
+) -> TheoremCertificate:
     """Project a pairwise Potts coupling matrix ``J`` into the optimal zero-sum gauge (``PottsGauge.lean``).
 
     By ``zero_sum_gauge_optimality``, the centered matrix

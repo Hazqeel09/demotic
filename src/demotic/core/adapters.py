@@ -81,9 +81,7 @@ def _extract_pae_from_npz(path: Path) -> np.ndarray:
                     mat = mat[0]
                 if mat.ndim == 2:
                     return mat
-        raise ValueError(
-            f"No 2D PAE array found in {path} (available keys: {list(z.keys())})."
-        )
+        raise ValueError(f"No 2D PAE array found in {path} (available keys: {list(z.keys())}).")
 
 
 def _extract_plddt_from_npz(path: Path) -> np.ndarray:
@@ -94,9 +92,7 @@ def _extract_plddt_from_npz(path: Path) -> np.ndarray:
                 if arr.ndim == 2 and arr.shape[0] == 1:
                     arr = arr[0]
                 return _normalize_plddt(arr)
-        raise ValueError(
-            f"No pLDDT array found in {path} (available keys: {list(z.keys())})."
-        )
+        raise ValueError(f"No pLDDT array found in {path} (available keys: {list(z.keys())}).")
 
 
 def _reduce_atom_plddt_to_residue(pose: Pose, raw_plddt: np.ndarray) -> np.ndarray:
@@ -134,7 +130,9 @@ def _reduce_atom_plddt_to_residue(pose: Pose, raw_plddt: np.ndarray) -> np.ndarr
     return out
 
 
-def _validate_alignment(pose: Pose, pae: np.ndarray | None, plddt: np.ndarray | None) -> tuple[np.ndarray | None, np.ndarray | None]:
+def _validate_alignment(
+    pose: Pose, pae: np.ndarray | None, plddt: np.ndarray | None
+) -> tuple[np.ndarray | None, np.ndarray | None]:
     n_res = pose.n_residues
     if pae is not None:
         if pae.ndim != 2 or pae.shape[0] != pae.shape[1]:
@@ -197,12 +195,17 @@ def load_boltz_complex(
         if struct_path is None:
             raise FileNotFoundError(f"No .cif or .pdb structure found in Boltz directory: {target}")
         if pae_path is None:
-            pae_path = _find_first(target, (f"pae_*model_{model_index}.npz", "pae*.npz", "*pae*.npz"))
+            pae_path = _find_first(
+                target, (f"pae_*model_{model_index}.npz", "pae*.npz", "*pae*.npz")
+            )
         if plddt_path is None:
-            plddt_path = _find_first(target, (f"plddt_*model_{model_index}.npz", "plddt*.npz", "*plddt*.npz"))
+            plddt_path = _find_first(
+                target, (f"plddt_*model_{model_index}.npz", "plddt*.npz", "*plddt*.npz")
+            )
         if confidence_json is None:
             confidence_json = _find_first(
-                target, (f"confidence_*model_{model_index}.json", "confidence*.json", "*confidence*.json")
+                target,
+                (f"confidence_*model_{model_index}.json", "confidence*.json", "*confidence*.json"),
             )
     else:
         struct_path = target
@@ -311,7 +314,9 @@ def load_alphafold_complex(
             ("*_model_0.cif", "*_model.cif", "*_rank_001*.pdb", "*.cif", "*.pdb"),
         )
         if struct_path is None:
-            raise FileNotFoundError(f"No .cif or .pdb structure found in AlphaFold directory: {target}")
+            raise FileNotFoundError(
+                f"No .cif or .pdb structure found in AlphaFold directory: {target}"
+            )
         if full_data_json is None:
             full_data_json = _find_first(
                 target,
@@ -437,7 +442,11 @@ def _extract_bfactor_plddt_from_structure(struct_path: Path, full_pose: Pose) ->
         return None
     # Reject all-zero or out-of-range crystallographic B-factors (> 100.5)
     finite_bf = bf[np.isfinite(bf)]
-    if float(np.max(finite_bf)) <= 0.0 or float(np.max(finite_bf)) > 100.5 or float(np.min(finite_bf)) < 0.0:
+    if (
+        float(np.max(finite_bf)) <= 0.0
+        or float(np.max(finite_bf)) > 100.5
+        or float(np.min(finite_bf)) < 0.0
+    ):
         return None
 
     res_lookup = {(r.chain_id, r.res_id, r.ins_code): r.index for r in full_pose.residues}
@@ -499,7 +508,11 @@ def load_chai_complex(
         if scores_npz is None:
             scores_npz = _find_first(
                 target,
-                (f"scores.model_idx_{model_index}.npz", f"scores*model_idx_{model_index}*.npz", "scores*.npz"),
+                (
+                    f"scores.model_idx_{model_index}.npz",
+                    f"scores*model_idx_{model_index}*.npz",
+                    "scores*.npz",
+                ),
             )
         if pae_path is None:
             pae_path = _find_first(
@@ -612,7 +625,9 @@ def load_chai_complex(
         ppath = Path(pae_path)
         if not ppath.is_file():
             raise FileNotFoundError(f"Chai PAE file not found: {ppath}")
-        mat = _extract_array_from_npy_or_npz(ppath, ("pae", "predicted_aligned_error", "arr_0"), kind="PAE")
+        mat = _extract_array_from_npy_or_npz(
+            ppath, ("pae", "predicted_aligned_error", "arr_0"), kind="PAE"
+        )
         if mat.ndim == 3:
             mat = mat[0]
         pae = mat
@@ -622,7 +637,9 @@ def load_chai_complex(
         lpath = Path(plddt_path)
         if not lpath.is_file():
             raise FileNotFoundError(f"Chai pLDDT file not found: {lpath}")
-        p_arr = _extract_array_from_npy_or_npz(lpath, ("plddt", "pLDDT", "atom_plddts", "arr_0"), kind="pLDDT")
+        p_arr = _extract_array_from_npy_or_npz(
+            lpath, ("plddt", "pLDDT", "atom_plddts", "arr_0"), kind="pLDDT"
+        )
         if p_arr.ndim == 3:
             p_arr = np.nanmean(p_arr[0], axis=-1)
         elif p_arr.ndim == 2:

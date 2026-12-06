@@ -299,7 +299,9 @@ def certify_separability_ceiling(
         i_perf = (-math.expm1(-a * p)) / (a * p)
         i_min = (math.exp(-a * (1.0 - p)) * (-math.expm1(-a * p))) / (a * p)
         denom_b = i_perf - i_min
-        bedroc_hi = auc_hi if abs(denom_b) <= 1e-15 else float(np.clip((i_max - i_min) / denom_b, 0.0, 1.0))
+        bedroc_hi = (
+            auc_hi if abs(denom_b) <= 1e-15 else float(np.clip((i_max - i_min) / denom_b, 0.0, 1.0))
+        )
 
     d_frac = to_fraction("tv_distance", tv_distance)
     auc_hi_exact = Fraction(1, 2) + d_frac - d_frac * d_frac / 2
@@ -340,7 +342,7 @@ def certify_separability_ceiling(
     else:
         summary = (
             f"At pi={p:.3f}, TV={d:.2f}: sharp ROC-AUC in [{auc_lo:.3f}, {auc_hi:.3f}], "
-            f"PR-AUC in [{pr_lo:.3f}, {pr_hi:.3f}], EF@{100*c:.0f}% <= {ef_hi:.2f}x, BEDROC({a:g}) <= {bedroc_hi:.3f}."
+            f"PR-AUC in [{pr_lo:.3f}, {pr_hi:.3f}], EF@{100 * c:.0f}% <= {ef_hi:.2f}x, BEDROC({a:g}) <= {bedroc_hi:.3f}."
         )
         fix = "If your target PR-AUC/BEDROC exceeds these ceilings, improve features/predictors — threshold tuning cannot cross this barrier."
 
@@ -354,7 +356,9 @@ def certify_separability_ceiling(
         exact_rational=str(auc_hi_exact),
         summary=summary,
         actionable_fix=fix,
-        assumptions=("population class distributions P (positives), Q (negatives) with TV(P, Q) = tv_distance",),
+        assumptions=(
+            "population class distributions P (positives), Q (negatives) with TV(P, Q) = tv_distance",
+        ),
         metrics=metrics,
     )
 
@@ -422,7 +426,9 @@ def certify_portfolio_correlation(
                 f"Portfolio k={ki} clears target {100.0 * tgt:.1f}% even under worst-case correlation "
                 f"rho={float(rf):.2f} (lower bound={100.0 * float(lower):.1f}%)."
             )
-            fix = "Portfolio size and decorrelation satisfy the correlated hit-probability guarantee."
+            fix = (
+                "Portfolio size and decorrelation satisfy the correlated hit-probability guarantee."
+            )
     else:
         if float(overstatement) >= 0.20:
             verdict = "warning"
@@ -446,7 +452,9 @@ def certify_portfolio_correlation(
         exact_rational=str(asym_floor),
         summary=summary,
         actionable_fix=fix,
-        assumptions=("exchangeable binary outcomes with marginal p_hit and pairwise correlation rho >= 0",),
+        assumptions=(
+            "exchangeable binary outcomes with marginal p_hit and pairwise correlation rho >= 0",
+        ),
         metrics=metrics,
     )
 
@@ -474,7 +482,12 @@ def certify_goodhart_risk(
     """
     sig = check_finite_float("proxy_error_std", proxy_error_std, low=0.0)
     n_prox = check_int("n_proxies", n_proxies, low=1)
-    rho_p = check_finite_float("proxy_correlation", proxy_correlation, low=-1.0 / max(n_prox - 1, 1) if n_prox > 1 else -1.0, high=1.0)
+    rho_p = check_finite_float(
+        "proxy_correlation",
+        proxy_correlation,
+        low=-1.0 / max(n_prox - 1, 1) if n_prox > 1 else -1.0,
+        high=1.0,
+    )
 
     if p_base is not None and q_selected is not None:
         if len(p_base) != len(q_selected) or not p_base:
@@ -489,12 +502,12 @@ def certify_goodhart_risk(
             raise ValueError("p_base and q_selected must have strictly positive total mass.")
         pf = [x / sp for x in pf]
         qf = [x / sq for x in qf]
-        chi2_exact = sum((pi * (qi / pi - 1) ** 2 for qi, pi in zip(qf, pf, strict=True)), Fraction(0))
+        chi2_exact = sum(
+            (pi * (qi / pi - 1) ** 2 for qi, pi in zip(qf, pf, strict=True)), Fraction(0)
+        )
         ess_exact = Fraction(1) / (Fraction(1) + chi2_exact)
         kl_nats = sum(
-            float(qi) * math.log(float(qi / pi))
-            for qi, pi in zip(qf, pf, strict=True)
-            if qi > 0
+            float(qi) * math.log(float(qi / pi)) for qi, pi in zip(qf, pf, strict=True) if qi > 0
         )
     elif selection_fraction is not None:
         sf = check_unit_open("selection_fraction", selection_fraction)
@@ -531,7 +544,9 @@ def certify_goodhart_risk(
 
     verdict: TheoremVerdict = "certified"
     if max_tolerable_drift is not None:
-        mtd = check_finite_float("max_tolerable_drift", max_tolerable_drift, low=0.0, strict_low=True)
+        mtd = check_finite_float(
+            "max_tolerable_drift", max_tolerable_drift, low=0.0, strict_low=True
+        )
         metrics["max_tolerable_drift"] = mtd
         if echo_floor_drift > mtd:
             verdict = "impossible"
@@ -675,7 +690,9 @@ def certify_d_optimal_batch(
         metrics["effective_independent_batch_size"] = round(eff_k, 4)
         metrics["batch_efficiency_ratio"] = round(eff_k / max(top_k, 1), 4)
 
-    verdict: TheoremVerdict = "certified" if (0.0 <= gap <= max(tol_f * 100.0, 1e-4) or abs(gap) <= 1e-8) else "warning"
+    verdict: TheoremVerdict = (
+        "certified" if (0.0 <= gap <= max(tol_f * 100.0, 1e-4) or abs(gap) <= 1e-8) else "warning"
+    )
     summary = (
         f"D-optimal active design over {m} candidates (d={d}): log det M(w*)={log_det:.4f}, "
         f"Kiefer-Wolfowitz duality gap={gap:.2e} in {iters} iters; top support={selected[:6]}."
@@ -692,7 +709,10 @@ def certify_d_optimal_batch(
         exact_rational=None,
         summary=summary,
         actionable_fix=fix,
-        assumptions=("linearized/kernelized feature map spanning R^d", "homoscedastic Gaussian noise"),
+        assumptions=(
+            "linearized/kernelized feature map spanning R^d",
+            "homoscedastic Gaussian noise",
+        ),
         metrics=metrics,
     )
 
@@ -727,7 +747,9 @@ def certify_distribution_shift(
     pf = [x / sp for x in pf]
     qf = [x / sq for x in qf]
 
-    tv_exact = Fraction(1, 2) * sum((abs(px - qx) for px, qx in zip(pf, qf, strict=True)), Fraction(0))
+    tv_exact = Fraction(1, 2) * sum(
+        (abs(px - qx) for px, qx in zip(pf, qf, strict=True)), Fraction(0)
+    )
     support_gap = any(px == 0 and qx > 0 for px, qx in zip(pf, qf, strict=True))
     if support_gap:
         chi2_f = math.inf
@@ -749,7 +771,9 @@ def certify_distribution_shift(
     max_risk_shift = lr * float(tv_exact)
     # Minimal target-domain anchoring fraction lambda guaranteeing chi^2(Q || P_lambda) <= max_chi2:
     # (1 - lam) / lam <= max_chi2  <=>  lam >= 1 / (1 + max_chi2)
-    min_anchor_lambda = 1.0 / (1.0 + check_finite_float("max_chi2", max_chi2, low=0.0, strict_low=True))
+    min_anchor_lambda = 1.0 / (
+        1.0 + check_finite_float("max_chi2", max_chi2, low=0.0, strict_low=True)
+    )
 
     metrics: dict[str, object] = {
         "tv_distance": round(float(tv_exact), 6),
@@ -766,7 +790,10 @@ def certify_distribution_shift(
     if anchor_lambda is not None:
         lam_f = check_unit_open("anchor_lambda", anchor_lambda)
         p_lam = [(Fraction(1) - lam_f) * px + lam_f * qx for px, qx in zip(pf, qf, strict=True)]
-        anch_chi2 = sum((px * (qx / px - 1) ** 2 for px, qx in zip(p_lam, qf, strict=True) if px > 0), Fraction(0))
+        anch_chi2 = sum(
+            (px * (qx / px - 1) ** 2 for px, qx in zip(p_lam, qf, strict=True) if px > 0),
+            Fraction(0),
+        )
         anch_cap = (Fraction(1) - lam_f) / lam_f
         metrics["anchored_chi2"] = round(float(anch_chi2), 6)
         metrics["anchored_chi2_universal_cap"] = round(float(anch_cap), 6)
@@ -784,17 +811,15 @@ def certify_distribution_shift(
     elif chi2_f > max_chi2:
         verdict = "warning"
         summary = (
-            f"Severe covariate shift (TV={float(tv_exact):.3f}, chi^2={chi2_f:.2f}, Kish ESS={100.0*kish_ess_factor:.1f}%, "
+            f"Severe covariate shift (TV={float(tv_exact):.3f}, chi^2={chi2_f:.2f}, Kish ESS={100.0 * kish_ess_factor:.1f}%, "
             f"effective N={n_src * kish_ess_factor:.1f}/{n_src})."
         )
-        fix = (
-            f"Add target-domain anchoring (lambda >= {min_anchor_lambda:.2f}) or clip importance weights at M*={m_star:.2f}."
-        )
+        fix = f"Add target-domain anchoring (lambda >= {min_anchor_lambda:.2f}) or clip importance weights at M*={m_star:.2f}."
     else:
         verdict = "certified"
         summary = (
             f"Transfer shift within envelope (TV={float(tv_exact):.3f}, max risk shift <= {max_risk_shift:.4f}, "
-            f"chi^2={chi2_f:.2f}, Kish ESS={100.0*kish_ess_factor:.1f}%)."
+            f"chi^2={chi2_f:.2f}, Kish ESS={100.0 * kish_ess_factor:.1f}%)."
         )
         fix = "Source-to-target covariate overlap supports calibrated transfer."
 
@@ -808,6 +833,9 @@ def certify_distribution_shift(
         exact_rational=chi2_str if not support_gap else None,
         summary=summary,
         actionable_fix=fix,
-        assumptions=("bounded loss in [0, loss_range]", "discrete histogram or importance-weight support"),
+        assumptions=(
+            "bounded loss in [0, loss_range]",
+            "discrete histogram or importance-weight support",
+        ),
         metrics=metrics,
     )

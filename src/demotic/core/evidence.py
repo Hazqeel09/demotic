@@ -97,7 +97,9 @@ class ScopedPredictionReport:
             "raw_value": round(float(self.raw_value), 5),
             "unit": self.unit,
             "calibrated_probability": (
-                None if self.calibrated_probability is None else round(float(self.calibrated_probability), 5)
+                None
+                if self.calibrated_probability is None
+                else round(float(self.calibrated_probability), 5)
             ),
             "abstention_reason": self.abstention_reason,
             "scope": self.scope.to_dict() if self.scope is not None else None,
@@ -130,7 +132,9 @@ def classify_claim_tier(
         tier: ClaimTier = "no_supported_prediction"
         out_prob: float | None = None
         reason_str: str | None = " ".join(reasons)
-    elif claim.supports_prospective_probability and (scope is None or bool(scope.validation_dataset)):
+    elif claim.supports_prospective_probability and (
+        scope is None or bool(scope.validation_dataset)
+    ):
         tier = "supported_prediction"
         out_prob = (
             float(calibrated_probability)
@@ -176,14 +180,18 @@ class EvidenceClaim:
     uncertainty: float | None = None
     uncertainty_kind: str | None = None  # e.g. "std", "iqr", "ci95_halfwidth", "epistemic_gp_std"
     conditions: dict[str, object] = field(default_factory=dict)
-    optimized_by_generator: bool = False  # True if generator/repairer actively maximized/minimized this metric
+    optimized_by_generator: bool = (
+        False  # True if generator/repairer actively maximized/minimized this metric
+    )
     applicable_domain: str = "general"
     notes: str = ""
     provenance: ProvenanceStamp | None = None
 
     def __post_init__(self) -> None:
         if not math.isfinite(float(self.value)):
-            raise ValueError(f"EvidenceClaim {self.name!r} requires finite value; got {self.value!r}.")
+            raise ValueError(
+                f"EvidenceClaim {self.name!r} requires finite value; got {self.value!r}."
+            )
         if self.uncertainty is not None:
             u = float(self.uncertainty)
             if not math.isfinite(u) or u < 0.0:
@@ -292,10 +300,20 @@ def audit_evidence_claims(claims: Sequence[EvidenceClaim]) -> EvidenceAuditRepor
         overall = "inconclusive"
 
     prov = capture_provenance(
-        input_sha256=hash_payload([
-            (c.name, round(float(c.value), 6), c.unit, c.kind, c.validation_scope, c.status, c.optimized_by_generator)
-            for c in claims
-        ]),
+        input_sha256=hash_payload(
+            [
+                (
+                    c.name,
+                    round(float(c.value), 6),
+                    c.unit,
+                    c.kind,
+                    c.validation_scope,
+                    c.status,
+                    c.optimized_by_generator,
+                )
+                for c in claims
+            ]
+        ),
         parameters={"n_claims": len(claims), "n_independent": n_ind, "n_optimized": n_opt},
     )
     return EvidenceAuditReport(
@@ -431,7 +449,9 @@ METHOD_PROVENANCE_REGISTRY: dict[str, MethodProvenance] = {
         citation="Alford et al. (2017) JCTC 13:3031; tmol differentiable Rosetta physics kernel",
         fidelity="faithful",
         validation_scope="retrospective_held_out",
-        known_approximations=("Statistical/physical Rosetta Energy Units (REU); not directly convertible to kcal/mol.",),
+        known_approximations=(
+            "Statistical/physical Rosetta Energy Units (REU); not directly convertible to kcal/mol.",
+        ),
         reference_anchors=(
             "1BRS barnase-barstar top-5 alanine-scan hotspots match Schreiber & Fersht (1995) 5/5",
         ),
@@ -833,9 +853,13 @@ def audit_demotic_self_provenance() -> SelfProvenanceAuditReport:
                     f"{mp.method_id}: fidelity='faithful' requires held-out or wet-lab validation_scope, got {mp.validation_scope!r}."
                 )
         if mp.fidelity in ("approximate", "inspired_by") and not mp.known_approximations:
-            violations.append(f"{mp.method_id}: fidelity={mp.fidelity!r} missing known_approximations.")
+            violations.append(
+                f"{mp.method_id}: fidelity={mp.fidelity!r} missing known_approximations."
+            )
         if mp.fidelity == "rank_ordinal" and mp.validation_scope != "unvalidated":
-            violations.append(f"{mp.method_id}: rank_ordinal proxy should declare validation_scope='unvalidated'.")
+            violations.append(
+                f"{mp.method_id}: rank_ordinal proxy should declare validation_scope='unvalidated'."
+            )
 
     ok = len(violations) == 0
     summary = (
@@ -900,7 +924,9 @@ class EpistemicLabel:
 
     def __post_init__(self) -> None:
         if self.fidelity not in FIDELITY_ORDER:
-            raise ValueError(f"Unknown fidelity {self.fidelity!r}; valid: {sorted(FIDELITY_ORDER)}.")
+            raise ValueError(
+                f"Unknown fidelity {self.fidelity!r}; valid: {sorted(FIDELITY_ORDER)}."
+            )
         if self.validation_scope not in VALIDATION_SCOPE_ORDER:
             raise ValueError(
                 f"Unknown validation_scope {self.validation_scope!r}; valid: {sorted(VALIDATION_SCOPE_ORDER)}."
@@ -929,7 +955,10 @@ class EpistemicLabel:
             merged_unit = self.unit or other.unit
         fid = _FIDELITY_BY_RANK[min(FIDELITY_ORDER[self.fidelity], FIDELITY_ORDER[other.fidelity])]
         scope = _SCOPE_BY_RANK[
-            min(VALIDATION_SCOPE_ORDER[self.validation_scope], VALIDATION_SCOPE_ORDER[other.validation_scope])
+            min(
+                VALIDATION_SCOPE_ORDER[self.validation_scope],
+                VALIDATION_SCOPE_ORDER[other.validation_scope],
+            )
         ]
         src_parts = [
             tok
@@ -984,7 +1013,9 @@ class Evidence[T]:
     value: T
     label: EpistemicLabel
 
-    def require_fidelity(self, min_fidelity: MethodFidelity, *, context: str = "operation") -> Evidence[T]:
+    def require_fidelity(
+        self, min_fidelity: MethodFidelity, *, context: str = "operation"
+    ) -> Evidence[T]:
         if FIDELITY_ORDER[self.label.fidelity] < FIDELITY_ORDER[min_fidelity]:
             raise EpistemicTypeError(
                 f"Epistemic refusal in {context}: requires fidelity >= {min_fidelity!r}, "
@@ -992,7 +1023,9 @@ class Evidence[T]:
             )
         return self
 
-    def require_scope(self, min_scope: ValidationScope, *, context: str = "operation") -> Evidence[T]:
+    def require_scope(
+        self, min_scope: ValidationScope, *, context: str = "operation"
+    ) -> Evidence[T]:
         if VALIDATION_SCOPE_ORDER[self.label.validation_scope] < VALIDATION_SCOPE_ORDER[min_scope]:
             raise EpistemicTypeError(
                 f"Epistemic refusal in {context}: requires validation_scope >= {min_scope!r}, "
@@ -1024,7 +1057,9 @@ class Evidence[T]:
                 "NOT continuous log2 fold-changes. Attach a calibrated Stage-2 ExpressionDecoder first."
             )
         if not isinstance(self.value, (int, float)) or isinstance(self.value, bool):
-            raise EpistemicTypeError(f"Expected numeric value for {context}, got {type(self.value).__name__}.")
+            raise EpistemicTypeError(
+                f"Expected numeric value for {context}, got {type(self.value).__name__}."
+            )
         fv = float(self.value)
         if not math.isfinite(fv):
             raise EpistemicTypeError(f"Non-finite value {fv!r} cannot be used in {context}.")
@@ -1035,7 +1070,9 @@ class Evidence[T]:
         lfc = self.as_continuous_lfc(context="exp2_fold_change (LFC -> TPM)")
         base = float(base_expression_tpm)
         if not math.isfinite(base) or base < 0.0:
-            raise ValueError(f"base_expression_tpm must be finite and >= 0, got {base_expression_tpm!r}.")
+            raise ValueError(
+                f"base_expression_tpm must be finite and >= 0, got {base_expression_tpm!r}."
+            )
         post = max(0.0, base * (2.0 ** max(-8.0, min(8.0, lfc))))
         return Evidence(
             value=post,
@@ -1050,7 +1087,9 @@ class Evidence[T]:
             ),
         )
 
-    def combine[U](self, other: Evidence[Any], fn: Callable[[T, Any], U], *, result_unit: str | None = None) -> Evidence[U]:
+    def combine[U](
+        self, other: Evidence[Any], fn: Callable[[T, Any], U], *, result_unit: str | None = None
+    ) -> Evidence[U]:
         """Combine two ``Evidence`` values while automatically propagating ``lattice_meet``."""
         if not isinstance(other, Evidence):
             raise TypeError(f"Expected Evidence, got {type(other).__name__}.")
@@ -1067,24 +1106,34 @@ class Evidence[T]:
     @staticmethod
     def _coerce_numeric(val: object, op: str) -> float:
         if isinstance(val, bool) or not isinstance(val, (int, float)):
-            raise EpistemicTypeError(f"Evidence {op} requires numeric values, got {type(val).__name__}.")
+            raise EpistemicTypeError(
+                f"Evidence {op} requires numeric values, got {type(val).__name__}."
+            )
         return float(val)
 
     def __add__(self, other: object) -> Evidence[float]:
         if not isinstance(other, Evidence):
             return NotImplemented
-        return self.combine(other, lambda a, b: self._coerce_numeric(a, "+") + self._coerce_numeric(b, "+"))
+        return self.combine(
+            other, lambda a, b: self._coerce_numeric(a, "+") + self._coerce_numeric(b, "+")
+        )
 
     def __sub__(self, other: object) -> Evidence[float]:
         if not isinstance(other, Evidence):
             return NotImplemented
-        return self.combine(other, lambda a, b: self._coerce_numeric(a, "-") - self._coerce_numeric(b, "-"))
+        return self.combine(
+            other, lambda a, b: self._coerce_numeric(a, "-") - self._coerce_numeric(b, "-")
+        )
 
     def __mul__(self, scalar: object) -> Evidence[float]:
         if isinstance(scalar, (int, float)) and not isinstance(scalar, bool):
             if self.label.fidelity == "rank_ordinal":
-                raise EpistemicTypeError("Cannot scale `rank_ordinal` Evidence as a continuous quantity.")
-            return Evidence(value=self._coerce_numeric(self.value, "*") * float(scalar), label=self.label)
+                raise EpistemicTypeError(
+                    "Cannot scale `rank_ordinal` Evidence as a continuous quantity."
+                )
+            return Evidence(
+                value=self._coerce_numeric(self.value, "*") * float(scalar), label=self.label
+            )
         return NotImplemented
 
     def to_dict(self) -> dict[str, object]:
@@ -1176,7 +1225,9 @@ def _serialize_report_value(val: Any) -> Any:
     if hasattr(val, "to_dict") and callable(val.to_dict):
         return val.to_dict()
     if dataclasses.is_dataclass(val) and not isinstance(val, type):
-        return {f.name: _serialize_report_value(getattr(val, f.name)) for f in dataclasses.fields(val)}
+        return {
+            f.name: _serialize_report_value(getattr(val, f.name)) for f in dataclasses.fields(val)
+        }
     if isinstance(val, dict):
         return {str(k): _serialize_report_value(v) for k, v in val.items()}
     if isinstance(val, (list, tuple)):
@@ -1199,7 +1250,9 @@ class DemoticReport:
 
     def to_dict(self) -> dict[str, object]:
         if not dataclasses.is_dataclass(self):
-            raise TypeError(f"{type(self).__name__} must be a dataclass to use DemoticReport.to_dict().")
+            raise TypeError(
+                f"{type(self).__name__} must be a dataclass to use DemoticReport.to_dict()."
+            )
         skip = self._NON_SERIALIZED_FIELDS
         return {
             f.name: _serialize_report_value(getattr(self, f.name))

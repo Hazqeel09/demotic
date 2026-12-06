@@ -6,7 +6,7 @@ authors:
   - name: "Demotic Contributors"
 repository-code: "https://github.com/Hazqeel09/demotic"
 url: "https://github.com/Hazqeel09/demotic"
-version: "0.17.1"
+version: "0.17.2"
 date-released: "2026-12-06"
 license-url: "https://github.com/Hazqeel09/demotic/blob/main/LICENSE"
 keywords:
@@ -28,10 +28,13 @@ abstract: >-
   and epistemic validation platform. It unifies Rosetta beta2016/RosettaGenFF (tmol),
   OpenMM AMBER ff14SB/GBn2/explicit TIP3P MD, C++17+OpenMP Connolly shape
   complementarity with certified coordinate-perturbation intervals, 68 vendored
-  Lean 4 (v4.34.1) proof files (411 theorems / 557 declarations, SHA-256
-  manifest-pinned) plus 20 locally kernel-checked invariants with #print axioms
-  auditing, a runtime Evidence epistemic lattice, an RFC 6962 Merkle exposure
-  ledger, a 24-method self-audited MethodProvenance registry, RFC 8032 Ed25519
-  DSSE and domain-separated HMAC-SHA256 attestation, prospective DBTL study
-  workflows, Workflow Run RO-Crate reproduction packages, and a strictly typed
-  98-tool Model Context Protocol (MCP) agentic interface.
+  Lean 4 (v4.34.1) proof families (77 files, 693 theorems / 949 declarations,
+  SHA-256 manifest-pinned from Hazqeel09/solved@fd7aec0) plus 20 locally
+  kernel-checked invariants with #print axioms auditing, a production-wired
+  Evidence epistemic lattice, an RFC 6962 Merkle exposure ledger with STH
+  lineage, foreclosure, and negative-result certification, a 32-method
+  self-audited MethodProvenance registry, 4-state RFC 8032 Ed25519 DSSE and
+  domain-separated HMAC-SHA256 attestation, GRAPA anytime e-processes,
+  epistemic objective compilation, prospective DBTL study workflows, Workflow
+  Run RO-Crate reproduction packages, and a precondition-aware 98-tool Model
+  Context Protocol (MCP) agentic interface.

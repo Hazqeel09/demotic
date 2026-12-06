@@ -107,12 +107,8 @@ def _build_sub_context(
     if delete_chains:
         modeller.delete(delete_chains)
 
-    orig_indices = [
-        atom.index for atom in topology.atoms() if atom.residue.chain.id in keep_chains
-    ]
-    sub_sys = ff.createSystem(
-        modeller.topology, nonbondedMethod=app.NoCutoff, constraints=None
-    )
+    orig_indices = [atom.index for atom in topology.atoms() if atom.residue.chain.id in keep_chains]
+    sub_sys = ff.createSystem(modeller.topology, nonbondedMethod=app.NoCutoff, constraints=None)
     integrator = openmm.VerletIntegrator(0.001 * unit.picoseconds)
     ctx = openmm.Context(sub_sys, integrator, platform)
     return ctx, orig_indices
@@ -224,7 +220,9 @@ class DynamicsRunner:
         # Identify protein atom indices (excludes added TIP3P waters and Na+/Cl- ions in explicit MD)
         solvent_resnames = {"HOH", "WAT", "NA", "CL", "K", "MG", "CA"}
         protein_atom_indices = [
-            a.index for a in topology.atoms() if a.residue.name.strip().upper() not in solvent_resnames
+            a.index
+            for a in topology.atoms()
+            if a.residue.name.strip().upper() not in solvent_resnames
         ]
 
         # Optional CA harmonic restraints (e.g., restrained thermal equilibration)
@@ -326,7 +324,10 @@ class DynamicsRunner:
                     return not (
                         aname_u in _non_acc_n
                         or (rname_u in {"ASN", "GLN"} and aname_u in {"ND2", "NE2"})
-                        or (rname_u in {"HIS", "HID", "HIE", "HIP"} and atom.index in bonded_h_by_heavy)
+                        or (
+                            rname_u in {"HIS", "HID", "HIE", "HIP"}
+                            and atom.index in bonded_h_by_heavy
+                        )
                     )
                 return False
 
@@ -379,7 +380,10 @@ class DynamicsRunner:
                         a_idx = a_list[int(j)]
                         # Require at least one donor H within 2.5 A of acceptor
                         h_idxs = bonded_h_by_heavy.get(d_idx, ())
-                        if any(float(np.linalg.norm(ref_pos_A[hi] - ref_pos_A[a_idx])) <= 2.5 for hi in h_idxs):
+                        if any(
+                            float(np.linalg.norm(ref_pos_A[hi] - ref_pos_A[a_idx])) <= 2.5
+                            for hi in h_idxs
+                        ):
                             hb_pair_set.add((d_idx, a_idx))
             native_hbond_pairs = sorted(hb_pair_set)
             if self.compute_ensemble_mmgbsa and mmgbsa_ff is not None:
@@ -403,8 +407,12 @@ class DynamicsRunner:
                     ctx_ab, idx_ab_omm = _build_sub_context(
                         topology, ref_pos_nm, pa_chains | pb_chains, mmgbsa_ff, platform
                     )
-                    ctx_a, idx_a_omm = _build_sub_context(topology, ref_pos_nm, pa_chains, mmgbsa_ff, platform)
-                    ctx_b, idx_b_omm = _build_sub_context(topology, ref_pos_nm, pb_chains, mmgbsa_ff, platform)
+                    ctx_a, idx_a_omm = _build_sub_context(
+                        topology, ref_pos_nm, pa_chains, mmgbsa_ff, platform
+                    )
+                    ctx_b, idx_b_omm = _build_sub_context(
+                        topology, ref_pos_nm, pb_chains, mmgbsa_ff, platform
+                    )
 
         # Initialize velocities, run optional thermal equilibration, then release CA restraints
         # before unrestrained production sampling (unless explicitly held with release_restraints_after_equilibration=False).
@@ -459,7 +467,9 @@ class DynamicsRunner:
                 for d_idx, a_idx in native_hbond_pairs:
                     if float(np.linalg.norm(pos_A[d_idx] - pos_A[a_idx])) <= 3.7:
                         h_idxs = bonded_h_by_heavy.get(d_idx, ())
-                        if any(float(np.linalg.norm(pos_A[hi] - pos_A[a_idx])) <= 2.7 for hi in h_idxs):
+                        if any(
+                            float(np.linalg.norm(pos_A[hi] - pos_A[a_idx])) <= 2.7 for hi in h_idxs
+                        ):
                             hb_kept += 1
                 hbond_fracs.append(hb_kept / len(native_hbond_pairs))
 
@@ -572,9 +582,7 @@ class DynamicsRunner:
             ss_final_structured_pct=ss_final_struct,
             interface_contact_persistence=contact_pers,
             interface_hbond_retention=hbond_ret,
-            ensemble_mmgbsa_dG_mean_kcal_mol=(
-                float(np.mean(mmgbsa_vals)) if mmgbsa_vals else None
-            ),
+            ensemble_mmgbsa_dG_mean_kcal_mol=(float(np.mean(mmgbsa_vals)) if mmgbsa_vals else None),
             ensemble_mmgbsa_dG_std_kcal_mol=(
                 float(np.std(mmgbsa_vals, ddof=1))
                 if len(mmgbsa_vals) > 1

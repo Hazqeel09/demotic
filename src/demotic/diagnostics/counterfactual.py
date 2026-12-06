@@ -22,7 +22,9 @@ from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_po
 from demotic.core.utils import parse_interface_spec, residue_charge_at_ph
 from demotic.selectors.selectors import ChainSelector
 
-CausalRole = Literal["stabilizing_hotspot", "destabilizing_clash", "polar_anchor", "neutral_surface_control"]
+CausalRole = Literal[
+    "stabilizing_hotspot", "destabilizing_clash", "polar_anchor", "neutral_surface_control"
+]
 
 
 @dataclass(frozen=True)
@@ -170,7 +172,11 @@ def probe_interface_counterfactuals(
         lbls: list[str] = []
         for idx_a in np.flatnonzero(is_heavy):
             ridx = res_lookup.get(
-                (str(arr.chain_id[idx_a]).strip() or "A", int(arr.res_id[idx_a]), str(arr.ins_code[idx_a]).strip())
+                (
+                    str(arr.chain_id[idx_a]).strip() or "A",
+                    int(arr.res_id[idx_a]),
+                    str(arr.ins_code[idx_a]).strip(),
+                )
             )
             if ridx is None or not rmask[ridx]:
                 continue
@@ -230,7 +236,9 @@ def probe_interface_counterfactuals(
     for r in residues:
         if r.chain_id not in set_a and r.chain_id not in set_b:
             continue
-        side: Literal["partner_a", "partner_b"] = "partner_a" if r.chain_id in set_a else "partner_b"
+        side: Literal["partner_a", "partner_b"] = (
+            "partner_a" if r.chain_id in set_a else "partner_b"
+        )
         lbl = r.pdb_label
         n_c = contact_counts.get(lbl, 0)
         n_hb = hb_counts.get(lbl, 0)
@@ -264,7 +272,11 @@ def probe_interface_counterfactuals(
         # Physics-weighted counterfactual ablation estimate (REU):
         # Contacts (~0.18 REU/heavy contact, boosted for Trp/Tyr/Arg hotspots) + H-bonds (~1.2 REU)
         # + salt bridges (~1.5 REU) - steric VDW clash penalty (>0.40 A interpenetration).
-        weight = 0.24 if r.res_name in aromatics else (0.21 if r.res_name in hydrophobics or r.res_name == "ARG" else 0.15)
+        weight = (
+            0.24
+            if r.res_name in aromatics
+            else (0.21 if r.res_name in hydrophobics or r.res_name == "ARG" else 0.15)
+        )
         clash_pen = 6.0 * max(0.0, ov - 0.40)
         est_ddg = n_c * weight + 1.20 * n_hb + 1.50 * n_sb - clash_pen
 
@@ -277,9 +289,7 @@ def probe_interface_counterfactuals(
             )
         elif n_hb > 0 or n_sb > 0:
             role = "polar_anchor"
-            action = (
-                f"PROTECT anchor {lbl} ({n_hb} H-bond(s), {n_sb} salt bridge(s)); ablating breaks polar specificity."
-            )
+            action = f"PROTECT anchor {lbl} ({n_hb} H-bond(s), {n_sb} salt bridge(s)); ablating breaks polar specificity."
         else:
             role = "stabilizing_hotspot"
             action = (
@@ -327,9 +337,7 @@ def probe_interface_counterfactuals(
         else 0.0
     )
     mean_ctrl = (
-        float(np.mean([abs(e.estimated_ddg_if_ablated_reu) for e in controls]))
-        if controls
-        else 0.0
+        float(np.mean([abs(e.estimated_ddg_if_ablated_reu) for e in controls])) if controls else 0.0
     )
     sig_ratio = mean_hot / max(mean_ctrl, 1e-3)
     controls_sep = mean_hot > mean_ctrl + 0.5
@@ -349,7 +357,10 @@ def probe_interface_counterfactuals(
             }
         )
 
-    top_str = ", ".join(f"{e.residue_label}({e.res_name},+{e.estimated_ddg_if_ablated_reu:.1f})" for e in stabilizing[:4])
+    top_str = ", ".join(
+        f"{e.residue_label}({e.res_name},+{e.estimated_ddg_if_ablated_reu:.1f})"
+        for e in stabilizing[:4]
+    )
     summary = (
         f"Causal interface counterfactual probe ({''.join(pa)}_{''.join(pb)}): "
         f"{len(iface_effects)} interface residues, {len(edge_contacts)} cross-chain edges; "

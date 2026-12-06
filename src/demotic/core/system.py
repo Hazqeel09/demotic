@@ -70,7 +70,10 @@ class MolecularState:
     @property
     def is_thermodynamically_calibrated(self) -> bool:
         """True ONLY when state populations are experimentally constrained (never raw ML sample frequencies)."""
-        return self.population_source == "experimental_constrained" and self.population_estimate is not None
+        return (
+            self.population_source == "experimental_constrained"
+            and self.population_estimate is not None
+        )
 
     def to_dict(self) -> dict[str, object]:
         p = self.raw_pose
@@ -98,7 +101,11 @@ class MolecularSystemReport:
     n_states: int
     has_ligands: bool
     has_multiple_conditions: bool
-    distribution_status: Literal["uncalibrated_structure_collection", "model_estimated_ensemble", "validated_physical_distribution"]
+    distribution_status: Literal[
+        "uncalibrated_structure_collection",
+        "model_estimated_ensemble",
+        "validated_physical_distribution",
+    ]
     backend_support: dict[str, dict[str, object]]
     states: list[dict[str, object]]
     provenance: ProvenanceStamp | None = None
@@ -131,7 +138,9 @@ class MolecularSystem:
         seen_ids: set[str] = set()
         for s in states:
             if s.state_id in seen_ids:
-                raise ValueError(f"Duplicate MolecularState state_id {s.state_id!r} in MolecularSystem {system_id!r}.")
+                raise ValueError(
+                    f"Duplicate MolecularState state_id {s.state_id!r} in MolecularSystem {system_id!r}."
+                )
             seen_ids.add(s.state_id)
         if all(s.is_thermodynamically_calibrated for s in states):
             pop_sum = sum(float(s.population_estimate or 0.0) for s in states)
@@ -146,10 +155,17 @@ class MolecularSystem:
     @property
     def distribution_status(
         self,
-    ) -> Literal["uncalibrated_structure_collection", "model_estimated_ensemble", "validated_physical_distribution"]:
+    ) -> Literal[
+        "uncalibrated_structure_collection",
+        "model_estimated_ensemble",
+        "validated_physical_distribution",
+    ]:
         if all(s.is_thermodynamically_calibrated for s in self.states):
             return "validated_physical_distribution"
-        if all(s.population_source in ("model_estimated", "experimental_constrained") for s in self.states):
+        if all(
+            s.population_source in ("model_estimated", "experimental_constrained")
+            for s in self.states
+        ):
             return "model_estimated_ensemble"
         return "uncalibrated_structure_collection"
 
@@ -157,7 +173,12 @@ class MolecularSystem:
         """Inspect chemical components, condition diversity, distribution status & backend support."""
         has_ligands = any(len(s.raw_pose.ligand_residues) > 0 for s in self.states)
         cond_keys = {
-            (s.condition.ph, s.condition.temperature_k, s.condition.ionic_strength_m, s.condition.construct_id)
+            (
+                s.condition.ph,
+                s.condition.temperature_k,
+                s.condition.ionic_strength_m,
+                s.condition.construct_id,
+            )
             for s in self.states
         }
         has_multi_cond = len(cond_keys) > 1
@@ -186,10 +207,19 @@ class MolecularSystem:
         }
 
         prov = capture_provenance(
-            input_sha256=hash_payload([
-                (s.state_id, hash_pose(s.raw_pose), s.role, s.condition.to_dict(), s.population_source, s.population_estimate)
-                for s in self.states
-            ]),
+            input_sha256=hash_payload(
+                [
+                    (
+                        s.state_id,
+                        hash_pose(s.raw_pose),
+                        s.role,
+                        s.condition.to_dict(),
+                        s.population_source,
+                        s.population_estimate,
+                    )
+                    for s in self.states
+                ]
+            ),
             parameters={"system_id": self.system_id, "n_states": len(self.states)},
         )
         return MolecularSystemReport(

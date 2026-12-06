@@ -158,10 +158,16 @@ def _compiler_fingerprint(compiler_cmd: list[str]) -> str:
             text=True,
             timeout=5.0,
         )
-        ver_line = (proc.stdout or proc.stderr or "").splitlines()[0] if (proc.stdout or proc.stderr) else ""
+        ver_line = (
+            (proc.stdout or proc.stderr or "").splitlines()[0]
+            if (proc.stdout or proc.stderr)
+            else ""
+        )
     except (OSError, subprocess.SubprocessError):
         ver_line = ""
-    resolved_exe = str(Path(compiler_cmd[0]).resolve()) if Path(compiler_cmd[0]).exists() else compiler_cmd[0]
+    resolved_exe = (
+        str(Path(compiler_cmd[0]).resolve()) if Path(compiler_cmd[0]).exists() else compiler_cmd[0]
+    )
     payload = "\0".join([resolved_exe, *compiler_cmd[1:], ver_line])
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
 
@@ -358,7 +364,9 @@ def _load_library() -> ctypes.CDLL:
     return lib
 
 
-def _check_finite_scalar(name: str, val: float, *, low: float, high: float | None = None, strict_low: bool = False) -> float:
+def _check_finite_scalar(
+    name: str, val: float, *, low: float, high: float | None = None, strict_low: bool = False
+) -> float:
     fv = float(val)
     if not math.isfinite(fv):
         raise ValueError(f"{name} must be finite, got {val!r}.")
@@ -370,7 +378,9 @@ def _check_finite_scalar(name: str, val: float, *, low: float, high: float | Non
     return fv
 
 
-def _validate_coords_and_radii(coords: np.ndarray, radii: np.ndarray, *, prefix: str = "") -> tuple[np.ndarray, np.ndarray]:
+def _validate_coords_and_radii(
+    coords: np.ndarray, radii: np.ndarray, *, prefix: str = ""
+) -> tuple[np.ndarray, np.ndarray]:
     c = np.ascontiguousarray(coords, dtype=np.float64)
     r = np.ascontiguousarray(radii, dtype=np.float64)
     if c.ndim != 2 or c.shape[1] != 3:
@@ -438,7 +448,9 @@ def _validate_mol_ids(mol_ids: np.ndarray, n_atoms: int, *, prefix: str = "") ->
     """Strictly validate ``mol_ids`` as 1D integer array containing only ``0`` or ``1``."""
     raw = np.asarray(mol_ids)
     if raw.dtype.kind not in ("i", "u"):
-        raise ValueError(f"{prefix}mol_ids must be an integer array with values in {{0, 1}}, got dtype={raw.dtype}.")
+        raise ValueError(
+            f"{prefix}mol_ids must be an integer array with values in {{0, 1}}, got dtype={raw.dtype}."
+        )
     m = np.ascontiguousarray(raw, dtype=np.int32)
     if m.ndim != 1 or m.shape != (n_atoms,):
         raise ValueError(f"{prefix}mol_ids must have shape ({n_atoms},), got {m.shape}.")
@@ -488,11 +500,19 @@ def compute_connolly_sc(
     c, r = _validate_coords_and_radii(coords, radii)
     m = _validate_mol_ids(mol_ids, len(c))
 
-    rp = _check_finite_scalar("probe_radius", probe_radius, low=0.0, high=_MAX_PROBE_RADIUS, strict_low=True)
-    dd = _check_finite_scalar("dot_density", dot_density, low=0.0, high=_MAX_DOT_DENSITY, strict_low=True)
+    rp = _check_finite_scalar(
+        "probe_radius", probe_radius, low=0.0, high=_MAX_PROBE_RADIUS, strict_low=True
+    )
+    dd = _check_finite_scalar(
+        "dot_density", dot_density, low=0.0, high=_MAX_DOT_DENSITY, strict_low=True
+    )
     pb = _check_finite_scalar("peripheral_band", peripheral_band, low=0.0, high=100.0)
     sc_cut = _check_finite_scalar(
-        "separation_cutoff", separation_cutoff, low=0.0, high=_MAX_SEPARATION_CUTOFF, strict_low=True
+        "separation_cutoff",
+        separation_cutoff,
+        low=0.0,
+        high=_MAX_SEPARATION_CUTOFF,
+        strict_low=True,
     )
     gw = _check_finite_scalar("gaussian_w", gaussian_w, low=0.0)
 
@@ -598,8 +618,14 @@ def compute_native_clashscore(
 
     cc = _check_finite_scalar("clash_cutoff", clash_cutoff, low=0.0)
     hba = _check_finite_scalar("hbond_allowance", hbond_allowance, low=0.0)
-    if isinstance(max_report_pairs, bool) or not isinstance(max_report_pairs, (int, np.integer)) or int(max_report_pairs) < 0:
-        raise ValueError(f"max_report_pairs must be a non-negative integer, got {max_report_pairs!r}.")
+    if (
+        isinstance(max_report_pairs, bool)
+        or not isinstance(max_report_pairs, (int, np.integer))
+        or int(max_report_pairs) < 0
+    ):
+        raise ValueError(
+            f"max_report_pairs must be a non-negative integer, got {max_report_pairs!r}."
+        )
     max_pairs = int(max_report_pairs)
 
     out_i = np.zeros(max(max_pairs, 1), dtype=np.int32)
@@ -653,11 +679,19 @@ def compute_connolly_sc_batch(
     if len(radii_list) != n_poses or len(mol_ids_list) != n_poses:
         raise ValueError("coords_list, radii_list, and mol_ids_list must have identical length.")
 
-    rp = _check_finite_scalar("probe_radius", probe_radius, low=0.0, high=_MAX_PROBE_RADIUS, strict_low=True)
-    dd = _check_finite_scalar("dot_density", dot_density, low=0.0, high=_MAX_DOT_DENSITY, strict_low=True)
+    rp = _check_finite_scalar(
+        "probe_radius", probe_radius, low=0.0, high=_MAX_PROBE_RADIUS, strict_low=True
+    )
+    dd = _check_finite_scalar(
+        "dot_density", dot_density, low=0.0, high=_MAX_DOT_DENSITY, strict_low=True
+    )
     pb = _check_finite_scalar("peripheral_band", peripheral_band, low=0.0, high=100.0)
     sc_cut = _check_finite_scalar(
-        "separation_cutoff", separation_cutoff, low=0.0, high=_MAX_SEPARATION_CUTOFF, strict_low=True
+        "separation_cutoff",
+        separation_cutoff,
+        low=0.0,
+        high=_MAX_SEPARATION_CUTOFF,
+        strict_low=True,
     )
     gw = _check_finite_scalar("gaussian_w", gaussian_w, low=0.0)
 

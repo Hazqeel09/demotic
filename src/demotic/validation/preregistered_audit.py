@@ -47,39 +47,43 @@ NullAssumption = Literal["bounded_asymmetric", "symmetric_paired"]
 
 # Deterministic pre-registered metric domain bounds M for paired differences d_i in [-M, M].
 # NEVER inferred from observed scores (which would break supermartingale predictability!).
-_UNIT_INTERVAL_METRICS: frozenset[str] = frozenset({
-    "tm_score",
-    "tm",
-    "lddt",
-    "sc",
-    "auroc",
-    "auc",
-    "auprc",
-    "ipsae",
-    "pdockq",
-    "pdockq2",
-    "dockq",
-    "pds_l1",
-    "pds_cosine",
-    "accuracy",
-    "recall",
-    "precision",
-    "f1",
-    "jaccard",
-    "hit_rate",
-    "iptm",
-    "ptm",
-})
-_SIGNED_UNIT_METRICS: frozenset[str] = frozenset({
-    "pearson",
-    "pearson_delta",
-    "spearman",
-    "kendall",
-    "cosine",
-    "cosine_delta",
-    "r2",
-    "cliffs_delta",
-})
+_UNIT_INTERVAL_METRICS: frozenset[str] = frozenset(
+    {
+        "tm_score",
+        "tm",
+        "lddt",
+        "sc",
+        "auroc",
+        "auc",
+        "auprc",
+        "ipsae",
+        "pdockq",
+        "pdockq2",
+        "dockq",
+        "pds_l1",
+        "pds_cosine",
+        "accuracy",
+        "recall",
+        "precision",
+        "f1",
+        "jaccard",
+        "hit_rate",
+        "iptm",
+        "ptm",
+    }
+)
+_SIGNED_UNIT_METRICS: frozenset[str] = frozenset(
+    {
+        "pearson",
+        "pearson_delta",
+        "spearman",
+        "kendall",
+        "cosine",
+        "cosine_delta",
+        "r2",
+        "cliffs_delta",
+    }
+)
 
 # Exact order-invariant Waudby-Smith & Ramdas (2024) mixture betting grid lambda_l in [0, 0.95].
 # Every lambda < 1 guarantees 1 + lambda * x >= 0.05 > 0 for all x in [-1, 1], yielding an exact
@@ -144,7 +148,11 @@ def compute_exact_mixture_eprocess(
             )
         x = np.clip(d / M, -1.0, 1.0)
     elif null_assumption == "symmetric_paired":
-        s0 = float(symmetric_scale) if symmetric_scale is not None else max(float(max_abs_delta) * 0.05, 1e-3)
+        s0 = (
+            float(symmetric_scale)
+            if symmetric_scale is not None
+            else max(float(max_abs_delta) * 0.05, 1e-3)
+        )
         if not math.isfinite(s0) or s0 <= 0.0:
             raise ValueError(f"symmetric_scale must be finite and > 0, got {s0!r}.")
         x = d / (s0 + np.abs(d))
@@ -328,8 +336,12 @@ class PreRegisteredComparisonReport:
             "loo_sign_stable": self.loo_sign_stable,
             "paired_e_value": round(self.paired_e_value, 5),
             "crn_certificate": self.crn_certificate.to_dict() if self.crn_certificate else None,
-            "minimax_certificate": self.minimax_certificate.to_dict() if self.minimax_certificate else None,
-            "evalue_certificate": self.evalue_certificate.to_dict() if self.evalue_certificate else None,
+            "minimax_certificate": self.minimax_certificate.to_dict()
+            if self.minimax_certificate
+            else None,
+            "evalue_certificate": self.evalue_certificate.to_dict()
+            if self.evalue_certificate
+            else None,
             "attainability_certificate": (
                 self.attainability_certificate.to_dict() if self.attainability_certificate else None
             ),
@@ -380,11 +392,15 @@ def audit_condition_parity(
     if b_set != req_set:
         missing = sorted(req_set - b_set)[:5]
         extra = sorted(b_set - req_set)[:5]
-        mismatches.append(f"baseline case set differs from protocol (missing={missing}, extra={extra})")
+        mismatches.append(
+            f"baseline case set differs from protocol (missing={missing}, extra={extra})"
+        )
     if c_set != req_set:
         missing = sorted(req_set - c_set)[:5]
         extra = sorted(c_set - req_set)[:5]
-        mismatches.append(f"candidate case set differs from protocol (missing={missing}, extra={extra})")
+        mismatches.append(
+            f"candidate case set differs from protocol (missing={missing}, extra={extra})"
+        )
 
     matched = len(req_set & b_set & c_set)
     ok = len(mismatches) == 0
@@ -392,7 +408,8 @@ def audit_condition_parity(
         f"Condition parity PASSED ({matched}/{len(req_set)} paired cases, msa_mode={req.msa_mode!r}, "
         f"n_samples={req.n_samples}, n_recycles={req.n_recycles})."
         if ok
-        else f"Condition parity BLOCKED ({len(mismatches)} mismatch(es)): " + "; ".join(mismatches[:3])
+        else f"Condition parity BLOCKED ({len(mismatches)} mismatch(es)): "
+        + "; ".join(mismatches[:3])
     )
     return ConditionParityReport(
         parity_ok=ok,
@@ -539,7 +556,9 @@ def evaluate_preregistered_comparison(
 
     blockers: list[str] = []
     if spec.prior_exposures > 0:
-        blockers.append(f"panel tainted by {spec.prior_exposures} prior exposure(s) (exploratory only)")
+        blockers.append(
+            f"panel tainted by {spec.prior_exposures} prior exposure(s) (exploratory only)"
+        )
     if m_delta <= 0.0:
         blockers.append(f"non-positive mean delta ({m_delta:+.5f})")
     if m_delta < spec.min_meaningful_delta:
@@ -551,7 +570,9 @@ def evaluate_preregistered_comparison(
     if not loo_stable:
         blockers.append("leave-one-out sign is not stable")
     if not e_reject:
-        blockers.append(f"paired e-process e={e_val:.3f} < 1/alpha={1.0 / spec.alpha:.1f} (does not reject)")
+        blockers.append(
+            f"paired e-process e={e_val:.3f} < 1/alpha={1.0 / spec.alpha:.1f} (does not reject)"
+        )
     if minimax_cert.verdict == "obstruction":
         blockers.append(minimax_cert.summary)
 

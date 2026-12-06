@@ -125,9 +125,7 @@ class KinematicMinMover(Mover):
                 mm.move_all_sc = True
         else:
             sel_mask = self.mobile_selector.apply(pose)
-            block_mask = torch.zeros(
-                (1, ps.max_n_blocks), dtype=torch.bool, device=pose.device
-            )
+            block_mask = torch.zeros((1, ps.max_n_blocks), dtype=torch.bool, device=pose.device)
             block_mask[0, : len(sel_mask)] = torch.as_tensor(sel_mask, device=pose.device)
             if self.bb:
                 mm.set_move_all_mc_tors_for_blocks(block_mask, True)
@@ -177,7 +175,9 @@ class FastRelaxMover(Mover):
         minimizer = None
         if self.cartesian:
             if self.mobile_selector is not None:
-                cmm = CartesianMoveMap(coord_mask=_atom_mask_for_selector(pose, self.mobile_selector).unsqueeze(0))
+                cmm = CartesianMoveMap(
+                    coord_mask=_atom_mask_for_selector(pose, self.mobile_selector).unsqueeze(0)
+                )
                 minimizer = CartesianRelaxMinimizer(cmm)
             else:
                 minimizer = CartesianRelaxMinimizer()
@@ -195,9 +195,7 @@ class FastRelaxMover(Mover):
 
     def apply_batch(self, batch: PoseBatch) -> PoseBatch:
         """Relax an entire ``PoseBatch`` simultaneously in one fused GPU/CPU FastRelax pass."""
-        sfxn = self.scorefxn or ScoreFunction.beta2016(
-            device=batch.device, param_db=batch.param_db
-        )
+        sfxn = self.scorefxn or ScoreFunction.beta2016(device=batch.device, param_db=batch.param_db)
         ps = batch.pose_stack
         if self.constrain_ca:
             ps = constrain_all_ca(ps)
@@ -311,9 +309,7 @@ class OpenMMRelaxMover(Mover):
             )
 
         state = simulation.context.getState(getPositions=True, getEnergy=True)
-        final_e_kcal = float(
-            state.getPotentialEnergy().value_in_unit(unit.kilocalories_per_mole)
-        )
+        final_e_kcal = float(state.getPotentialEnergy().value_in_unit(unit.kilocalories_per_mole))
         buf = io.StringIO()
         app.PDBFile.writeFile(topology, state.getPositions(), buf, keepIds=True)
 

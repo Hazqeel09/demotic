@@ -65,10 +65,14 @@ def update_hypotheses(
     for h in hypotheses:
         prior = float(h.probability)
         if not math.isfinite(prior) or prior < 0.0:
-            raise ValueError(f"Prior probability must be finite and >= 0, got {h.probability!r} for {h.hypothesis_id!r}.")
+            raise ValueError(
+                f"Prior probability must be finite and >= 0, got {h.probability!r} for {h.hypothesis_id!r}."
+            )
         lik = float(likelihood_by_hypothesis.get(h.hypothesis_id, 1.0))
         if not math.isfinite(lik) or lik < 0.0:
-            raise ValueError(f"Likelihood must be finite and >= 0, got {lik!r} for {h.hypothesis_id!r}.")
+            raise ValueError(
+                f"Likelihood must be finite and >= 0, got {lik!r} for {h.hypothesis_id!r}."
+            )
         raw.append(prior * lik)
     total = sum(raw)
     if not math.isfinite(total) or total <= 1e-15:
@@ -79,7 +83,10 @@ def update_hypotheses(
             mechanism=h.mechanism,
             probability=r / total,
             discriminating_test=h.discriminating_test,
-            evidence_log=(*h.evidence_log, f"{observation_label} (L={likelihood_by_hypothesis.get(h.hypothesis_id, 1.0):.2g})"),
+            evidence_log=(
+                *h.evidence_log,
+                f"{observation_label} (L={likelihood_by_hypothesis.get(h.hypothesis_id, 1.0):.2g})",
+            ),
         )
         for h, r in zip(hypotheses, raw, strict=True)
     ]
@@ -204,7 +211,9 @@ class BoundedPhysicsCorrection:
             raise ValueError("X, y_baseline, and y_experimental must have matching sample counts.")
         n, d = X_arr.shape
         if n < 4:
-            raise ValueError(f"BoundedPhysicsCorrection requires >= 4 training observations, got {n}.")
+            raise ValueError(
+                f"BoundedPhysicsCorrection requires >= 4 training observations, got {n}."
+            )
         if d < 1:
             raise ValueError(f"BoundedPhysicsCorrection requires >= 1 feature column, got {d}.")
         if not (np.all(np.isfinite(X_arr)) and np.all(np.isfinite(yb)) and np.all(np.isfinite(ye))):
@@ -225,7 +234,9 @@ class BoundedPhysicsCorrection:
         train_maha = np.sqrt(np.maximum(np.sum((Xn @ self._cov_inv) * Xn, axis=1), 0.0))
         # Exact chi-square quantile cutoff matching domain_sigma_multiplier in d dimensions
         # (prevents 3*sqrt(d) from becoming vacuously loose in high d!)
-        central_prob = float(np.clip(2.0 * norm.cdf(self.domain_sigma_multiplier) - 1.0, 0.5, 0.999999))
+        central_prob = float(
+            np.clip(2.0 * norm.cdf(self.domain_sigma_multiplier) - 1.0, 0.5, 0.999999)
+        )
         chi2_cut = float(np.sqrt(chi2.ppf(central_prob, df=d)))
         self._maha_cutoff = float(max(np.max(train_maha) * 1.15, chi2_cut))
 
@@ -270,7 +281,9 @@ class BoundedPhysicsCorrection:
         if n <= 12:
             # Exact enumeration over all 2^n sign flips (<= 4096, deterministic & exact!)
             idx_bits = np.arange(1 << n, dtype=np.uint32)[:, None]
-            signs = np.where(((idx_bits >> np.arange(n, dtype=np.uint32)[None, :]) & 1) == 1, 1.0, -1.0)
+            signs = np.where(
+                ((idx_bits >> np.arange(n, dtype=np.uint32)[None, :]) & 1) == 1, 1.0, -1.0
+            )
             perm_means = (signs @ delta_se) / float(n)
             p_perm = float(np.mean(perm_means >= obs_gain - 1e-12))
         else:
@@ -311,10 +324,14 @@ class BoundedPhysicsCorrection:
         )
         return self._fit_report
 
-    def predict_one(self, x: Sequence[float] | np.ndarray, baseline_value: float) -> CorrectedPrediction:
+    def predict_one(
+        self, x: Sequence[float] | np.ndarray, baseline_value: float
+    ) -> CorrectedPrediction:
         """Apply bounded residual correction iff promoted AND query is inside Mahalanobis domain."""
         if self._fit_report is None:
-            raise RuntimeError("BoundedPhysicsCorrection must be fitted before calling predict_one().")
+            raise RuntimeError(
+                "BoundedPhysicsCorrection must be fitted before calling predict_one()."
+            )
         xv = (np.asarray(x, dtype=np.float64) - self._x_mean) / self._x_std
         maha = float(np.sqrt(max(float(xv @ self._cov_inv @ xv), 0.0)))
         in_domain = maha <= self._maha_cutoff
@@ -328,9 +345,7 @@ class BoundedPhysicsCorrection:
                 )
             else:
                 tier = "descriptive_score"
-                ab_reason = (
-                    "Residual correction was not promoted by LOO-CV; baseline score is descriptive only."
-                )
+                ab_reason = "Residual correction was not promoted by LOO-CV; baseline score is descriptive only."
             return CorrectedPrediction(
                 baseline_value=float(baseline_value),
                 correction_delta=0.0,

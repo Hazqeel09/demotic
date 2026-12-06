@@ -105,7 +105,9 @@ class TestMultiProbeSASAAndClash:
     def test_native_clashscore_synthetic_and_hbond_allowance(self):
         # Two non-bonded carbons overlapping by 0.8 A -> serious clash
         coords = np.array([[0.0, 0.0, 0.0], [2.6, 0.0, 0.0]], dtype=np.float64)
-        radii = np.array([1.70, 1.70], dtype=np.float64)  # sum = 3.4, dist = 2.6, overlap = 0.8 >= 0.4
+        radii = np.array(
+            [1.70, 1.70], dtype=np.float64
+        )  # sum = 3.4, dist = 2.6, overlap = 0.8 >= 0.4
         is_ph = np.array([0, 0], dtype=np.uint8)
         is_acc = np.array([0, 0], dtype=np.uint8)
         indptr = np.array([0, 0, 0], dtype=np.int32)
@@ -121,7 +123,9 @@ class TestMultiProbeSASAAndClash:
         radii_hb = np.array([1.00, 1.40], dtype=np.float64)
         is_ph_hb = np.array([1, 0], dtype=np.uint8)
         is_acc_hb = np.array([0, 1], dtype=np.uint8)
-        res_hb = compute_native_clashscore(coords_hb, radii_hb, is_ph_hb, is_acc_hb, indptr, indices)
+        res_hb = compute_native_clashscore(
+            coords_hb, radii_hb, is_ph_hb, is_acc_hb, indptr, indices
+        )
         assert res_hb.n_clashes == 0
 
         # Excluded covalently bonded pair must not be reported as clash

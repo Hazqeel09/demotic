@@ -27,7 +27,9 @@ from demotic.core.utils import atomic_write_json
 from .recipes import ARAH_PINNED_COMMIT, canonical_sha256
 
 ModelOriginClass = Literal["written", "imported", "fitted", "trained"]
-FeatureModality = Literal["plm_embedding", "msa_single", "msa_paired", "contact_map", "structure_prior"]
+FeatureModality = Literal[
+    "plm_embedding", "msa_single", "msa_paired", "contact_map", "structure_prior"
+]
 
 
 @dataclass(frozen=True)
@@ -51,10 +53,17 @@ class DonorProvenanceRecord:
     def __post_init__(self) -> None:
         if self.origin_class not in ("written", "imported", "fitted", "trained"):
             raise ValueError(f"Invalid origin_class {self.origin_class!r}.")
-        if self.total_params < 0 or self.active_params < 0 or self.train_only_params < 0 or self.external_teacher_params < 0:
+        if (
+            self.total_params < 0
+            or self.active_params < 0
+            or self.train_only_params < 0
+            or self.external_teacher_params < 0
+        ):
             raise ValueError("Parameter counts must be >= 0.")
         if self.active_params > self.total_params:
-            raise ValueError(f"active_params ({self.active_params}) cannot exceed total_params ({self.total_params}).")
+            raise ValueError(
+                f"active_params ({self.active_params}) cannot exceed total_params ({self.total_params})."
+            )
 
     @property
     def zero_external_teacher(self) -> bool:
@@ -104,7 +113,10 @@ CANONICAL_DONOR_CATALOG: dict[str, DonorProvenanceRecord] = {
             "Single-sequence Boltz-2 predictions can degrade global topology and must never be "
             "treated as ground truth without MSA backing and experimental/cross-family verification."
         ),
-        known_failure_modes=("single-sequence topology collapse", "unseeded diffusion variance (ICC~0.09)"),
+        known_failure_modes=(
+            "single-sequence topology collapse",
+            "unseeded diffusion variance (ICC~0.09)",
+        ),
     ),
     "chai1": DonorProvenanceRecord(
         donor_id="chai1",
@@ -127,7 +139,9 @@ CANONICAL_DONOR_CATALOG: dict[str, DonorProvenanceRecord] = {
         active_params=0,
         modalities=("protein_backbone",),
         requires_msa_for_high_accuracy=False,
-        known_failure_modes=("CA-level projection only; follow with all-atom relax for sidechain packing",),
+        known_failure_modes=(
+            "CA-level projection only; follow with all-atom relax for sidechain packing",
+        ),
     ),
 }
 
@@ -341,7 +355,9 @@ class CachedFeatureDonor:
             )
 
         disk_npz = (self.cache_dir / f"{cache_key}.npz") if self.cache_dir is not None else None
-        disk_meta = (self.cache_dir / f"{cache_key}.meta.json") if self.cache_dir is not None else None
+        disk_meta = (
+            (self.cache_dir / f"{cache_key}.meta.json") if self.cache_dir is not None else None
+        )
         if disk_npz is not None and disk_npz.is_file():
             with np.load(disk_npz, allow_pickle=False) as z:
                 arr = np.asarray(z["features"])
@@ -368,7 +384,9 @@ class CachedFeatureDonor:
 
         raw = np.asarray(self._compute_fn(seq))
         if raw.size == 0 or not bool(np.all(np.isfinite(raw))):
-            raise ValueError(f"FeatureDonor {self.spec.donor_name!r} produced empty or non-finite array for {item_id!r}.")
+            raise ValueError(
+                f"FeatureDonor {self.spec.donor_name!r} produced empty or non-finite array for {item_id!r}."
+            )
         if raw.shape[-1] != self.spec.feature_dim:
             raise ValueError(
                 f"FeatureDonor {self.spec.donor_name!r} expected trailing feature_dim={self.spec.feature_dim}, "

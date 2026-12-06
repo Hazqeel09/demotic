@@ -151,8 +151,18 @@ class QualityReport:
 
 
 _COVALENT_RADII_A: dict[str, float] = {
-    "H": 0.31, "D": 0.31, "C": 0.76, "N": 0.71, "O": 0.66, "S": 1.05,
-    "P": 1.07, "SE": 1.20, "F": 0.57, "CL": 1.02, "BR": 1.20, "I": 1.39,
+    "H": 0.31,
+    "D": 0.31,
+    "C": 0.76,
+    "N": 0.71,
+    "O": 0.66,
+    "S": 1.05,
+    "P": 1.07,
+    "SE": 1.20,
+    "F": 0.57,
+    "CL": 1.02,
+    "BR": 1.20,
+    "I": 1.39,
 }
 
 
@@ -171,7 +181,9 @@ def _build_covalent_exclusion_csr(
         return np.zeros(1, dtype=np.int32), np.zeros(0, dtype=np.int32), np.zeros(0, dtype=bool)
     coords = np.asarray(arr.coord, dtype=np.float64)
     elems_list = [str(e).strip().upper() for e in arr.element]
-    radii = np.fromiter((_COVALENT_RADII_A.get(e, 0.80) for e in elems_list), dtype=np.float64, count=n)
+    radii = np.fromiter(
+        (_COVALENT_RADII_A.get(e, 0.80) for e in elems_list), dtype=np.float64, count=n
+    )
     is_h = np.fromiter((e in {"H", "D"} for e in elems_list), dtype=bool, count=n)
     is_nos = np.fromiter((e in {"N", "O", "S"} for e in elems_list), dtype=bool, count=n)
 
@@ -216,12 +228,19 @@ def _build_covalent_exclusion_csr(
     coo = reach.tocoo()
     off_diag = coo.row != coo.col
     clean = csr_matrix(
-        (np.ones(int(np.count_nonzero(off_diag)), dtype=np.int8), (coo.row[off_diag], coo.col[off_diag])),
+        (
+            np.ones(int(np.count_nonzero(off_diag)), dtype=np.int8),
+            (coo.row[off_diag], coo.col[off_diag]),
+        ),
         shape=(n, n),
     )
     clean.sum_duplicates()
     clean.sort_indices()
-    return clean.indptr.astype(np.int32, copy=False), clean.indices.astype(np.int32, copy=False), is_polar_h
+    return (
+        clean.indptr.astype(np.int32, copy=False),
+        clean.indices.astype(np.int32, copy=False),
+        is_polar_h,
+    )
 
 
 def compute_clashscore(
@@ -279,7 +298,9 @@ def compute_clashscore(
         hvy_mask = ~is_h_atom
         hvy_arr = arr[hvy_mask]
         h_indptr, h_indices, h_pol = _build_covalent_exclusion_csr(hvy_arr, max_hops=3)
-        h_vdw = assign_molprobity_radii(hvy_arr.res_name, hvy_arr.atom_name, hvy_arr.element, is_polar_h=h_pol)
+        h_vdw = assign_molprobity_radii(
+            hvy_arr.res_name, hvy_arr.atom_name, hvy_arr.element, is_polar_h=h_pol
+        )
         h_acc = np.isin(hvy_arr.element, ["N", "O", "S", "n", "o", "s"]).astype(np.uint8)
         h_res = compute_native_clashscore(
             hvy_arr.coord,
@@ -316,10 +337,10 @@ def _in_box(phi: float, psi: float, boxes: Sequence[tuple[float, float, float, f
 # Note: uses axis-aligned rectangular bounds across 5 residue classes (general, Ile/Val, pre-Pro, Pro, Gly)
 # rather than kernel-density Top8000 probability contours; see METHOD_PROVENANCE_REGISTRY['ramachandran_lovell_approx'].
 _GEN_FAVORED = (
-    (-180.0, -45.0, 90.0, 180.0),     # beta-sheet & PPII
+    (-180.0, -45.0, 90.0, 180.0),  # beta-sheet & PPII
     (-180.0, -45.0, -180.0, -150.0),  # beta wraparound
-    (-135.0, -35.0, -65.0, 45.0),     # right-handed alpha & 3_10 helix
-    (45.0, 75.0, 15.0, 65.0),         # tight Lovell left-handed alpha favored core only
+    (-135.0, -35.0, -65.0, 45.0),  # right-handed alpha & 3_10 helix
+    (45.0, 75.0, 15.0, 65.0),  # tight Lovell left-handed alpha favored core only
 )
 _GEN_ALLOWED = (
     (-180.0, -30.0, 50.0, 180.0),
@@ -522,7 +543,9 @@ def _extract_atoms(
     ic_arr = arr.ins_code
     for k in range(len(starts) - 1):
         s0, s1 = int(starts[k]), int(starts[k + 1])
-        idx = res_lookup.get((str(ch_arr[s0]).strip() or "A", int(rid_arr[s0]), str(ic_arr[s0]).strip()))
+        idx = res_lookup.get(
+            (str(ch_arr[s0]).strip() or "A", int(rid_arr[s0]), str(ic_arr[s0]).strip())
+        )
         if idx is not None and res_mask[idx]:
             sel_atom_mask[s0:s1] = True
     return np.asarray(arr.coord[atom_mask & sel_atom_mask], dtype=np.float64).reshape(-1, 3)
@@ -725,7 +748,11 @@ def compute_dockq(
         rid_h = heavy.res_id
         ic_h = heavy.ins_code
         uniq_keys: list[tuple[str, int, str]] = [
-            (str(ch_h[int(starts[k])]).strip() or "A", int(rid_h[int(starts[k])]), str(ic_h[int(starts[k])]).strip())
+            (
+                str(ch_h[int(starts[k])]).strip() or "A",
+                int(rid_h[int(starts[k])]),
+                str(ic_h[int(starts[k])]).strip(),
+            )
             for k in range(n_res_h)
         ]
         counts = np.diff(starts)
@@ -736,7 +763,9 @@ def compute_dockq(
         pose: Pose, chains: tuple[str, ...]
     ) -> dict[tuple[str, int, str, str], np.ndarray]:
         arr = pose._atom_array_readonly()
-        bb = arr[np.isin(arr.chain_id, list(chains)) & np.isin(arr.atom_name, ["N", "CA", "C", "O"])]
+        bb = arr[
+            np.isin(arr.chain_id, list(chains)) & np.isin(arr.atom_name, ["N", "CA", "C", "O"])
+        ]
         out: dict[tuple[str, int, str, str], np.ndarray] = {}
         for ch, rnum, ic, aname, xyz in zip(
             bb.chain_id, bb.res_id, bb.ins_code, bb.atom_name, bb.coord, strict=True
@@ -804,9 +833,7 @@ def compute_dockq(
     mod_bb_a = _backbone_by_key(model, pa)
     mod_bb_b = _backbone_by_key(model, pb)
 
-    iface_keys = [
-        k for k in sorted(nat_bb_a) if k[:3] in native_iface_a and k in mod_bb_a
-    ] + [
+    iface_keys = [k for k in sorted(nat_bb_a) if k[:3] in native_iface_a and k in mod_bb_a] + [
         k for k in sorted(nat_bb_b) if k[:3] in native_iface_b and k in mod_bb_b
     ]
     if len(iface_keys) < 3:
@@ -819,7 +846,9 @@ def compute_dockq(
         [mod_bb_a[k] if k in mod_bb_a else mod_bb_b[k] for k in iface_keys], dtype=np.float64
     )
     r_if, t_if = kabsch_transform(mod_iface_pts, nat_iface_pts)
-    irmsd = float(np.sqrt(np.mean(np.sum((mod_iface_pts @ r_if.T + t_if - nat_iface_pts) ** 2, axis=1))))
+    irmsd = float(
+        np.sqrt(np.mean(np.sum((mod_iface_pts @ r_if.T + t_if - nat_iface_pts) ** 2, axis=1)))
+    )
 
     # 3. Ligand RMSD (LRMSD): superimpose larger chain (receptor), measure RMSD on smaller chain (ligand)
     n_res_a = int(ChainSelector(pa).count(native))
@@ -961,7 +990,9 @@ class SiteStericClearanceReport:
     n_contacted_forbidden_residues: int
     contacted_forbidden_residues: tuple[str, ...]
     min_forbidden_distance_A: float | None
-    worst_clashes: tuple[tuple[str, str, float, float], ...]  # (target_atom, binder_atom, dist_A, interpen_A)
+    worst_clashes: tuple[
+        tuple[str, str, float, float], ...
+    ]  # (target_atom, binder_atom, dist_A, interpen_A)
     verdict: SiteClearanceVerdict
     warnings: tuple[str, ...]
     summary: str
@@ -976,7 +1007,9 @@ class SiteStericClearanceReport:
             "vdw_tolerance_A": round(self.vdw_tolerance_A, 4),
             "hard_overlap_A": round(self.hard_overlap_A, 4),
             "contact_cutoff_A": round(self.contact_cutoff_A, 4),
-            "min_distance_A": round(self.min_distance_A, 4) if np.isfinite(self.min_distance_A) else None,
+            "min_distance_A": round(self.min_distance_A, 4)
+            if np.isfinite(self.min_distance_A)
+            else None,
             "max_interpenetration_A": round(self.max_interpenetration_A, 4),
             "n_vdw_clashes": self.n_vdw_clashes,
             "n_hard_overlaps": self.n_hard_overlaps,
@@ -1104,10 +1137,14 @@ def check_site_steric_clearance(
         else tuple(dict.fromkeys(str(c).strip() for c in binder_chains if str(c).strip()))
     )
     if not t_chains or not b_chains:
-        raise ValueError(f"target_chains and binder_chains must be non-empty; got {t_chains} vs {b_chains}.")
+        raise ValueError(
+            f"target_chains and binder_chains must be non-empty; got {t_chains} vs {b_chains}."
+        )
     overlap_chains = set(t_chains) & set(b_chains)
     if overlap_chains:
-        raise ValueError(f"target_chains and binder_chains must be disjoint; overlap: {sorted(overlap_chains)}.")
+        raise ValueError(
+            f"target_chains and binder_chains must be disjoint; overlap: {sorted(overlap_chains)}."
+        )
     present = set(complex_pose.chains)
     missing = (set(t_chains) | set(b_chains)) - present
     if missing:

@@ -75,7 +75,9 @@ class PortfolioSelectionReport:
     n_clusters: int
     correlation: float
     prob_at_least_one_hit: float
-    expected_hits: float  # exact sum of marginal p_i (linearity of expectation holds for ANY correlation!)
+    expected_hits: (
+        float  # exact sum of marginal p_i (linearity of expectation holds for ANY correlation!)
+    )
     selected: list[PortfolioCandidate]
     clusters: dict[int, list[str]] = field(default_factory=dict)
     joint_model: str = "gaussian_copula_sobol_qmc"
@@ -155,7 +157,9 @@ def select_hit_portfolio(
 
     names = list(p_hit_by_name.keys())
     n = len(names)
-    probs = np.array([float(np.clip(p_hit_by_name[nm], 0.0, 1.0)) for nm in names], dtype=np.float64)
+    probs = np.array(
+        [float(np.clip(p_hit_by_name[nm], 0.0, 1.0)) for nm in names], dtype=np.float64
+    )
 
     pose_map: dict[str, Pose] = {}
     if isinstance(poses, Mapping):
@@ -297,13 +301,19 @@ def select_hit_portfolio(
         off_m = ~np.eye(len(selected_idx), dtype=bool)
         sub_off = sub_sim[off_m]
         # Consistent with evaluate_joint_hit_probability's smooth Schur-product clone kernel
-        eff_rho_z = float(
-            np.clip(
-                float(np.mean(correlation * sub_off + (1.0 - correlation) * np.power(sub_off, 8))),
-                0.0,
-                1.0,
+        eff_rho_z = (
+            float(
+                np.clip(
+                    float(
+                        np.mean(correlation * sub_off + (1.0 - correlation) * np.power(sub_off, 8))
+                    ),
+                    0.0,
+                    1.0,
+                )
             )
-        ) if correlation > 1e-12 else (1.0 if float(np.min(sub_off)) >= 1.0 - 1e-9 else 0.0)
+            if correlation > 1e-12
+            else (1.0 if float(np.min(sub_off)) >= 1.0 - 1e-9 else 0.0)
+        )
         if 1e-6 < mean_p < 1.0 - 1e-6:
             if eff_rho_z <= 1e-12:
                 eff_rho_h = 0.0
@@ -320,7 +330,9 @@ def select_hit_portfolio(
                         cov=[[1.0, eff_rho_z], [eff_rho_z, 1.0]],
                     )
                 )
-                eff_rho_h = float(np.clip((p_both - mean_p * mean_p) / (mean_p * (1.0 - mean_p)), 0.0, 1.0))
+                eff_rho_h = float(
+                    np.clip((p_both - mean_p * mean_p) / (mean_p * (1.0 - mean_p)), 0.0, 1.0)
+                )
             corr_cert = certify_portfolio_correlation(
                 p_hit=round(mean_p, 6),
                 correlation_rho=round(eff_rho_h, 6),

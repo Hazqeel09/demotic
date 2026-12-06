@@ -67,10 +67,14 @@ def _resolve_backend(
             return ESMFoldBackend()
         if key in ("chai", "chai1", "chai-1"):
             return ChaiBackend()
-        raise ValueError(f"Unknown predictor backend {backend!r}; expected protenix, boltz, esmfold, or chai.")
+        raise ValueError(
+            f"Unknown predictor backend {backend!r}; expected protenix, boltz, esmfold, or chai."
+        )
 
     avail = discover_predictors()
-    order = ("protenix", "boltz", "chai") if for_complex else ("esmfold", "protenix", "boltz", "chai")
+    order = (
+        ("protenix", "boltz", "chai") if for_complex else ("esmfold", "protenix", "boltz", "chai")
+    )
     for key in order:
         if avail[key].available:
             return _resolve_backend(key, for_complex=for_complex)
@@ -168,7 +172,9 @@ def check_monomer_collapse(
             u_pose = unbound_prediction.pose
             if unbound_prediction.plddt is not None and len(unbound_prediction.plddt) > 0:
                 p_arr = np.asarray(unbound_prediction.plddt, dtype=np.float64)
-                scale = 100.0 if float(np.max(p_arr)) <= 1.0 and float(np.min(p_arr)) >= 0.0 else 1.0
+                scale = (
+                    100.0 if float(np.max(p_arr)) <= 1.0 and float(np.min(p_arr)) >= 0.0 else 1.0
+                )
                 u_plddt = float(np.mean(p_arr * scale))
                 u_plddt_arr = (p_arr * scale).tolist()
             else:
@@ -220,9 +226,9 @@ def check_monomer_collapse(
         and plddt_ok
         and mono.verdict != "unstable_or_misfolded"
     ):
-        verdict: Literal["folds_autonomously", "partial_reorganization", "induced_fit_or_collapse"] = (
-            "folds_autonomously"
-        )
+        verdict: Literal[
+            "folds_autonomously", "partial_reorganization", "induced_fit_or_collapse"
+        ] = "folds_autonomously"
         expl = (
             f"Binder folds autonomously in unbound state (CA-RMSD={bvu.ca_rmsd_A:.2f} A, "
             f"TM={bvu.tm_score:.3f}, strain={bvu.reorganization_strain.value:+.2f} REU"
@@ -299,7 +305,9 @@ class CrossFamilyVerificationReport:
     echo_chamber_warning: bool
     evaluations: tuple[FamilyPredictionEval, ...]
     consensus: PredictorConsensusReport | None
-    verdict: Literal["cross_family_confirmed", "cross_family_disagreement", "echo_chamber_only", "rejected"]
+    verdict: Literal[
+        "cross_family_confirmed", "cross_family_disagreement", "echo_chamber_only", "rejected"
+    ]
     warnings: tuple[str, ...] = ()
     provenance: ProvenanceStamp | None = None
 
@@ -350,9 +358,13 @@ class ComplexEnsemblePredictionReport:
             "ipsae_min_draws": [round(x, 4) for x in self.ipsae_min_draws],
             "pdockq2_draws": [round(x, 4) for x in self.pdockq2_draws],
             "iptm_draws": [round(x, 4) for x in self.iptm_draws],
-            "median_ipsae_min": None if self.median_ipsae_min is None else round(self.median_ipsae_min, 4),
+            "median_ipsae_min": None
+            if self.median_ipsae_min is None
+            else round(self.median_ipsae_min, 4),
             "iqr_ipsae_min": None if self.iqr_ipsae_min is None else round(self.iqr_ipsae_min, 4),
-            "median_pdockq2": None if self.median_pdockq2 is None else round(self.median_pdockq2, 4),
+            "median_pdockq2": None
+            if self.median_pdockq2 is None
+            else round(self.median_pdockq2, 4),
             "median_iptm": None if self.median_iptm is None else round(self.median_iptm, 4),
             "best_draw_index": self.best_draw_index,
             "provenance": self.provenance.to_dict() if self.provenance else None,
@@ -412,8 +424,15 @@ def predict_complex_ensemble(
         best_idx = 0
 
     prov = capture_provenance(
-        input_sha256=hash_payload({"chains": dict(chains), "seeds": list(seed_tup), "predictor": pred.name}),
-        parameters={"predictor": pred.name, "family": pred.family, "n_draws": len(seed_tup), "interface": interface},
+        input_sha256=hash_payload(
+            {"chains": dict(chains), "seeds": list(seed_tup), "predictor": pred.name}
+        ),
+        parameters={
+            "predictor": pred.name,
+            "family": pred.family,
+            "n_draws": len(seed_tup),
+            "interface": interface,
+        },
     )
     return ComplexEnsemblePredictionReport(
         name=name,
@@ -479,7 +498,9 @@ def cross_family_verify(
         run_seeds = tuple(int(s) for s in seeds) if seeds is not None else (int(seed),)
         if len(run_seeds) == 1:
             for b in backends:
-                pc = b.predict_complex(chains, name=f"{design_name}_{b.name}", seed=run_seeds[0], device=device)
+                pc = b.predict_complex(
+                    chains, name=f"{design_name}_{b.name}", seed=run_seeds[0], device=device
+                )
                 bundles.append((b.name, b.family, pc))
         else:
             for b in backends:
@@ -499,7 +520,11 @@ def cross_family_verify(
                     passes = ipsae_v >= float(ipsae_threshold)
                     probs_by_pred[pname] = float(np.clip(ipsae_v, 0.01, 0.99))
                 else:
-                    passes = bool(iptm_v is not None and np.isfinite(iptm_v) and iptm_v >= float(ipsae_threshold))
+                    passes = bool(
+                        iptm_v is not None
+                        and np.isfinite(iptm_v)
+                        and iptm_v >= float(ipsae_threshold)
+                    )
                     if iptm_v is not None and np.isfinite(iptm_v):
                         probs_by_pred[pname] = float(np.clip(iptm_v, 0.01, 0.99))
                 fam_by_pred[pname] = b.family
@@ -516,7 +541,9 @@ def cross_family_verify(
                 )
 
     if not bundles and not evals:
-        raise ValueError("cross_family_verify requires at least one backend or pre-computed prediction.")
+        raise ValueError(
+            "cross_family_verify requires at least one backend or pre-computed prediction."
+        )
 
     for pname_raw, fam, pc in bundles:
         pname = _register_pred_name(pname_raw)
@@ -584,9 +611,9 @@ def cross_family_verify(
     all_pass = all(e.passes_threshold for e in evals)
     any_pass = any(e.passes_threshold for e in evals)
     if not any_pass:
-        verdict: Literal["cross_family_confirmed", "cross_family_disagreement", "echo_chamber_only", "rejected"] = (
-            "rejected"
-        )
+        verdict: Literal[
+            "cross_family_confirmed", "cross_family_disagreement", "echo_chamber_only", "rejected"
+        ] = "rejected"
     elif echo_warn:
         verdict = "echo_chamber_only"
     elif all_pass and (consensus is None or not consensus.disagreement_flag):
@@ -787,7 +814,9 @@ class SubsetConfirmationPlan:
         return "\n".join(lines)
 
 
-def _allocate_disjoint_seeds(existing_seeds: Sequence[int], count: int, start_seed: int) -> tuple[int, ...]:
+def _allocate_disjoint_seeds(
+    existing_seeds: Sequence[int], count: int, start_seed: int
+) -> tuple[int, ...]:
     used = {int(s) for s in existing_seeds}
     out: list[int] = []
     cur = int(start_seed)
@@ -854,12 +883,16 @@ def select_confirmation_subset(
     exc_set = set(str(x) for x in exclude_ids)
     unknown_inc = sorted(inc_set - set(by_id))
     if unknown_inc:
-        raise ValueError(f"include_ids {unknown_inc} not found in candidates (available: {sorted(by_id)[:10]}).")
+        raise ValueError(
+            f"include_ids {unknown_inc} not found in candidates (available: {sorted(by_id)[:10]})."
+        )
     unknown_exc = sorted(exc_set - set(by_id))
     if unknown_exc:
         raise ValueError(f"exclude_ids {unknown_exc} not found in candidates.")
     if inc_set & exc_set:
-        raise ValueError(f"Candidate(s) {sorted(inc_set & exc_set)} cannot appear in both include_ids and exclude_ids.")
+        raise ValueError(
+            f"Candidate(s) {sorted(inc_set & exc_set)} cannot appear in both include_ids and exclude_ids."
+        )
     if selection_mode == "explicit_subset" and not inc_set:
         raise ValueError("selection_mode='explicit_subset' requires non-empty `include_ids`.")
 
@@ -870,7 +903,9 @@ def select_confirmation_subset(
             raise ValueError(f"sigma_w must be finite and >= 0; got {sigma_w}.")
         sw_source: Literal["provided", "estimated_from_stage1"] = "provided"
     else:
-        multi = {c.candidate_id: list(c.stage1_draws) for c in candidates if len(c.stage1_draws) >= 2}
+        multi = {
+            c.candidate_id: list(c.stage1_draws) for c in candidates if len(c.stage1_draws) >= 2
+        }
         if len(multi) < 2:
             raise ValueError(
                 "sigma_w was omitted and fewer than 2 candidates have >= 2 Stage-1 draws; "
@@ -878,7 +913,9 @@ def select_confirmation_subset(
             )
         ev = analyze_ensemble_variance(multi, higher_is_better=higher_is_better, alpha=alpha)
         if ev.cohort_within_std is None or not math.isfinite(ev.cohort_within_std):
-            raise ValueError("Could not estimate finite sigma_w from Stage-1 draws; pass explicit `sigma_w`.")
+            raise ValueError(
+                "Could not estimate finite sigma_w from Stage-1 draws; pass explicit `sigma_w`."
+            )
         sw = float(ev.cohort_within_std)
         sw_source = "estimated_from_stage1"
 
@@ -909,11 +946,17 @@ def select_confirmation_subset(
         val = (-sign * m) if m is not None else float("inf")
         return (is_inc, val, cid)
 
-    ordered_ids = sorted([c.candidate_id for c in candidates if c.candidate_id not in exc_set], key=_sort_key)
+    ordered_ids = sorted(
+        [c.candidate_id for c in candidates if c.candidate_id not in exc_set], key=_sort_key
+    )
 
     selected_items: list[SelectedSubsetItem] = []
     per_target_counts: dict[str, int] = {}
-    eff_top_k = int(top_k) if top_k is not None else (int(max_candidates) if max_candidates is not None else len(ordered_ids))
+    eff_top_k = (
+        int(top_k)
+        if top_k is not None
+        else (int(max_candidates) if max_candidates is not None else len(ordered_ids))
+    )
 
     for idx_ord, cid in enumerate(ordered_ids):
         spec = by_id[cid]
@@ -933,13 +976,16 @@ def select_confirmation_subset(
         elif selection_mode == "top_k":
             if len(selected_items) < eff_top_k and add_needed > 0:
                 should_pick = True
-                reason = f"top_k Stage-1 rank (mean={cc.mean_score:.3f})" if cc.mean_score is not None else "top_k selected"
+                reason = (
+                    f"top_k Stage-1 rank (mean={cc.mean_score:.3f})"
+                    if cc.mean_score is not None
+                    else "top_k selected"
+                )
         else:
             # provisional_and_borderline: pick any candidate clearing the noise-tolerant screening gate
             # or currently provisional_needs_confirmation who still needs draws
-            passes_screen = (
-                cc.mean_score is not None
-                and ((cc.mean_score >= scr_thr) if higher_is_better else (cc.mean_score <= scr_thr))
+            passes_screen = cc.mean_score is not None and (
+                (cc.mean_score >= scr_thr) if higher_is_better else (cc.mean_score <= scr_thr)
             )
             if (cc.status == "provisional_needs_confirmation" or passes_screen) and add_needed > 0:
                 should_pick = True
@@ -1057,11 +1103,17 @@ class TwoStageConfirmationReport:
             "confirmed_ids": list(self.confirmed_ids),
             "regressed_ids": list(self.regressed_ids),
             "provisional_ids": list(self.provisional_ids),
-            "stage2_draws_by_id": {k: [round(x, 4) for x in v] for k, v in self.stage2_draws_by_id.items()},
-            "combined_draws_by_id": {k: [round(x, 4) for x in v] for k, v in self.combined_draws_by_id.items()},
+            "stage2_draws_by_id": {
+                k: [round(x, 4) for x in v] for k, v in self.stage2_draws_by_id.items()
+            },
+            "combined_draws_by_id": {
+                k: [round(x, 4) for x in v] for k, v in self.combined_draws_by_id.items()
+            },
             "plan": self.plan.to_dict(),
             "final_confirmation": self.final_confirmation.to_dict(),
-            "subset_variance": self.subset_variance.to_dict() if self.subset_variance is not None else None,
+            "subset_variance": self.subset_variance.to_dict()
+            if self.subset_variance is not None
+            else None,
             "summary": self.summary,
             "provenance": self.provenance.to_dict() if self.provenance else None,
         }
@@ -1077,7 +1129,10 @@ class TwoStageConfirmationReport:
             f"- **Provisional (still under-drawn):** `{list(self.provisional_ids)}`",
             f"- **Compute:** `{self.n_newly_folded_draws}` newly folded draw(s) + `{self.n_reused_draws}` reused draw(s)",
         ]
-        if self.subset_variance is not None and self.subset_variance.cohort_single_draw_icc is not None:
+        if (
+            self.subset_variance is not None
+            and self.subset_variance.cohort_single_draw_icc is not None
+        ):
             lines.append(
                 f"- **Subset ICC(1):** `{self.subset_variance.cohort_single_draw_icc:.4f}` "
                 f"(`sigma_w = {self.subset_variance.cohort_within_std:.4f}`, "
@@ -1132,7 +1187,9 @@ def run_two_stage_confirmation(
     for item in plan.selected:
         reused_vals = [
             float(x)
-            for x in (existing_stage2_draws.get(item.candidate_id, ()) if existing_stage2_draws else ())
+            for x in (
+                existing_stage2_draws.get(item.candidate_id, ()) if existing_stage2_draws else ()
+            )
             if math.isfinite(float(x))
         ]
         n_reused += len(reused_vals)
@@ -1183,7 +1240,9 @@ def run_two_stage_confirmation(
     )
 
     # Compute live cohort ICC + Lean-4 reliability certificate across the confirmed subset
-    multi_subset = {cid: list(draws) for cid, draws in combined_draws_by_id.items() if len(draws) >= 2}
+    multi_subset = {
+        cid: list(draws) for cid, draws in combined_draws_by_id.items() if len(draws) >= 2
+    }
     subset_var = (
         analyze_ensemble_variance(multi_subset, higher_is_better=plan.higher_is_better, alpha=alpha)
         if len(multi_subset) >= 2

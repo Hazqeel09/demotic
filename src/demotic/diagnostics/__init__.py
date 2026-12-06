@@ -5,20 +5,22 @@ from __future__ import annotations
 import importlib
 from typing import Any
 
-_LAZY_SUBMODULES: frozenset[str] = frozenset({
-    "campaign",
-    "campaign_schema",
-    "counterfactual",
-    "diagnosis",
-    "dossier",
-    "evidence_report",
-    "explain",
-    "failure_modes",
-    "mintfig",
-    "portfolio",
-    "ranking",
-    "repair",
-})
+_LAZY_SUBMODULES: frozenset[str] = frozenset(
+    {
+        "campaign",
+        "campaign_schema",
+        "counterfactual",
+        "diagnosis",
+        "dossier",
+        "evidence_report",
+        "explain",
+        "failure_modes",
+        "mintfig",
+        "portfolio",
+        "ranking",
+        "repair",
+    }
+)
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "AppliedRepair": ("demotic.diagnostics.repair", "AppliedRepair"),
@@ -28,14 +30,23 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "CampaignReport": ("demotic.diagnostics.campaign", "CampaignReport"),
     "CandidateCheckResult": ("demotic.diagnostics.evidence_report", "CandidateCheckResult"),
     "CandidateEvidenceReport": ("demotic.diagnostics.evidence_report", "CandidateEvidenceReport"),
-    "CanonicalCampaignArtifact": ("demotic.diagnostics.campaign_schema", "CanonicalCampaignArtifact"),
+    "CanonicalCampaignArtifact": (
+        "demotic.diagnostics.campaign_schema",
+        "CanonicalCampaignArtifact",
+    ),
     "CausalResidueEffect": ("demotic.diagnostics.counterfactual", "CausalResidueEffect"),
     "CausalRole": ("demotic.diagnostics.counterfactual", "CausalRole"),
     "CertifiedRankReport": ("demotic.diagnostics.ranking", "CertifiedRankReport"),
     "CheckStatus": ("demotic.diagnostics.evidence_report", "CheckStatus"),
     "ClaimCheckItem": ("demotic.diagnostics.mintfig", "ClaimCheckItem"),
-    "CohortFailureAttributionReport": ("demotic.diagnostics.failure_modes", "CohortFailureAttributionReport"),
-    "CohortReconciliationReport": ("demotic.diagnostics.evidence_report", "CohortReconciliationReport"),
+    "CohortFailureAttributionReport": (
+        "demotic.diagnostics.failure_modes",
+        "CohortFailureAttributionReport",
+    ),
+    "CohortReconciliationReport": (
+        "demotic.diagnostics.evidence_report",
+        "CohortReconciliationReport",
+    ),
     "CohortSummary": ("demotic.diagnostics.evidence_report", "CohortSummary"),
     "ConsistencyError": ("demotic.diagnostics.evidence_report", "ConsistencyError"),
     "ControlPanelSummary": ("demotic.diagnostics.evidence_report", "ControlPanelSummary"),
@@ -57,7 +68,10 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "GateBottleneck": ("demotic.diagnostics.campaign", "GateBottleneck"),
     "GateCheck": ("demotic.diagnostics.diagnosis", "GateCheck"),
     "GateOutcome": ("demotic.diagnostics.campaign_schema", "GateOutcome"),
-    "InterfaceCounterfactualReport": ("demotic.diagnostics.counterfactual", "InterfaceCounterfactualReport"),
+    "InterfaceCounterfactualReport": (
+        "demotic.diagnostics.counterfactual",
+        "InterfaceCounterfactualReport",
+    ),
     "JOURNAL_DIMENSIONS_PX": ("demotic.diagnostics.mintfig", "JOURNAL_DIMENSIONS_PX"),
     "JournalStyle": ("demotic.diagnostics.mintfig", "JournalStyle"),
     "LOAOAxisStability": ("demotic.diagnostics.ranking", "LOAOAxisStability"),
@@ -74,7 +88,10 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "RecommendedAction": ("demotic.diagnostics.diagnosis", "RecommendedAction"),
     "RegionalAttribution": ("demotic.diagnostics.campaign", "RegionalAttribution"),
     "RepairReport": ("demotic.diagnostics.repair", "RepairReport"),
-    "RepeatedPredictionSummary": ("demotic.diagnostics.evidence_report", "RepeatedPredictionSummary"),
+    "RepeatedPredictionSummary": (
+        "demotic.diagnostics.evidence_report",
+        "RepeatedPredictionSummary",
+    ),
     "RevisionRecord": ("demotic.diagnostics.evidence_report", "RevisionRecord"),
     "ShortlistCandidate": ("demotic.diagnostics.campaign", "ShortlistCandidate"),
     "ShortlistReport": ("demotic.diagnostics.campaign", "ShortlistReport"),
@@ -84,17 +101,35 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "attribute_failures": ("demotic.diagnostics.failure_modes", "attribute_failures"),
     "audit_leave_one_target_out": ("demotic.diagnostics.mintfig", "audit_leave_one_target_out"),
     "audit_manuscript_claims": ("demotic.diagnostics.mintfig", "audit_manuscript_claims"),
-    "build_candidate_evidence_report": ("demotic.diagnostics.evidence_report", "build_candidate_evidence_report"),
-    "compute_constrained_pareto_ranks": ("demotic.diagnostics.campaign", "compute_constrained_pareto_ranks"),
-    "compute_pareto_ranks_and_crowding": ("demotic.diagnostics.campaign", "compute_pareto_ranks_and_crowding"),
+    "build_candidate_evidence_report": (
+        "demotic.diagnostics.evidence_report",
+        "build_candidate_evidence_report",
+    ),
+    "compute_constrained_pareto_ranks": (
+        "demotic.diagnostics.campaign",
+        "compute_constrained_pareto_ranks",
+    ),
+    "compute_pareto_ranks_and_crowding": (
+        "demotic.diagnostics.campaign",
+        "compute_pareto_ranks_and_crowding",
+    ),
     "diagnose_failure_bucket": ("demotic.diagnostics.failure_modes", "diagnose_failure_bucket"),
-    "evaluate_joint_hit_probability": ("demotic.diagnostics.portfolio", "evaluate_joint_hit_probability"),
+    "evaluate_joint_hit_probability": (
+        "demotic.diagnostics.portfolio",
+        "evaluate_joint_hit_probability",
+    ),
     "explain_diff": ("demotic.diagnostics.explain", "explain_diff"),
     "export_campaign_dossier": ("demotic.diagnostics.dossier", "export_campaign_dossier"),
     "merge_campaign_artifacts": ("demotic.diagnostics.campaign_schema", "merge_campaign_artifacts"),
     "mint_publication_figure": ("demotic.diagnostics.mintfig", "mint_publication_figure"),
-    "probe_interface_counterfactuals": ("demotic.diagnostics.counterfactual", "probe_interface_counterfactuals"),
-    "reconcile_cohort_summaries": ("demotic.diagnostics.evidence_report", "reconcile_cohort_summaries"),
+    "probe_interface_counterfactuals": (
+        "demotic.diagnostics.counterfactual",
+        "probe_interface_counterfactuals",
+    ),
+    "reconcile_cohort_summaries": (
+        "demotic.diagnostics.evidence_report",
+        "reconcile_cohort_summaries",
+    ),
     "seal_publication_figure": ("demotic.diagnostics.mintfig", "seal_publication_figure"),
     "select_diverse_shortlist": ("demotic.diagnostics.campaign", "select_diverse_shortlist"),
     "select_hit_portfolio": ("demotic.diagnostics.portfolio", "select_hit_portfolio"),

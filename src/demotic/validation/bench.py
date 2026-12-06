@@ -76,9 +76,7 @@ def min_detectable_auc(
         q1 = auc / (2.0 - auc)
         q2 = (2.0 * auc * auc) / (1.0 + auc)
         var = (
-            auc * (1.0 - auc)
-            + (n_pos - 1) * (q1 - auc * auc)
-            + (n_neg - 1) * (q2 - auc * auc)
+            auc * (1.0 - auc) + (n_pos - 1) * (q1 - auc * auc) + (n_neg - 1) * (q2 - auc * auc)
         ) / (n_pos * n_neg)
         se_alt = float(np.sqrt(max(var, 1e-12)))
         return (auc - 0.5) >= (z_a * se_null + z_b * se_alt)
@@ -105,7 +103,9 @@ class BenchItem:
     kind: str  # e.g. 'positive_control', 'greasy_interface', 'wet_lab_failure', 'cross_docked'
     sha256: str
     stratum: str = "default"  # e.g. 'native_vs_native', 'design_vs_design', 'crystal_vs_generated'
-    parent_id: str = ""  # parent structure / candidate lineage (so 100 variants from 2 parents stay visible!)
+    parent_id: str = (
+        ""  # parent structure / candidate lineage (so 100 variants from 2 parents stay visible!)
+    )
     target_family: str = ""  # target or protein-family grouping for leak-free GroupKFold splitting
     study_id: str = ""  # study / campaign identifier
     lab_id: str = ""  # contributing laboratory identifier
@@ -172,9 +172,7 @@ def evaluate_bench_power(
     n_dec_p = int(n_unique_decoy_parents)
     n_all_p = int(n_unique_parents) if n_unique_parents is not None else (n_ctrl_p + n_dec_p)
 
-    exact_min_p = (
-        1.0 / _math.comb(n_pos + n_neg, n_pos) if (n_pos > 0 and n_neg > 0) else 1.0
-    )
+    exact_min_p = 1.0 / _math.comb(n_pos + n_neg, n_pos) if (n_pos > 0 and n_neg > 0) else 1.0
     m_auc = min_detectable_auc(n_pos, n_neg, alpha=alpha, power=power)
     eff_n_pos = (n_ctrl_p + int(n_ctrl_untracked)) if n_ctrl_p > 0 else n_pos
     eff_n_neg = (n_dec_p + int(n_dec_untracked)) if n_dec_p > 0 else n_neg
@@ -394,7 +392,9 @@ class BenchEvaluationReport:
     @property
     def verdict(self) -> Literal["certified", "rejected", "underpowered"]:
         """Power-gated verdict: NEVER returns ``'certified'`` when the bench fails power gating."""
-        if self.is_underpowered or (self.power_report is not None and not self.power_report.can_certify):
+        if self.is_underpowered or (
+            self.power_report is not None and not self.power_report.can_certify
+        ):
             return "underpowered"
         return self.certification.verdict
 
@@ -441,8 +441,12 @@ class BenchEvaluationReport:
                 "warnings": list(self.lineage_warnings),
             },
             "per_stratum": dict(self.per_stratum),
-            "per_decoy_kind": {k: v.to_dict() for k, v in self.certification.per_decoy_kind.items()},
-            "provenance": self.certification.provenance.to_dict() if self.certification.provenance else None,
+            "per_decoy_kind": {
+                k: v.to_dict() for k, v in self.certification.per_decoy_kind.items()
+            },
+            "provenance": self.certification.provenance.to_dict()
+            if self.certification.provenance
+            else None,
         }
 
 
@@ -509,7 +513,11 @@ class CalibrationBench:
         )
         self.provenance = provenance or capture_provenance(
             input_sha256=self.bench_sha256,
-            parameters={"bench_name": name, "n_controls": len(self.controls), "n_decoys": len(self.decoys)},
+            parameters={
+                "bench_name": name,
+                "n_controls": len(self.controls),
+                "n_decoys": len(self.decoys),
+            },
         )
 
     @classmethod
@@ -727,7 +735,11 @@ class CalibrationBench:
                 "average_precision": round(scert.pr_auc, 4),
                 "min_detectable_auc_80": round(st_md, 4),
                 "verdict": "underpowered"
-                if (len(sp) < min_samples_per_class or len(sn) < min_samples_per_class or st_md >= 0.98)
+                if (
+                    len(sp) < min_samples_per_class
+                    or len(sn) < min_samples_per_class
+                    or st_md >= 0.98
+                )
                 else scert.verdict,
             }
 
@@ -757,7 +769,11 @@ class CalibrationBench:
 
         sep_cert: TheoremCertificate | None = None
         n_tot_items = len(self.controls) + len(self.decoys)
-        if len(self.controls) >= 1 and len(self.decoys) >= 1 and 0.0 <= float(expected_tv_distance) <= 1.0:
+        if (
+            len(self.controls) >= 1
+            and len(self.decoys) >= 1
+            and 0.0 <= float(expected_tv_distance) <= 1.0
+        ):
             pi_obs = len(self.controls) / float(n_tot_items)
             if 0.0 < pi_obs < 1.0 and np.isfinite(cert.auc):
                 sep_cert = certify_separability_ceiling(
@@ -810,7 +826,12 @@ class CalibrationBench:
         valid_group_fields = ("parent_id", "target_family", "study_id", "lab_id")
         if group_by not in valid_group_fields:
             raise ValueError(f"group_by must be one of {valid_group_fields}, got {group_by!r}.")
-        if dev_frac < 0.0 or cal_frac < 0.0 or eval_frac < 0.0 or (dev_frac + cal_frac + eval_frac) <= 0.0:
+        if (
+            dev_frac < 0.0
+            or cal_frac < 0.0
+            or eval_frac < 0.0
+            or (dev_frac + cal_frac + eval_frac) <= 0.0
+        ):
             raise ValueError("Partition fractions must be non-negative and sum to > 0.")
 
         by_group: dict[str, list[BenchItem]] = defaultdict(list)
@@ -853,9 +874,15 @@ class CalibrationBench:
         def _has_neg(g: str) -> bool:
             return any(it.label == 0 for it in by_group[g])
 
-        ordered_groups = sorted(perm, key=lambda g: (not (_has_pos(g) and _has_neg(g)), not _has_pos(g)))
-        assigned_groups: dict[str, list[str]] = {p: [] for p in ("development", "calibration", "evaluation")}
-        assigned_counts: dict[str, int] = {p: 0 for p in ("development", "calibration", "evaluation")}
+        ordered_groups = sorted(
+            perm, key=lambda g: (not (_has_pos(g) and _has_neg(g)), not _has_pos(g))
+        )
+        assigned_groups: dict[str, list[str]] = {
+            p: [] for p in ("development", "calibration", "evaluation")
+        }
+        assigned_counts: dict[str, int] = {
+            p: 0 for p in ("development", "calibration", "evaluation")
+        }
         assigned_pos: dict[str, int] = {p: 0 for p in ("development", "calibration", "evaluation")}
         assigned_neg: dict[str, int] = {p: 0 for p in ("development", "calibration", "evaluation")}
         total_items = len(self.items)
@@ -873,7 +900,9 @@ class CalibrationBench:
 
             def _part_score(p: str, _gp: int = g_pos, _gn: int = g_neg) -> tuple[int, float]:
                 # Strongly prefer giving a missing class to any partition lacking positives or negatives
-                need_class = int((_gp > 0 and assigned_pos[p] == 0) or (_gn > 0 and assigned_neg[p] == 0))
+                need_class = int(
+                    (_gp > 0 and assigned_pos[p] == 0) or (_gn > 0 and assigned_neg[p] == 0)
+                )
                 deficit = target_fracs[p] - (assigned_counts[p] / max(total_items, 1))
                 return (need_class, deficit)
 
@@ -944,7 +973,9 @@ class CalibrationBench:
     ) -> list[BenchEvaluationReport]:
         """Evaluate and rank multiple metrics on this exact benchmark."""
         reps = [self.evaluate(fn, metric_name=name, **eval_kwargs) for name, fn in metrics.items()]
-        reps.sort(key=lambda r: (r.certification.passed, r.average_precision, r.roc_auc), reverse=True)
+        reps.sort(
+            key=lambda r: (r.certification.passed, r.average_precision, r.roc_auc), reverse=True
+        )
         return reps
 
     def save_manifest(self, path: str | Path) -> Path:
@@ -1105,7 +1136,11 @@ def ceiling_probe(
 
     prov = capture_provenance(
         input_sha256=hash_payload([round(float(x), 5) for x in arr]),
-        parameters={"target_name": target_name, "metric_name": metric_name, "target_threshold": target_threshold},
+        parameters={
+            "target_name": target_name,
+            "metric_name": metric_name,
+            "target_threshold": target_threshold,
+        },
     )
     return CeilingProbeReport(
         target_name=target_name,

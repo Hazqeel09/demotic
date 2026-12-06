@@ -217,7 +217,9 @@ def export_proven_claim_bundle(
         "n_theorem_certificates": len(theorem_certificates),
         "n_theorem_recipes": len(theorem_recipes),
         "n_donors": len(donors),
-        "checkpoint_snapshot_sha256": checkpoint_snapshot.snapshot_sha256 if checkpoint_snapshot else None,
+        "checkpoint_snapshot_sha256": checkpoint_snapshot.snapshot_sha256
+        if checkpoint_snapshot
+        else None,
         "arch_sha256": arch_spec.arch_sha256 if arch_spec else None,
         "oracle_summaries": oracle_files,
         "files_sha256": file_hashes,
@@ -299,7 +301,14 @@ def verify_proven_claim_bundle(
     core = {
         k: v
         for k, v in manifest.items()
-        if k not in ("bundle_sha256", "bundle_hmac_sha256", "integrity_mode", "dsse_envelope", "provenance")
+        if k
+        not in (
+            "bundle_sha256",
+            "bundle_hmac_sha256",
+            "integrity_mode",
+            "dsse_envelope",
+            "provenance",
+        )
     }
     manifest_ok, integrity_mode, _seal_err = verify_sealed_bytes(
         canonical_json_bytes(core),
@@ -389,9 +398,9 @@ def verify_proven_claim_bundle(
             )
             if k in odata
         }
-        if canonical_sha256(canon) != odata.get("artifact_digest") or odata.get("artifact_digest") != osum.get(
+        if canonical_sha256(canon) != odata.get("artifact_digest") or odata.get(
             "artifact_digest"
-        ):
+        ) != osum.get("artifact_digest"):
             oracle_failures.append(str(rel))
 
     verified = manifest_ok and not missing and not mismatched and not oracle_failures
@@ -577,7 +586,11 @@ def sign_defect_attestation(
         output_path=str(output_path) if output_path is not None else None,
         provenance=capture_provenance(
             input_sha256=content_sha[:16],
-            parameters={"defect_id": defect_id, "severity": severity, "integrity_mode": integrity_mode},
+            parameters={
+                "defect_id": defect_id,
+                "severity": severity,
+                "integrity_mode": integrity_mode,
+            },
         ),
     )
     if output_path is not None:

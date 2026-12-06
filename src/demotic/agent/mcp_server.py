@@ -98,7 +98,10 @@ class DemoticMCPServer:
                     return {
                         "jsonrpc": "2.0",
                         "id": req_id,
-                        "error": {"code": -32602, "message": "Invalid params: 'name' must be a non-empty string."},
+                        "error": {
+                            "code": -32602,
+                            "message": "Invalid params: 'name' must be a non-empty string.",
+                        },
                     }
                 arguments = params.get("arguments")
                 if arguments is None:
@@ -107,14 +110,19 @@ class DemoticMCPServer:
                     return {
                         "jsonrpc": "2.0",
                         "id": req_id,
-                        "error": {"code": -32602, "message": "Invalid params: 'arguments' must be a JSON object."},
+                        "error": {
+                            "code": -32602,
+                            "message": "Invalid params: 'arguments' must be a JSON object.",
+                        },
                     }
                 resp = self.toolbox.call(tool_name, arguments)
                 result = {
                     "content": [
                         {
                             "type": "text",
-                            "text": json.dumps(_sanitize_json(resp.to_dict()), indent=2, allow_nan=False),
+                            "text": json.dumps(
+                                _sanitize_json(resp.to_dict()), indent=2, allow_nan=False
+                            ),
                         }
                     ],
                     "isError": not resp.ok,
@@ -220,7 +228,10 @@ class DemoticMCPServer:
                     err = {
                         "jsonrpc": "2.0",
                         "id": None,
-                        "error": {"code": -32700, "message": f"Parse error ({type(exc).__name__}): {exc}"},
+                        "error": {
+                            "code": -32700,
+                            "message": f"Parse error ({type(exc).__name__}): {exc}",
+                        },
                     }
                     writer.write(_dumps_strict(err) + "\n")
                     writer.flush()

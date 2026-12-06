@@ -57,7 +57,9 @@ class ReferenceCaseResult:
             "case_id": self.case_id,
             "metric_name": self.metric_name,
             "demotic_value": None if self.demotic_value is None else round(self.demotic_value, 6),
-            "reference_value": None if self.reference_value is None else round(self.reference_value, 6),
+            "reference_value": None
+            if self.reference_value is None
+            else round(self.reference_value, 6),
             "abs_error": None if self.abs_error is None else round(self.abs_error, 8),
             "tolerance": self.tolerance,
             "within_tolerance": self.within_tolerance,
@@ -71,7 +73,9 @@ class ReferenceAgreementReport:
 
     domain: str
     metric_definition: str
-    validation_question: str  # explicitly distinguishes e.g. structural accuracy vs binding prediction!
+    validation_question: (
+        str  # explicitly distinguishes e.g. structural accuracy vs binding prediction!
+    )
     reference_name: str
     reference_version: str
     reference_source: str
@@ -109,7 +113,9 @@ class ReferenceAgreementReport:
             "n_failed": self.n_failed,
             "n_unsupported": self.n_unsupported,
             "max_abs_error": None if self.max_abs_error is None else round(self.max_abs_error, 8),
-            "mean_abs_error": None if self.mean_abs_error is None else round(self.mean_abs_error, 8),
+            "mean_abs_error": None
+            if self.mean_abs_error is None
+            else round(self.mean_abs_error, 8),
             "rmse": None if self.rmse is None else round(self.rmse, 8),
             "agreement_passed": self.agreement_passed,
             "performance": {
@@ -197,7 +203,9 @@ def _summarize_cases(
     rmse = float(np.sqrt(np.mean(np.square(errs)))) if errs else None
     t_arr = np.asarray(timings_ms, dtype=np.float64) if timings_ms else np.array([0.0])
     prov = capture_provenance(
-        input_sha256=hash_payload([(c.case_id, c.metric_name, c.demotic_value, c.reference_value) for c in cases]),
+        input_sha256=hash_payload(
+            [(c.case_id, c.metric_name, c.demotic_value, c.reference_value) for c in cases]
+        ),
         parameters={"domain": domain, "reference": reference_name, "tolerance": tolerance},
     )
     return ReferenceAgreementReport(
@@ -266,9 +274,21 @@ def check_stats_reference_agreement(
 
     scenarios: list[tuple[str, np.ndarray, np.ndarray]] = [
         ("all_tied_zero_scorer", np.zeros(5), np.zeros(20)),
-        ("perfect_separation", np.array([0.9, 0.95, 0.85, 0.99]), np.array([0.1, 0.2, 0.3, 0.15, 0.05])),
-        ("partial_ties_mixed", np.array([0.8, 0.5, 0.5, 0.2]), np.array([0.7, 0.5, 0.5, 0.5, 0.1, 0.0])),
-        ("inverted_worse_than_random", np.array([0.1, 0.2, 0.25]), np.array([0.8, 0.9, 0.7, 0.85, 0.6])),
+        (
+            "perfect_separation",
+            np.array([0.9, 0.95, 0.85, 0.99]),
+            np.array([0.1, 0.2, 0.3, 0.15, 0.05]),
+        ),
+        (
+            "partial_ties_mixed",
+            np.array([0.8, 0.5, 0.5, 0.2]),
+            np.array([0.7, 0.5, 0.5, 0.5, 0.1, 0.0]),
+        ),
+        (
+            "inverted_worse_than_random",
+            np.array([0.1, 0.2, 0.25]),
+            np.array([0.8, 0.9, 0.7, 0.85, 0.6]),
+        ),
     ]
 
     cases: list[ReferenceCaseResult] = []
@@ -355,7 +375,9 @@ def check_stats_reference_agreement(
         if rep_i == 0:
             cases = cur_cases
 
-    ref_name = "scikit-learn + SciPy" if has_sklearn else "SciPy mannwhitneyu + exact tie-grouped step AP"
+    ref_name = (
+        "scikit-learn + SciPy" if has_sklearn else "SciPy mannwhitneyu + exact tie-grouped step AP"
+    )
     ref_ver = f"sklearn {sklearn_ver} / scipy {scipy_ver}" if has_sklearn else f"scipy {scipy_ver}"
     return _summarize_cases(
         domain="statistical_metrics",
@@ -434,8 +456,14 @@ def _clean_room_ipsae_pdockq2(
         res_b_set = {idx_b[k] for k in pairs_j.tolist()}
         iface_res = sorted(res_a_set | res_b_set)
         mean_plddt = float(np.mean(plddt[iface_res]))
-        ptm_ab = [1.0 / (1.0 + (float(pae[idx_a[i], idx_b[j]]) / 10.0) ** 2) for i, j in zip(pairs_i.tolist(), pairs_j.tolist(), strict=True)]
-        ptm_ba = [1.0 / (1.0 + (float(pae[idx_b[j], idx_a[i]]) / 10.0) ** 2) for i, j in zip(pairs_i.tolist(), pairs_j.tolist(), strict=True)]
+        ptm_ab = [
+            1.0 / (1.0 + (float(pae[idx_a[i], idx_b[j]]) / 10.0) ** 2)
+            for i, j in zip(pairs_i.tolist(), pairs_j.tolist(), strict=True)
+        ]
+        ptm_ba = [
+            1.0 / (1.0 + (float(pae[idx_b[j], idx_a[i]]) / 10.0) ** 2)
+            for i, j in zip(pairs_i.tolist(), pairs_j.tolist(), strict=True)
+        ]
         mean_ptm = 0.5 * (float(np.mean(ptm_ab)) + float(np.mean(ptm_ba)))
         x = mean_plddt * mean_ptm
         pdq2 = float(1.31 / (1.0 + math.exp(-0.075 * (x - 84.733))) + 0.005)
@@ -452,9 +480,21 @@ def check_confidence_reference_agreement(
     """Verify Demotic's Dunbrack ipSAE v4 & Zhu pDockQ2 against independent clean-room reference formulas."""
     n = pose.n_residues
     pae_scenarios = [
-        ("uniform_high_conf_pae2", np.full((n, n), 2.0, dtype=np.float64), np.full(n, 92.0, dtype=np.float64)),
-        ("uniform_moderate_pae6", np.full((n, n), 6.0, dtype=np.float64), np.full(n, 78.0, dtype=np.float64)),
-        ("cutoff_exceeded_pae15", np.full((n, n), 15.0, dtype=np.float64), np.full(n, 55.0, dtype=np.float64)),
+        (
+            "uniform_high_conf_pae2",
+            np.full((n, n), 2.0, dtype=np.float64),
+            np.full(n, 92.0, dtype=np.float64),
+        ),
+        (
+            "uniform_moderate_pae6",
+            np.full((n, n), 6.0, dtype=np.float64),
+            np.full(n, 78.0, dtype=np.float64),
+        ),
+        (
+            "cutoff_exceeded_pae15",
+            np.full((n, n), 15.0, dtype=np.float64),
+            np.full(n, 55.0, dtype=np.float64),
+        ),
     ]
 
     cases: list[ReferenceCaseResult] = []
@@ -590,7 +630,11 @@ def check_geometry_reference_agreement(
 
     # Only compare against Lawrence & Colman (1993) 2PTC Trypsin-BPTI benchmark (0.76) when pose is 2PTC E_I or explicit expected_sc is passed
     ref_sc_target: float | None = expected_sc
-    if ref_sc_target is None and pose_2ptc.name.upper().startswith("2PTC") and interface.upper() in ("E_I", "I_E"):
+    if (
+        ref_sc_target is None
+        and pose_2ptc.name.upper().startswith("2PTC")
+        and interface.upper() in ("E_I", "I_E")
+    ):
         ref_sc_target = 0.76
 
     side_a, side_b = parse_interface_spec(pose_2ptc, interface)
@@ -636,7 +680,11 @@ def check_geometry_reference_agreement(
             arr = pose_2ptc.to_atom_array()
             heavy = arr[~np.isin(np.char.upper(arr.element.astype(str)), ["H", "D"])]
             st = freesasa.Structure()
-            ins_arr = heavy.ins_code.astype(str) if hasattr(heavy, "ins_code") else np.full(len(heavy), "")
+            ins_arr = (
+                heavy.ins_code.astype(str)
+                if hasattr(heavy, "ins_code")
+                else np.full(len(heavy), "")
+            )
             for a, ic in zip(heavy, ins_arr, strict=True):
                 st.addAtom(
                     _pdb_atom_name(str(a.atom_name)),
@@ -689,7 +737,9 @@ def run_reference_validation_suite(
         check_stats_reference_agreement(timing_repeats=timing_repeats),
         check_confidence_reference_agreement(pose_2ptc, interface, timing_repeats=timing_repeats),
         check_dockq_reference_agreement(pose_2ptc, interface, timing_repeats=timing_repeats),
-        check_geometry_reference_agreement(pose_2ptc, interface=interface, timing_repeats=timing_repeats),
+        check_geometry_reference_agreement(
+            pose_2ptc, interface=interface, timing_repeats=timing_repeats
+        ),
     )
     n_tot = sum(r.n_cases for r in reps)
     n_pass = sum(r.n_passed for r in reps)
@@ -744,9 +794,15 @@ class SelectivePredictionReport:
             "n_abstained": self.n_abstained,
             "coverage": round(self.coverage, 4),
             "error_all": round(self.error_all, 5),
-            "error_supported": None if self.error_supported is None else round(self.error_supported, 5),
-            "error_abstained": None if self.error_abstained is None else round(self.error_abstained, 5),
-            "abstention_gain": None if self.abstention_gain is None else round(self.abstention_gain, 5),
+            "error_supported": None
+            if self.error_supported is None
+            else round(self.error_supported, 5),
+            "error_abstained": None
+            if self.error_abstained is None
+            else round(self.error_abstained, 5),
+            "abstention_gain": None
+            if self.abstention_gain is None
+            else round(self.abstention_gain, 5),
             "abstention_useful": self.abstention_useful,
             "per_group": dict(self.per_group),
             "summary": self.summary,
@@ -762,7 +818,9 @@ def _calc_error(y_pred: np.ndarray, y_true: np.ndarray, metric: SelectiveMetric)
         return float(np.sqrt(np.mean(diff * diff)))
     if metric == "mae":
         return float(np.mean(np.abs(diff)))
-    raise ValueError(f"Unknown selective prediction metric {metric!r}; expected 'brier', 'rmse', or 'mae'.")
+    raise ValueError(
+        f"Unknown selective prediction metric {metric!r}; expected 'brier', 'rmse', or 'mae'."
+    )
 
 
 def evaluate_selective_prediction(
@@ -778,7 +836,9 @@ def evaluate_selective_prediction(
     yt = np.asarray(outcomes, dtype=np.float64)
     sup = np.asarray(supported_mask, dtype=bool)
     if not (len(yp) == len(yt) == len(sup)) or len(yp) == 0:
-        raise ValueError("predictions, outcomes, and supported_mask must be non-empty and equal length.")
+        raise ValueError(
+            "predictions, outcomes, and supported_mask must be non-empty and equal length."
+        )
     if not (np.all(np.isfinite(yp)) and np.all(np.isfinite(yt))):
         raise ValueError("predictions and outcomes must contain only finite values.")
     if groups is not None and len(groups) != len(yp):

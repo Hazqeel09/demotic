@@ -153,7 +153,9 @@ class TestConfidenceMetrics:
         assert l_npz is not None and l_npz.shape == (n,)
 
         json_path = tmp_path / "af3.json"
-        json_path.write_text(json.dumps({"pae": pae.tolist(), "plddt": (plddt_unit * 100).tolist()}))
+        json_path.write_text(
+            json.dumps({"pae": pae.tolist(), "plddt": (plddt_unit * 100).tolist()})
+        )
         p_js, l_js = load_confidence_arrays(json_path)
         assert p_js.shape == (n, n)
         assert l_js is not None and l_js.shape == (n,)

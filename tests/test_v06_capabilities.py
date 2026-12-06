@@ -270,13 +270,15 @@ class TestFailureBucketsPortfolioAndFunnel:
     def test_correlated_submodular_hit_portfolio_beats_clone_selection(self) -> None:
         # 3 near-clones (sim=0.95) with p=0.55 vs 2 orthogonal scaffolds (sim=0.10) with p=0.45 & 0.40
         p_hit = {"c1_a": 0.55, "c1_b": 0.54, "c1_c": 0.53, "c2": 0.45, "c3": 0.40}
-        sim = np.array([
-            [1.00, 0.95, 0.95, 0.10, 0.10],
-            [0.95, 1.00, 0.95, 0.10, 0.10],
-            [0.95, 0.95, 1.00, 0.10, 0.10],
-            [0.10, 0.10, 0.10, 1.00, 0.10],
-            [0.10, 0.10, 0.10, 0.10, 1.00],
-        ])
+        sim = np.array(
+            [
+                [1.00, 0.95, 0.95, 0.10, 0.10],
+                [0.95, 1.00, 0.95, 0.10, 0.10],
+                [0.95, 0.95, 1.00, 0.10, 0.10],
+                [0.10, 0.10, 0.10, 1.00, 0.10],
+                [0.10, 0.10, 0.10, 0.10, 1.00],
+            ]
+        )
         port = dm.select_hit_portfolio(
             p_hit, k=3, similarity_matrix=sim, cluster_threshold=0.60, correlation=0.90
         )

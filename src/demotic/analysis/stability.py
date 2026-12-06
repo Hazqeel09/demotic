@@ -174,9 +174,13 @@ def analyze_monomer_stability(
     e_per_res_cutoff = 0.5 if relaxed else 5.0
     issues: list[str] = []
     if heavy_clash.clashscore > 15.0:
-        issues.append(f"high heavy-atom clashscore ({heavy_clash.clashscore:.1f}; all-atom={clash.clashscore:.1f})")
+        issues.append(
+            f"high heavy-atom clashscore ({heavy_clash.clashscore:.1f}; all-atom={clash.clashscore:.1f})"
+        )
     elif clash.clashscore > 30.0:
-        issues.append(f"elevated all-atom clashscore ({clash.clashscore:.1f}; heavy-atom={heavy_clash.clashscore:.1f})")
+        issues.append(
+            f"elevated all-atom clashscore ({clash.clashscore:.1f}; heavy-atom={heavy_clash.clashscore:.1f})"
+        )
     if rama.favored_pct < 90.0:
         issues.append(f"low Ramachandran favored ({rama.favored_pct:.1f}%)")
     if ps.packstat < 0.50:
@@ -184,9 +188,15 @@ def analyze_monomer_stability(
     if mean_plddt is not None and mean_plddt < 70.0:
         issues.append(f"low monomer pLDDT ({mean_plddt:.1f})")
     if e_per_res > e_per_res_cutoff:
-        issues.append(f"unfavorable energy/res ({e_per_res:+.2f} REU > {e_per_res_cutoff:+.1f} REU)")
+        issues.append(
+            f"unfavorable energy/res ({e_per_res:+.2f} REU > {e_per_res_cutoff:+.1f} REU)"
+        )
 
-    if len(issues) >= 2 or (mean_plddt is not None and mean_plddt < 65.0) or heavy_clash.clashscore > 25.0:
+    if (
+        len(issues) >= 2
+        or (mean_plddt is not None and mean_plddt < 65.0)
+        or heavy_clash.clashscore > 25.0
+    ):
         verdict: MonomerVerdict = "unstable_or_misfolded"
         expl = f"Monomer shows folding/stability liabilities: {'; '.join(issues)}."
     elif issues:
@@ -237,7 +247,9 @@ def analyze_bound_vs_unbound(
     Measures conformational pre-organization (CA RMSD, TM-score, lDDT, SS retention) and
     reorganization strain ``dE_reorg = E(bound_isolated) - E(unbound_monomer)``.
     """
-    b_chains = tuple(list(binder_chains) if isinstance(binder_chains, str) else [str(c) for c in binder_chains])
+    b_chains = tuple(
+        list(binder_chains) if isinstance(binder_chains, str) else [str(c) for c in binder_chains]
+    )
     bound_binder = complex_pose.extract_chains(b_chains, no_opt_h=True)
     if bound_binder.n_residues != monomer_pose.n_residues:
         raise ValueError(
@@ -245,9 +257,15 @@ def analyze_bound_vs_unbound(
             f"and unbound monomer_pose ({monomer_pose.n_residues})."
         )
 
-    sfxn = scorefxn or ScoreFunction.beta2016(device=complex_pose.device, param_db=complex_pose.param_db)
+    sfxn = scorefxn or ScoreFunction.beta2016(
+        device=complex_pose.device, param_db=complex_pose.param_db
+    )
     mono_rep = analyze_monomer_stability(
-        monomer_pose, plddt=monomer_plddt, include_openmm=include_openmm, relaxed=relaxed, scorefxn=sfxn
+        monomer_pose,
+        plddt=monomer_plddt,
+        include_openmm=include_openmm,
+        relaxed=relaxed,
+        scorefxn=sfxn,
     )
 
     e_bound_iso = sfxn.score(bound_binder)
@@ -259,22 +277,26 @@ def analyze_bound_vs_unbound(
         omm_strain = EnergyValue(e_b_omm - mono_rep.openmm_energy.value, "kcal/mol")
 
     ca_rmsd = float(compute_rmsd(bound_binder, monomer_pose, atom_names=("CA",)))
-    heavy_rmsd = float(compute_rmsd(bound_binder, monomer_pose, atom_names=("N", "CA", "C", "O", "CB")))
+    heavy_rmsd = float(
+        compute_rmsd(bound_binder, monomer_pose, atom_names=("N", "CA", "C", "O", "CB"))
+    )
     tm = float(compute_tm_score(bound_binder, monomer_pose))
     lddt_global, _ = compute_lddt(bound_binder, monomer_pose)
     lddt = float(lddt_global)
 
     ss_b = compute_per_residue_secondary_structure(bound_binder)
     ss_u = compute_per_residue_secondary_structure(monomer_pose)
-    ss_ret = (
-        100.0 * sum(1 for a, b in zip(ss_b, ss_u, strict=True) if a == b) / max(len(ss_u), 1)
-    )
+    ss_ret = 100.0 * sum(1 for a, b in zip(ss_b, ss_u, strict=True) if a == b) / max(len(ss_u), 1)
 
     # On unrelaxed crystal/predicted inputs, minor sub-0.3 A sidechain coordinate jitter causes large raw
     # fa_rep REU swings between identical crystal copies (e.g. 1BRS A vs B at 0.26 A RMSD); require either
     # relaxed=True or genuine structural reorganization / extreme per-residue strain before flagging induced fit.
     unrelaxed_geometrically_preorganized = (
-        not relaxed and ca_rmsd <= 0.80 and tm >= 0.95 and lddt >= 0.90 and abs(reorg_reu.value) / max(monomer_pose.n_residues, 1) <= 3.0
+        not relaxed
+        and ca_rmsd <= 0.80
+        and tm >= 0.95
+        and lddt >= 0.90
+        and abs(reorg_reu.value) / max(monomer_pose.n_residues, 1) <= 3.0
     )
     energy_strain_triggered = (
         (reorg_reu.value > max_reorg_strain_reu)
@@ -284,7 +306,9 @@ def analyze_bound_vs_unbound(
 
     if mono_rep.verdict == "unstable_or_misfolded":
         verdict: PreorgVerdict = "unstable_monomer"
-        expl = f"Unbound monomer is unstable ({mono_rep.explanation}); design may fail to fold alone."
+        expl = (
+            f"Unbound monomer is unstable ({mono_rep.explanation}); design may fail to fold alone."
+        )
     elif ca_rmsd > max_ca_rmsd_A or energy_strain_triggered or tm < 0.80:
         verdict = "induced_fit_strain"
         expl = (

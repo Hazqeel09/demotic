@@ -25,10 +25,26 @@ from demotic.types import BACKBONE_ATOMS
 
 # Black & Mould (1991) hydrophobicity scale normalized with Glycine = 0.0 (Chennamsetty et al. 2009)
 _BLACK_MOULD_RAW: dict[str, float] = {
-    "ALA": 0.616, "ARG": 0.000, "ASN": 0.236, "ASP": 0.028, "CYS": 0.680,
-    "GLN": 0.251, "GLU": 0.043, "GLY": 0.501, "HIS": 0.165, "ILE": 0.943,
-    "LEU": 0.943, "LYS": 0.283, "MET": 0.738, "PHE": 1.000, "PRO": 0.711,
-    "SER": 0.359, "THR": 0.450, "TRP": 0.878, "TYR": 0.880, "VAL": 0.839,
+    "ALA": 0.616,
+    "ARG": 0.000,
+    "ASN": 0.236,
+    "ASP": 0.028,
+    "CYS": 0.680,
+    "GLN": 0.251,
+    "GLU": 0.043,
+    "GLY": 0.501,
+    "HIS": 0.165,
+    "ILE": 0.943,
+    "LEU": 0.943,
+    "LYS": 0.283,
+    "MET": 0.738,
+    "PHE": 1.000,
+    "PRO": 0.711,
+    "SER": 0.359,
+    "THR": 0.450,
+    "TRP": 0.878,
+    "TYR": 0.880,
+    "VAL": 0.839,
 }
 BLACK_MOULD_GLY_ZERO: dict[str, float] = {
     aa: val - _BLACK_MOULD_RAW["GLY"] for aa, val in _BLACK_MOULD_RAW.items()
@@ -36,10 +52,26 @@ BLACK_MOULD_GLY_ZERO: dict[str, float] = {
 
 # Reference fully-exposed side-chain SASA (A^2, Tien et al. 2013 / Ala-X-Ala standard)
 REF_SIDECHAIN_SASA: dict[str, float] = {
-    "ALA": 67.0, "ARG": 196.0, "ASN": 113.0, "ASP": 106.0, "CYS": 104.0,
-    "GLN": 144.0, "GLU": 138.0, "GLY": 1.0, "HIS": 151.0, "ILE": 140.0,
-    "LEU": 137.0, "LYS": 167.0, "MET": 160.0, "PHE": 175.0, "PRO": 105.0,
-    "SER": 80.0, "THR": 102.0, "TRP": 217.0, "TYR": 187.0, "VAL": 117.0,
+    "ALA": 67.0,
+    "ARG": 196.0,
+    "ASN": 113.0,
+    "ASP": 106.0,
+    "CYS": 104.0,
+    "GLN": 144.0,
+    "GLU": 138.0,
+    "GLY": 1.0,
+    "HIS": 151.0,
+    "ILE": 140.0,
+    "LEU": 137.0,
+    "LYS": 167.0,
+    "MET": 160.0,
+    "PHE": 175.0,
+    "PRO": 105.0,
+    "SER": 80.0,
+    "THR": 102.0,
+    "TRP": 217.0,
+    "TYR": 187.0,
+    "VAL": 117.0,
 }
 
 # Standard Bjellqvist / EMBOSS ionizable side-chain & terminal pKa values
@@ -520,7 +552,9 @@ def route_to_assay(
         qc = (
             "LC-MS purity & exact mass",
             "RP-HPLC solubility in assay buffer (DMSO tolerance)",
-            "Disulfide/cyclization regioisomer check" if (is_cyclic or n_cys >= 2) else "Met/Trp oxidation check",
+            "Disulfide/cyclization regioisomer check"
+            if (is_cyclic or n_cys >= 2)
+            else "Met/Trp oxidation check",
         )
         if max_len > 45:
             warnings.append(
@@ -532,7 +566,11 @@ def route_to_assay(
     elif ab_flag and n_chains == 1 and 95 <= max_len <= 165:
         modality = "vhh_nanobody"
         primary = "ecoli_soluble_expression" if n_nglyc == 0 else "mammalian_cho_hek"
-        alts = ("mammalian_cho_hek", "oligo_pool_display") if primary == "ecoli_soluble_expression" else ("ecoli_soluble_expression",)
+        alts = (
+            ("mammalian_cho_hek", "oligo_pool_display")
+            if primary == "ecoli_soluble_expression"
+            else ("ecoli_soluble_expression",)
+        )
         cost_cls = "low" if primary == "ecoli_soluble_expression" else "medium"
         turnaround = "1_2_weeks" if primary == "ecoli_soluble_expression" else "3_6_weeks"
         qc = (
@@ -580,8 +618,16 @@ def route_to_assay(
         )
     else:
         modality = "globular_protein_or_complex"
-        primary = "mammalian_cho_hek" if (n_nglyc > 0 or n_cys >= 6 or n_chains > 1) else "ecoli_soluble_expression"
-        alts = ("cell_free_ivtt", "mammalian_cho_hek") if primary == "ecoli_soluble_expression" else ("ecoli_soluble_expression",)
+        primary = (
+            "mammalian_cho_hek"
+            if (n_nglyc > 0 or n_cys >= 6 or n_chains > 1)
+            else "ecoli_soluble_expression"
+        )
+        alts = (
+            ("cell_free_ivtt", "mammalian_cho_hek")
+            if primary == "ecoli_soluble_expression"
+            else ("ecoli_soluble_expression",)
+        )
         cost_cls = "high" if primary == "mammalian_cho_hek" else "medium"
         turnaround = "3_6_weeks" if primary == "mammalian_cho_hek" else "1_2_weeks"
         qc = (
@@ -618,19 +664,51 @@ def route_to_assay(
 
 # Conchillo-Solé et al. (2007, BMC Bioinformatics) AGGRESCAN a3v/a4v aggregation propensity scale
 _AGGRESCAN_A3V: dict[str, float] = {
-    "I": 1.822, "F": 1.754, "V": 1.594, "L": 1.380, "Y": 1.159,
-    "W": 1.037, "M": 0.910, "C": 0.604, "A": -0.036, "T": -0.159,
-    "S": -0.294, "G": -0.535, "Q": -1.231, "N": -1.302, "H": -1.033,
-    "E": -1.412, "K": -0.931, "R": -1.240, "D": -1.836, "P": -0.334,
+    "I": 1.822,
+    "F": 1.754,
+    "V": 1.594,
+    "L": 1.380,
+    "Y": 1.159,
+    "W": 1.037,
+    "M": 0.910,
+    "C": 0.604,
+    "A": -0.036,
+    "T": -0.159,
+    "S": -0.294,
+    "G": -0.535,
+    "Q": -1.231,
+    "N": -1.302,
+    "H": -1.033,
+    "E": -1.412,
+    "K": -0.931,
+    "R": -1.240,
+    "D": -1.836,
+    "P": -0.334,
 }
 _AGGRESCAN_HOTSPOT_THRESHOLD: float = -0.02
 
 # Sormanni et al. (2015, J. Mol. Biol.) CamSol-style intrinsic solubility & gatekeeper contribution
 _CAMSOL_INTRINSIC: dict[str, float] = {
-    "D": 2.10, "E": 1.95, "K": 1.85, "R": 1.55, "P": 1.15,
-    "N": 0.85, "Q": 0.75, "S": 0.60, "G": 0.55, "H": 0.45,
-    "T": 0.25, "A": -0.05, "C": -0.65, "M": -0.95, "Y": -1.15,
-    "W": -1.45, "L": -1.55, "V": -1.65, "F": -1.85, "I": -1.95,
+    "D": 2.10,
+    "E": 1.95,
+    "K": 1.85,
+    "R": 1.55,
+    "P": 1.15,
+    "N": 0.85,
+    "Q": 0.75,
+    "S": 0.60,
+    "G": 0.55,
+    "H": 0.45,
+    "T": 0.25,
+    "A": -0.05,
+    "C": -0.65,
+    "M": -0.95,
+    "Y": -1.15,
+    "W": -1.45,
+    "L": -1.55,
+    "V": -1.65,
+    "F": -1.85,
+    "I": -1.95,
 }
 _GATEKEEPER_AAS: frozenset[str] = frozenset({"K", "R", "D", "E", "P"})
 
@@ -669,7 +747,9 @@ class AggregationReport:
 
     n_residues: int
     na4vss: float  # AGGRESCAN normalized aggregation propensity (100 * sum(a4v) / N; > 0 = aggregation-prone)
-    camsol_intrinsic_score: float  # CamSol-style intrinsic solubility (> +0.5 soluble, < -0.5 insoluble)
+    camsol_intrinsic_score: (
+        float  # CamSol-style intrinsic solubility (> +0.5 soluble, < -0.5 insoluble)
+    )
     net_charge_per_residue: float
     hydrophobic_fraction: float
     n_aprs: int
@@ -751,7 +831,9 @@ def compute_aggregation_propensity(
     else:
         raw = str(target).strip()
         if not raw:
-            raise ValueError("compute_aggregation_propensity requires a non-empty sequence or Pose.")
+            raise ValueError(
+                "compute_aggregation_propensity requires a non-empty sequence or Pose."
+            )
         for idx, seg in enumerate(raw.split("/")):
             s = "".join(c for c in seg.strip().upper() if c.isalpha())
             if s:
@@ -805,7 +887,9 @@ def compute_aggregation_propensity(
                     has_gk = any(c in _GATEKEEPER_AAS for c in flank_l + flank_r)
                     if pose_obj is not None:
                         exp_frac = sum(
-                            1 for p1 in range(i + 1, j + 1) if exposed_by_chain_pos.get((ch_id, p1), False)
+                            1
+                            for p1 in range(i + 1, j + 1)
+                            if exposed_by_chain_pos.get((ch_id, p1), False)
                         ) / max(j - i, 1)
                         is_exp: bool | None = exp_frac >= 0.40
                     else:
@@ -854,14 +938,18 @@ def compute_aggregation_propensity(
             f"{len(aprs)} sequence APR(s) detected; verify 3D surface exposure after folding (buried core APRs may be benign)."
         )
     if sap_max is not None and sap_max > 0.35:
-        warnings.append(f"High 3D SAP peak ({sap_max:.3f} > 0.35) indicates exposed hydrophobic patch.")
+        warnings.append(
+            f"High 3D SAP peak ({sap_max:.3f} > 0.35) indicates exposed hydrophobic patch."
+        )
 
     if (
         (n_exposed_aprs >= 2)
         or (na4vss > 5.0 and camsol_score < -0.5)
         or (sap_pos_sum is not None and sap_pos_sum > 80.0)
     ):
-        verdict: Literal["low_risk", "moderate_risk", "high_aggregation_risk"] = "high_aggregation_risk"
+        verdict: Literal["low_risk", "moderate_risk", "high_aggregation_risk"] = (
+            "high_aggregation_risk"
+        )
     elif (
         n_exposed_aprs >= 1
         or len(aprs) >= 2

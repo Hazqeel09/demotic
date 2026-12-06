@@ -5,22 +5,24 @@ from __future__ import annotations
 import importlib
 from typing import Any
 
-_LAZY_SUBMODULES: frozenset[str] = frozenset({
-    "bench",
-    "calibration",
-    "certification",
-    "consensus",
-    "decoy_generator",
-    "exposure_ledger",
-    "funnel",
-    "metrics_registry",
-    "multimodal",
-    "prefilter",
-    "preregistered_audit",
-    "reference",
-    "reproducibility",
-    "target_calibration",
-})
+_LAZY_SUBMODULES: frozenset[str] = frozenset(
+    {
+        "bench",
+        "calibration",
+        "certification",
+        "consensus",
+        "decoy_generator",
+        "exposure_ledger",
+        "funnel",
+        "metrics_registry",
+        "multimodal",
+        "prefilter",
+        "preregistered_audit",
+        "reference",
+        "reproducibility",
+        "target_calibration",
+    }
+)
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "AcceptanceMode": ("demotic.validation.funnel", "AcceptanceMode"),
@@ -78,19 +80,31 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "MetricTier": ("demotic.validation.metrics_registry", "MetricTier"),
     "MutantPanelItem": ("demotic.validation.decoy_generator", "MutantPanelItem"),
     "MutantPanelKind": ("demotic.validation.decoy_generator", "MutantPanelKind"),
-    "NegativeResultCertificate": ("demotic.validation.exposure_ledger", "NegativeResultCertificate"),
+    "NegativeResultCertificate": (
+        "demotic.validation.exposure_ledger",
+        "NegativeResultCertificate",
+    ),
     "NucleicAcidEvalReport": ("demotic.validation.multimodal", "NucleicAcidEvalReport"),
     "OneWayVarianceReport": ("demotic.validation.reproducibility", "OneWayVarianceReport"),
     "PerDecoyKindMetrics": ("demotic.validation.certification", "PerDecoyKindMetrics"),
     "PoseBustersReport": ("demotic.validation.multimodal", "PoseBustersReport"),
-    "PreRegisteredComparisonReport": ("demotic.validation.preregistered_audit", "PreRegisteredComparisonReport"),
+    "PreRegisteredComparisonReport": (
+        "demotic.validation.preregistered_audit",
+        "PreRegisteredComparisonReport",
+    ),
     "PredictorConsensusReport": ("demotic.validation.consensus", "PredictorConsensusReport"),
-    "PredictorSensitivityReport": ("demotic.validation.decoy_generator", "PredictorSensitivityReport"),
+    "PredictorSensitivityReport": (
+        "demotic.validation.decoy_generator",
+        "PredictorSensitivityReport",
+    ),
     "PrefilterLadder": ("demotic.validation.prefilter", "PrefilterLadder"),
     "PrefilterTier": ("demotic.validation.prefilter", "PrefilterTier"),
     "ReferenceAgreementReport": ("demotic.validation.reference", "ReferenceAgreementReport"),
     "ReferenceCaseResult": ("demotic.validation.reference", "ReferenceCaseResult"),
-    "ReferenceValidationSuiteReport": ("demotic.validation.reference", "ReferenceValidationSuiteReport"),
+    "ReferenceValidationSuiteReport": (
+        "demotic.validation.reference",
+        "ReferenceValidationSuiteReport",
+    ),
     "ReproducibilityVerdict": ("demotic.validation.reproducibility", "ReproducibilityVerdict"),
     "RungPlanStats": ("demotic.validation.funnel", "RungPlanStats"),
     "RungSummary": ("demotic.validation.funnel", "RungSummary"),
@@ -107,27 +121,57 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "VarianceDecomposition": ("demotic.validation.reproducibility", "VarianceDecomposition"),
     "VarianceOwner": ("demotic.validation.reproducibility", "VarianceOwner"),
     "VetoCertificationReport": ("demotic.validation.metrics_registry", "VetoCertificationReport"),
-    "aggregate_predictor_consensus": ("demotic.validation.consensus", "aggregate_predictor_consensus"),
-    "analyze_ensemble_variance": ("demotic.validation.reproducibility", "analyze_ensemble_variance"),
+    "aggregate_predictor_consensus": (
+        "demotic.validation.consensus",
+        "aggregate_predictor_consensus",
+    ),
+    "analyze_ensemble_variance": (
+        "demotic.validation.reproducibility",
+        "analyze_ensemble_variance",
+    ),
     "audit_condition_parity": ("demotic.validation.preregistered_audit", "audit_condition_parity"),
     "ceiling_probe": ("demotic.validation.bench", "ceiling_probe"),
     "certify": ("demotic.validation.certification", "certify"),
     "certify_metric": ("demotic.validation.metrics_registry", "certify_metric"),
     "certify_negative_result": ("demotic.validation.exposure_ledger", "certify_negative_result"),
-    "check_confidence_reference_agreement": ("demotic.validation.reference", "check_confidence_reference_agreement"),
-    "check_dockq_reference_agreement": ("demotic.validation.reference", "check_dockq_reference_agreement"),
-    "check_geometry_reference_agreement": ("demotic.validation.reference", "check_geometry_reference_agreement"),
+    "check_confidence_reference_agreement": (
+        "demotic.validation.reference",
+        "check_confidence_reference_agreement",
+    ),
+    "check_dockq_reference_agreement": (
+        "demotic.validation.reference",
+        "check_dockq_reference_agreement",
+    ),
+    "check_geometry_reference_agreement": (
+        "demotic.validation.reference",
+        "check_geometry_reference_agreement",
+    ),
     "check_reproducibility": ("demotic.validation.reproducibility", "check_reproducibility"),
-    "check_stats_reference_agreement": ("demotic.validation.reference", "check_stats_reference_agreement"),
+    "check_stats_reference_agreement": (
+        "demotic.validation.reference",
+        "check_stats_reference_agreement",
+    ),
     "compare_descriptors": ("demotic.validation.certification", "compare_descriptors"),
     "compile_design_objective": ("demotic.validation.metrics_registry", "compile_design_objective"),
-    "compute_variance_components": ("demotic.validation.reproducibility", "compute_variance_components"),
+    "compute_variance_components": (
+        "demotic.validation.reproducibility",
+        "compute_variance_components",
+    ),
     "cosign_tree_head": ("demotic.validation.exposure_ledger", "cosign_tree_head"),
     "evaluate_ion_coordination": ("demotic.validation.multimodal", "evaluate_ion_coordination"),
     "evaluate_ligand_posebusters": ("demotic.validation.multimodal", "evaluate_ligand_posebusters"),
-    "evaluate_nucleic_acid_structure": ("demotic.validation.multimodal", "evaluate_nucleic_acid_structure"),
-    "evaluate_preregistered_comparison": ("demotic.validation.preregistered_audit", "evaluate_preregistered_comparison"),
-    "evaluate_selective_prediction": ("demotic.validation.reference", "evaluate_selective_prediction"),
+    "evaluate_nucleic_acid_structure": (
+        "demotic.validation.multimodal",
+        "evaluate_nucleic_acid_structure",
+    ),
+    "evaluate_preregistered_comparison": (
+        "demotic.validation.preregistered_audit",
+        "evaluate_preregistered_comparison",
+    ),
+    "evaluate_selective_prediction": (
+        "demotic.validation.reference",
+        "evaluate_selective_prediction",
+    ),
     "exact_paired_t_power_delta": ("demotic.validation.multimodal", "exact_paired_t_power_delta"),
     "expected_max_inflation": ("demotic.validation.funnel", "expected_max_inflation"),
     "fit_score_calibrator": ("demotic.validation.calibration", "fit_score_calibrator"),
@@ -140,17 +184,38 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "plan_funnel": ("demotic.validation.funnel", "plan_funnel"),
     "predictor_sensitivity": ("demotic.validation.decoy_generator", "predictor_sensitivity"),
     "run_metamorphic_suite": ("demotic.validation.metrics_registry", "run_metamorphic_suite"),
-    "run_reference_validation_suite": ("demotic.validation.reference", "run_reference_validation_suite"),
+    "run_reference_validation_suite": (
+        "demotic.validation.reference",
+        "run_reference_validation_suite",
+    ),
     "score_ensemble": ("demotic.validation.reproducibility", "score_ensemble"),
     "screen_and_confirm": ("demotic.validation.funnel", "screen_and_confirm"),
-    "spearman_brown_draws_needed": ("demotic.validation.reproducibility", "spearman_brown_draws_needed"),
-    "summarize_clean_vs_contaminated": ("demotic.validation.multimodal", "summarize_clean_vs_contaminated"),
-    "summarize_ensemble_metric": ("demotic.validation.reproducibility", "summarize_ensemble_metric"),
-    "symmetry_corrected_ligand_rmsd": ("demotic.validation.multimodal", "symmetry_corrected_ligand_rmsd"),
+    "spearman_brown_draws_needed": (
+        "demotic.validation.reproducibility",
+        "spearman_brown_draws_needed",
+    ),
+    "summarize_clean_vs_contaminated": (
+        "demotic.validation.multimodal",
+        "summarize_clean_vs_contaminated",
+    ),
+    "summarize_ensemble_metric": (
+        "demotic.validation.reproducibility",
+        "summarize_ensemble_metric",
+    ),
+    "symmetry_corrected_ligand_rmsd": (
+        "demotic.validation.multimodal",
+        "symmetry_corrected_ligand_rmsd",
+    ),
     "target_audit": ("demotic.validation.bench", "target_audit"),
     "target_z_score": ("demotic.validation.target_calibration", "target_z_score"),
-    "verify_merkle_consistency_proof": ("demotic.validation.exposure_ledger", "verify_merkle_consistency_proof"),
-    "verify_merkle_inclusion_proof": ("demotic.validation.exposure_ledger", "verify_merkle_inclusion_proof"),
+    "verify_merkle_consistency_proof": (
+        "demotic.validation.exposure_ledger",
+        "verify_merkle_consistency_proof",
+    ),
+    "verify_merkle_inclusion_proof": (
+        "demotic.validation.exposure_ledger",
+        "verify_merkle_inclusion_proof",
+    ),
     "verify_sth_lineage": ("demotic.validation.exposure_ledger", "verify_sth_lineage"),
 }
 

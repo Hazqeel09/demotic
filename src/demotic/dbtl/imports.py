@@ -172,7 +172,12 @@ def _parse_value_and_status(
             f"Unrecognized outcome_status {raw_status!r}; expected quantitative, censored, "
             "no_detected_binding, failed_expression, assay_failed, or not_tested."
         )
-    if explicit_status in ("no_detected_binding", "failed_expression", "assay_failed", "not_tested"):
+    if explicit_status in (
+        "no_detected_binding",
+        "failed_expression",
+        "assay_failed",
+        "not_tested",
+    ):
         # Parse numeric limit if provided alongside status (e.g. max concentration tested), else 0.0
         val_num = 0.0
         cens: CensoringKind = "exact"
@@ -235,7 +240,11 @@ def preview_experimental_csv(
     mp = mapping or ColumnMapping()
     raw_sha = hash_file(p, length=None)
     registered_ids = set(ledger.designs.keys()) if ledger is not None else set()
-    delim = delimiter if delimiter is not None else ("\t" if p.suffix.lower() in (".tsv", ".tab") else ",")
+    delim = (
+        delimiter
+        if delimiter is not None
+        else ("\t" if p.suffix.lower() in (".tsv", ".tab") else ",")
+    )
 
     with p.open("r", encoding="utf-8-sig", newline="") as fh:
         reader = csv.DictReader(fh, delimiter=delim)
@@ -350,13 +359,19 @@ def preview_experimental_csv(
                     ionic_strength_m=ion_v,
                     buffer=buf_s or "unknown",
                     construct_id=cons_s or "unknown",
-                    extra={"unrecorded_condition_fields": missing_cond_fields} if missing_cond_fields else {},
+                    extra={"unrecorded_condition_fields": missing_cond_fields}
+                    if missing_cond_fields
+                    else {},
                 )
                 if missing_cond_fields:
-                    row_warns.append(f"Partial condition recorded; unrecorded fields: {missing_cond_fields}.")
+                    row_warns.append(
+                        f"Partial condition recorded; unrecorded fields: {missing_cond_fields}."
+                    )
             else:
                 n_unknown_cond += 1
-                row_warns.append("Experimental condition not recorded in CSV (kept explicitly as 'unknown').")
+                row_warns.append(
+                    "Experimental condition not recorded in CSV (kept explicitly as 'unknown')."
+                )
 
             assay_name = _get_col(row, mp.assay_name_col) or mp.default_assay_name
             unit = _get_col(row, mp.unit_col) or mp.default_unit
@@ -364,7 +379,9 @@ def preview_experimental_csv(
             batch_id = _get_col(row, mp.batch_id_col) or mp.default_batch_id
             m_date = _get_col(row, mp.measurement_date_col)
             rep_id = _get_col(row, mp.replicate_id_col)
-            rep_kind_raw = _get_col(row, mp.replicate_kind_col).lower().replace(" ", "_").replace("-", "_")
+            rep_kind_raw = (
+                _get_col(row, mp.replicate_kind_col).lower().replace(" ", "_").replace("-", "_")
+            )
             if not rep_kind_raw:
                 rep_kind: ReplicateKind = "primary"
             elif rep_kind_raw == "primary":
@@ -449,7 +466,9 @@ def preview_experimental_csv(
             f"{n_unknown_cond} row(s) have no experimental condition recorded and are preserved as 'unknown'."
         )
     if n_unreg > 0:
-        top_warns.append(f"{n_unreg} valid row(s) reference design_id(s) not yet registered in DBTLLedger.")
+        top_warns.append(
+            f"{n_unreg} valid row(s) reference design_id(s) not yet registered in DBTLLedger."
+        )
 
     prov = capture_provenance(
         input_sha256=raw_sha,
@@ -482,7 +501,9 @@ def import_experimental_csv(
     allow_invalid_rows: bool = False,
 ) -> ImportCommitReport:
     """Validate and commit an experimental CSV file into ``DBTLLedger`` preserving conditions & replicates."""
-    preview = preview_experimental_csv(csv_path, ledger=ledger, mapping=mapping, delimiter=delimiter)
+    preview = preview_experimental_csv(
+        csv_path, ledger=ledger, mapping=mapping, delimiter=delimiter
+    )
     if preview.n_invalid > 0 and not allow_invalid_rows:
         errs = [f"row {r.row_index}: {r.error}" for r in preview.rows if not r.valid][:5]
         raise ValueError(

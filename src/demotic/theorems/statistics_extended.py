@@ -96,16 +96,26 @@ def certify_conformal_shift(
                 raise ValueError("true_weights must be non-negative with positive sum.")
             tw_sum = sum(tw_raw, Fraction(0))
             p_true = [w / tw_sum for w in tw_raw]
-            true_cov = sum((pt for pt, s in zip(p_true, sc_f, strict=True) if s <= tstar), Fraction(0))
+            true_cov = sum(
+                (pt for pt, s in zip(p_true, sc_f, strict=True) if s <= tstar), Fraction(0)
+            )
             tv = sum((abs(pt - ph) for pt, ph in zip(p_true, probs, strict=True)), Fraction(0)) / 2
-            kl = sum(float(pt) * math.log(float(pt / ph)) for pt, ph in zip(p_true, probs, strict=True) if pt > 0)
+            kl = sum(
+                float(pt) * math.log(float(pt / ph))
+                for pt, ph in zip(p_true, probs, strict=True)
+                if pt > 0
+            )
             metrics.update(
                 {
                     "true_coverage_under_misspec": round(float(true_cov), 6),
                     "weight_tv_distance": round(float(tv), 6),
                     "tv_coverage_floor": round(float(Fraction(1) - a_f - tv), 6),
-                    "pinsker_coverage_floor": round(float(Fraction(1) - a_f) - math.sqrt(max(0.0, kl) / 2.0), 6),
-                    "bh_coverage_floor": round(float(Fraction(1) - a_f) - math.sqrt(max(0.0, 1.0 - math.exp(-kl))), 6),
+                    "pinsker_coverage_floor": round(
+                        float(Fraction(1) - a_f) - math.sqrt(max(0.0, kl) / 2.0), 6
+                    ),
+                    "bh_coverage_floor": round(
+                        float(Fraction(1) - a_f) - math.sqrt(max(0.0, 1.0 - math.exp(-kl))), 6
+                    ),
                 }
             )
 
@@ -113,7 +123,7 @@ def certify_conformal_shift(
     if neff < Fraction(1, 1) / a_f:
         verdict: TheoremVerdict = "impossible"
         summary = (
-            f"CONFORMAL TRIVIALITY COLLAPSE: Kish ESS={float(neff):.2f} < 1/alpha={float(Fraction(1)/a_f):.1f} "
+            f"CONFORMAL TRIVIALITY COLLAPSE: Kish ESS={float(neff):.2f} < 1/alpha={float(Fraction(1) / a_f):.1f} "
             f"(chi^2={float(chi2_unif):.2f}); >= {100.0 * float(triv_floor):.1f}% of test mass is forced into "
             "vacuous infinite prediction sets."
         )
@@ -131,7 +141,7 @@ def certify_conformal_shift(
     elif neff < stability_threshold:
         verdict = "warning"
         summary = (
-            f"Moderate covariate shift: Kish ESS={float(neff):.2f} clears 1/alpha={float(Fraction(1)/a_f):.1f} "
+            f"Moderate covariate shift: Kish ESS={float(neff):.2f} clears 1/alpha={float(Fraction(1) / a_f):.1f} "
             f"but sits below 1/alpha^2={float(stability_threshold):.1f} stability threshold."
         )
         fix = "Monitor conformal set sizes and add target-domain anchors if shift increases."
@@ -141,7 +151,9 @@ def certify_conformal_shift(
             f"Weighted conformal prediction certified: Kish ESS={float(neff):.2f} >= 1/alpha^2={float(stability_threshold):.1f}, "
             f"zero trivial mass (chi^2={float(chi2_unif):.3f})."
         )
-        fix = "Importance-weighted conformal coverage guarantee is non-trivial and well-conditioned."
+        fix = (
+            "Importance-weighted conformal coverage guarantee is non-trivial and well-conditioned."
+        )
 
     ref = THEOREM_REGISTRY["conformal_shift_barriers"]
     return TheoremCertificate(
@@ -153,7 +165,10 @@ def certify_conformal_shift(
         exact_rational=exact_rat,
         summary=summary,
         actionable_fix=fix,
-        assumptions=("Weighted exchangeability under covariate shift", "Exact rational Kish ESS & WCP quantile"),
+        assumptions=(
+            "Weighted exchangeability under covariate shift",
+            "Exact rational Kish ESS & WCP quantile",
+        ),
         metrics=metrics,
     )
 
@@ -175,16 +190,24 @@ def certify_consensus_scoring(
     if not member_probabilities:
         raise ValueError("member_probabilities must be non-empty.")
     m = len(member_probabilities)
-    ps = [min(max(check_finite_float(f"p[{i}]", p, low=0.0, high=1.0), 1e-6), 1.0 - 1e-6) for i, p in enumerate(member_probabilities)]
+    ps = [
+        min(max(check_finite_float(f"p[{i}]", p, low=0.0, high=1.0), 1e-6), 1.0 - 1e-6)
+        for i, p in enumerate(member_probabilities)
+    ]
     if weights is None:
         ws = [1.0 / m] * m
     else:
         if len(weights) != m:
             raise ValueError("weights must match member_probabilities length.")
-        w_raw = [check_finite_float(f"w[{i}]", w, low=0.0, strict_low=True) for i, w in enumerate(weights)]
+        w_raw = [
+            check_finite_float(f"w[{i}]", w, low=0.0, strict_low=True)
+            for i, w in enumerate(weights)
+        ]
         w_sum = sum(w_raw)
         ws = [w / w_sum for w in w_raw]
-    max_cd = check_finite_float("max_chernoff_disagreement", max_chernoff_disagreement, low=0.0, strict_low=True)
+    max_cd = check_finite_float(
+        "max_chernoff_disagreement", max_chernoff_disagreement, low=0.0, strict_low=True
+    )
 
     # Bernoulli distributions [(p_m, 1 - p_m)]
     p_lin_1 = sum(w * p for w, p in zip(ws, ps, strict=True))
@@ -208,8 +231,12 @@ def certify_consensus_scoring(
 
     recal_log: float | None = None
     if source_prior is not None and target_prior is not None:
-        pi0 = check_finite_float("source_prior", source_prior, low=0.0, high=1.0, strict_low=True, strict_high=True)
-        pi1 = check_finite_float("target_prior", target_prior, low=0.0, high=1.0, strict_low=True, strict_high=True)
+        pi0 = check_finite_float(
+            "source_prior", source_prior, low=0.0, high=1.0, strict_low=True, strict_high=True
+        )
+        pi1 = check_finite_float(
+            "target_prior", target_prior, low=0.0, high=1.0, strict_low=True, strict_high=True
+        )
         logit0 = math.log(p_log_1 / p_log_0)
         shift = math.log((pi1 * (1.0 - pi0)) / (pi0 * (1.0 - pi1)))
         recal_log = 1.0 / (1.0 + math.exp(-(logit0 + shift)))
@@ -263,7 +290,10 @@ def certify_consensus_scoring(
         exact_rational=None,
         summary=summary,
         actionable_fix=fix,
-        assumptions=("Strictly positive calibrated Bernoulli posteriors", "Proper logarithmic / Brier scoring rules"),
+        assumptions=(
+            "Strictly positive calibrated Bernoulli posteriors",
+            "Proper logarithmic / Brier scoring rules",
+        ),
         metrics=metrics,
     )
 
@@ -302,7 +332,9 @@ def certify_reliability_and_evalue(
         if rho_f <= 0 or rho_f >= 1:
             if rho_f <= 0:
                 verdict = "impossible"
-                issues.append(f"Single-draw ICC={float(rho_f):.4f} <= 0: pure noise cannot be rescued by replicates.")
+                issues.append(
+                    f"Single-draw ICC={float(rho_f):.4f} <= 0: pure noise cannot be rescued by replicates."
+                )
                 metrics["single_draw_icc"] = float(rho_f)
                 metrics["min_replicates_k"] = None
             else:
@@ -339,7 +371,9 @@ def certify_reliability_and_evalue(
                         f"< target {float(tgt_f):.2f} (exact Spearman-Brown requires k >= {k_star})."
                     )
                 if observed_model_r2 is not None:
-                    r2_o = check_finite_float("observed_model_r2", observed_model_r2, low=0.0, high=1.0)
+                    r2_o = check_finite_float(
+                        "observed_model_r2", observed_model_r2, low=0.0, high=1.0
+                    )
                     metrics["observed_model_r2"] = r2_o
                     metrics["deattenuated_r2_estimate"] = round(min(1.0, r2_o / float(icc_obs)), 6)
                     if r2_o > float(icc_obs) + 1e-6:
@@ -410,8 +444,12 @@ def certify_reliability_and_evalue(
             )
 
     if verdict == "certified":
-        summary = f"Reliability & anytime-valid evidence certified ({headline_metric}={bound_val:.4g})."
-        fix = "Measurement reliability and sequential stopping evidence satisfy exact Lean-4 bounds."
+        summary = (
+            f"Reliability & anytime-valid evidence certified ({headline_metric}={bound_val:.4g})."
+        )
+        fix = (
+            "Measurement reliability and sequential stopping evidence satisfy exact Lean-4 bounds."
+        )
     else:
         summary = " ".join(issues)
         fix = "Increase replicate draws to meet exact Spearman-Brown k* or continue collecting cohorts until M_t >= 1/alpha."
@@ -426,7 +464,10 @@ def certify_reliability_and_evalue(
         exact_rational=exact_rat,
         summary=summary,
         actionable_fix=fix,
-        assumptions=("One-way random-effects ICC(1,1) model", "Nonnegative e-process supermartingale under H0 (Ville)"),
+        assumptions=(
+            "One-way random-effects ICC(1,1) model",
+            "Nonnegative e-process supermartingale under H0 (Ville)",
+        ),
         metrics=metrics,
     )
 
@@ -450,7 +491,9 @@ def certify_pareto_and_procrustes(
 ) -> TheoremCertificate:
     """Certify 2D Pareto hypervolume, linear-scalarization blindness (non-convexity) & dRMSD/RMSD geometry."""
     if pareto_front_2d is None and observed_drmsd_A is None:
-        raise ValueError("certify_pareto_and_procrustes requires pareto_front_2d and/or observed_drmsd_A+observed_rmsd_A.")
+        raise ValueError(
+            "certify_pareto_and_procrustes requires pareto_front_2d and/or observed_drmsd_A+observed_rmsd_A."
+        )
     if len(directions) != 2 or any(d not in ("minimize", "maximize") for d in directions):
         raise ValueError(
             f"directions must be a 2-tuple of 'minimize' or 'maximize', got {directions!r}."
@@ -543,7 +586,9 @@ def certify_pareto_and_procrustes(
 
     if observed_drmsd_A is not None:
         if observed_rmsd_A is None:
-            raise ValueError("dRMSD-vs-RMSD envelope check requires both observed_drmsd_A and observed_rmsd_A.")
+            raise ValueError(
+                "dRMSD-vs-RMSD envelope check requires both observed_drmsd_A and observed_rmsd_A."
+            )
         drmsd = check_finite_float("observed_drmsd_A", observed_drmsd_A, low=0.0)
         rmsd = check_finite_float("observed_rmsd_A", observed_rmsd_A, low=0.0)
         if n_atoms is not None:
@@ -594,6 +639,9 @@ def certify_pareto_and_procrustes(
         exact_rational=exact_rat,
         summary=summary,
         actionable_fix=fix,
-        assumptions=("Minimization orientation on 2D Pareto front", "Euclidean pairwise distance / SO(3) Procrustes metric"),
+        assumptions=(
+            "Minimization orientation on 2D Pareto front",
+            "Euclidean pairwise distance / SO(3) Procrustes metric",
+        ),
         metrics=metrics,
     )

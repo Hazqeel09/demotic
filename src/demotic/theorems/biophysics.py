@@ -58,10 +58,13 @@ def certify_spherical_separation(
 
     n_r = len(req_pts)
     x_r = [sum((p[d] for p in req_pts), Fraction(0)) / n_r for d in range(dim)]
-    v_r = sum(
-        (sum(((p[d] - x_r[d]) ** 2 for d in range(dim)), Fraction(0)) for p in req_pts),
-        Fraction(0),
-    ) / n_r
+    v_r = (
+        sum(
+            (sum(((p[d] - x_r[d]) ** 2 for d in range(dim)), Fraction(0)) for p in req_pts),
+            Fraction(0),
+        )
+        / n_r
+    )
     slack_r_sq = rho_f * rho_f - v_r
     req_feasible = slack_r_sq >= 0
 
@@ -75,16 +78,26 @@ def certify_spherical_separation(
         if req_feasible:
             slack_r = math.sqrt(float(slack_r_sq))
             for fp in forb_pts:
-                dist_fx = math.sqrt(float(sum(((fp[d] - x_r[d]) ** 2 for d in range(dim)), Fraction(0))))
+                dist_fx = math.sqrt(
+                    float(sum(((fp[d] - x_r[d]) ** 2 for d in range(dim)), Fraction(0)))
+                )
                 per_forb_clearance.append(dist_fx + slack_r)
 
             n_f = len(forb_pts)
             x_f = [sum((p[d] for p in forb_pts), Fraction(0)) / n_f for d in range(dim)]
-            v_f = sum(
-                (sum(((p[d] - x_f[d]) ** 2 for d in range(dim)), Fraction(0)) for p in forb_pts),
-                Fraction(0),
-            ) / n_f
-            dist_xf_xr = math.sqrt(float(sum(((x_f[d] - x_r[d]) ** 2 for d in range(dim)), Fraction(0))))
+            v_f = (
+                sum(
+                    (
+                        sum(((p[d] - x_f[d]) ** 2 for d in range(dim)), Fraction(0))
+                        for p in forb_pts
+                    ),
+                    Fraction(0),
+                )
+                / n_f
+            )
+            dist_xf_xr = math.sqrt(
+                float(sum(((x_f[d] - x_r[d]) ** 2 for d in range(dim)), Fraction(0)))
+            )
             excl_term = math.sqrt(max(0.0, rho_excl * rho_excl - float(v_f)))
             gap = excl_term - (dist_xf_xr + slack_r)
         else:
@@ -95,8 +108,10 @@ def certify_spherical_separation(
         if any(c is not None for c in per_forb_clearance)
         else None
     )
-    inseparable = (not req_feasible) or (gap is not None and gap > 0.0) or (
-        min_clearance is not None and min_clearance < rho_excl
+    inseparable = (
+        (not req_feasible)
+        or (gap is not None and gap > 0.0)
+        or (min_clearance is not None and min_clearance < rho_excl)
     )
 
     metrics: dict[str, object] = {
@@ -119,7 +134,7 @@ def certify_spherical_separation(
         verdict: TheoremVerdict = "impossible"
         summary = (
             f"IMPOSSIBLE (spherical dispersion): required epitope RMS radius "
-            f"{math.sqrt(float(v_r)):.2f} A exceeds binder radius {rho:.1f} A (V={float(v_r):.2f} > {rho*rho:.1f})."
+            f"{math.sqrt(float(v_r)):.2f} A exceeds binder radius {rho:.1f} A (V={float(v_r):.2f} > {rho * rho:.1f})."
         )
         fix = "Trim distant required epitope residues (via `repair_design_spec`) or use a larger/biparatopic scaffold."
     elif inseparable:
@@ -134,7 +149,11 @@ def certify_spherical_separation(
         verdict = "certified"
         summary = (
             f"Spherical separation feasible: required RMS radius={math.sqrt(float(v_r)):.2f} A <= {rho:.1f} A"
-            + (f", max clearance ceiling={min_clearance:.2f} A >= {rho_excl:.1f} A." if min_clearance is not None else ".")
+            + (
+                f", max clearance ceiling={min_clearance:.2f} A >= {rho_excl:.1f} A."
+                if min_clearance is not None
+                else "."
+            )
         )
         fix = "No spherical obstruction detected; proceed with directional glycan-cone and generation checks."
 
@@ -216,7 +235,9 @@ def certify_selectivity_barrier(
 
     # Optional 1-stage Hopfield-Ninio kinetic proofreading & nonequilibrium response check
     if nonequilibrium_affinity_kbt is not None:
-        f_kbt = check_finite_float("nonequilibrium_affinity_kbt", nonequilibrium_affinity_kbt, low=0.0)
+        f_kbt = check_finite_float(
+            "nonequilibrium_affinity_kbt", nonequilibrium_affinity_kbt, low=0.0
+        )
         g = float(c)
         sg = math.sqrt(g)
         em = math.exp(-0.5 * f_kbt)
@@ -283,7 +304,9 @@ def certify_fep_bar_overlap(
     and optional reverse differences ``delta_u_rev = U_1(x) - U_0(x)`` (sampled from P1).
     """
     b = check_finite_float("beta", beta, low=0.0, strict_low=True)
-    min_ov = check_finite_float("min_bar_overlap", min_bar_overlap, low=0.0, high=1.0, strict_low=True)
+    min_ov = check_finite_float(
+        "min_bar_overlap", min_bar_overlap, low=0.0, high=1.0, strict_low=True
+    )
     fwd = np.asarray(delta_u_fwd, dtype=np.float64)
     if fwd.ndim != 1 or fwd.size == 0 or not np.all(np.isfinite(fwd)):
         raise ValueError("delta_u_fwd must be a non-empty 1D array of finite numbers.")
@@ -310,9 +333,14 @@ def certify_fep_bar_overlap(
         rev = np.asarray(delta_u_rev, dtype=np.float64)
         if rev.ndim != 1 or rev.size == 0 or not np.all(np.isfinite(rev)):
             raise ValueError("delta_u_rev must be a non-empty 1D array of finite numbers.")
+
         # Solve unique BAR root via monotone bisection on Fermi residual
         def _fermi(u: np.ndarray) -> np.ndarray:
-            return np.where(u >= 0.0, np.exp(-np.clip(u, 0.0, 700.0)) / (1.0 + np.exp(-np.clip(u, 0.0, 700.0))), 1.0 / (1.0 + np.exp(np.clip(u, -700.0, 0.0))))
+            return np.where(
+                u >= 0.0,
+                np.exp(-np.clip(u, 0.0, 700.0)) / (1.0 + np.exp(-np.clip(u, 0.0, 700.0))),
+                1.0 / (1.0 + np.exp(np.clip(u, -700.0, 0.0))),
+            )
 
         def _bar_res(c_val: float) -> float:
             e0 = float(np.mean(_fermi(b * (fwd - c_val))))
@@ -382,13 +410,15 @@ def certify_fep_bar_overlap(
         if rel_ess_fwd < min_ov:
             verdict = "warning"
             summary = (
-                f"Unidirectional Jarzynski/FEP collapse warning: relative ESS={100.0*rel_ess_fwd:.2f}% "
+                f"Unidirectional Jarzynski/FEP collapse warning: relative ESS={100.0 * rel_ess_fwd:.2f}% "
                 f"(ESS={ess_fwd:.1f}/{fwd.size}); finite-N upward Jarzynski bias is high."
             )
-            fix = "Collect reverse samples for bidirectional BAR or add intermediate staging windows."
+            fix = (
+                "Collect reverse samples for bidirectional BAR or add intermediate staging windows."
+            )
         else:
             verdict = "certified"
-            summary = f"Forward FEP relative ESS={100.0*rel_ess_fwd:.1f}% (dF_fwd={df_zwanzig_fwd:.3f})."
+            summary = f"Forward FEP relative ESS={100.0 * rel_ess_fwd:.1f}% (dF_fwd={df_zwanzig_fwd:.3f})."
             fix = "Prefer bidirectional BAR when reverse trajectories are available."
 
     ref = THEOREM_REGISTRY["jarzynski_fep_barriers"]
@@ -423,7 +453,9 @@ def certify_smc_steering(
     lw = np.asarray(log_weights, dtype=np.float64)
     if lw.ndim != 1 or lw.size == 0 or not np.all(np.isfinite(lw)):
         raise ValueError("log_weights must be a non-empty 1D array of finite numbers.")
-    min_rel = check_finite_float("min_relative_ess", min_relative_ess, low=0.0, high=1.0, strict_low=True)
+    min_rel = check_finite_float(
+        "min_relative_ess", min_relative_ess, low=0.0, high=1.0, strict_low=True
+    )
 
     n = int(lw.size)
     lw_shift = lw - float(np.max(lw))
@@ -466,15 +498,15 @@ def certify_smc_steering(
     if should_resample:
         verdict: TheoremVerdict = "warning"
         summary = (
-            f"SMC particle degeneracy detected: Kish ESS={ess:.2f}/{n} (relESS={100.0*rel_ess:.1f}% < "
-            f"{100.0*min_rel:.0f}%, CV^2={cv2:.2f}, Chatterjee-Diaconis barrier~{cd_min_particles:.1f} particles)."
+            f"SMC particle degeneracy detected: Kish ESS={ess:.2f}/{n} (relESS={100.0 * rel_ess:.1f}% < "
+            f"{100.0 * min_rel:.0f}%, CV^2={cv2:.2f}, Chatterjee-Diaconis barrier~{cd_min_particles:.1f} particles)."
         )
         fix = "Trigger systematic/stratified SMC resampling now or reduce per-step steering beta via annealing."
     else:
         verdict = "certified"
         summary = (
-            f"SMC particle health certified: Kish ESS={ess:.2f}/{n} (relESS={100.0*rel_ess:.1f}% >= "
-            f"{100.0*min_rel:.0f}%, empirical KL={kl_emp:.3f} nats)."
+            f"SMC particle health certified: Kish ESS={ess:.2f}/{n} (relESS={100.0 * rel_ess:.1f}% >= "
+            f"{100.0 * min_rel:.0f}%, empirical KL={kl_emp:.3f} nats)."
         )
         fix = "Continue Feynman-Kac propagation without resampling."
 

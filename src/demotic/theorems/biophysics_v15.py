@@ -66,7 +66,9 @@ def certify_pocs_projection(
 
     if x_before is not None and x_projected is not None and feasible_ref is not None:
         if not (len(x_before) == len(x_projected) == len(feasible_ref) and len(x_before) > 0):
-            raise ValueError("x_before, x_projected, and feasible_ref must be equal non-empty sequences.")
+            raise ValueError(
+                "x_before, x_projected, and feasible_ref must be equal non-empty sequences."
+            )
         xb = [to_fraction("x_before", v) for v in x_before]
         xp = [to_fraction("x_projected", v) for v in x_projected]
         yr = [to_fraction("feasible_ref", v) for v in feasible_ref]
@@ -139,8 +141,14 @@ def certify_symplectic_md(
     c = Fraction(1, 1) - (wh * wh) / Fraction(2, 1)
     vx1 = c * x + h * v
     vv1 = -w * w * h * (Fraction(1, 1) - (wh * wh) / Fraction(4, 1)) * x + c * v
-    h_mod_0 = Fraction(1, 2) * v * v + Fraction(1, 2) * w * w * (Fraction(1, 1) - (wh * wh) / Fraction(4, 1)) * x * x
-    h_mod_1 = Fraction(1, 2) * vv1 * vv1 + Fraction(1, 2) * w * w * (Fraction(1, 1) - (wh * wh) / Fraction(4, 1)) * vx1 * vx1
+    h_mod_0 = (
+        Fraction(1, 2) * v * v
+        + Fraction(1, 2) * w * w * (Fraction(1, 1) - (wh * wh) / Fraction(4, 1)) * x * x
+    )
+    h_mod_1 = (
+        Fraction(1, 2) * vv1 * vv1
+        + Fraction(1, 2) * w * w * (Fraction(1, 1) - (wh * wh) / Fraction(4, 1)) * vx1 * vx1
+    )
 
     metrics: dict[str, object] = {
         "omega_h": float(wh),
@@ -208,7 +216,14 @@ def certify_glycan_shield_lean(
     rp = to_fraction("probe_radius_A", probe_radius_A)
     if ra <= 0 or rp <= 0:
         raise ValueError("atom_radius_A and probe_radius_A must be > 0.")
-    alpha_deg = check_finite_float("cone_half_angle_deg", cone_half_angle_deg, low=0.0, high=180.0, strict_low=True, strict_high=True)
+    alpha_deg = check_finite_float(
+        "cone_half_angle_deg",
+        cone_half_angle_deg,
+        low=0.0,
+        high=180.0,
+        strict_low=True,
+        strict_high=True,
+    )
     alpha_rad = math.radians(alpha_deg)
     a_tot = to_fraction("total_surface_area_A2", total_surface_area_A2)
     if a_tot <= 0:
@@ -274,7 +289,9 @@ def certify_glycan_shield_lean(
         exact_rational=str(residual_frac),
         summary=summary,
         actionable_fix=fix,
-        assumptions=("Lee-Richards rolling-probe geometry and spherical-cap solid-angle occlusion",),
+        assumptions=(
+            "Lee-Richards rolling-probe geometry and spherical-cap solid-angle occlusion",
+        ),
         metrics=metrics,
     )
 
@@ -365,7 +382,9 @@ def certify_enzyme_bioavailability(
         exact_rational=str(oral_f),
         summary=summary,
         actionable_fix=fix,
-        assumptions=("Well-stirred hepatic clearance model and steady-state Michaelis-Menten kinetics",),
+        assumptions=(
+            "Well-stirred hepatic clearance model and steady-state Michaelis-Menten kinetics",
+        ),
         metrics=metrics,
     )
 
@@ -450,7 +469,9 @@ def certify_msa_covariation(
         exact_rational=str(n_eff),
         summary=summary,
         actionable_fix=fix,
-        assumptions=("Sequence-similarity cluster reweighting and Gaussian graphical precision inversion",),
+        assumptions=(
+            "Sequence-similarity cluster reweighting and Gaussian graphical precision inversion",
+        ),
         metrics=metrics,
     )
 
@@ -496,7 +517,9 @@ def certify_loop_entropy(
     if dhm_kcal_mol is not None and tm_K is not None and dcp_kcal_mol_K is not None:
         if tm_K <= 0.0 or dcp_kcal_mol_K <= 0.0:
             raise ValueError("tm_K and dcp_kcal_mol_K must be > 0.")
-        gh_dg = dhm_kcal_mol * (1.0 - t / tm_K) - dcp_kcal_mol_K * ((tm_K - t) + t * math.log(t / tm_K))
+        gh_dg = dhm_kcal_mol * (1.0 - t / tm_K) - dcp_kcal_mol_K * (
+            (tm_K - t) + t * math.log(t / tm_K)
+        )
         ts = tm_K * math.exp(-dhm_kcal_mol / (tm_K * dcp_kcal_mol_K))
         metrics["gibbs_helmholtz_dG_kcal_mol"] = round(gh_dg, 4)
         metrics["max_stability_temp_K"] = round(ts, 2)
@@ -504,7 +527,9 @@ def certify_loop_entropy(
     if gh_dg is not None and gh_dg <= 0.0:
         verdict: TheoremVerdict = "obstruction"
         summary = f"Thermostability obstruction: Gibbs-Helmholtz dG({t:.0f} K)={gh_dg:.2f} <= 0 kcal/mol (unfolded)."
-        fix = "Introduce disulfide/cyclization bridge or rigidify long flexible loops to increase Tm."
+        fix = (
+            "Introduce disulfide/cyclization bridge or rigidify long flexible loops to increase Tm."
+        )
     elif t_ds_penalty > cap:
         verdict = "warning"
         summary = (
@@ -530,7 +555,9 @@ def certify_loop_entropy(
         exact_rational=exact_rat,
         summary=summary,
         actionable_fix=fix,
-        assumptions=("Gaussian chain Jacobson-Stockmayer loop closure and constant-DeltaCp Gibbs-Helmholtz model",),
+        assumptions=(
+            "Gaussian chain Jacobson-Stockmayer loop closure and constant-DeltaCp Gibbs-Helmholtz model",
+        ),
         metrics=metrics,
     )
 
@@ -617,7 +644,9 @@ def certify_debye_huckel(
         exact_rational=exact_rat,
         summary=summary,
         actionable_fix=fix,
-        assumptions=("Linearized Poisson-Boltzmann screening and cylindrical Manning polyelectrolyte line charge",),
+        assumptions=(
+            "Linearized Poisson-Boltzmann screening and cylindrical Manning polyelectrolyte line charge",
+        ),
         metrics=metrics,
     )
 
@@ -677,7 +706,9 @@ def certify_turing_fisher(
 
     if c_star < min_c:
         verdict: TheoremVerdict = "obstruction"
-        summary = f"Spatial transport wall: Fisher-KPP speed c*={c_star:.4g} < required {min_c:.4g}."
+        summary = (
+            f"Spatial transport wall: Fisher-KPP speed c*={c_star:.4g} < required {min_c:.4g}."
+        )
         fix = "Decrease hydrodynamic radius (e.g. miniprotein/VHH vs IgG) or lower binding-site barrier affinity."
     elif turing_unstable:
         verdict = "warning"

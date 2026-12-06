@@ -237,7 +237,9 @@ def _safe_resolve_under(base_dir: Path, rel_path: str) -> Path:
     root = base_dir.resolve()
     target = (base_dir / rel_path).resolve()
     if not target.is_relative_to(root):
-        raise ValueError(f"Path traversal blocked: {rel_path!r} resolves outside package directory {root}.")
+        raise ValueError(
+            f"Path traversal blocked: {rel_path!r} resolves outside package directory {root}."
+        )
     return target
 
 
@@ -335,7 +337,9 @@ def _build_ro_crate_jsonld(
             {
                 "@id": input_rel,
                 "@type": "File",
-                "encodingFormat": "chemical/x-pdb" if input_rel.lower().endswith(".pdb") else "chemical/x-mmcif",
+                "encodingFormat": "chemical/x-pdb"
+                if input_rel.lower().endswith(".pdb")
+                else "chemical/x-mmcif",
                 "sha256": input_sha,
             },
             {
@@ -528,7 +532,9 @@ def verify_reproduction_package(
             if isinstance(graph, list):
                 dict_nodes = [n for n in graph if isinstance(n, dict)]
                 node_ids = {n.get("@id") for n in dict_nodes}
-                ro_valid = {"ro-crate-metadata.json", "./", "#demotic-repro-action"}.issubset(node_ids)
+                ro_valid = {"ro-crate-metadata.json", "./", "#demotic-repro-action"}.issubset(
+                    node_ids
+                )
                 for n in dict_nodes:
                     if isinstance(n.get("@id"), str) and isinstance(n.get("sha256"), str):
                         crate_shas[n["@id"]] = n["sha256"]
@@ -598,7 +604,9 @@ def verify_reproduction_package(
     }
     for rel_p, exp_sha in input_shas.items():
         if not isinstance(exp_sha, str) or len(exp_sha) != 64:
-            mismatches.append(f"Truncated or invalid SHA-256 digest for {rel_p!r} (64 hex chars required).")
+            mismatches.append(
+                f"Truncated or invalid SHA-256 digest for {rel_p!r} (64 hex chars required)."
+            )
             continue
         fp = _safe_resolve_under(pkg_dir, str(rel_p))
         if not fp.is_file():
@@ -609,11 +617,15 @@ def verify_reproduction_package(
         if act_sha != exp_sha:
             mismatches.append(f"SHA-256 mismatch on {rel_p}: expected {exp_sha}, got {act_sha}")
         if rel_p in crate_shas and crate_shas[rel_p] != exp_sha:
-            mismatches.append(f"RO-Crate sha256 mismatch on {rel_p}: crate={crate_shas[rel_p]} vs manifest={exp_sha}")
+            mismatches.append(
+                f"RO-Crate sha256 mismatch on {rel_p}: crate={crate_shas[rel_p]} vs manifest={exp_sha}"
+            )
 
     for extra in sorted(pkg_dir.rglob("*")):
         if extra.is_file() and extra.resolve() not in verified_paths:
-            mismatches.append(f"Unexpected undeclared file in package: {extra.relative_to(pkg_dir)}")
+            mismatches.append(
+                f"Unexpected undeclared file in package: {extra.relative_to(pkg_dir)}"
+            )
 
     all_inputs_ok = len(mismatches) == 0
     struct_file = _safe_resolve_under(pkg_dir, struct_rel)
@@ -627,7 +639,9 @@ def verify_reproduction_package(
             run_reference_checks=bool(wf.get("run_reference_checks", True)),
         )
         tol_caps = dict(_DEFAULT_MAX_TOLERANCES if max_tolerances is None else max_tolerances)
-        raw_tols: dict[str, float] = {k: float(v) for k, v in dict(manifest.get("tolerances", {})).items()}
+        raw_tols: dict[str, float] = {
+            k: float(v) for k, v in dict(manifest.get("tolerances", {})).items()
+        }
         all_metric_names = list(expected) + [k for k in observed if k not in expected]
         for mname in all_metric_names:
             if mname not in expected:
@@ -646,7 +660,7 @@ def verify_reproduction_package(
             exp_val = expected[mname]
             obs_val = observed.get(mname)
             if isinstance(exp_val, bool):
-                ok = (obs_val is exp_val)
+                ok = obs_val is exp_val
                 diffs.append(
                     ReproductionCheckDiff(
                         metric_name=mname,

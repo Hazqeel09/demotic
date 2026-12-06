@@ -316,7 +316,9 @@ def analyze_electrostatics(
             total_pairs = int(lens.sum())
             if total_pairs > 0:
                 hi_p = np.repeat(np.arange(len(pair_arr), dtype=np.int64), lens)
-                qi_p = np.fromiter((j for lst in pair_arr for j in lst), dtype=np.int64, count=total_pairs)
+                qi_p = np.fromiter(
+                    (j for lst in pair_arr for j in lst), dtype=np.int64, count=total_pairs
+                )
                 dvec = h_coords[hi_p] - q_pts[qi_p]
                 r2 = np.einsum("ij,ij->i", dvec, dvec)
                 # Exclude intra-residue self-polarization (same residue as charged site) & r < 2.2 A
@@ -332,13 +334,21 @@ def analyze_electrostatics(
                     alpha_geom = np.sqrt(np.maximum(h_alphas[hi_v] * q_alphas[qi_v], 1e-12))
                     v_thole = float(thole_damping_a) * (r * r * r) / alpha_geom
                     damp = 1.0 - np.exp(-np.minimum(v_thole, 50.0))
-                    mag = qs[qi_v] * np.exp(-kappa * r) * (1.0 + kappa * r) * damp / np.maximum(r * r * r, 1e-9)
+                    mag = (
+                        qs[qi_v]
+                        * np.exp(-kappa * r)
+                        * (1.0 + kappa * r)
+                        * damp
+                        / np.maximum(r * r * r, 1e-9)
+                    )
                     contrib = dv_v * mag[:, None]
                     e_field = np.zeros_like(h_coords)
                     np.add.at(e_field, hi_v, contrib)
                     field_sq = np.einsum("ij,ij->i", e_field, e_field)
                     pol_energy = float(
-                        -0.5 * (COULOMB_KCAL_A / (float(dielectric_eff) ** 2)) * np.sum(h_alphas * field_sq)
+                        -0.5
+                        * (COULOMB_KCAL_A / (float(dielectric_eff) ** 2))
+                        * np.sum(h_alphas * field_sq)
                     )
 
     # Manning (1969) cylindrical polyelectrolyte counterion condensation when charge spacing b is provided
@@ -348,7 +358,9 @@ def analyze_electrostatics(
     if polyelectrolyte_charge_spacing_A is not None:
         b_sp = float(polyelectrolyte_charge_spacing_A)
         if b_sp <= 0.0 or not math.isfinite(b_sp):
-            raise ValueError(f"polyelectrolyte_charge_spacing_A must be > 0, got {polyelectrolyte_charge_spacing_A}.")
+            raise ValueError(
+                f"polyelectrolyte_charge_spacing_A must be > 0, got {polyelectrolyte_charge_spacing_A}."
+            )
         # Bjerrum length in solvent at 298 K: l_B = 7.1 * (78.5 / eps_solvent) A
         l_bjerrum = 7.1 * (78.5 / float(solvent_dielectric))
         manning_xi = l_bjerrum / b_sp
@@ -359,8 +371,18 @@ def analyze_electrostatics(
             manning_eff = 1.0
             manning_cond = 0.0
 
-    stab = tuple(sorted([p for p in pairs if p.screened_energy_kcal_mol < 0.0], key=lambda p: p.screened_energy_kcal_mol)[:top_k])
-    repul = tuple(sorted([p for p in pairs if p.screened_energy_kcal_mol > 0.0], key=lambda p: -p.screened_energy_kcal_mol)[:top_k])
+    stab = tuple(
+        sorted(
+            [p for p in pairs if p.screened_energy_kcal_mol < 0.0],
+            key=lambda p: p.screened_energy_kcal_mol,
+        )[:top_k]
+    )
+    repul = tuple(
+        sorted(
+            [p for p in pairs if p.screened_energy_kcal_mol > 0.0],
+            key=lambda p: -p.screened_energy_kcal_mol,
+        )[:top_k]
+    )
     n_repul_hot = sum(1 for p in pairs if p.screened_energy_kcal_mol >= 0.5)
 
     debye_cert = certify_debye_huckel(
@@ -378,7 +400,11 @@ def analyze_electrostatics(
         f"net_q={net_q:+.2f}e, E_coulomb={total_e:+.2f} kcal/mol"
         + (f" (interface={iface_e:+.2f})" if iface_e is not None else "")
         + f", E_pol(Thole)={pol_energy:+.3f} kcal/mol, repulsive_hotspots={n_repul_hot}"
-        + (f", Manning xi={manning_xi:.2f} ({100.0 * (manning_cond or 0.0):.0f}% condensed)." if manning_xi is not None else ".")
+        + (
+            f", Manning xi={manning_xi:.2f} ({100.0 * (manning_cond or 0.0):.0f}% condensed)."
+            if manning_xi is not None
+            else "."
+        )
     )
     return ElectrostaticsReport(
         pose_name=pose.name,

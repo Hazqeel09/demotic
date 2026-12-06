@@ -98,9 +98,7 @@ class ScoreFunction:
         param_db: ParameterDatabase | None = None,
     ) -> None:
         self._device = resolve_device(device)
-        self._param_db = (
-            param_db if param_db is not None else ParameterDatabase.get_default()
-        )
+        self._param_db = param_db if param_db is not None else ParameterDatabase.get_default()
         # Always construct a fresh ScoreFunction so caller weight edits never leak globally
         self._sfxn = _non_memoized_beta2016(self._device, self._param_db)
         if weights:
@@ -145,17 +143,11 @@ class ScoreFunction:
         return float(self._sfxn.get_weight(st))
 
     def weights(self) -> dict[str, float]:
-        return {
-            st.name: float(self._sfxn.get_weight(st))
-            for st in self._sfxn.all_score_types()
-        }
+        return {st.name: float(self._sfxn.get_weight(st)) for st in self._sfxn.all_score_types()}
 
     def _sfxn_for(self, pose_or_batch: Pose | PoseBatch) -> tmol.ScoreFunction:
         """Ensure score function device & param_db match the target pose/batch."""
-        if (
-            pose_or_batch.device == self._device
-            and pose_or_batch.param_db is self._param_db
-        ):
+        if pose_or_batch.device == self._device and pose_or_batch.param_db is self._param_db:
             return self._sfxn
         return ScoreFunction(
             device=pose_or_batch.device,
@@ -214,8 +206,7 @@ class ScoreFunction:
         out: list[ScoreBreakdown] = []
         for p_idx in range(batch.n_poses):
             terms = {
-                st.name: float(arr[p_idx])
-                for st, arr in zip(score_types, contribs_np, strict=True)
+                st.name: float(arr[p_idx]) for st, arr in zip(score_types, contribs_np, strict=True)
             }
             out.append(ScoreBreakdown(total=float(sum(terms.values())), terms=terms))
         return out
@@ -311,7 +302,9 @@ class ScoreFunction:
         energy = mod(coords).sum()
         energy.backward()
         if coords.grad is None:
-            raise RuntimeError("Autograd did not populate coordinate gradients during score_with_grad().")
+            raise RuntimeError(
+                "Autograd did not populate coordinate gradients during score_with_grad()."
+            )
         return float(energy.item()), coords.grad[0].detach().clone()
 
 

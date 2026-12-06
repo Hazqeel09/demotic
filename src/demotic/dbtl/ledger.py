@@ -35,7 +35,9 @@ from demotic.types import DemoticError
 from demotic.validation.certification import CertificationReport, certify
 
 CensoringKind = Literal["exact", "right_censored", "left_censored"]
-ReplicateKind = Literal["primary", "technical_replicate", "biological_replicate", "repeat_confirmation"]
+ReplicateKind = Literal[
+    "primary", "technical_replicate", "biological_replicate", "repeat_confirmation"
+]
 OutcomeStatus = Literal[
     "quantitative",
     "censored",
@@ -261,7 +263,14 @@ class AssayMeasurement:
             ostatus_s = None
         else:
             os_val = str(ostatus)
-            if os_val in ("quantitative", "censored", "no_detected_binding", "failed_expression", "assay_failed", "not_tested"):
+            if os_val in (
+                "quantitative",
+                "censored",
+                "no_detected_binding",
+                "failed_expression",
+                "assay_failed",
+                "not_tested",
+            ):
                 ostatus_s = os_val
             else:
                 raise ValueError(f"Invalid outcome_status {os_val!r}.")
@@ -274,12 +283,15 @@ class AssayMeasurement:
                 ionic_strength_m=float(cond_raw.get("ionic_strength_m", 0.15)),
                 buffer=str(cond_raw.get("buffer", "PBS")),
                 construct_id=str(cond_raw.get("construct_id", "wt")),
-                extra=dict(cond_raw.get("extra", {})) if isinstance(cond_raw.get("extra"), Mapping) else {},
+                extra=dict(cond_raw.get("extra", {}))
+                if isinstance(cond_raw.get("extra"), Mapping)
+                else {},
             )
         rep_kind_raw = str(d.get("replicate_kind", "primary"))
         rep_kind: ReplicateKind = (
             rep_kind_raw
-            if rep_kind_raw in ("primary", "technical_replicate", "biological_replicate", "repeat_confirmation")
+            if rep_kind_raw
+            in ("primary", "technical_replicate", "biological_replicate", "repeat_confirmation")
             else "primary"
         )
         return cls(
@@ -292,9 +304,7 @@ class AssayMeasurement:
             censoring=censor,
             outcome_status=ostatus_s,
             is_hit=None if d.get("is_hit") is None else bool(d["is_hit"]),
-            hit_threshold=(
-                None if d.get("hit_threshold") is None else float(d["hit_threshold"])
-            ),
+            hit_threshold=(None if d.get("hit_threshold") is None else float(d["hit_threshold"])),
             notes=str(d.get("notes", "")),
             timestamp_utc=str(d.get("timestamp_utc", _utc_now())),
             condition=cond_obj,
@@ -598,7 +608,9 @@ class DBTLLedger:
             design_id=str(design_id),
             round_id=int(round_id),
             sequence=str(sequence),
-            features={str(k): float(v) for k, v in (features or {}).items() if np.isfinite(float(v))},
+            features={
+                str(k): float(v) for k, v in (features or {}).items() if np.isfinite(float(v))
+            },
             failure_bucket=str(failure_bucket),
             generator_name=str(generator_name),
             in_silico_passed=bool(in_silico_passed),
@@ -799,7 +811,11 @@ class DBTLLedger:
             n_ndb = sum(1 for m in obs if m.resolved_outcome_status == "no_detected_binding")
             agg_val: float | None = None
             if quant_vals:
-                agg_val = float(np.median(quant_vals)) if aggregation == "median" else float(np.mean(quant_vals))
+                agg_val = (
+                    float(np.median(quant_vals))
+                    if aggregation == "median"
+                    else float(np.mean(quant_vals))
+                )
             out[key] = {
                 "design_id": key[0],
                 "condition_fingerprint": key[1],
@@ -836,7 +852,10 @@ class DBTLLedger:
         for idx, m in enumerate(self._assays):
             if m.assay_name != assay_name:
                 continue
-            if condition_fingerprint is not None and m.condition_fingerprint != condition_fingerprint:
+            if (
+                condition_fingerprint is not None
+                and m.condition_fingerprint != condition_fingerprint
+            ):
                 continue
             if lab_id is not None and m.lab_id != lab_id:
                 continue
@@ -957,7 +976,17 @@ class DBTLLedger:
             elif fname in METRIC_REGISTRY:
                 hib = bool(METRIC_REGISTRY.get(fname).higher_is_better)
             else:
-                low_prefixes = ("dg", "clash", "sap", "delta_unsat", "buns", "total_score", "rmsd", "kd", "ic50")
+                low_prefixes = (
+                    "dg",
+                    "clash",
+                    "sap",
+                    "delta_unsat",
+                    "buns",
+                    "total_score",
+                    "rmsd",
+                    "kd",
+                    "ic50",
+                )
                 hib = not fname.lower().startswith(low_prefixes)
 
             cert = certify(

@@ -96,21 +96,16 @@ class StructurePredictor(Protocol):
 def discover_predictors() -> dict[str, PredictorAvailability]:
     """Probe installed structure prediction engines in the current environment."""
     has_protenix = (
-        shutil.which("protenix") is not None
-        or importlib.util.find_spec("protenix") is not None
+        shutil.which("protenix") is not None or importlib.util.find_spec("protenix") is not None
     )
-    has_boltz = (
-        shutil.which("boltz") is not None
-        or importlib.util.find_spec("boltz") is not None
-    )
+    has_boltz = shutil.which("boltz") is not None or importlib.util.find_spec("boltz") is not None
     has_esmfold = (
         importlib.util.find_spec("transformers") is not None
         or importlib.util.find_spec("esm") is not None
         or shutil.which("esm-fold") is not None
     )
     has_chai = (
-        importlib.util.find_spec("chai_lab") is not None
-        or shutil.which("chai-lab") is not None
+        importlib.util.find_spec("chai_lab") is not None or shutil.which("chai-lab") is not None
     )
     return {
         "protenix": PredictorAvailability(
@@ -135,7 +130,9 @@ def discover_predictors() -> dict[str, PredictorAvailability]:
             available=has_esmfold,
             supports_monomer=True,
             supports_complex=False,
-            detail="transformers/esm ready" if has_esmfold else "Install `transformers` or `fair-esm` to enable.",
+            detail="transformers/esm ready"
+            if has_esmfold
+            else "Install `transformers` or `fair-esm` to enable.",
         ),
         "chai": PredictorAvailability(
             name="chai",
@@ -157,7 +154,8 @@ class CallablePredictorBackend:
         name: str = "custom_predictor",
         family: ModelFamily = "custom",
         monomer_fn: Callable[[str, str, int, DeviceLike], PredictedComplex] | None = None,
-        complex_fn: Callable[[Mapping[str, str], str, int, DeviceLike], PredictedComplex] | None = None,
+        complex_fn: Callable[[Mapping[str, str], str, int, DeviceLike], PredictedComplex]
+        | None = None,
     ) -> None:
         self._name = str(name)
         self._family: ModelFamily = family
@@ -184,7 +182,9 @@ class CallablePredictorBackend:
             return self._monomer_fn(sequence, name, seed, device)
         if self._complex_fn is not None:
             return self._complex_fn({"A": sequence}, name, seed, device)
-        raise NotImplementedError(f"Predictor {self._name!r} has no monomer_fn or complex_fn configured.")
+        raise NotImplementedError(
+            f"Predictor {self._name!r} has no monomer_fn or complex_fn configured."
+        )
 
     def predict_complex(
         self,
@@ -195,7 +195,9 @@ class CallablePredictorBackend:
         device: DeviceLike = "auto",
     ) -> PredictedComplex:
         if self._complex_fn is None:
-            raise NotImplementedError(f"Predictor {self._name!r} does not support multi-chain complexes.")
+            raise NotImplementedError(
+                f"Predictor {self._name!r} does not support multi-chain complexes."
+            )
         return self._complex_fn(chains, name, seed, device)
 
 
@@ -227,9 +229,13 @@ class DirectoryPredictorBackend:
 
     def _load(self, *, name: str, device: DeviceLike) -> PredictedComplex:
         if self.source_format == "boltz":
-            return load_boltz_complex(self.prediction_dir, model_index=self.model_index, device=device, name=name)
+            return load_boltz_complex(
+                self.prediction_dir, model_index=self.model_index, device=device, name=name
+            )
         if self.source_format == "chai":
-            return load_chai_complex(self.prediction_dir, model_index=self.model_index, device=device, name=name)
+            return load_chai_complex(
+                self.prediction_dir, model_index=self.model_index, device=device, name=name
+            )
         return load_alphafold_complex(self.prediction_dir, device=device, name=name)
 
     def predict_monomer(
@@ -262,12 +268,18 @@ def _safe_stem(name: str) -> str:
 def _validate_timeout(timeout_s: float | None) -> float | None:
     if timeout_s is None:
         return None
-    if isinstance(timeout_s, bool) or not math.isfinite(float(timeout_s)) or float(timeout_s) <= 0.0:
+    if (
+        isinstance(timeout_s, bool)
+        or not math.isfinite(float(timeout_s))
+        or float(timeout_s) <= 0.0
+    ):
         raise ValueError(f"timeout_s must be finite and > 0, got {timeout_s!r}.")
     return float(timeout_s)
 
 
-def _run_cli_with_pg_cleanup(cmd: Sequence[str], *, timeout_s: float | None, label: str) -> tuple[int, str, str]:
+def _run_cli_with_pg_cleanup(
+    cmd: Sequence[str], *, timeout_s: float | None, label: str
+) -> tuple[int, str, str]:
     """Run external predictor CLI in its own process group so timeouts/interrupts never leak GPU workers."""
     proc = subprocess.Popen(
         [str(x) for x in cmd],
@@ -395,15 +407,20 @@ class ProtenixBackend:
             cmd = [
                 self.cli_path,
                 subcommand,
-                "--input", str(inp_json),
-                "--out_dir", str(out_dir),
-                "--seeds", str(int(seed)),
+                "--input",
+                str(inp_json),
+                "--out_dir",
+                str(out_dir),
+                "--seeds",
+                str(int(seed)),
             ]
             if subcommand == "pred":
                 # Protenix 2.x: the JSON carries only sequences, so MSA support must be explicit.
                 cmd.extend(["--use_msa", str(bool(self.use_msa))])
             cmd.extend(self.extra_args)
-            rc, _out, err = _run_cli_with_pg_cleanup(cmd, timeout_s=self.timeout_s, label="Protenix")
+            rc, _out, err = _run_cli_with_pg_cleanup(
+                cmd, timeout_s=self.timeout_s, label="Protenix"
+            )
             if rc != 0:
                 raise RuntimeError(f"Protenix failed (exit {rc}): {err[:400]}")
             cifs = sorted(out_dir.rglob("*.cif"))
@@ -471,8 +488,10 @@ class BoltzBackend:
                 self.cli_path,
                 "predict",
                 str(fa),
-                "--out_dir", str(out_dir),
-                "--seed", str(int(seed)),
+                "--out_dir",
+                str(out_dir),
+                "--seed",
+                str(int(seed)),
                 *self.extra_args,
             ]
             rc, _out, err = _run_cli_with_pg_cleanup(cmd, timeout_s=self.timeout_s, label="Boltz")
@@ -487,7 +506,9 @@ class BoltzBackend:
 class ESMFoldBackend:
     """Fast single-chain pLM monomer folder via HuggingFace ``EsmForProteinFolding``."""
 
-    def __init__(self, *, model_id: str = "facebook/esmfold_v1", revision: str | None = None) -> None:
+    def __init__(
+        self, *, model_id: str = "facebook/esmfold_v1", revision: str | None = None
+    ) -> None:
         self.model_id = model_id
         self.revision = revision
         self._tokenizer = None
@@ -529,9 +550,15 @@ class ESMFoldBackend:
                     stacklevel=2,
                 )
             self._tokenizer = AutoTokenizer.from_pretrained(self.model_id, revision=self.revision)
-            self._model = EsmForProteinFolding.from_pretrained(self.model_id, revision=self.revision).to(dev).eval()
+            self._model = (
+                EsmForProteinFolding.from_pretrained(self.model_id, revision=self.revision)
+                .to(dev)
+                .eval()
+            )
         if self._tokenizer is None or self._model is None:
-            raise RuntimeError(f"ESMFold backend failed to initialize tokenizer/model for {self.model_id!r}.")
+            raise RuntimeError(
+                f"ESMFold backend failed to initialize tokenizer/model for {self.model_id!r}."
+            )
         seq_clean = "".join(c for c in sequence.strip().upper() if c.isalpha())
         tok = self._tokenizer([seq_clean], return_tensors="pt", add_special_tokens=False)
         tok = {k: v.to(dev) for k, v in tok.items()}
@@ -545,7 +572,8 @@ class ESMFoldBackend:
             .detach()
             .cpu()
             .numpy()
-            if hasattr(outputs, "predicted_aligned_error") and outputs.predicted_aligned_error is not None
+            if hasattr(outputs, "predicted_aligned_error")
+            and outputs.predicted_aligned_error is not None
             else None
         )
         return PredictedComplex(
@@ -553,7 +581,9 @@ class ESMFoldBackend:
             pae=np.asarray(pae_t, dtype=np.float64) if pae_t is not None else None,
             plddt=np.asarray(plddt_t, dtype=np.float64),
             source="esmfold",
-            ptm=float(outputs.ptm.item()) if hasattr(outputs, "ptm") and outputs.ptm is not None else None,
+            ptm=float(outputs.ptm.item())
+            if hasattr(outputs, "ptm") and outputs.ptm is not None
+            else None,
             metadata={"model_id": self.model_id, "seed": seed},
         )
 
@@ -765,13 +795,31 @@ class ChaiBackend:
                     finite_p = plddt[np.isfinite(plddt)]
                     if finite_p.size > 0 and float(np.max(finite_p)) <= 1.0:
                         plddt = plddt * 100.0
-                ptm_arr = np.asarray(data["ptm"], dtype=np.float64).reshape(-1) if "ptm" in data else np.array([])
-                iptm_arr = np.asarray(data["iptm"], dtype=np.float64).reshape(-1) if "iptm" in data else np.array([])
-                ptm = float(ptm_arr[0]) if ptm_arr.size > 0 and math.isfinite(float(ptm_arr[0])) else None
-                iptm = float(iptm_arr[0]) if iptm_arr.size > 0 and math.isfinite(float(iptm_arr[0])) else None
+                ptm_arr = (
+                    np.asarray(data["ptm"], dtype=np.float64).reshape(-1)
+                    if "ptm" in data
+                    else np.array([])
+                )
+                iptm_arr = (
+                    np.asarray(data["iptm"], dtype=np.float64).reshape(-1)
+                    if "iptm" in data
+                    else np.array([])
+                )
+                ptm = (
+                    float(ptm_arr[0])
+                    if ptm_arr.size > 0 and math.isfinite(float(ptm_arr[0]))
+                    else None
+                )
+                iptm = (
+                    float(iptm_arr[0])
+                    if iptm_arr.size > 0 and math.isfinite(float(iptm_arr[0]))
+                    else None
+                )
 
         if pae is None:
-            pae_cands = sorted(out_dir.rglob(f"pae*model_idx_{idx}*.npz")) or sorted(out_dir.rglob("pae*.npz"))
+            pae_cands = sorted(out_dir.rglob(f"pae*model_idx_{idx}*.npz")) or sorted(
+                out_dir.rglob("pae*.npz")
+            )
             if pae_cands:
                 with np.load(pae_cands[0], allow_pickle=False) as z:
                     key = "pae" if "pae" in z else next(iter(z.keys()), None)
@@ -781,7 +829,9 @@ class ChaiBackend:
                             pae = pae[0]
 
         if plddt is None:
-            plddt_cands = sorted(out_dir.rglob(f"plddt*model_idx_{idx}*.npz")) or sorted(out_dir.rglob("plddt*.npz"))
+            plddt_cands = sorted(out_dir.rglob(f"plddt*model_idx_{idx}*.npz")) or sorted(
+                out_dir.rglob("plddt*.npz")
+            )
             if plddt_cands:
                 with np.load(plddt_cands[0], allow_pickle=False) as z:
                     key = "plddt" if "plddt" in z else next(iter(z.keys()), None)
@@ -818,7 +868,9 @@ class ChaiBackend:
                 out_dir.mkdir(parents=True, exist_ok=True)
                 fa = out_dir / f"{safe_name}.fasta"
             else:
-                tdir = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="demotic_chai_")))
+                tdir = Path(
+                    stack.enter_context(tempfile.TemporaryDirectory(prefix="demotic_chai_"))
+                )
                 fa = tdir / f"{safe_name}.fasta"
                 out_dir = tdir / "out"
 
@@ -841,14 +893,18 @@ class ChaiBackend:
                     device_str=dev_str,
                 )
                 cmd = [py_exec, "-c", script]
-                rc, _out, err = _run_cli_with_pg_cleanup(cmd, timeout_s=self.timeout_s, label="Chai-1 (Python API)")
+                rc, _out, err = _run_cli_with_pg_cleanup(
+                    cmd, timeout_s=self.timeout_s, label="Chai-1 (Python API)"
+                )
                 if rc != 0:
                     raise RuntimeError(f"Chai-1 Python API failed (exit {rc}): {err[:400]}")
                 seed_forwarded = True
                 mode = "python_api"
             else:
                 cmd = [self.cli_path, "fold", str(fa), str(out_dir), *self.extra_args]
-                rc, _out, err = _run_cli_with_pg_cleanup(cmd, timeout_s=self.timeout_s, label="Chai-1")
+                rc, _out, err = _run_cli_with_pg_cleanup(
+                    cmd, timeout_s=self.timeout_s, label="Chai-1"
+                )
                 if rc != 0:
                     raise RuntimeError(f"Chai-1 failed (exit {rc}): {err[:400]}")
                 seed_forwarded = False

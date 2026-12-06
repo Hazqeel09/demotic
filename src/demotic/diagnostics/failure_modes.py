@@ -127,14 +127,20 @@ def diagnose_failure_bucket(
     """
     iface = interface_report or (diagnostic.interface_report if diagnostic else None)
     conf = confidence or (diagnostic.confidence_report if diagnostic else None)
-    name = diagnostic.pose_name if (diagnostic is not None and design_name == "design") else design_name
+    name = (
+        diagnostic.pose_name
+        if (diagnostic is not None and design_name == "design")
+        else design_name
+    )
 
     triggered: list[tuple[FailureBucket, str]] = []
     evidence: dict[str, object] = {}
 
     # 1. Fails to fold alone (monomer stability / pre-organization)
     if monomer is not None:
-        mono_rep = monomer.monomer_stability if isinstance(monomer, BoundVsUnboundReport) else monomer
+        mono_rep = (
+            monomer.monomer_stability if isinstance(monomer, BoundVsUnboundReport) else monomer
+        )
         evidence["monomer_verdict"] = mono_rep.verdict
         if mono_rep.verdict == "unstable_or_misfolded":
             triggered.append(("fails_to_fold_alone", mono_rep.explanation))
@@ -171,10 +177,15 @@ def diagnose_failure_bucket(
     if iface is not None:
         evidence["dG_separated"] = round(iface.dG_separated, 2)
         if iface.dG_separated > max_dg_separated:
-            weak_reasons.append(f"dG_separated={iface.dG_separated:.2f} > {max_dg_separated:.1f} REU")
+            weak_reasons.append(
+                f"dG_separated={iface.dG_separated:.2f} > {max_dg_separated:.1f} REU"
+            )
     if weak_reasons:
         triggered.append(
-            ("low_confidence_or_weak_binding", "Weak binding signal: " + "; ".join(weak_reasons) + ".")
+            (
+                "low_confidence_or_weak_binding",
+                "Weak binding signal: " + "; ".join(weak_reasons) + ".",
+            )
         )
 
     # 4. Docks but packs badly (Sc / packstat / dBUNS / clashes)
@@ -189,10 +200,15 @@ def diagnose_failure_bucket(
     if diagnostic is not None:
         evidence["clashscore"] = round(diagnostic.clash_report.clashscore, 2)
         if diagnostic.clash_report.clashscore > max_clashscore:
-            pack_reasons.append(f"high clashscore={diagnostic.clash_report.clashscore:.1f} > {max_clashscore:.1f}")
+            pack_reasons.append(
+                f"high clashscore={diagnostic.clash_report.clashscore:.1f} > {max_clashscore:.1f}"
+            )
     if pack_reasons:
         triggered.append(
-            ("docks_but_packs_badly", "Interface packing/steric issues: " + "; ".join(pack_reasons) + ".")
+            (
+                "docks_but_packs_badly",
+                "Interface packing/steric issues: " + "; ".join(pack_reasons) + ".",
+            )
         )
 
     # 5. High draw-to-draw variance / instability
@@ -211,7 +227,10 @@ def diagnose_failure_bucket(
             var_reasons.append(f"high multi-draw confidence IQR={iqr:.3f} > {max_sample_iqr:.2f}")
     if var_reasons:
         triggered.append(
-            ("high_variance_unstable", "Unstable draw distribution: " + "; ".join(var_reasons) + ".")
+            (
+                "high_variance_unstable",
+                "Unstable draw distribution: " + "; ".join(var_reasons) + ".",
+            )
         )
 
     # 6. Developability or specificity veto
@@ -228,10 +247,15 @@ def diagnose_failure_bucket(
         if dev.sap_positive_sum_5a > 80.0:
             dev_reasons.append(f"high aggregation patch SAP_5A={dev.sap_positive_sum_5a:.1f}")
         if dev.n_exposed_high_risk_liabilities >= 2:
-            dev_reasons.append(f"{dev.n_exposed_high_risk_liabilities} exposed high-risk chemical liabilities")
+            dev_reasons.append(
+                f"{dev.n_exposed_high_risk_liabilities} exposed high-risk chemical liabilities"
+            )
     if dev_reasons:
         triggered.append(
-            ("developability_or_specificity_veto", "Developability/selectivity block: " + "; ".join(dev_reasons) + ".")
+            (
+                "developability_or_specificity_veto",
+                "Developability/selectivity block: " + "; ".join(dev_reasons) + ".",
+            )
         )
 
     if not triggered:
@@ -421,11 +445,36 @@ def _gate_name_to_pillar(gate_name: str) -> FailurePillar | None:
         return "folding_stability"
     if tokens & {"epitope", "dockq", "hotspot", "hotspots", "paratope"}:
         return "epitope_targeting"
-    if tokens & {"sap", "agg", "aggregation", "liab", "liability", "liabilities", "tap", "spec", "specificity", "self", "dev", "developability", "charge", "viscosity"}:
+    if tokens & {
+        "sap",
+        "agg",
+        "aggregation",
+        "liab",
+        "liability",
+        "liabilities",
+        "tap",
+        "spec",
+        "specificity",
+        "self",
+        "dev",
+        "developability",
+        "charge",
+        "viscosity",
+    }:
         return "developability_specificity"
     if tokens & {"sc", "pack", "packstat", "clash", "clashscore", "buns", "dbuns", "hbonds"}:
         return "interface_packing"
-    if tokens & {"ipsae", "pdockq", "pdockq2", "iptm", "dg", "affinity", "binding", "bind", "interface"}:
+    if tokens & {
+        "ipsae",
+        "pdockq",
+        "pdockq2",
+        "iptm",
+        "dg",
+        "affinity",
+        "binding",
+        "bind",
+        "interface",
+    }:
         return "interface_binding"
     return None
 
@@ -448,7 +497,9 @@ def attribute_failures(
     from demotic.diagnostics.campaign import CampaignReport
     from demotic.diagnostics.campaign_schema import CanonicalCampaignArtifact, DesignResult
 
-    records: list[tuple[str, set[FailurePillar], str, str, bool]] = []  # (id, pillars, primary_bucket, detail, is_pass)
+    records: list[
+        tuple[str, set[FailurePillar], str, str, bool]
+    ] = []  # (id, pillars, primary_bucket, detail, is_pass)
     resolved_name = cohort_name or "cohort"
 
     if isinstance(cohort, CanonicalCampaignArtifact):
@@ -481,9 +532,15 @@ def attribute_failures(
                 pillars.add(_BUCKET_TO_PILLAR[pb])
             # Detect under-measurement explicitly (including 0-draw passes!)
             has_enough_draws = bool(item.draws) and item.min_draws_across_metrics >= eff_min_draws
-            if item.verdict == "under_measured" or (item.verdict in ("pass", "near_miss") and not has_enough_draws):
+            if item.verdict == "under_measured" or (
+                item.verdict in ("pass", "near_miss") and not has_enough_draws
+            ):
                 pillars.add("under_measurement_or_variance")
-            if require_cross_family and item.verdict == "pass" and item.n_distinct_predictor_families < 2:
+            if (
+                require_cross_family
+                and item.verdict == "pass"
+                and item.n_distinct_predictor_families < 2
+            ):
                 pillars.add("under_measurement_or_variance")
             for gname, gstat in item.gates.items():
                 if gstat != "failed":
@@ -562,7 +619,9 @@ def attribute_failures(
     causes.sort(key=lambda c: (-c.n_affected, -c.sole_blocker_count, c.pillar))
     dom = causes[0].pillar if causes else None
     if dom is None:
-        summary = f"All {n_total}/{n_total} designs in `{resolved_name}` clear every failure pillar."
+        summary = (
+            f"All {n_total}/{n_total} designs in `{resolved_name}` clear every failure pillar."
+        )
     else:
         top = causes[0]
         summary = (

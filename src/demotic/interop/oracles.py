@@ -184,7 +184,11 @@ ORACLE_REGISTRY: dict[str, OracleRegistryEntry] = {
         version="1.0.0",
         category="physics",
         description="CellGemma closed-loop virtual-cell-to-structure co-design (Trojan-horse safety, BSB penetration, escape interception) & Pearson-Delta benchmark gate.",
-        required_controls=("population_average_baseline", "healthy_vital_organ_counterfactual", "bsb_transport_ceiling"),
+        required_controls=(
+            "population_average_baseline",
+            "healthy_vital_organ_counterfactual",
+            "bsb_transport_ceiling",
+        ),
     ),
 }
 
@@ -344,7 +348,9 @@ def run_domain_oracle(
             "n_ca_clashes": m.n_ca_clashes,
             "n_two_link_violations": m.n_two_link_violations,
             "rg_A": round(m.rg_A, 4),
-            "l_chirality_fraction": None if m.l_chirality_fraction is None else round(m.l_chirality_fraction, 4),
+            "l_chirality_fraction": None
+            if m.l_chirality_fraction is None
+            else round(m.l_chirality_fraction, 4),
         }
         certs = [m.kinematics_certificate.to_dict(), m.steric_certificate.to_dict()]
         input_digest = canonical_sha256({"pose_sha": hash_pose(pose)})
@@ -359,7 +365,9 @@ def run_domain_oracle(
         t_chains = cfg.get("target_chains")
         b_chains = cfg.get("binder_chains")
         if not t_chains or not b_chains:
-            raise ValueError("oracle 'site_clearance' requires config keys 'target_chains' and 'binder_chains'.")
+            raise ValueError(
+                "oracle 'site_clearance' requires config keys 'target_chains' and 'binder_chains'."
+            )
         rep = check_site_steric_clearance(
             pose,
             target_chains=t_chains,
@@ -370,11 +378,15 @@ def run_domain_oracle(
         )
         allow_soft = bool(cfg.get("allow_soft_clash_on_raw", False))
         passed = (rep.verdict == "clear") or (allow_soft and not rep.physically_impossible)
-        if rep.n_contacted_forbidden_residues > int(cfg.get("max_forbidden_residues", 0)) and cfg.get("forbidden_residues"):
+        if rep.n_contacted_forbidden_residues > int(
+            cfg.get("max_forbidden_residues", 0)
+        ) and cfg.get("forbidden_residues"):
             passed = False
         verdict = "passed" if passed else "failed"
         metrics = {
-            "min_distance_A": round(rep.min_distance_A, 4) if math.isfinite(rep.min_distance_A) else None,
+            "min_distance_A": round(rep.min_distance_A, 4)
+            if math.isfinite(rep.min_distance_A)
+            else None,
             "max_interpenetration_A": round(rep.max_interpenetration_A, 4),
             "n_vdw_clashes": rep.n_vdw_clashes,
             "n_hard_overlaps": rep.n_hard_overlaps,
@@ -382,7 +394,9 @@ def run_domain_oracle(
             "clearance_verdict": rep.verdict,
         }
         warnings_list.extend(rep.warnings)
-        input_digest = canonical_sha256({"pose_sha": hash_pose(pose), "t": list(t_chains), "b": list(b_chains)})
+        input_digest = canonical_sha256(
+            {"pose_sha": hash_pose(pose), "t": list(t_chains), "b": list(b_chains)}
+        )
         summary = f"Oracle `site_clearance` {verdict.upper()}: {rep.summary}"
 
     elif oracle_id == "interface_quality":
@@ -390,7 +404,9 @@ def run_domain_oracle(
             raise ValueError("oracle 'interface_quality' requires `pose`.")
         interface_spec = str(cfg.get("interface", ""))
         if not interface_spec:
-            raise ValueError("oracle 'interface_quality' requires config key 'interface' (e.g. 'E_I').")
+            raise ValueError(
+                "oracle 'interface_quality' requires config key 'interface' (e.g. 'E_I')."
+            )
         ia = InterfaceAnalyzer(
             interface_spec,
             pack_separated=bool(cfg.get("pack_separated", False)),
@@ -400,7 +416,11 @@ def run_domain_oracle(
         min_sc = float(cfg.get("min_sc", 0.55))
         max_dg = float(cfg.get("max_dG_separated", -5.0))
         min_dsasa = float(cfg.get("min_dSASA", 600.0))
-        passed = (irep.sc_value >= min_sc) and (irep.dG_separated <= max_dg) and (irep.dSASA_int >= min_dsasa)
+        passed = (
+            (irep.sc_value >= min_sc)
+            and (irep.dG_separated <= max_dg)
+            and (irep.dSASA_int >= min_dsasa)
+        )
         verdict = "passed" if passed else "failed"
         metrics = {
             "dG_separated": round(irep.dG_separated, 4),
@@ -479,8 +499,12 @@ def run_domain_oracle(
         verdict = "passed" if passed else "failed"
         metrics = {
             "cohort_single_draw_icc": None if c_icc is None else round(c_icc, 4),
-            "cohort_within_std": None if erep.cohort_within_std is None else round(erep.cohort_within_std, 5),
-            "mean_seed_icc1": None if erep.mean_seed_icc1 is None else round(erep.mean_seed_icc1, 4),
+            "cohort_within_std": None
+            if erep.cohort_within_std is None
+            else round(erep.cohort_within_std, 5),
+            "mean_seed_icc1": None
+            if erep.mean_seed_icc1 is None
+            else round(erep.mean_seed_icc1, 4),
             "sampling_recommendation": erep.sampling_recommendation,
             "recommended_draws_k": erep.recommended_draws_for_target_reliability,
         }
@@ -499,7 +523,11 @@ def run_domain_oracle(
             scorer_error_eps=cfg.get("scorer_error_eps"),
         )
         passed = cert.verdict in ("certified", "warning")
-        verdict = "passed" if cert.verdict == "certified" else ("warning" if cert.verdict == "warning" else "failed")
+        verdict = (
+            "passed"
+            if cert.verdict == "certified"
+            else ("warning" if cert.verdict == "warning" else "failed")
+        )
         metrics = dict(cert.metrics)
         certs = [cert.to_dict()]
         input_digest = canonical_sha256(cfg)
@@ -522,7 +550,9 @@ def run_domain_oracle(
             **{k: round(v, 4) for k, v in brep.metrics_evaluated.items()},
         }
         certs = [brep.funnel_certificate.to_dict()]
-        input_digest = canonical_sha256({"pose_sha": hash_pose(pose) if pose is not None else None, "cfg": cfg})
+        input_digest = canonical_sha256(
+            {"pose_sha": hash_pose(pose) if pose is not None else None, "cfg": cfg}
+        )
         summary = f"Oracle `bindcraft_filters` {verdict.upper()}: {brep.summary}"
 
     elif oracle_id == "clinical_pk_window":
@@ -571,7 +601,9 @@ def run_domain_oracle(
     elif oracle_id == "orthogonal_selector":
         cands = cfg.get("candidates")
         if not isinstance(cands, Mapping) or len(cands) < 2:
-            raise ValueError("oracle 'orthogonal_selector' requires config['candidates'] mapping >= 2 structures.")
+            raise ValueError(
+                "oracle 'orthogonal_selector' requires config['candidates'] mapping >= 2 structures."
+            )
         srep = rerank_multimodel_candidates(
             cands,
             neural_confidences=cfg.get("neural_confidences"),
@@ -633,7 +665,9 @@ def run_domain_oracle(
             for c in (prep.crn_certificate, prep.minimax_certificate, prep.evalue_certificate)
             if c is not None
         ]
-        input_digest = canonical_sha256({"protocol_sha256": prep.protocol_sha256, "n": prep.n_paired})
+        input_digest = canonical_sha256(
+            {"protocol_sha256": prep.protocol_sha256, "n": prep.n_paired}
+        )
         summary = f"Oracle `preregistered_comparison` {verdict.upper()}: {prep.summary}"
 
     elif oracle_id == "manuscript_claim_audit":
@@ -681,10 +715,16 @@ def run_domain_oracle(
             }
             certs = [
                 c.to_dict()
-                for c in (brep.split_leakage_certificate, brep.minimax_certificate, brep.fidelity_certificate)
+                for c in (
+                    brep.split_leakage_certificate,
+                    brep.minimax_certificate,
+                    brep.fidelity_certificate,
+                )
                 if c is not None
             ]
-            input_digest = canonical_sha256({"mode": "benchmark", "n_p": brep.n_perturbations, "n_g": brep.n_genes})
+            input_digest = canonical_sha256(
+                {"mode": "benchmark", "n_p": brep.n_perturbations, "n_g": brep.n_genes}
+            )
             summary = f"Oracle `virtual_cell_codesign` {verdict.upper()}: {brep.summary}"
         else:
             tumor_cs = encode_cell_sentence(
@@ -724,7 +764,11 @@ def run_domain_oracle(
                 min_engageable_tpm=min_tpm,
             )
             pen_ok = crep.post_penetration_um_by_modality[crep.recommended_modality] >= vessel_um
-            passed = (not crep.trojan_horse_off_tumor_flag) and pen_ok and (crep.post_tumor_tpm >= min_tpm)
+            passed = (
+                (not crep.trojan_horse_off_tumor_flag)
+                and pen_ok
+                and (crep.post_tumor_tpm >= min_tpm)
+            )
             verdict = "passed" if passed else "failed"
             metrics = {
                 "mode": "codesign_loop",
@@ -737,7 +781,9 @@ def run_domain_oracle(
                 "bsb_collapse_detected": crep.bsb_collapse_detected,
                 "recommended_modality": crep.recommended_modality,
                 "preemptive_bispecific_partners": list(crep.preemptive_bispecific_partners),
-                "immunogenicity_amplification_factor": round(crep.immunogenicity_amplification_factor, 3),
+                "immunogenicity_amplification_factor": round(
+                    crep.immunogenicity_amplification_factor, 3
+                ),
             }
             certs = [
                 c.to_dict()
@@ -749,11 +795,15 @@ def run_domain_oracle(
                 )
                 if c is not None
             ]
-            input_digest = canonical_sha256({"mode": "codesign", "target": crep.target_gene, "strategy": crep.strategy})
+            input_digest = canonical_sha256(
+                {"mode": "codesign", "target": crep.target_gene, "strategy": crep.strategy}
+            )
             summary = f"Oracle `virtual_cell_codesign` {verdict.upper()}: {crep.summary}"
 
     if budget_limit is not None and budget_used > int(budget_limit):
-        raise RuntimeError(f"Oracle {oracle_id!r} exceeded budget_limit={budget_limit} (used {budget_used}).")
+        raise RuntimeError(
+            f"Oracle {oracle_id!r} exceeded budget_limit={budget_limit} (used {budget_used})."
+        )
 
     # Build canonical payload first to compute deterministic artifact_digest
     provisional = OracleEvidenceBundle(
@@ -798,6 +848,10 @@ def run_domain_oracle(
         warnings=provisional.warnings,
         provenance=capture_provenance(
             input_sha256=art_digest[:16],
-            parameters={"oracle_id": oracle_id, "passed": passed, "sealed_holdout": bool(sealed_holdout)},
+            parameters={
+                "oracle_id": oracle_id,
+                "passed": passed,
+                "sealed_holdout": bool(sealed_holdout),
+            },
         ),
     )

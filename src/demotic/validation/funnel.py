@@ -44,9 +44,15 @@ class FunnelRung:
     keep_fraction: float | None = None  # optional override of 1 / eta
     keep_top_k: int | None = None  # optional explicit cap
     threshold: float | None = None  # optional noise-aware score floor/ceiling
-    acceptance: AcceptanceMode | None = None  # overrides funnel default (e.g. "any_max" at rung 1, "mean" later)
-    sigma_w: float | None = None  # within-design draw std sigma_w (from check_reproducibility / ICC)
-    z_margin: float = 1.645  # noise tolerance multiplier: advances if stat >= threshold - z * sigma_w
+    acceptance: AcceptanceMode | None = (
+        None  # overrides funnel default (e.g. "any_max" at rung 1, "mean" later)
+    )
+    sigma_w: float | None = (
+        None  # within-design draw std sigma_w (from check_reproducibility / ICC)
+    )
+    z_margin: float = (
+        1.645  # noise tolerance multiplier: advances if stat >= threshold - z * sigma_w
+    )
 
     def effective_threshold(self, *, higher_is_better: bool = True) -> float | None:
         """Compute noise-adjusted threshold ``theta - z * sigma_w`` (or ``+`` for lower-is-better)."""
@@ -138,7 +144,7 @@ def _exact_even_median_cdf(z: float, k: int) -> float:
             return 0.0
         sf_u = 1.0 - fu
         sf_2 = 1.0 - f2
-        inner = max(0.0, sf_u ** m - sf_2 ** m)
+        inner = max(0.0, sf_u**m - sf_2**m)
         return coeff * (fu ** (m - 1)) * float(norm.pdf(u)) * inner
 
     lo = min(z - 10.0, -10.0)
@@ -201,7 +207,7 @@ def plan_funnel(
             if acc == "any_max":
                 # Exact P(all k draws miss threshold) = Phi((t - mu)/sw)^k
                 p_single_miss = float(norm.cdf(z_single))
-                fnr = float(p_single_miss ** k)
+                fnr = float(p_single_miss**k)
             elif acc == "median":
                 if k == 1:
                     fnr = float(norm.cdf(z_single))
@@ -252,7 +258,9 @@ def plan_funnel(
     # Winner's curse audit: warn if funnel terminates on `any_max` (max-of-k) without confirmation
     last_stat = stats[-1]
     if last_stat.acceptance == "any_max" and last_stat.total_draws > 1:
-        infl = expected_max_inflation(sw, k=last_stat.total_draws, n_candidates=max(1, int(n_candidates)))
+        infl = expected_max_inflation(
+            sw, k=last_stat.total_draws, n_candidates=max(1, int(n_candidates))
+        )
         warnings.append(
             f"Winner's curse warning: final rung `{last_stat.rung_name}` uses `acceptance='any_max'` "
             f"over k={last_stat.total_draws} draw(s) without a downstream `mean`/`lcb` confirmation rung "
@@ -416,7 +424,10 @@ class SuccessiveHalvingFunnel:
             for cid in active:
                 existing = draws_by_id[cid]
                 needed = max(0, rung.total_draws - len(existing))
-                cid_salt = int.from_bytes(hashlib.sha256(str(cid).encode("utf-8")).digest()[:4], "big") % 100_003
+                cid_salt = (
+                    int.from_bytes(hashlib.sha256(str(cid).encode("utf-8")).digest()[:4], "big")
+                    % 100_003
+                )
                 for d_i in range(needed):
                     seed_val = self.base_seed + cid_salt * 997 + (len(existing) * 1009) + d_i * 37
                     val = float(self.draw_fn(cand_map[cid], seed_val))
@@ -436,8 +447,17 @@ class SuccessiveHalvingFunnel:
                     continue
                 survivors_after_veto.append(cid)
 
-            scored = [(cid, self._rank_value(draws_by_id[cid], mode=rung_mode)) for cid in survivors_after_veto]
-            scored.sort(key=lambda pair: (math.isfinite(pair[1]), sign * pair[1] if math.isfinite(pair[1]) else -float("inf")), reverse=True)
+            scored = [
+                (cid, self._rank_value(draws_by_id[cid], mode=rung_mode))
+                for cid in survivors_after_veto
+            ]
+            scored.sort(
+                key=lambda pair: (
+                    math.isfinite(pair[1]),
+                    sign * pair[1] if math.isfinite(pair[1]) else -float("inf"),
+                ),
+                reverse=True,
+            )
 
             is_last = r_idx == len(self.rungs) - 1
             if rung.keep_top_k is not None:
@@ -519,7 +539,9 @@ class MaxInflationReport:
     p90_within_design_inflation: float
     p95_within_design_inflation: float
     p95_cohort_max_inflation: float
-    shrinkage_reliability: float | None  # sigma_b^2 / (sigma_b^2 + sigma_w^2 / k) when sigma_between given
+    shrinkage_reliability: (
+        float | None
+    )  # sigma_b^2 / (sigma_b^2 + sigma_w^2 / k) when sigma_between given
     recommended_min_confirm_draws: int
     explanation: str
 
@@ -654,7 +676,9 @@ class CandidateConfirmation:
     mean_score: float | None
     std_score: float | None
     lcb_score: float | None
-    regression_delta: float | None  # confirm_mean - initial_draw (oriented: negative = regressed toward mean)
+    regression_delta: (
+        float | None
+    )  # confirm_mean - initial_draw (oriented: negative = regressed toward mean)
     draws: tuple[float, ...]
     reason: str
 
@@ -667,7 +691,9 @@ class CandidateConfirmation:
             "mean_score": None if self.mean_score is None else round(self.mean_score, 4),
             "std_score": None if self.std_score is None else round(self.std_score, 4),
             "lcb_score": None if self.lcb_score is None else round(self.lcb_score, 4),
-            "regression_delta": None if self.regression_delta is None else round(self.regression_delta, 4),
+            "regression_delta": None
+            if self.regression_delta is None
+            else round(self.regression_delta, 4),
             "draws": [round(x, 4) for x in self.draws],
             "reason": self.reason,
         }
@@ -772,7 +798,9 @@ def screen_and_confirm(
     else:
         min_d = int(min_confirm_draws)
         if min_d < 2:
-            raise ValueError(f"min_confirm_draws must be >= 2 to prevent single-draw confirmation; got {min_d}.")
+            raise ValueError(
+                f"min_confirm_draws must be >= 2 to prevent single-draw confirmation; got {min_d}."
+            )
     if not (0.0 < float(alpha) < 0.5):
         raise ValueError(f"alpha must be in (0, 0.5), got {alpha}.")
     if not math.isfinite(float(screen_z_margin)) or float(screen_z_margin) < 0.0:
@@ -784,7 +812,11 @@ def screen_and_confirm(
 
     sign = 1.0 if higher_is_better else -1.0
     tgt = float(target_threshold)
-    scr_thr = (tgt - float(screen_z_margin) * sw) if higher_is_better else (tgt + float(screen_z_margin) * sw)
+    scr_thr = (
+        (tgt - float(screen_z_margin) * sw)
+        if higher_is_better
+        else (tgt + float(screen_z_margin) * sw)
+    )
 
     # Normalize input draws per candidate (rejecting bools so True/False never silently become 1.0/0.0!)
     parsed: dict[str, list[float]] = {}
@@ -826,9 +858,14 @@ def screen_and_confirm(
             # Split-sample confirmation: collect >= max(2, min_d) independent draws so
             # the biased screening draw that triggered selection is NEVER reused in confirmation inference!
             needed = max(min_d, 2) if split_sample_confirmation else (min_d - len(all_draws))
-            cid_salt = int.from_bytes(hashlib.sha256(str(cid).encode("utf-8")).digest()[:4], "big") % 100_003
+            cid_salt = (
+                int.from_bytes(hashlib.sha256(str(cid).encode("utf-8")).digest()[:4], "big")
+                % 100_003
+            )
             for j in range(needed):
-                seed_val = int(base_seed) + cid_salt * 997 + c_idx * 1009 + (len(all_draws) + j) * 37
+                seed_val = (
+                    int(base_seed) + cid_salt * 997 + c_idx * 1009 + (len(all_draws) + j) * 37
+                )
                 nv = float(draw_fn(cid, seed_val))
                 if math.isfinite(nv):
                     fresh_confirm_draws.append(nv)
@@ -976,9 +1013,7 @@ def screen_and_confirm(
             else:
                 status = "rejected"
                 rejected_ids.append(cid)
-                reason = (
-                    f"Failed noise-tolerant screening gate ({init_best:.4f} vs screen={scr_thr:.4f})."
-                )
+                reason = f"Failed noise-tolerant screening gate ({init_best:.4f} vs screen={scr_thr:.4f})."
         else:
             mean_passes = (sign * mean_v) >= (sign * tgt)
             lcb_passes = lcb_v is not None and (sign * lcb_v) >= (sign * tgt)
@@ -1027,7 +1062,11 @@ def screen_and_confirm(
             )
         )
 
-    under_drawn_prov = [c.candidate_id for c in details if c.status == "provisional_needs_confirmation" and c.n_draws < min_d]
+    under_drawn_prov = [
+        c.candidate_id
+        for c in details
+        if c.status == "provisional_needs_confirmation" and c.n_draws < min_d
+    ]
     if under_drawn_prov and draw_fn is None:
         warnings.append(
             f"{len(under_drawn_prov)} candidate(s) cleared the screening gate with < {min_d} draws and "
@@ -1044,15 +1083,15 @@ def screen_and_confirm(
     fwer_cert = None
     attain_cert = None
     if fwer_margin is not None and (
-        isinstance(fwer_margin, bool) or not math.isfinite(float(fwer_margin)) or float(fwer_margin) <= 0.0
+        isinstance(fwer_margin, bool)
+        or not math.isfinite(float(fwer_margin))
+        or float(fwer_margin) <= 0.0
     ):
         raise ValueError(f"fwer_margin must be finite and > 0, got {fwer_margin!r}.")
     if sw > 0.0:
         from demotic.theorems import certify_attainability, certify_fwer_draws
 
-        active_cands = [
-            c for c in details if c.mean_score is not None and c.n_draws > 0
-        ]
+        active_cands = [c for c in details if c.mean_score is not None and c.n_draws > 0]
         surviving_cands = [
             c for c in active_cands if c.status in ("confirmed", "provisional_needs_confirmation")
         ]
@@ -1233,4 +1272,3 @@ def evaluate_joint_hit_probability(
     thresholds = norm.ppf(np.clip(p_ord, 1e-12, 1.0 - 1e-12))
     any_hit = np.any(z_corr <= thresholds[None, :], axis=1)
     return float(np.mean(any_hit))
-

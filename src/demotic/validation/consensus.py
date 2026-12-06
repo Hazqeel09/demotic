@@ -69,7 +69,9 @@ class PredictorConsensusReport:
     max_spread: float
     js_divergence: float | None
     disagreement_flag: bool
-    verdict: Literal["consensus_high", "consensus_moderate", "consensus_low", "predictor_disagreement"]
+    verdict: Literal[
+        "consensus_high", "consensus_moderate", "consensus_low", "predictor_disagreement"
+    ]
     explanation: str
     provenance: ProvenanceStamp | None = None
     warnings: list[str] = field(default_factory=list)
@@ -88,7 +90,9 @@ class PredictorConsensusReport:
             ),
             "consensus_score": round(self.consensus_score, 4),
             "per_predictor_raw": {k: round(v, 4) for k, v in self.per_predictor_raw.items()},
-            "per_predictor_calibrated": {k: round(v, 4) for k, v in self.per_predictor_calibrated.items()},
+            "per_predictor_calibrated": {
+                k: round(v, 4) for k, v in self.per_predictor_calibrated.items()
+            },
             "predictor_weights": {k: round(v, 4) for k, v in self.predictor_weights.items()},
             "max_spread": round(self.max_spread, 4),
             "js_divergence": None if self.js_divergence is None else round(self.js_divergence, 4),
@@ -101,7 +105,9 @@ class PredictorConsensusReport:
             "explanation": self.explanation,
             "warnings": list(self.warnings),
             "consensus_certificate": (
-                self.consensus_certificate.to_dict() if self.consensus_certificate is not None else None
+                self.consensus_certificate.to_dict()
+                if self.consensus_certificate is not None
+                else None
             ),
             "provenance": self.provenance.to_dict() if self.provenance else None,
         }
@@ -176,7 +182,9 @@ def aggregate_predictor_consensus(
     elif decoy_backgrounds and all(k in decoy_backgrounds for k in names):
         mode = "target_z"
         z_map = {
-            k: target_z_score(raw[k], decoy_backgrounds[k], higher_is_better=higher_is_better).robust_z_score
+            k: target_z_score(
+                raw[k], decoy_backgrounds[k], higher_is_better=higher_is_better
+            ).robust_z_score
             for k in names
         }
         cons_score = float(sum(w_norm[k] * z_map[k] for k in names))
@@ -201,7 +209,9 @@ def aggregate_predictor_consensus(
         calibrated_map = dict(raw)
 
     if disagree:
-        verdict: Literal["consensus_high", "consensus_moderate", "consensus_low", "predictor_disagreement"] = "predictor_disagreement"
+        verdict: Literal[
+            "consensus_high", "consensus_moderate", "consensus_low", "predictor_disagreement"
+        ] = "predictor_disagreement"
         expl = (
             f"Predictors strongly disagree on `{design_name}` (spread={spread:.3f} across {calibrated_map}): "
             "inspect individual predicted poses for alternate binding modes before advancing."
@@ -230,7 +240,11 @@ def aggregate_predictor_consensus(
         verdict = "consensus_moderate"
         expl = f"Uncalibrated weighted consensus across {len(names)} predictors = {cons_score:.3f}."
 
-    fam_map = {k: str(predictor_families[k]) for k in names if predictor_families and k in predictor_families}
+    fam_map = {
+        k: str(predictor_families[k])
+        for k in names
+        if predictor_families and k in predictor_families
+    }
     distinct_fams = tuple(dict.fromkeys(fam_map.values())) if fam_map else tuple(names)
     n_ind_fams = len(distinct_fams)
     shared_lineage = (len(names) >= 2 and n_ind_fams < len(names)) or (

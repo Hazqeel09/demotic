@@ -69,7 +69,10 @@ class TestCanonicalCampaignSchemaAndAttribution:
             generation_spec_version="spec_v2",
             draws={
                 "ipsae_min": dm.MetricDraws(
-                    "ipsae_min", "ipsae_min_d0res", (0.64,), threshold=0.61  # 1-draw only!
+                    "ipsae_min",
+                    "ipsae_min_d0res",
+                    (0.64,),
+                    threshold=0.61,  # 1-draw only!
                 )
             },
             gates={"ipsae": "passed", "clash": "passed"},
@@ -120,30 +123,53 @@ class TestCanonicalCampaignSchemaAndAttribution:
     def test_attribute_failures_ranks_pillars_wilson_cis_and_sole_blockers(self) -> None:
         designs = (
             dm.DesignResult(
-                "c1", "d1", verdict="pass", failure_bucket="passes_all",
-                draws={"ipsae": dm.MetricDraws("ipsae", "ipsae_min", (0.7, 0.72, 0.71, 0.73, 0.69))},
+                "c1",
+                "d1",
+                verdict="pass",
+                failure_bucket="passes_all",
+                draws={
+                    "ipsae": dm.MetricDraws("ipsae", "ipsae_min", (0.7, 0.72, 0.71, 0.73, 0.69))
+                },
                 gates={"ipsae": "passed", "clash": "passed"},
             ),
             # Sole-blocker: interface_packing ONLY
             dm.DesignResult(
-                "c1", "d2", verdict="fail", failure_bucket="docks_but_packs_badly",
-                draws={"ipsae": dm.MetricDraws("ipsae", "ipsae_min", (0.68, 0.69, 0.70, 0.67, 0.71))},
+                "c1",
+                "d2",
+                verdict="fail",
+                failure_bucket="docks_but_packs_badly",
+                draws={
+                    "ipsae": dm.MetricDraws("ipsae", "ipsae_min", (0.68, 0.69, 0.70, 0.67, 0.71))
+                },
                 gates={"ipsae": "passed", "clash": "failed"},
             ),
             dm.DesignResult(
-                "c1", "d3", verdict="fail", failure_bucket="docks_but_packs_badly",
-                draws={"ipsae": dm.MetricDraws("ipsae", "ipsae_min", (0.65, 0.66, 0.67, 0.64, 0.68))},
+                "c1",
+                "d3",
+                verdict="fail",
+                failure_bucket="docks_but_packs_badly",
+                draws={
+                    "ipsae": dm.MetricDraws("ipsae", "ipsae_min", (0.65, 0.66, 0.67, 0.64, 0.68))
+                },
                 gates={"ipsae": "passed", "sc": "failed"},
             ),
             # Multi-cause: both packing AND developability
             dm.DesignResult(
-                "c1", "d4", verdict="fail", failure_bucket="docks_but_packs_badly",
-                draws={"ipsae": dm.MetricDraws("ipsae", "ipsae_min", (0.65, 0.66, 0.67, 0.64, 0.68))},
+                "c1",
+                "d4",
+                verdict="fail",
+                failure_bucket="docks_but_packs_badly",
+                draws={
+                    "ipsae": dm.MetricDraws("ipsae", "ipsae_min", (0.65, 0.66, 0.67, 0.64, 0.68))
+                },
                 gates={"clash": "failed", "sap": "failed"},
             ),
             # Under-measured 1-draw pass!
             dm.DesignResult(
-                "c1", "d5", verdict="pass", failure_bucket="passes_all",
+                "c1",
+                "d5",
+                verdict="pass",
+                failure_bucket="passes_all",
                 draws={"ipsae": dm.MetricDraws("ipsae", "ipsae_min", (0.74,))},
                 gates={"ipsae": "passed"},
             ),
@@ -155,7 +181,9 @@ class TestCanonicalCampaignSchemaAndAttribution:
         assert rep.dominant_pillar == "interface_packing"
         by_p = {c.pillar: c for c in rep.causes}
         assert by_p["interface_packing"].n_affected == 3
-        assert by_p["interface_packing"].sole_blocker_count == 2  # d2 and d3 only! (d4 also fails dev)
+        assert (
+            by_p["interface_packing"].sole_blocker_count == 2
+        )  # d2 and d3 only! (d4 also fails dev)
         assert by_p["under_measurement_or_variance"].n_affected == 1  # d5 caught!
         assert by_p["under_measurement_or_variance"].sole_blocker_count == 1
         lo, hi = by_p["interface_packing"].wilson_ci95
@@ -166,7 +194,9 @@ class TestStrategicDecisionEngineAndSpecRepair:
     def test_recommend_campaign_action_covers_all_strategic_regimes(self) -> None:
         # 1. Unsatisfiable spec -> ALWAYS repair_spec first!
         r_spec = dm.next_action(
-            dm.CampaignDecisionState(campaign_name="c", spec_satisfiable=False, remaining_budget_usd=500.0)
+            dm.CampaignDecisionState(
+                campaign_name="c", spec_satisfiable=False, remaining_budget_usd=500.0
+            )
         )
         assert r_spec.action == "repair_spec"
         assert r_spec.next_tool_call["tool"] == "repair_design_spec"
@@ -302,7 +332,12 @@ class TestStrategicDecisionEngineAndSpecRepair:
         ]
         rep = dm.repair_design_spec(
             ptc,
-            required_epitope=[p0.pdb_label, forb_res.pdb_label, buried_res.pdb_label, far_res.pdb_label],
+            required_epitope=[
+                p0.pdb_label,
+                forb_res.pdb_label,
+                buried_res.pdb_label,
+                far_res.pdb_label,
+            ],
             forbidden_patches=[forb_res.pdb_label],
             requirements=reqs,
             min_sep_A=8.0,
@@ -348,9 +383,12 @@ class TestBenchPowerGatePredictorAdaptersAndExternalCampaign:
         assert pwr.can_certify is False
         assert pwr.min_detectable_auc > 0.92
         assert pwr.required_n_per_class_for_target_auc >= 10
-        assert dm.min_detectable_auc(
-            pwr.required_n_per_class_for_target_auc, pwr.required_n_per_class_for_target_auc
-        ) <= 0.75 + 1e-6
+        assert (
+            dm.min_detectable_auc(
+                pwr.required_n_per_class_for_target_auc, pwr.required_n_per_class_for_target_auc
+            )
+            <= 0.75 + 1e-6
+        )
 
         # Even a perfect separator on 2 positives MUST be refused ('underpowered'), NEVER 'certified'!
         ev_tiny = tiny_bench.evaluate(
@@ -366,7 +404,9 @@ class TestBenchPowerGatePredictorAdaptersAndExternalCampaign:
 
         # Parent-clustering gate: 20 clones of only 1 control parent & 1 decoy parent MUST be refused!
         cloned_items = [
-            dm.BenchItem(f"cpos_{i}", ubq, 1, "positive_control", f"cp_{i}", parent_id="single_parent_pos")
+            dm.BenchItem(
+                f"cpos_{i}", ubq, 1, "positive_control", f"cp_{i}", parent_id="single_parent_pos"
+            )
             for i in range(10)
         ] + [
             dm.BenchItem(f"cneg_{j}", ubq, 0, "decoy", f"cn_{j}", parent_id="single_parent_neg")
@@ -392,7 +432,9 @@ class TestBenchPowerGatePredictorAdaptersAndExternalCampaign:
         pwr_clust = big_bench.power(min_unique_parents=40)
         assert pwr_clust.can_certify is False
 
-    def test_predict_complex_ensemble_chai_npz_and_multidraw_cross_family_verify(self, tmp_path: Path) -> None:
+    def test_predict_complex_ensemble_chai_npz_and_multidraw_cross_family_verify(
+        self, tmp_path: Path
+    ) -> None:
         ptc = dm.Pose.from_file(PTC, device="cpu")
         n_res = ptc.n_residues
 
@@ -413,7 +455,9 @@ class TestBenchPowerGatePredictorAdaptersAndExternalCampaign:
         b_protenix = dm.CallablePredictorBackend(
             name="protenix_sim",
             family="protenix",
-            complex_fn=lambda ch, name, seed, dev: _make_pc(1.5 + 0.1 * (seed % 3), 88.0, "protenix"),
+            complex_fn=lambda ch, name, seed, dev: _make_pc(
+                1.5 + 0.1 * (seed % 3), 88.0, "protenix"
+            ),
         )
         chains = {"E": ptc.sequence("E"), "I": ptc.sequence("I")}
 
@@ -479,7 +523,9 @@ class TestBenchPowerGatePredictorAdaptersAndExternalCampaign:
                 "prep_cli",
                 command=[sys.executable, "-c", script_single],
                 gpu_slots=1,
-                output_parser=lambda out_p, err_p, wd: json.loads(out_p.read_text(encoding="utf-8")),
+                output_parser=lambda out_p, err_p, wd: json.loads(
+                    out_p.read_text(encoding="utf-8")
+                ),
             ),
             dm.CommandStage(
                 "gpu_sweep",
@@ -493,7 +539,9 @@ class TestBenchPowerGatePredictorAdaptersAndExternalCampaign:
                 ],
                 mapped=True,
                 gpu_slots=1,
-                output_parser=lambda out_p, err_p, wd: (wd / "result.txt").read_text(encoding="utf-8"),
+                output_parser=lambda out_p, err_p, wd: (wd / "result.txt").read_text(
+                    encoding="utf-8"
+                ),
             ),
         ]
 
@@ -522,7 +570,10 @@ class TestBenchPowerGatePredictorAdaptersAndExternalCampaign:
         assert Path(rep1.stage_outputs["prep_cli"]["stdout_log"]).is_file()
         assert rep1.stages[2].n_succeeded == 3
         assert rep1.stages[2].n_failed == 0
-        assert all(v["parsed"].startswith(k.split("_")[1].upper()) for k, v in rep1.stage_outputs["gpu_sweep"].items())
+        assert all(
+            v["parsed"].startswith(k.split("_")[1].upper())
+            for k, v in rep1.stage_outputs["gpu_sweep"].items()
+        )
 
         # Run 2 with resume=True: 100% cached from disk!
         t0 = time.perf_counter()
@@ -555,7 +606,11 @@ class TestBenchPowerGatePredictorAdaptersAndExternalCampaign:
             stages=[
                 dm.CommandStage(
                     "boom",
-                    command=[sys.executable, "-c", "import sys; sys.stderr.write('BOOM_TRACE'); sys.exit(2)"],
+                    command=[
+                        sys.executable,
+                        "-c",
+                        "import sys; sys.stderr.write('BOOM_TRACE'); sys.exit(2)",
+                    ],
                 )
             ],
             caps={"gpu": 0, "workers": 1, "min_free_ram_gb": 0.05},
@@ -571,7 +626,11 @@ class TestDossierExporterAndFiveNewMCPTools:
                 "cohort_1",
                 "lead_01",
                 sequence="ACDEFGHIKLMNPQ",
-                draws={"ipsae": dm.MetricDraws("ipsae", "ipsae_min_d0res", (0.74, 0.76, 0.72, 0.75, 0.73), threshold=0.61)},
+                draws={
+                    "ipsae": dm.MetricDraws(
+                        "ipsae", "ipsae_min_d0res", (0.74, 0.76, 0.72, 0.75, 0.73), threshold=0.61
+                    )
+                },
                 gates={"ipsae": "passed", "clash": "passed"},
                 verdict="pass",
                 failure_bucket="passes_all",
@@ -582,7 +641,9 @@ class TestDossierExporterAndFiveNewMCPTools:
                 "cohort_2",
                 "lead_02",
                 sequence="ACDEFGHIKLMNPR",
-                draws={"ipsae": dm.MetricDraws("ipsae", "ipsae_min_d0res", (0.66,), threshold=0.61)},
+                draws={
+                    "ipsae": dm.MetricDraws("ipsae", "ipsae_min_d0res", (0.66,), threshold=0.61)
+                },
                 gates={"ipsae": "passed", "clash": "failed"},
                 verdict="under_measured",
                 failure_bucket="docks_but_packs_badly",
@@ -590,7 +651,9 @@ class TestDossierExporterAndFiveNewMCPTools:
                 estimated_hit_prob=0.30,
             ),
         )
-        art = dm.CanonicalCampaignArtifact("orchestrated_camp", "target_2ptc", designs, min_confirm_draws=5)
+        art = dm.CanonicalCampaignArtifact(
+            "orchestrated_camp", "target_2ptc", designs, min_confirm_draws=5
+        )
         art_path = art.save(tmp_path / "artifact.json")
 
         # Direct dossier export
@@ -622,10 +685,15 @@ class TestDossierExporterAndFiveNewMCPTools:
         r2 = tb.call("attribute_cohort_failures", {"artifact_path": str(art_path)})
         assert r2.ok is True and r2.data["n_designs"] == 2
 
-        r3 = tb.call("recommend_campaign_action", {"artifact_path": str(art_path), "remaining_budget_usd": 500.0})
+        r3 = tb.call(
+            "recommend_campaign_action",
+            {"artifact_path": str(art_path), "remaining_budget_usd": 500.0},
+        )
         assert r3.ok is True and r3.data["action"] == "confirm_candidates"
 
-        r4 = tb.call("check_bench_power", {"n_controls": 2, "n_decoys": 6, "min_samples_per_class": 2})
+        r4 = tb.call(
+            "check_bench_power", {"n_controls": 2, "n_decoys": 6, "min_samples_per_class": 2}
+        )
         assert r4.ok is True and r4.data["can_certify"] is False
 
         r5 = tb.call(
@@ -679,7 +747,9 @@ class TestDossierExporterAndFiveNewMCPTools:
                     ],
                     mapped=True,
                     gpu_slots=0,
-                    output_parser=lambda out_p, err_p, wd: (wd / "gpu_env.txt").read_text(encoding="utf-8"),
+                    output_parser=lambda out_p, err_p, wd: (wd / "gpu_env.txt").read_text(
+                        encoding="utf-8"
+                    ),
                 )
             ],
             caps={"gpu": 1, "workers": 2, "min_free_ram_gb": 0.05},
@@ -690,4 +760,3 @@ class TestDossierExporterAndFiveNewMCPTools:
         assert out_r1["out_dir"] != out_r2["out_dir"]
         assert out_r1["stdout_log"] != out_r2["stdout_log"]
         assert out_r1["parsed"] == "" and out_r2["parsed"] == ""
-

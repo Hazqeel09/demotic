@@ -30,7 +30,9 @@ class MetricRule:
 
     def __post_init__(self) -> None:
         if self.direction not in ("max", "min"):
-            raise ValueError(f"MetricRule {self.name!r} direction must be 'max' or 'min', got {self.direction!r}.")
+            raise ValueError(
+                f"MetricRule {self.name!r} direction must be 'max' or 'min', got {self.direction!r}."
+            )
 
 
 @dataclass(frozen=True)
@@ -43,7 +45,9 @@ class VetoRule:
 
     def __post_init__(self) -> None:
         if self.op not in ("<=", ">=", "<", ">"):
-            raise ValueError(f"VetoRule {self.name!r} op must be one of '<=', '>=', '<', '>'; got {self.op!r}.")
+            raise ValueError(
+                f"VetoRule {self.name!r} op must be one of '<=', '>=', '<', '>'; got {self.op!r}."
+            )
 
     def passes(self, value: float) -> bool:
         v = float(value)
@@ -163,7 +167,9 @@ def accept_improvement(
         if rule.name not in baseline or rule.name not in candidate:
             if policy.reject_if_missing_orthogonal:
                 accepted = False
-                reasons.append(f"Orthogonal metric `{rule.name}` missing from baseline or candidate.")
+                reasons.append(
+                    f"Orthogonal metric `{rule.name}` missing from baseline or candidate."
+                )
             continue
         n_orth_eval += 1
         d = _oriented_delta(float(baseline[rule.name]), float(candidate[rule.name]), rule.direction)

@@ -32,7 +32,9 @@ ReproducibilityVerdict = Literal["deterministic", "stochastic_reliable", "stocha
 FloorDirection = Literal[">=", "<="]
 KooLiTier = Literal["poor", "moderate", "good", "excellent"]
 VarianceOwner = Literal["sampling_dominated", "mixed", "seed_dominated", "insufficient_groups"]
-SamplingRecommendation = Literal["add_samples_per_seed", "add_seeds", "add_both", "insufficient_data"]
+SamplingRecommendation = Literal[
+    "add_samples_per_seed", "add_seeds", "add_both", "insufficient_data"
+]
 BettingStrategy = Literal["grapa", "empirical_kelly", "fixed"]
 
 
@@ -118,7 +120,9 @@ def _flatten_numeric_output(out: Any, prefix: str = "") -> dict[str, float]:
     )
 
 
-def _compute_variance_components(matrix: np.ndarray) -> tuple[float | None, float | None, float | None]:
+def _compute_variance_components(
+    matrix: np.ndarray,
+) -> tuple[float | None, float | None, float | None]:
     """One-way random-effects variance decomposition (Shrout & Fleiss 1979): (icc_1_1, var_between, var_within)."""
     n, k = matrix.shape
     if n < 2 or k < 2:
@@ -254,9 +258,13 @@ class DeterminismReport:
             "icc_1_1": None if self.icc_1_1 is None else round(self.icc_1_1, 4),
             "summary": self.summary,
             "per_metric": {k: v.to_dict() for k, v in self.per_metric.items()},
-            "variance_decomposition": {k: v.to_dict() for k, v in self.variance_decomposition.items()},
+            "variance_decomposition": {
+                k: v.to_dict() for k, v in self.variance_decomposition.items()
+            },
             "reliability_certificate": (
-                self.reliability_certificate.to_dict() if self.reliability_certificate is not None else None
+                self.reliability_certificate.to_dict()
+                if self.reliability_certificate is not None
+                else None
             ),
             "provenance": self.provenance.to_dict() if self.provenance else None,
         }
@@ -275,11 +283,13 @@ class DeterminismReport:
             f"- **Summary:** {self.summary}",
         ]
         if len(self.per_metric) > 1:
-            lines.extend([
-                "",
-                "| Metric | Deterministic | Max |d| | Mean |d| | MDD_95 | ICC(1,1) |",
-                "| :--- | :--- | ---: | ---: | ---: | ---: |",
-            ])
+            lines.extend(
+                [
+                    "",
+                    "| Metric | Deterministic | Max |d| | Mean |d| | MDD_95 | ICC(1,1) |",
+                    "| :--- | :--- | ---: | ---: | ---: | ---: |",
+                ]
+            )
             for m in self.per_metric.values():
                 icc_m = "N/A" if m.icc_1_1 is None else f"{m.icc_1_1:.3f}"
                 lines.append(
@@ -336,7 +346,9 @@ def check_reproducibility(
             if not flat:
                 raise ValueError(f"Scorer `{name}` returned no finite numeric metrics.")
             item_runs.append(flat)
-            common_keys = set(flat.keys()) if common_keys is None else (common_keys & set(flat.keys()))
+            common_keys = (
+                set(flat.keys()) if common_keys is None else (common_keys & set(flat.keys()))
+            )
         raw_runs.append(item_runs)
 
     if common_keys is None or len(common_keys) == 0:
@@ -539,7 +551,9 @@ class EnsembleMetricStats:
             )
             out["convergence_ci95"] = [
                 None if self.convergence_ci95_low is None else round(self.convergence_ci95_low, 4),
-                None if self.convergence_ci95_high is None else round(self.convergence_ci95_high, 4),
+                None
+                if self.convergence_ci95_high is None
+                else round(self.convergence_ci95_high, 4),
             ]
         return out
 
@@ -747,7 +761,9 @@ class AnytimeSequentialMonitor:
         self._current_m: float = 1.0
         self._bounded_history: list[float] = []
 
-    def update_e_value(self, e_value: float, *, is_conditional_increment: bool) -> AnytimeSequentialStatus:
+    def update_e_value(
+        self, e_value: float, *, is_conditional_increment: bool
+    ) -> AnytimeSequentialStatus:
         """Record a pre-computed conditional e-value increment ``E_t >= 0`` with ``E_{H0}[E_t | F_{t-1}] <= 1``.
 
         ``is_conditional_increment`` is a mandatory explicit attestation. Marginal, cumulative, or
@@ -796,7 +812,9 @@ class AnytimeSequentialMonitor:
         mu0 = float(null_mean)
         lo = float(lower)
         hi = float(upper)
-        if not (math.isfinite(x) and math.isfinite(mu0) and math.isfinite(lo) and math.isfinite(hi)):
+        if not (
+            math.isfinite(x) and math.isfinite(mu0) and math.isfinite(lo) and math.isfinite(hi)
+        ):
             raise ValueError("observation, null_mean, lower, and upper must be finite.")
         if not (lo < hi):
             raise ValueError(f"Need lower < upper, got lower={lo}, upper={hi}.")
@@ -844,12 +862,13 @@ class AnytimeSequentialMonitor:
         its expectation is ``<= 1`` for ALL ``p <= null_rate`` (exact composite null e-value!).
         """
         if n_total <= 0 or n_pass < 0 or n_pass > n_total:
-            raise ValueError(f"Need 0 <= n_pass <= n_total with n_total > 0, got {n_pass}/{n_total}.")
+            raise ValueError(
+                f"Need 0 <= n_pass <= n_total with n_total > 0, got {n_pass}/{n_total}."
+            )
         if not (0.0 < null_rate < alt_rate < 1.0):
             raise ValueError(f"Need 0 < null_rate < alt_rate < 1, got {null_rate}, {alt_rate}.")
-        log_e = (
-            n_pass * math.log(alt_rate / null_rate)
-            + (n_total - n_pass) * math.log((1.0 - alt_rate) / (1.0 - null_rate))
+        log_e = n_pass * math.log(alt_rate / null_rate) + (n_total - n_pass) * math.log(
+            (1.0 - alt_rate) / (1.0 - null_rate)
         )
         return self.update_e_value(math.exp(min(log_e, 500.0)), is_conditional_increment=True)
 
@@ -875,7 +894,9 @@ class AnytimeSequentialMonitor:
             raise ValueError(f"sigma must be > 0, got {sigma!r}.")
         if not math.isfinite(float(alt_margin)) or float(alt_margin) <= 0.0:
             raise ValueError(f"alt_margin must be > 0, got {alt_margin!r}.")
-        centered = (arr - float(null_threshold)) if higher_is_better else (float(null_threshold) - arr)
+        centered = (
+            (arr - float(null_threshold)) if higher_is_better else (float(null_threshold) - arr)
+        )
         lam = float(alt_margin) / (float(sigma) ** 2)
         log_e = float(lam * np.sum(centered) - 0.5 * arr.size * (lam**2) * (float(sigma) ** 2))
         return self.update_e_value(math.exp(min(log_e, 500.0)), is_conditional_increment=True)
@@ -1019,7 +1040,9 @@ class OneWayVarianceReport:
             "recommended_action": self.recommended_action,
             "recommended_draws_for_target_reliability": self.recommended_draws_for_target_reliability,
             "reliability_certificate": (
-                self.reliability_certificate.to_dict() if self.reliability_certificate is not None else None
+                self.reliability_certificate.to_dict()
+                if self.reliability_certificate is not None
+                else None
             ),
             "interpretation": self.interpretation,
         }
@@ -1055,7 +1078,9 @@ def compute_variance_components(
     n_groups = len(clean)
     n_total = sum(len(g) for g in clean)
     if n_groups < 2:
-        raise ValueError(f"compute_variance_components requires >= 2 non-empty groups; got {n_groups}.")
+        raise ValueError(
+            f"compute_variance_components requires >= 2 non-empty groups; got {n_groups}."
+        )
     if n_total - n_groups < 1:
         raise ValueError(
             "compute_variance_components requires at least one group with >= 2 samples "
@@ -1065,7 +1090,9 @@ def compute_variance_components(
     all_vals = [v for g in clean for v in g]
     grand = float(np.mean(all_vals))
     group_means = [float(np.mean(g)) for g in clean]
-    ss_between = float(sum(len(g) * (m - grand) ** 2 for g, m in zip(clean, group_means, strict=True)))
+    ss_between = float(
+        sum(len(g) * (m - grand) ** 2 for g, m in zip(clean, group_means, strict=True))
+    )
     ss_within = float(
         sum(sum((v - m) ** 2 for v in g) for g, m in zip(clean, group_means, strict=True))
     )
@@ -1189,10 +1216,16 @@ class DesignVarianceSummary:
             "between_seed_std": round(self.between_seed_std, 5),
             "seed_icc1": None if self.seed_icc1 is None else round(self.seed_icc1, 4),
             "seed_icc1_raw": None if self.seed_icc1_raw is None else round(self.seed_icc1_raw, 4),
-            "seed_icc1_ci_low": None if self.seed_icc1_ci_low is None else round(self.seed_icc1_ci_low, 4),
-            "seed_icc1_ci_high": None if self.seed_icc1_ci_high is None else round(self.seed_icc1_ci_high, 4),
+            "seed_icc1_ci_low": None
+            if self.seed_icc1_ci_low is None
+            else round(self.seed_icc1_ci_low, 4),
+            "seed_icc1_ci_high": None
+            if self.seed_icc1_ci_high is None
+            else round(self.seed_icc1_ci_high, 4),
             "variance_owner": self.variance_owner,
-            "convergence_rate": None if self.convergence_rate is None else round(self.convergence_rate, 4),
+            "convergence_rate": None
+            if self.convergence_rate is None
+            else round(self.convergence_rate, 4),
             "convergence_ci95": (
                 None
                 if self.convergence_ci95 is None
@@ -1232,7 +1265,9 @@ class EnsembleVarianceReport:
             "variance_split": {
                 "mean_within_seed_std": round(self.mean_within_seed_std, 5),
                 "mean_between_seed_std": round(self.mean_between_seed_std, 5),
-                "mean_seed_icc1": None if self.mean_seed_icc1 is None else round(self.mean_seed_icc1, 4),
+                "mean_seed_icc1": None
+                if self.mean_seed_icc1 is None
+                else round(self.mean_seed_icc1, 4),
                 "n_designs_seed_dominated": self.n_designs_seed_dominated,
                 "n_designs_sampling_dominated": self.n_designs_sampling_dominated,
                 "n_designs_with_multiple_seeds": self.n_designs_with_multiple_seeds,
@@ -1240,15 +1275,21 @@ class EnsembleVarianceReport:
                 "interpretation": self.seed_vs_sample_interpretation,
             },
             "cohort_single_draw_icc": (
-                None if self.cohort_single_draw_icc is None else round(self.cohort_single_draw_icc, 4)
+                None
+                if self.cohort_single_draw_icc is None
+                else round(self.cohort_single_draw_icc, 4)
             ),
             "cohort_within_std": (
                 None if self.cohort_within_std is None else round(self.cohort_within_std, 5)
             ),
             "recommended_draws_for_target_reliability": self.recommended_draws_for_target_reliability,
-            "cohort_variance": self.cohort_variance.to_dict() if self.cohort_variance is not None else None,
+            "cohort_variance": self.cohort_variance.to_dict()
+            if self.cohort_variance is not None
+            else None,
             "reliability_certificate": (
-                self.reliability_certificate.to_dict() if self.reliability_certificate is not None else None
+                self.reliability_certificate.to_dict()
+                if self.reliability_certificate is not None
+                else None
             ),
             "designs": [d.to_dict() for d in self.designs],
             "summary": self.summary,
@@ -1268,11 +1309,13 @@ class EnsembleVarianceReport:
                 f"(`sigma_w = {self.cohort_within_std:.4f}`, Spearman-Brown `k*` = "
                 f"`{self.recommended_draws_for_target_reliability}`)"
             )
-        lines.extend([
-            "",
-            "| Design | N | Seeds | Median | IQR | Within-Seed SD | Seed ICC(1) | Owner |",
-            "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |",
-        ])
+        lines.extend(
+            [
+                "",
+                "| Design | N | Seeds | Median | IQR | Within-Seed SD | Seed ICC(1) | Owner |",
+                "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |",
+            ]
+        )
         for d in self.designs[:25]:
             icc_s = "n/a" if d.seed_icc1 is None else f"{d.seed_icc1:.3f}"
             lines.append(
@@ -1283,7 +1326,13 @@ class EnsembleVarianceReport:
 
 
 def analyze_ensemble_variance(
-    cohort: Mapping[str, Mapping[int, Sequence[float]] | Mapping[str, Sequence[float]] | Mapping[int | str, Sequence[float]] | Sequence[float]],
+    cohort: Mapping[
+        str,
+        Mapping[int, Sequence[float]]
+        | Mapping[str, Sequence[float]]
+        | Mapping[int | str, Sequence[float]]
+        | Sequence[float],
+    ],
     *,
     primary_floor: float | None = None,
     secondary_draws: Mapping[str, Mapping[str, Sequence[float]]] | None = None,
@@ -1346,7 +1395,10 @@ def analyze_ensemble_variance(
 
         if len(seed_groups) >= 2 and sum(len(g) for g in seed_groups) > len(seed_groups):
             vc = compute_variance_components(
-                seed_groups, alpha=alpha, target_reliability=target_reliability, include_certificate=False
+                seed_groups,
+                alpha=alpha,
+                target_reliability=target_reliability,
+                include_certificate=False,
             )
             s_icc1: float | None = vc.icc1
             s_icc1_raw: float | None = vc.icc1_raw
@@ -1380,7 +1432,11 @@ def analyze_ensemble_variance(
             for idx_s, x in enumerate(all_vals):
                 ok = True
                 if primary_floor is not None:
-                    ok = ok and ((x >= float(primary_floor)) if higher_is_better else (x <= float(primary_floor)))
+                    ok = ok and (
+                        (x >= float(primary_floor))
+                        if higher_is_better
+                        else (x <= float(primary_floor))
+                    )
                 if secondary_floors:
                     for mname, flr in secondary_floors.items():
                         if mname not in sec_parsed:
@@ -1461,7 +1517,9 @@ def analyze_ensemble_variance(
 
     # Cohort-level between-design vs within-design ICC(1,1) -> feeds optimize_draw_schedule & Lean-4 theorem!
     cohort_vc: OneWayVarianceReport | None = None
-    if len(pooled_groups_by_design) >= 2 and sum(len(g) for g in pooled_groups_by_design) > len(pooled_groups_by_design):
+    if len(pooled_groups_by_design) >= 2 and sum(len(g) for g in pooled_groups_by_design) > len(
+        pooled_groups_by_design
+    ):
         cohort_vc = compute_variance_components(
             pooled_groups_by_design,
             alpha=alpha,
@@ -1470,12 +1528,18 @@ def analyze_ensemble_variance(
         )
 
     c_icc = cohort_vc.icc1 if cohort_vc is not None else None
-    c_sw = cohort_vc.within_std if cohort_vc is not None else (float(np.mean(within_all)) if within_all else None)
+    c_sw = (
+        cohort_vc.within_std
+        if cohort_vc is not None
+        else (float(np.mean(within_all)) if within_all else None)
+    )
     rec_k = cohort_vc.recommended_draws_for_target_reliability if cohort_vc is not None else None
     rel_cert = cohort_vc.reliability_certificate if cohort_vc is not None else None
 
     n_tot_samples = sum(d.n_samples for d in design_summaries)
-    summary_parts = [f"Ensemble ICC audit across {len(design_summaries)} design(s) ({n_tot_samples} draws):"]
+    summary_parts = [
+        f"Ensemble ICC audit across {len(design_summaries)} design(s) ({n_tot_samples} draws):"
+    ]
     if mean_seed_icc is not None:
         summary_parts.append(f"mean seed ICC(1)={mean_seed_icc:.3f} -> {samp_rec};")
     if c_icc is not None and c_sw is not None:
@@ -1504,6 +1568,9 @@ def analyze_ensemble_variance(
         summary=summary,
         provenance=capture_provenance(
             input_sha256=hash_payload({d.design_id: d.n_samples for d in design_summaries}),
-            parameters={"n_designs": len(design_summaries), "target_reliability": target_reliability},
+            parameters={
+                "n_designs": len(design_summaries),
+                "target_reliability": target_reliability,
+            },
         ),
     )

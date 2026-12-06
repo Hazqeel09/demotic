@@ -116,8 +116,12 @@ class TestDurableStateIntegrityAndMolecularSystem:
     def test_evidence_claims_and_molecular_system_semantics(self) -> None:
         # All-optimized claims trigger Goodhart's Law warning
         c1 = dm.EvidenceClaim(
-            "ipsae_min", 0.82, "score", kind="predictor_confidence",
-            validation_scope="synthetic_decoys_only", status="supported",
+            "ipsae_min",
+            0.82,
+            "score",
+            kind="predictor_confidence",
+            validation_scope="synthetic_decoys_only",
+            status="supported",
             optimized_by_generator=True,
         )
         audit1 = dm.audit_evidence_claims([c1])
@@ -126,8 +130,12 @@ class TestDurableStateIntegrityAndMolecularSystem:
         assert not c1.supports_prospective_probability
 
         c2 = dm.EvidenceClaim(
-            "spr_pred", 0.75, "prob", kind="calibrated_assay_prediction",
-            validation_scope="prospective_wet_lab", status="supported",
+            "spr_pred",
+            0.75,
+            "prob",
+            kind="calibrated_assay_prediction",
+            validation_scope="prospective_wet_lab",
+            status="supported",
             optimized_by_generator=False,
         )
         assert c2.supports_prospective_probability
@@ -140,7 +148,9 @@ class TestDurableStateIntegrityAndMolecularSystem:
             "trypsin_bpti",
             [
                 dm.MolecularState("ph74", ptc, role="bound", condition=dm.AssayCondition(ph=7.4)),
-                dm.MolecularState("ph55", ptc, role="endosomal", condition=dm.AssayCondition(ph=5.5)),
+                dm.MolecularState(
+                    "ph55", ptc, role="endosomal", condition=dm.AssayCondition(ph=5.5)
+                ),
             ],
         )
         srep = sys_obj.audit()
@@ -160,9 +170,15 @@ class TestVoIPlannerPolicyRequirementsAndDBTL:
             dm.CandidateBelief("weak_uncertain", mean_utility=0.05, std_utility=0.40),
         ]
         actions = [
-            dm.ActionSpec("a_leader", "compute_md", "leader", cost_usd=5.0, measurement_noise_std=0.04),
-            dm.ActionSpec("a_contender", "compute_md", "contender", cost_usd=5.0, measurement_noise_std=0.04),
-            dm.ActionSpec("a_weak", "compute_md", "weak_uncertain", cost_usd=5.0, measurement_noise_std=0.04),
+            dm.ActionSpec(
+                "a_leader", "compute_md", "leader", cost_usd=5.0, measurement_noise_std=0.04
+            ),
+            dm.ActionSpec(
+                "a_contender", "compute_md", "contender", cost_usd=5.0, measurement_noise_std=0.04
+            ),
+            dm.ActionSpec(
+                "a_weak", "compute_md", "weak_uncertain", cost_usd=5.0, measurement_noise_std=0.04
+            ),
         ]
         plan = dm.plan_next_action(beliefs, actions, budget_usd=50.0)
         assert plan.should_stop is False
@@ -172,7 +188,9 @@ class TestVoIPlannerPolicyRequirementsAndDBTL:
         assert plan.ranked_actions[-1].action.candidate_id == "weak_uncertain"
 
         # Stopping rule triggers cleanly when cost is prohibitive relative to VoI
-        stop_plan = dm.plan_next_action(beliefs, actions, budget_usd=50.0, min_voi_per_effective_cost=10.0)
+        stop_plan = dm.plan_next_action(
+            beliefs, actions, budget_usd=50.0, min_voi_per_effective_cost=10.0
+        )
         assert stop_plan.should_stop is True and stop_plan.stop_reason is not None
 
     def test_condition_fragility_and_orthogonal_acceptance_policy(self) -> None:
@@ -197,28 +215,75 @@ class TestVoIPlannerPolicyRequirementsAndDBTL:
             require_n_orthogonal_non_regressing=2,
         )
         bad_dec = dm.accept_improvement(
-            baseline={"ipsae_min": 0.70, "sc_value": 0.72, "dG_separated": -28.0, "clashscore": 4.0},
-            candidate={"ipsae_min": 0.81, "sc_value": 0.58, "dG_separated": -27.5, "clashscore": 4.5},
+            baseline={
+                "ipsae_min": 0.70,
+                "sc_value": 0.72,
+                "dG_separated": -28.0,
+                "clashscore": 4.0,
+            },
+            candidate={
+                "ipsae_min": 0.81,
+                "sc_value": 0.58,
+                "dG_separated": -27.5,
+                "clashscore": 4.5,
+            },
             policy=policy,
         )
         assert bad_dec.accepted is False
         assert bad_dec.goodhart_warning is True
 
         good_dec = dm.accept_improvement(
-            baseline={"ipsae_min": 0.70, "sc_value": 0.72, "dG_separated": -28.0, "clashscore": 4.0},
-            candidate={"ipsae_min": 0.78, "sc_value": 0.74, "dG_separated": -30.5, "clashscore": 4.2},
+            baseline={
+                "ipsae_min": 0.70,
+                "sc_value": 0.72,
+                "dG_separated": -28.0,
+                "clashscore": 4.0,
+            },
+            candidate={
+                "ipsae_min": 0.78,
+                "sc_value": 0.74,
+                "dG_separated": -30.5,
+                "clashscore": 4.2,
+            },
             policy=policy,
         )
         assert good_dec.accepted is True and good_dec.goodhart_warning is False
 
-    def test_requirement_compiler_frozen_dbtl_hypotheses_and_bounded_correction(self, tmp_path: Path) -> None:
+    def test_requirement_compiler_frozen_dbtl_hypotheses_and_bounded_correction(
+        self, tmp_path: Path
+    ) -> None:
         # 1. Requirement compiler separates computable vs experimental-only endpoints
         plan = dm.compile_requirements(
             "recycling_ab",
             [
-                dm.BehavioralRequirement("r1", "Bind tightly at pH 7.4", "dG_separated", "<=", -25.0, "REU", recommended_engine="InterfaceAnalyzer"),
-                dm.BehavioralRequirement("r2", "Release at pH 5.5", "ddg_ph_switch", ">=", 0.5, "kcal/mol", recommended_engine="analyze_ph_switch"),
-                dm.BehavioralRequirement("r3", "In-vivo serum half-life", "half_life_days", ">=", 14.0, "days", evaluable_in_silico=False, required_experiment="FcRn_PK_study"),
+                dm.BehavioralRequirement(
+                    "r1",
+                    "Bind tightly at pH 7.4",
+                    "dG_separated",
+                    "<=",
+                    -25.0,
+                    "REU",
+                    recommended_engine="InterfaceAnalyzer",
+                ),
+                dm.BehavioralRequirement(
+                    "r2",
+                    "Release at pH 5.5",
+                    "ddg_ph_switch",
+                    ">=",
+                    0.5,
+                    "kcal/mol",
+                    recommended_engine="analyze_ph_switch",
+                ),
+                dm.BehavioralRequirement(
+                    "r3",
+                    "In-vivo serum half-life",
+                    "half_life_days",
+                    ">=",
+                    14.0,
+                    "days",
+                    evaluable_in_silico=False,
+                    required_experiment="FcRn_PK_study",
+                ),
             ],
         )
         ev = plan.evaluate_candidate({"dG_separated": -30.0, "ddg_ph_switch": 1.2})
@@ -236,18 +301,31 @@ class TestVoIPlannerPolicyRequirementsAndDBTL:
         )
         ledger.record_assay("d1", "spr_kd", 10.0, higher_is_better=False, hit_threshold=100.0)
         ledger.record_assay("d2", "spr_kd", 25.0, higher_is_better=False, hit_threshold=100.0)
-        ledger.record_assay("d3", "spr_kd", 10000.0, higher_is_better=False, censoring="right_censored", hit_threshold=100.0)
-        ledger.record_assay("d4", "spr_kd", 0.0, outcome_status="failed_expression", higher_is_better=False)
+        ledger.record_assay(
+            "d3",
+            "spr_kd",
+            10000.0,
+            higher_is_better=False,
+            censoring="right_censored",
+            hit_threshold=100.0,
+        )
+        ledger.record_assay(
+            "d4", "spr_kd", 0.0, outcome_status="failed_expression", higher_is_better=False
+        )
         feval = ledger.evaluate_frozen_predictions(snap.snapshot_id)
         assert feval.n_evaluated == 3 and feval.n_excluded_non_binding == 1
         assert feval.brier_score < 0.05
 
         # 3. Bayesian competing failure hypotheses update cleanly
         hyps = [
-            dm.FailureHypothesis("poor_expr", "Failed expression", 0.5, discriminating_test="SDS-PAGE"),
+            dm.FailureHypothesis(
+                "poor_expr", "Failed expression", 0.5, discriminating_test="SDS-PAGE"
+            ),
             dm.FailureHypothesis("weak_bind", "Weak binding", 0.5, discriminating_test="SPR"),
         ]
-        post = dm.update_hypotheses(hyps, {"poor_expr": 0.9, "weak_bind": 0.1}, observation_label="No band on SDS-PAGE")
+        post = dm.update_hypotheses(
+            hyps, {"poor_expr": 0.9, "weak_bind": 0.1}, observation_label="No band on SDS-PAGE"
+        )
         assert post[0].hypothesis_id == "poor_expr" and post[0].probability == pytest.approx(0.9)
 
         # 4. BoundedPhysicsCorrection promotes when LOO improves & reverts outside domain
@@ -261,7 +339,11 @@ class TestVoIPlannerPolicyRequirementsAndDBTL:
         in_pred = corr.predict_one([0.5, -0.5], baseline_value=-20.0)
         assert in_pred.in_applicability_domain and not in_pred.used_baseline_fallback
         ood_pred = corr.predict_one([50.0, -50.0], baseline_value=-20.0)
-        assert not ood_pred.in_applicability_domain and ood_pred.used_baseline_fallback and ood_pred.correction_delta == 0.0
+        assert (
+            not ood_pred.in_applicability_domain
+            and ood_pred.used_baseline_fallback
+            and ood_pred.correction_delta == 0.0
+        )
 
 
 class TestNoiseAwareFunnelCeilingMutantPanelAndRouting:
@@ -280,8 +362,22 @@ class TestNoiseAwareFunnelCeilingMutantPanelAndRouting:
         # Noise-aware rung: threshold - 1.65 * sigma_w under any_max cuts FNR to < 2%!
         safe_plan = dm.plan_funnel(
             [
-                dm.FunnelRung("r1_any", total_draws=2, threshold=0.70, acceptance="any_max", sigma_w=0.063, z_margin=1.65),
-                dm.FunnelRung("r2_mean", total_draws=5, threshold=0.70, acceptance="mean", sigma_w=0.063, z_margin=0.5),
+                dm.FunnelRung(
+                    "r1_any",
+                    total_draws=2,
+                    threshold=0.70,
+                    acceptance="any_max",
+                    sigma_w=0.063,
+                    z_margin=1.65,
+                ),
+                dm.FunnelRung(
+                    "r2_mean",
+                    total_draws=5,
+                    threshold=0.70,
+                    acceptance="mean",
+                    sigma_w=0.063,
+                    z_margin=0.5,
+                ),
             ],
             true_positive_mean=0.74,
             sigma_w=0.063,
@@ -295,7 +391,9 @@ class TestNoiseAwareFunnelCeilingMutantPanelAndRouting:
         assert probe_lim.verdict == "assay_ceiling_limited"
         assert probe_lim.achievable_threshold < 0.65
 
-        probe_ok = dm.ceiling_probe([0.81, 0.84, 0.82, 0.83], target_threshold=0.75, target_plddt=[92.0, 90.0])
+        probe_ok = dm.ceiling_probe(
+            [0.81, 0.84, 0.82, 0.83], target_threshold=0.75, target_plddt=[92.0, 90.0]
+        )
         assert probe_ok.verdict == "assay_ready"
 
         # Small-sample bench (2 positives) MUST report underpowered & high min_detectable_auc!
@@ -331,7 +429,9 @@ class TestNoiseAwareFunnelCeilingMutantPanelAndRouting:
             ptc.name: 0.82,
             **{it.pose.name: (0.81 if it.depth == 1 else 0.45) for it in panel},
         }
-        sens = dm.predictor_sensitivity(lambda p: scores_by_name[p.name], ptc, panel, higher_is_better=True)
+        sens = dm.predictor_sensitivity(
+            lambda p: scores_by_name[p.name], ptc, panel, higher_is_better=True
+        )
         assert sens.single_mutant_insensitive is True
         assert sens.collapse_depth == 3
         assert sens.depth_monotonicity_spearman > 0.70
@@ -339,7 +439,9 @@ class TestNoiseAwareFunnelCeilingMutantPanelAndRouting:
     def test_assay_routing_advisor_and_four_new_v09_agent_tools(self, tmp_path: Path) -> None:
         # 1. 75-aa miniprotein MUST route to oligo_pool_display (NOT SPPS!)
         r_mini = dm.route_to_assay("A" * 75)
-        assert r_mini.modality == "miniprotein_binder" and r_mini.primary_route == "oligo_pool_display"
+        assert (
+            r_mini.modality == "miniprotein_binder" and r_mini.primary_route == "oligo_pool_display"
+        )
 
         # 2. 20-aa cyclic peptide -> SPPS
         r_pep = dm.route_to_assay("ACDEFGHIKLMNPQRSTVWC", is_cyclic=True)
@@ -349,7 +451,9 @@ class TestNoiseAwareFunnelCeilingMutantPanelAndRouting:
         r_vhh = dm.route_to_assay(dm.Pose.from_file(MEL, chains=["A"], device="cpu"))
         assert r_vhh.modality == "vhh_nanobody"
         r_fv = dm.route_to_assay(dm.Pose.from_file(VFB, chains=["A", "B"], device="cpu"))
-        assert r_fv.modality == "paired_antibody_fv_igg" and r_fv.primary_route == "mammalian_cho_hek"
+        assert (
+            r_fv.modality == "paired_antibody_fv_igg" and r_fv.primary_route == "mammalian_cho_hek"
+        )
 
         # 4. Verify all 4 v0.9.0 MCP/Agent tools are present in the toolbox
         tb = dm.AgentToolbox(dm.AgentWorkspace(default_device="cpu"))
@@ -363,17 +467,29 @@ class TestNoiseAwareFunnelCeilingMutantPanelAndRouting:
                     {"candidate_id": "c1", "mean_utility": 0.70, "std_utility": 0.12},
                     {"candidate_id": "c2", "mean_utility": 0.68, "std_utility": 0.15},
                 ],
-                "actions": [{"action_id": "m2", "action_kind": "compute_md", "candidate_id": "c2", "cost_usd": 4.0}],
+                "actions": [
+                    {
+                        "action_id": "m2",
+                        "action_kind": "compute_md",
+                        "candidate_id": "c2",
+                        "cost_usd": 4.0,
+                    }
+                ],
             },
         ).ok
-        assert tb.call(
-            "accept_improvement",
-            {
-                "baseline": {"ipsae": 0.70, "sc": 0.70},
-                "candidate": {"ipsae": 0.78, "sc": 0.73},
-                "primary_rules": [{"name": "ipsae", "direction": "max", "min_gain": 0.05}],
-                "orthogonal_rules": [{"name": "sc", "direction": "max", "max_regression": 0.01}],
-            },
-        ).data["accepted"] is True
+        assert (
+            tb.call(
+                "accept_improvement",
+                {
+                    "baseline": {"ipsae": 0.70, "sc": 0.70},
+                    "candidate": {"ipsae": 0.78, "sc": 0.73},
+                    "primary_rules": [{"name": "ipsae", "direction": "max", "min_gain": 0.05}],
+                    "orthogonal_rules": [
+                        {"name": "sc", "direction": "max", "max_regression": 0.01}
+                    ],
+                },
+            ).data["accepted"]
+            is True
+        )
         r_save = tb.call("save_workspace", {"directory": str(tmp_path / "agent_snap")})
         assert r_save.ok and (tmp_path / "agent_snap" / "workspace.json").is_file()

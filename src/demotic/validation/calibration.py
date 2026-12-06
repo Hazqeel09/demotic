@@ -63,7 +63,9 @@ def _pava_isotonic(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray
     blocks: list[list[float]] = []
     for xi, sy, w in zip(ux, sum_y, cnt, strict=True):
         blocks.append([xi, xi, sy, w])
-        while len(blocks) >= 2 and (blocks[-2][2] / blocks[-2][3]) > (blocks[-1][2] / blocks[-1][3]):
+        while len(blocks) >= 2 and (blocks[-2][2] / blocks[-2][3]) > (
+            blocks[-1][2] / blocks[-1][3]
+        ):
             b2 = blocks.pop()
             b1 = blocks[-1]
             b1[1] = b2[1]
@@ -127,7 +129,9 @@ class ScoreCalibrator:
     def _raw_predict_oriented(self, s_ori: np.ndarray) -> np.ndarray:
         if self.method == "platt":
             if self.platt_slope is None or self.platt_intercept is None:
-                raise RuntimeError("Platt calibrator is missing fitted platt_slope/platt_intercept.")
+                raise RuntimeError(
+                    "Platt calibrator is missing fitted platt_slope/platt_intercept."
+                )
             z = (s_ori - self.score_mean) / self.score_std
             return _sigmoid(self.platt_slope * z + self.platt_intercept)
         kx = np.asarray(self.iso_x, dtype=np.float64)
@@ -186,7 +190,9 @@ class ScoreCalibrator:
 
         if self.method == "platt":
             if self.platt_slope is None or self.platt_intercept is None:
-                raise RuntimeError("Platt calibrator is missing fitted platt_slope/platt_intercept.")
+                raise RuntimeError(
+                    "Platt calibrator is missing fitted platt_slope/platt_intercept."
+                )
             if self.platt_slope <= 1e-9:
                 ori_thr = float("inf")
             else:
@@ -210,12 +216,16 @@ class ScoreCalibrator:
             "ece": round(self.ece, 6),
             "brier_score_in_sample": round(self.brier_score, 6),
             "ece_in_sample": round(self.ece, 6),
-            "cv_brier_score": None if self.cv_brier_score is None else round(self.cv_brier_score, 6),
+            "cv_brier_score": None
+            if self.cv_brier_score is None
+            else round(self.cv_brier_score, 6),
             "cv_ece": None if self.cv_ece is None else round(self.cv_ece, 6),
             "cv_folds": int(self.cv_folds),
             "metrics_are_in_sample": bool(self.metrics_are_in_sample),
             "platt_slope": None if self.platt_slope is None else float(self.platt_slope),
-            "platt_intercept": None if self.platt_intercept is None else float(self.platt_intercept),
+            "platt_intercept": None
+            if self.platt_intercept is None
+            else float(self.platt_intercept),
             "score_mean": float(self.score_mean),
             "score_std": float(self.score_std),
             "iso_x": [float(v) for v in self.iso_x],
@@ -240,12 +250,16 @@ class ScoreCalibrator:
             brier_score=float(data["brier_score"]),
             ece=float(data["ece"]),
             platt_slope=None if data.get("platt_slope") is None else float(data["platt_slope"]),
-            platt_intercept=None if data.get("platt_intercept") is None else float(data["platt_intercept"]),
+            platt_intercept=None
+            if data.get("platt_intercept") is None
+            else float(data["platt_intercept"]),
             score_mean=float(data.get("score_mean", 0.0)),
             score_std=float(data.get("score_std", 1.0)),
             iso_x=tuple(float(v) for v in data.get("iso_x", ())),
             iso_p=tuple(float(v) for v in data.get("iso_p", ())),
-            cv_brier_score=None if data.get("cv_brier_score") is None else float(data["cv_brier_score"]),
+            cv_brier_score=None
+            if data.get("cv_brier_score") is None
+            else float(data["cv_brier_score"]),
             cv_ece=None if data.get("cv_ece") is None else float(data["cv_ece"]),
             cv_folds=int(data.get("cv_folds", 0)),
             metrics_are_in_sample=bool(data.get("metrics_are_in_sample", True)),
@@ -337,7 +351,9 @@ def _cross_validated_calibration(
             oof_probs[val_m] = _sigmoid(a * ((s_ori[val_m] - m) / s) + b)
         else:
             kx, kp = _pava_isotonic(s_ori[tr_m], y[tr_m])
-            oof_probs[val_m] = np.interp(s_ori[val_m], kx, kp, left=float(kp[0]), right=float(kp[-1]))
+            oof_probs[val_m] = np.interp(
+                s_ori[val_m], kx, kp, left=float(kp[0]), right=float(kp[-1])
+            )
     return float(np.mean((oof_probs - y) ** 2)), _compute_ece(oof_probs, y), n_folds
 
 
@@ -367,7 +383,9 @@ def fit_score_calibrator(
     if std <= 1e-12:
         std = 1.0
 
-    cv_brier, cv_ece, cv_folds = _cross_validated_calibration(s_ori, y, method=method, l2_reg=l2_reg)
+    cv_brier, cv_ece, cv_folds = _cross_validated_calibration(
+        s_ori, y, method=method, l2_reg=l2_reg
+    )
 
     if method == "platt":
         slope, intercept, mean, std = _fit_platt_params(s_ori, y, l2_reg=l2_reg)

@@ -70,6 +70,7 @@ def _validate_figure_id(figure_id: str) -> str:
         )
     return fid
 
+
 FigureKind = Literal[
     "pareto_front",
     "calibration_reliability",
@@ -79,7 +80,9 @@ FigureKind = Literal[
     "hla_immunogenicity_profile",
     "custom",
 ]
-JournalStyle = Literal["nature_single", "nature_double", "science_single", "cell_double", "neurips_full"]
+JournalStyle = Literal[
+    "nature_single", "nature_double", "science_single", "cell_double", "neurips_full"
+]
 
 MINTFIG_SCHEMA_VERSION: str = "demotic.mintfig.v1"
 MINTFIG_CRYPTO_DOMAIN: str = "demotic.mintfig.v1"
@@ -89,7 +92,9 @@ MAX_CLAIM_TOLERANCE: float = 0.1  # Hard upper cap preventing tol=1e9 claim-audi
 def _validate_claim_tolerance(tol: float) -> float:
     """Validate claim_tolerance strictly: finite float in [0.0, MAX_CLAIM_TOLERANCE]."""
     if isinstance(tol, bool) or not isinstance(tol, (int, float)):
-        raise ValueError(f"claim_tolerance must be a finite number in [0, {MAX_CLAIM_TOLERANCE}], got {tol!r}.")
+        raise ValueError(
+            f"claim_tolerance must be a finite number in [0, {MAX_CLAIM_TOLERANCE}], got {tol!r}."
+        )
     fv = float(tol)
     if not math.isfinite(fv) or fv < 0.0 or fv > MAX_CLAIM_TOLERANCE:
         raise ValueError(
@@ -109,6 +114,7 @@ def _validate_caption_claims(claims: Mapping[str, float] | None) -> dict[str, fl
             raise ValueError(f"Caption claim {k!r} must be finite (got {v!r}).")
         out[str(k)] = fv
     return out
+
 
 # Okabe-Ito colorblind-safe scientific palette (hex & RGB)
 OKABE_ITO_HEX: tuple[str, ...] = (
@@ -174,19 +180,23 @@ def _load_font(size: int, *, bold: bool = False) -> ImageFont.FreeTypeFont | Ima
         (repo_root / "assets" / "fonts" / "InterVariable.ttf", True),
     ]
     if bold:
-        candidates.extend([
-            (Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"), False),
-            (Path("/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"), False),
-            (Path("/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"), False),
-            (Path("/usr/share/fonts/opentype/urw-base35/NimbusSans-Bold.otf"), False),
-        ])
+        candidates.extend(
+            [
+                (Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"), False),
+                (Path("/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"), False),
+                (Path("/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"), False),
+                (Path("/usr/share/fonts/opentype/urw-base35/NimbusSans-Bold.otf"), False),
+            ]
+        )
     else:
-        candidates.extend([
-            (Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"), False),
-            (Path("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"), False),
-            (Path("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"), False),
-            (Path("/usr/share/fonts/opentype/urw-base35/NimbusSans-Regular.otf"), False),
-        ])
+        candidates.extend(
+            [
+                (Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"), False),
+                (Path("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"), False),
+                (Path("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"), False),
+                (Path("/usr/share/fonts/opentype/urw-base35/NimbusSans-Regular.otf"), False),
+            ]
+        )
     for font_path, is_variable in candidates:
         if font_path.is_file():
             try:
@@ -203,7 +213,9 @@ def _load_font(size: int, *, bold: bool = False) -> ImageFont.FreeTypeFont | Ima
         return ImageFont.load_default()
 
 
-def _text_size(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont | ImageFont.ImageFont) -> tuple[int, int]:
+def _text_size(
+    draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont | ImageFont.ImageFont
+) -> tuple[int, int]:
     bbox = draw.textbbox((0, 0), text, font=font)
     return int(bbox[2] - bbox[0]), int(bbox[3] - bbox[1])
 
@@ -321,13 +333,13 @@ def _extract_series(
     if kind == "pareto_front":
         xs = [float(v) for v in data["x"]]
         ys = [float(v) for v in data["y"]]
-        labels = [str(v) for v in data.get("labels", [f"P{i+1}" for i in range(len(xs))])]
+        labels = [str(v) for v in data.get("labels", [f"P{i + 1}" for i in range(len(xs))])]
         xlabel = str(data.get("xlabel", "Objective 1"))
         ylabel = str(data.get("ylabel", "Objective 2"))
     elif kind == "calibration_reliability":
         xs = [float(v) for v in data["bin_mean_probs"]]
         ys = [float(v) for v in data["bin_empirical_rates"]]
-        labels = [f"B{i+1}" for i in range(len(xs))]
+        labels = [f"B{i + 1}" for i in range(len(xs))]
         xlabel = str(data.get("xlabel", "Predicted Probability"))
         ylabel = str(data.get("ylabel", "Empirical Positive Rate"))
     elif kind == "boltzmann_landscape":
@@ -365,7 +377,9 @@ def _extract_series(
         xlabel = str(data.get("xlabel", "Residue Position"))
         ylabel = str(data.get("ylabel", "Strong HLA Epitope Hits"))
     else:
-        raise ValueError(f"Figure kind {kind!r} cannot be auto-rendered; use seal_publication_figure() for custom figures.")
+        raise ValueError(
+            f"Figure kind {kind!r} cannot be auto-rendered; use seal_publication_figure() for custom figures."
+        )
 
     if not xs or len(xs) != len(ys):
         raise ValueError(f"Figure `{kind}` requires non-empty matching x/y series.")
@@ -377,7 +391,9 @@ def _extract_series(
     if raw_yerr is not None:
         yerr = [float(v) for v in raw_yerr]
         if len(yerr) != len(ys):
-            raise ValueError(f"Figure `{kind}` yerr length ({len(yerr)}) must match y length ({len(ys)}).")
+            raise ValueError(
+                f"Figure `{kind}` yerr length ({len(yerr)}) must match y length ({len(ys)})."
+            )
         if not all(math.isfinite(e) and e >= 0.0 for e in yerr):
             raise ValueError(f"Figure `{kind}` yerr values must be finite and non-negative.")
 
@@ -424,7 +440,11 @@ def _collect_artifact_facts(
             for k, v in node.items():
                 ks = str(k)
                 key = f"{cur_prefix}.{ks}" if cur_prefix else ks
-                if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)):
+                if (
+                    isinstance(v, (int, float))
+                    and not isinstance(v, bool)
+                    and math.isfinite(float(v))
+                ):
                     fv = float(v)
                     full_facts[key] = fv
                     leaf_entries.setdefault(ks, []).append((key, fv))
@@ -474,7 +494,9 @@ def _audit_claims_against_data(
             actual = derived[k]
         elif k in leaf_entries:
             paths = [p for p, _ in leaf_entries[k]]
-            failures.append(f"Claim key {k!r} is ambiguous across nested paths {paths}; use a dotted path.")
+            failures.append(
+                f"Claim key {k!r} is ambiguous across nested paths {paths}; use a dotted path."
+            )
             continue
         else:
             failures.append(f"Claim key {k!r} not found in source data or plotted summaries.")
@@ -541,7 +563,9 @@ def _render_svg_and_png(
         return pad_t + ph - ((y - ymin) / (ymax - ymin)) * ph
 
     frontier_idx: list[int] = (
-        _compute_pareto_frontier_indices(xs, ys, pareto_directions) if kind == "pareto_front" else []
+        _compute_pareto_frontier_indices(xs, ys, pareto_directions)
+        if kind == "pareto_front"
+        else []
     )
     frontier_set = set(frontier_idx)
 
@@ -629,7 +653,7 @@ def _render_svg_and_png(
             svg_parts.append(
                 f'  <text x="{cx:.1f}" y="{top_annot_y:.1f}" text-anchor="middle" font-family="Inter,Helvetica,Arial,sans-serif" font-size="11" font-weight="600" fill="#14171D">{yv:.3g}</text>'
             )
-            lbl = labels[i] if i < len(labels) else f"M{i+1}"
+            lbl = labels[i] if i < len(labels) else f"M{i + 1}"
             svg_parts.append(
                 f'  <text x="{cx:.1f}" y="{pad_t + ph + 22}" text-anchor="middle" font-family="Inter,Helvetica,Arial,sans-serif" font-size="12" fill="#14171D">{html.escape(lbl)}</text>'
             )
@@ -682,11 +706,15 @@ def _render_svg_and_png(
             svg_parts.append(
                 f'  <rect x="{lx}" y="{ly}" width="144" height="48" rx="4" fill="#FAF9F6" fill-opacity="0.92" stroke="#D2D6DC" stroke-width="1"/>'
             )
-            svg_parts.append(f'  <circle cx="{lx + 14}" cy="{ly + 15}" r="5" fill="{OKABE_ITO_HEX[1]}"/>')
+            svg_parts.append(
+                f'  <circle cx="{lx + 14}" cy="{ly + 15}" r="5" fill="{OKABE_ITO_HEX[1]}"/>'
+            )
             svg_parts.append(
                 f'  <text x="{lx + 26}" y="{ly + 19}" font-family="Inter,Helvetica,Arial,sans-serif" font-size="11" fill="#14171D">Pareto Frontier</text>'
             )
-            svg_parts.append(f'  <circle cx="{lx + 14}" cy="{ly + 34}" r="4.5" fill="{OKABE_ITO_HEX[0]}"/>')
+            svg_parts.append(
+                f'  <circle cx="{lx + 14}" cy="{ly + 34}" r="4.5" fill="{OKABE_ITO_HEX[0]}"/>'
+            )
             svg_parts.append(
                 f'  <text x="{lx + 26}" y="{ly + 38}" font-family="Inter,Helvetica,Arial,sans-serif" font-size="11" fill="#14171D">Dominated</text>'
             )
@@ -726,15 +754,31 @@ def _render_svg_and_png(
     if "c_eff" in bands and "c_tox" in bands:
         y_top = int(round(sy(bands["c_tox"])))
         y_bot = int(round(sy(bands["c_eff"])))
-        draw.rectangle([pad_l, min(y_top, y_bot), pad_l + pw, max(y_top, y_bot)], fill=(228, 244, 238))
-        _draw_dashed_line_png(draw, (pad_l, y_top), (pad_l + pw, y_top), fill=OKABE_ITO_RGB[1], width=2)
-        _draw_dashed_line_png(draw, (pad_l, y_bot), (pad_l + pw, y_bot), fill=OKABE_ITO_RGB[2], width=2)
+        draw.rectangle(
+            [pad_l, min(y_top, y_bot), pad_l + pw, max(y_top, y_bot)], fill=(228, 244, 238)
+        )
+        _draw_dashed_line_png(
+            draw, (pad_l, y_top), (pad_l + pw, y_top), fill=OKABE_ITO_RGB[1], width=2
+        )
+        _draw_dashed_line_png(
+            draw, (pad_l, y_bot), (pad_l + pw, y_bot), fill=OKABE_ITO_RGB[2], width=2
+        )
         tox_txt = f"C_tox ({bands['c_tox']:.3g})"
         eff_txt = f"C_eff ({bands['c_eff']:.3g})"
         tw_t, th_t = _text_size(draw, tox_txt, font_annot)
         tw_e, th_e = _text_size(draw, eff_txt, font_annot)
-        draw.text((pad_l + pw - 6 - tw_t, y_top - th_t - 4), tox_txt, fill=OKABE_ITO_RGB[1], font=font_annot)
-        draw.text((pad_l + pw - 6 - tw_e, y_bot - th_e - 4), eff_txt, fill=OKABE_ITO_RGB[2], font=font_annot)
+        draw.text(
+            (pad_l + pw - 6 - tw_t, y_top - th_t - 4),
+            tox_txt,
+            fill=OKABE_ITO_RGB[1],
+            font=font_annot,
+        )
+        draw.text(
+            (pad_l + pw - 6 - tw_e, y_bot - th_e - 4),
+            eff_txt,
+            fill=OKABE_ITO_RGB[2],
+            font=font_annot,
+        )
 
     if kind == "calibration_reliability":
         _draw_dashed_line_png(draw, (sx(0), sy(0)), (sx(1), sy(1)), fill=(154, 160, 166), width=2)
@@ -764,12 +808,16 @@ def _render_svg_and_png(
             val_txt = f"{yv:.3g}"
             vw, vh = _text_size(draw, val_txt, font_annot)
             draw.text((cx - vw // 2, top_annot_y - vh), val_txt, fill=(20, 23, 29), font=font_annot)
-            lbl = labels[i] if i < len(labels) else f"M{i+1}"
+            lbl = labels[i] if i < len(labels) else f"M{i + 1}"
             lw, _lh = _text_size(draw, lbl, font_tick)
             draw.text((cx - lw // 2, pad_t + ph + 10), lbl, fill=(20, 23, 29), font=font_tick)
     else:
         coords_px = [(int(round(sx(x))), int(round(sy(y)))) for x, y in zip(xs, ys, strict=True)]
-        if len(coords_px) >= 2 and kind in ("pk_dosing_window", "hla_immunogenicity_profile", "calibration_reliability"):
+        if len(coords_px) >= 2 and kind in (
+            "pk_dosing_window",
+            "hla_immunogenicity_profile",
+            "calibration_reliability",
+        ):
             draw.line(coords_px, fill=OKABE_ITO_RGB[0], width=3)
         if kind == "pareto_front" and len(frontier_idx) >= 2:
             for k_idx in range(len(frontier_idx) - 1):
@@ -797,7 +845,9 @@ def _render_svg_and_png(
                 else:
                     col_rgb = OKABE_ITO_RGB[0]
                     rad = 5
-                draw.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], fill=col_rgb, outline=(250, 249, 246))
+                draw.ellipse(
+                    [cx - rad, cy - rad, cx + rad, cy + rad], fill=col_rgb, outline=(250, 249, 246)
+                )
                 if i < len(labels) and labels[i] and (kind == "pareto_front" or len(xs) <= 12):
                     draw.text((cx + 8, cy - 14), labels[i], fill=(20, 23, 29), font=font_small)
         for t_idx in range(5):
@@ -810,7 +860,9 @@ def _render_svg_and_png(
         if kind == "pareto_front":
             lx = pad_l + pw - 154
             ly = pad_t + 12
-            draw.rectangle([lx, ly, lx + 144, ly + 48], fill=(250, 249, 246), outline=(210, 214, 220))
+            draw.rectangle(
+                [lx, ly, lx + 144, ly + 48], fill=(250, 249, 246), outline=(210, 214, 220)
+            )
             draw.ellipse([lx + 9, ly + 10, lx + 19, ly + 20], fill=OKABE_ITO_RGB[1])
             draw.text((lx + 26, ly + 9), "Pareto Frontier", fill=(20, 23, 29), font=font_small)
             draw.ellipse([lx + 9, ly + 29, lx + 19, ly + 39], fill=OKABE_ITO_RGB[0])
@@ -818,7 +870,9 @@ def _render_svg_and_png(
 
     # Centered X-axis label
     xlw, xlh = _text_size(draw, xlabel, font_axis)
-    draw.text((pad_l + (pw - xlw) // 2, height - xlh - 14), xlabel, fill=(20, 23, 29), font=font_axis)
+    draw.text(
+        (pad_l + (pw - xlw) // 2, height - xlh - 14), xlabel, fill=(20, 23, 29), font=font_axis
+    )
 
     # Rotated 90-degree CCW Y-axis label composited onto left margin
     ylw, ylh = _text_size(draw, ylabel, font_axis)
@@ -868,13 +922,19 @@ def mint_publication_figure(
     claim_tolerance = _validate_claim_tolerance(claim_tolerance)
     _verify_embedded_certificates(data)
     if journal_style not in JOURNAL_DIMENSIONS_PX:
-        raise ValueError(f"Unknown journal_style {journal_style!r}; valid: {sorted(JOURNAL_DIMENSIONS_PX)}.")
+        raise ValueError(
+            f"Unknown journal_style {journal_style!r}; valid: {sorted(JOURNAL_DIMENSIONS_PX)}."
+        )
 
     xs, ys, labels, bands, yerr, xlabel, ylabel = _extract_series(kind, data)
     claims_map = _validate_caption_claims(caption_claims)
-    claims_ok, claim_fails = _audit_claims_against_data(claims_map, data, xs, ys, tol=claim_tolerance)
+    claims_ok, claim_fails = _audit_claims_against_data(
+        claims_map, data, xs, ys, tol=claim_tolerance
+    )
     if not claims_ok:
-        raise ValueError("Refusing to mint figure with drifted caption claims: " + "; ".join(claim_fails))
+        raise ValueError(
+            "Refusing to mint figure with drifted caption claims: " + "; ".join(claim_fails)
+        )
 
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -882,11 +942,20 @@ def mint_publication_figure(
     source_sha = _sha256_json(source_data_json)
     w, h = JOURNAL_DIMENSIONS_PX[journal_style]
     meta_stub = json.dumps(
-        {"schema": MINTFIG_SCHEMA_VERSION, "figure_id": figure_id, "kind": kind, "source_data_sha256": source_sha},
+        {
+            "schema": MINTFIG_SCHEMA_VERSION,
+            "figure_id": figure_id,
+            "kind": kind,
+            "source_data_sha256": source_sha,
+        },
         sort_keys=True,
     )
     raw_dirs = data.get("pareto_directions", ("max", "max"))
-    pareto_dirs = (str(raw_dirs[0]), str(raw_dirs[1])) if isinstance(raw_dirs, Sequence) and len(raw_dirs) == 2 else ("max", "max")
+    pareto_dirs = (
+        (str(raw_dirs[0]), str(raw_dirs[1]))
+        if isinstance(raw_dirs, Sequence) and len(raw_dirs) == 2
+        else ("max", "max")
+    )
     svg_text, img = _render_svg_and_png(
         kind=kind,
         title=title,
@@ -908,7 +977,11 @@ def mint_publication_figure(
     svg_path = (out / f"{figure_id}.svg").resolve()
     png_path = (out / f"{figure_id}.png").resolve()
     sidecar_path = (out / f"{figure_id}.mint.json").resolve()
-    if not (svg_path.is_relative_to(out_root) and png_path.is_relative_to(out_root) and sidecar_path.is_relative_to(out_root)):
+    if not (
+        svg_path.is_relative_to(out_root)
+        and png_path.is_relative_to(out_root)
+        and sidecar_path.is_relative_to(out_root)
+    ):
         raise ValueError(f"Path traversal blocked for figure_id={figure_id!r}.")
     atomic_write_text(svg_path, svg_text)
     png_buf = io.BytesIO()
@@ -929,7 +1002,9 @@ def mint_publication_figure(
         "svg_sha256": svg_sha,
         "png_sha256": png_sha,
         "source_data_sha256": source_sha,
-        "source_artifact_path": str(source_artifact_path) if source_artifact_path is not None else None,
+        "source_artifact_path": str(source_artifact_path)
+        if source_artifact_path is not None
+        else None,
         "source_data": source_data_json,
         "plotted_series": {"x": xs, "y": ys, "labels": labels, "bands": bands, "yerr": yerr},
         "caption_claims": claims_map,
@@ -1024,9 +1099,13 @@ def seal_publication_figure(
         raise FileNotFoundError(f"PNG file to seal not found: {png_p}")
 
     claims_map = _validate_caption_claims(caption_claims)
-    claims_ok, claim_fails = _audit_claims_against_data(claims_map, data, [], [], tol=claim_tolerance)
+    claims_ok, claim_fails = _audit_claims_against_data(
+        claims_map, data, [], [], tol=claim_tolerance
+    )
     if not claims_ok:
-        raise ValueError("Refusing to seal figure with drifted caption claims: " + "; ".join(claim_fails))
+        raise ValueError(
+            "Refusing to seal figure with drifted caption claims: " + "; ".join(claim_fails)
+        )
 
     svg_sha = _sha256_bytes(svg_p.read_bytes()) if svg_p is not None else ""
     png_sha = _sha256_bytes(png_p.read_bytes()) if png_p is not None else ""
@@ -1056,7 +1135,9 @@ def seal_publication_figure(
         "svg_sha256": svg_sha,
         "png_sha256": png_sha,
         "source_data_sha256": source_sha,
-        "source_artifact_path": str(source_artifact_path) if source_artifact_path is not None else None,
+        "source_artifact_path": str(source_artifact_path)
+        if source_artifact_path is not None
+        else None,
         "source_data": source_data_json,
         "plotted_series": {"x": [], "y": [], "labels": [], "bands": {}},
         "caption_claims": claims_map,
@@ -1217,7 +1298,9 @@ def verify_minted_figure(
     kind = str(raw.get("kind", ""))
     if claims_ok:
         if kind == "custom" or (xs and ys):
-            claims_ok, claim_errs = _audit_claims_against_data(claims_map, source_data, xs, ys, tol=tol)
+            claims_ok, claim_errs = _audit_claims_against_data(
+                claims_map, source_data, xs, ys, tol=tol
+            )
         else:
             claims_ok, claim_errs = False, ["Missing plotted series."]
         failures.extend(claim_errs)
@@ -1301,40 +1384,42 @@ _INLINE_CLAIM_RE = re.compile(
     r"([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][+-]?\d+)?)(%?)(?![A-Za-z_])"
 )
 
-_NON_CLAIM_TOKENS: frozenset[str] = frozenset({
-    "http",
-    "https",
-    "version",
-    "ver",
-    "fig",
-    "figure",
-    "table",
-    "tab",
-    "section",
-    "sec",
-    "doi",
-    "sha256",
-    "md5",
-    "bf16",
-    "fp64",
-    "fp32",
-    "fp16",
-    "int8",
-    "int4",
-    "bfloat16",
-    "float64",
-    "float32",
-    "float16",
-    "commit",
-    "git",
-    "port",
-    "line",
-    "eq",
-    "eqn",
-    "ref",
-    "step",
-    "page",
-})
+_NON_CLAIM_TOKENS: frozenset[str] = frozenset(
+    {
+        "http",
+        "https",
+        "version",
+        "ver",
+        "fig",
+        "figure",
+        "table",
+        "tab",
+        "section",
+        "sec",
+        "doi",
+        "sha256",
+        "md5",
+        "bf16",
+        "fp64",
+        "fp32",
+        "fp16",
+        "int8",
+        "int4",
+        "bfloat16",
+        "float64",
+        "float32",
+        "float16",
+        "commit",
+        "git",
+        "port",
+        "line",
+        "eq",
+        "eqn",
+        "ref",
+        "step",
+        "page",
+    }
+)
 _NON_CLAIM_KEY_RE = re.compile(r"^(?:v\d+(?:\.\d+)*|l\d+)$", re.IGNORECASE)
 
 
@@ -1408,7 +1493,9 @@ def audit_manuscript_claims(
             claims_to_check.append((k_raw, op_raw, float(val_s.replace(",", "")), bool(pct_s)))
 
     if not claims_to_check:
-        raise ValueError("Provide `explicit_claims` and/or `report_text` containing key=value claims.")
+        raise ValueError(
+            "Provide `explicit_claims` and/or `report_text` containing key=value claims."
+        )
 
     # Build lower-case lookup maps preserving ambiguity
     full_lower: dict[str, list[tuple[str, float]]] = {}
@@ -1489,9 +1576,15 @@ def audit_manuscript_claims(
             continue
 
         # Handle percentage claims cleanly: "62%" matches 0.62 (fractional artifact) or 62.0 (percent artifact)
-        cval = cval_raw / 100.0 if (is_pct and abs(aval) <= 1.0 + 1e-9 and abs(cval_raw) > 1.0) else cval_raw
+        cval = (
+            cval_raw / 100.0
+            if (is_pct and abs(aval) <= 1.0 + 1e-9 and abs(cval_raw) > 1.0)
+            else cval_raw
+        )
         tol = _tol_for(aval)
-        is_exact_int_claim = strict_integers and (mpath in int_paths) and (not is_pct) and (op_raw in ("=", ":"))
+        is_exact_int_claim = (
+            strict_integers and (mpath in int_paths) and (not is_pct) and (op_raw in ("=", ":"))
+        )
 
         if is_exact_int_claim:
             passed = abs(cval - aval) <= 1e-12
@@ -1620,7 +1713,9 @@ def audit_leave_one_target_out(
     if len(per_target_counts) < 2:
         raise ValueError("audit_leave_one_target_out requires at least 2 distinct targets.")
     if not (0.0 < float(max_single_target_share) <= 1.0):
-        raise ValueError(f"max_single_target_share must lie in (0, 1], got {max_single_target_share!r}.")
+        raise ValueError(
+            f"max_single_target_share must lie in (0, 1], got {max_single_target_share!r}."
+        )
 
     cleaned: dict[str, tuple[int, int]] = {}
     for target, pair in per_target_counts.items():

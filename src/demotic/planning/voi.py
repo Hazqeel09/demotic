@@ -183,7 +183,7 @@ def _kg_f(z: float) -> float:
     if zf < -10.0:
         inv_z2 = 1.0 / (zf * zf)
         # phi(z) / z^2 * (1 - 3/z^2 + 15/z^4 - 105/z^6 + 945/z^8), exact to >10 digits for z < -10
-        series = 1.0 - 3.0 * inv_z2 + 15.0 * (inv_z2 ** 2) - 105.0 * (inv_z2 ** 3) + 945.0 * (inv_z2 ** 4)
+        series = 1.0 - 3.0 * inv_z2 + 15.0 * (inv_z2**2) - 105.0 * (inv_z2**3) + 945.0 * (inv_z2**4)
         return float(max(0.0, norm.pdf(zf) * inv_z2 * series))
     return float(max(0.0, zf * norm.cdf(zf) + norm.pdf(zf)))
 
@@ -206,7 +206,10 @@ def plan_next_action(
         raise ValueError(
             f"time_cost_per_hour_usd must be finite and >= 0, got {time_cost_per_hour_usd}."
         )
-    if not _math.isfinite(float(min_voi_per_effective_cost)) or float(min_voi_per_effective_cost) < 0.0:
+    if (
+        not _math.isfinite(float(min_voi_per_effective_cost))
+        or float(min_voi_per_effective_cost) < 0.0
+    ):
         raise ValueError(
             f"min_voi_per_effective_cost must be finite and >= 0, got {min_voi_per_effective_cost}."
         )
@@ -230,7 +233,9 @@ def plan_next_action(
     scored: list[tuple[float, float, float, float, bool, ActionSpec, str]] = []
     for act in actions:
         if not _math.isfinite(float(act.cost_usd)) or float(act.cost_usd) <= 0.0:
-            raise ValueError(f"Action {act.action_id!r} cost_usd must be finite and > 0, got {act.cost_usd}.")
+            raise ValueError(
+                f"Action {act.action_id!r} cost_usd must be finite and > 0, got {act.cost_usd}."
+            )
         if not _math.isfinite(float(act.turnaround_hours)) or float(act.turnaround_hours) < 0.0:
             raise ValueError(
                 f"Action {act.action_id!r} turnaround_hours must be finite and >= 0, got {act.turnaround_hours}."
@@ -241,9 +246,7 @@ def plan_next_action(
         cand = by_id.get(act.candidate_id)
         if cand is None or cand.std_utility <= 1e-12:
             evppi = 0.0
-            rationale = (
-                "Candidate is vetoed, absent, or has zero uncertainty; measurement cannot improve decision."
-            )
+            rationale = "Candidate is vetoed, absent, or has zero uncertainty; measurement cannot improve decision."
         else:
             # Best competing candidate's mean utility (excluding cand itself).
             # If only 1 non-vetoed candidate exists and no explicit baseline_utility rival is given,
@@ -256,8 +259,12 @@ def plan_next_action(
                     "measurement cannot change the selection decision (EVPPI=0)."
                 )
             else:
-                mu_other = max(others) if others else float(baseline_utility if baseline_utility is not None else 0.0)
-                s2 = cand.std_utility ** 2
+                mu_other = (
+                    max(others)
+                    if others
+                    else float(baseline_utility if baseline_utility is not None else 0.0)
+                )
+                s2 = cand.std_utility**2
                 sigma_tilde = s2 / float(np.sqrt(s2 + max(act.measurement_noise_std, 0.0) ** 2))
                 if sigma_tilde <= 1e-12:
                     evppi = 0.0
@@ -294,7 +301,9 @@ def plan_next_action(
             affordable=affordable,
             rationale=rationale,
         )
-        for idx, (voi_eff, evppi, voi_usd, eff_cost, affordable, act, rationale) in enumerate(scored)
+        for idx, (voi_eff, evppi, voi_usd, eff_cost, affordable, act, rationale) in enumerate(
+            scored
+        )
     ]
 
     affordable_ranked = [p for p in ranked if p.affordable]
@@ -304,10 +313,9 @@ def plan_next_action(
         stop_reason: str | None = (
             f"No remaining action fits within budget (${budget_usd:.2f}); advance `{leader.candidate_id}`."
         )
-    elif (
-        affordable_ranked[0].evppi_utility_gain <= 1e-12
-        or affordable_ranked[0].voi_per_effective_cost < float(min_voi_per_effective_cost)
-    ):
+    elif affordable_ranked[0].evppi_utility_gain <= 1e-12 or affordable_ranked[
+        0
+    ].voi_per_effective_cost < float(min_voi_per_effective_cost):
         should_stop = True
         rec = None
         stop_reason = (
@@ -360,7 +368,9 @@ class CandidateFragility:
     max_rank: int
     rank_span: int
     top_k_fraction: float  # fraction of conditions where candidate lands in top-k
-    classification: Literal["robust_core", "fragile_assumption_dependent", "consistently_below_cutoff"]
+    classification: Literal[
+        "robust_core", "fragile_assumption_dependent", "consistently_below_cutoff"
+    ]
     ranks_by_condition: dict[str, int]
 
     def to_dict(self) -> dict[str, object]:
@@ -433,7 +443,9 @@ def check_ranking_fragility(
         set.intersection(*(set(scores_by_condition[c].keys()) for c in cond_names))
     )
     if len(common_cands) < 2:
-        raise ValueError("check_ranking_fragility requires at least 2 shared candidates across conditions.")
+        raise ValueError(
+            "check_ranking_fragility requires at least 2 shared candidates across conditions."
+        )
 
     k_eff = min(max(1, int(top_k)), len(common_cands))
     ranks_by_cond: dict[str, dict[str, int]] = {}
@@ -503,9 +515,9 @@ def check_ranking_fragility(
         r_vals = list(c_ranks.values())
         in_topk = sum(1 for c in cond_names if cid in topk_sets[c]) / len(cond_names)
         if in_topk == 1.0:
-            cls_lbl: Literal["robust_core", "fragile_assumption_dependent", "consistently_below_cutoff"] = (
-                "robust_core"
-            )
+            cls_lbl: Literal[
+                "robust_core", "fragile_assumption_dependent", "consistently_below_cutoff"
+            ] = "robust_core"
             robust.append(cid)
         elif in_topk > 0.0:
             cls_lbl = "fragile_assumption_dependent"

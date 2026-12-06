@@ -33,9 +33,7 @@ def _to_aa3(aa: str) -> str:
         return AA1_TO_AA3[tok]
     if tok in CANONICAL_AA3:
         return tok
-    raise ValueError(
-        f"Invalid amino acid {aa!r}; expected a canonical 1-letter or 3-letter code."
-    )
+    raise ValueError(f"Invalid amino acid {aa!r}; expected a canonical 1-letter or 3-letter code.")
 
 
 def _resolve_residue_index(pose: Pose, target: int | str) -> int:

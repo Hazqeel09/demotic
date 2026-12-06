@@ -101,7 +101,10 @@ class TestPhysicsGuidedRepair:
         rep = repairer.repair(bad_pose)
         assert len(rep.tested_candidates) >= 1
         assert rep.delta_total_score < 0.0
-        assert rep.after_diagnosis.clash_report.clashscore <= rep.before_diagnosis.clash_report.clashscore + 1.0
+        assert (
+            rep.after_diagnosis.clash_report.clashscore
+            <= rep.before_diagnosis.clash_report.clashscore + 1.0
+        )
 
     def test_design_repairer_protects_binding_anchors_on_2ptc(self):
         dev = "cuda" if torch.cuda.is_available() else "cpu"
@@ -181,7 +184,14 @@ class TestDiagnosticsCLI:
 
         res_diff = runner.invoke(
             app,
-            ["diff", str(FIXTURES / "1UBQ.pdb"), str(FIXTURES / "1UBQ.pdb"), "--device", "cpu", "--json"],
+            [
+                "diff",
+                str(FIXTURES / "1UBQ.pdb"),
+                str(FIXTURES / "1UBQ.pdb"),
+                "--device",
+                "cpu",
+                "--json",
+            ],
         )
         assert res_diff.exit_code == 0
         d_pay = json.loads(res_diff.stdout)
@@ -189,7 +199,14 @@ class TestDiagnosticsCLI:
 
         res_camp = runner.invoke(
             app,
-            ["campaign", str(FIXTURES / "1UBQ.pdb"), str(FIXTURES / "1UBQ.cif"), "--device", "cpu", "--json"],
+            [
+                "campaign",
+                str(FIXTURES / "1UBQ.pdb"),
+                str(FIXTURES / "1UBQ.cif"),
+                "--device",
+                "cpu",
+                "--json",
+            ],
         )
         assert res_camp.exit_code == 0
         c_pay = json.loads(res_camp.stdout)

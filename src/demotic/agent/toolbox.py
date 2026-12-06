@@ -207,6 +207,7 @@ _LOGGER = logging.getLogger(__name__)
 # Strict Pydantic Input Schemas (used for validation + LLM JSON schema export)
 # ---------------------------------------------------------------------------
 
+
 class _StrictToolInput(BaseModel):
     """Fail-loud base schema for all AgentToolbox tools: forbids unknown args, NaN/Inf, and recursive DoS payloads."""
 
@@ -222,9 +223,13 @@ class _StrictToolInput(BaseModel):
             nonlocal nodes
             nodes += 1
             if nodes > max_nodes:
-                raise ValueError(f"Tool input exceeds safety cap of {max_nodes} total nested nodes (at {path!r}).")
+                raise ValueError(
+                    f"Tool input exceeds safety cap of {max_nodes} total nested nodes (at {path!r})."
+                )
             if depth > max_depth:
-                raise ValueError(f"Tool input exceeds maximum nesting depth of {max_depth} (at {path!r}).")
+                raise ValueError(
+                    f"Tool input exceeds maximum nesting depth of {max_depth} (at {path!r})."
+                )
             if isinstance(obj, float):
                 if not math.isfinite(obj):
                     raise ValueError(f"Non-finite float {obj!r} is forbidden in field {path!r}.")
@@ -238,7 +243,9 @@ class _StrictToolInput(BaseModel):
                     _walk(item, f"{path}[{i}]", depth + 1)
             elif isinstance(obj, dict):
                 if len(obj) > 25_000:
-                    raise ValueError(f"Field {path!r} exceeds safety cap of 25,000 mapping entries.")
+                    raise ValueError(
+                        f"Field {path!r} exceeds safety cap of 25,000 mapping entries."
+                    )
                 for k, v in obj.items():
                     _walk(k, f"{path}.<key>", depth + 1)
                     _walk(v, f"{path}.{k}", depth + 1)
@@ -252,15 +259,39 @@ class _StrictToolInput(BaseModel):
 
 
 class LoadPoseInput(_StrictToolInput):
-    path: str | None = Field(default=None, max_length=4096, description="Path to a PDB or mmCIF structure file.")
-    sequence: str | None = Field(default=None, max_length=10_000, description="1-letter amino acid sequence (use '/' for multiple chains) to build an idealized extended pose.")
-    boltz_dir: str | None = Field(default=None, max_length=4096, description="Path to a Boltz-1/2/Gen output directory (auto-loads structure + PAE + pLDDT).")
-    alphafold_dir: str | None = Field(default=None, max_length=4096, description="Path to an AlphaFold2/3/ColabFold output directory (auto-loads structure + PAE + pLDDT).")
-    chai_dir: str | None = Field(default=None, max_length=4096, description="Path to a Chai-1 output directory (auto-loads structure + PAE + pLDDT / CIF B-factor fallback).")
+    path: str | None = Field(
+        default=None, max_length=4096, description="Path to a PDB or mmCIF structure file."
+    )
+    sequence: str | None = Field(
+        default=None,
+        max_length=10_000,
+        description="1-letter amino acid sequence (use '/' for multiple chains) to build an idealized extended pose.",
+    )
+    boltz_dir: str | None = Field(
+        default=None,
+        max_length=4096,
+        description="Path to a Boltz-1/2/Gen output directory (auto-loads structure + PAE + pLDDT).",
+    )
+    alphafold_dir: str | None = Field(
+        default=None,
+        max_length=4096,
+        description="Path to an AlphaFold2/3/ColabFold output directory (auto-loads structure + PAE + pLDDT).",
+    )
+    chai_dir: str | None = Field(
+        default=None,
+        max_length=4096,
+        description="Path to a Chai-1 output directory (auto-loads structure + PAE + pLDDT / CIF B-factor fallback).",
+    )
     pose_id: str | None = Field(default=None, description="Optional friendly handle name.")
     chains: list[str] | None = Field(default=None, description="Optional chain ID whitelist.")
-    prepare_ligands: bool = Field(default=False, description="Parameterize small-molecule ligands with RosettaGenFF (recommended for mmCIF complexes).")
-    fix_structure: bool = Field(default=False, description="Repair missing heavy atoms & nonstandard residues via PDBFixer before loading.")
+    prepare_ligands: bool = Field(
+        default=False,
+        description="Parameterize small-molecule ligands with RosettaGenFF (recommended for mmCIF complexes).",
+    )
+    fix_structure: bool = Field(
+        default=False,
+        description="Repair missing heavy atoms & nonstandard residues via PDBFixer before loading.",
+    )
     device: str | None = Field(default=None, description="'auto', 'cuda', or 'cpu'.")
 
 
@@ -279,16 +310,31 @@ class SavePoseInput(_StrictToolInput):
 
 class ScorePoseInput(_StrictToolInput):
     pose_id: str = Field(description="Pose handle to score.")
-    include_openmm: bool = Field(default=False, description="Also evaluate independent AMBER ff14SB + GBn2 molecular mechanics energy.")
+    include_openmm: bool = Field(
+        default=False,
+        description="Also evaluate independent AMBER ff14SB + GBn2 molecular mechanics energy.",
+    )
 
 
 class DiagnosePoseInput(_StrictToolInput):
     pose_id: str = Field(description="Pose handle to diagnose with Glass-Box DesignDoctor.")
-    interface: str | None = Field(default=None, description="Optional interface spec like 'A_B' or 'E_I'.")
-    designable_chains: list[str] | None = Field(default=None, description="Chains editable for mutation recommendations.")
-    pack_separated: bool = Field(default=False, description="Repack interface in separated state during dG evaluation.")
-    check_solvation: bool = Field(default=False, description="Also run Wesson-Eisenberg ASP desolvation & 3D cavity-water audit (requires interface).")
-    check_antibody: bool = Field(default=False, description="Also run IMGT antibody/VHH TAP + Germinal CDR helical-collapse audit if Ig chains are present.")
+    interface: str | None = Field(
+        default=None, description="Optional interface spec like 'A_B' or 'E_I'."
+    )
+    designable_chains: list[str] | None = Field(
+        default=None, description="Chains editable for mutation recommendations."
+    )
+    pack_separated: bool = Field(
+        default=False, description="Repack interface in separated state during dG evaluation."
+    )
+    check_solvation: bool = Field(
+        default=False,
+        description="Also run Wesson-Eisenberg ASP desolvation & 3D cavity-water audit (requires interface).",
+    )
+    check_antibody: bool = Field(
+        default=False,
+        description="Also run IMGT antibody/VHH TAP + Germinal CDR helical-collapse audit if Ig chains are present.",
+    )
     check_stability: bool = Field(default=False, description="Also run monomer stability gate.")
 
 
@@ -299,37 +345,61 @@ class ExplainDiffInput(_StrictToolInput):
 
 class RepairPoseInput(_StrictToolInput):
     pose_id: str = Field(description="Pose handle to repair.")
-    output_pose_id: str | None = Field(default=None, description="Optional handle name for the repaired pose.")
+    output_pose_id: str | None = Field(
+        default=None, description="Optional handle name for the repaired pose."
+    )
     interface: str | None = Field(default=None, description="Optional interface spec like 'E_I'.")
     designable_chains: list[str] | None = Field(default=None, description="Editable chain IDs.")
-    max_sites: int = Field(default=3, ge=1, le=20, description="Max causal bottleneck sites to scan.")
-    max_mutations: int = Field(default=2, ge=0, le=10, description="Max verified mutations to apply.")
-    relax_after: bool = Field(default=False, description="Run local FastRelax after applying mutations.")
+    max_sites: int = Field(
+        default=3, ge=1, le=20, description="Max causal bottleneck sites to scan."
+    )
+    max_mutations: int = Field(
+        default=2, ge=0, le=10, description="Max verified mutations to apply."
+    )
+    relax_after: bool = Field(
+        default=False, description="Run local FastRelax after applying mutations."
+    )
 
 
 class MutatePoseInput(_StrictToolInput):
     pose_id: str = Field(description="Source pose handle.")
     target: str = Field(description="Residue PDB label (e.g. 'A:42' or 'E:184A').")
     new_aa: str = Field(description="Target canonical amino acid (1-letter or 3-letter).")
-    repack_radius: float = Field(default=6.0, ge=0.0, le=15.0, description="Local repacking shell radius in Angstroms.")
-    output_pose_id: str | None = Field(default=None, description="Optional handle for mutated pose.")
-    allow_disulfide_mutation: bool = Field(default=False, description="Explicit override to mutate a structural disulfide cysteine (default False refuses destructive disulfide disruption).")
+    repack_radius: float = Field(
+        default=6.0, ge=0.0, le=15.0, description="Local repacking shell radius in Angstroms."
+    )
+    output_pose_id: str | None = Field(
+        default=None, description="Optional handle for mutated pose."
+    )
+    allow_disulfide_mutation: bool = Field(
+        default=False,
+        description="Explicit override to mutate a structural disulfide cysteine (default False refuses destructive disulfide disruption).",
+    )
 
 
 class RelaxPoseInput(_StrictToolInput):
     pose_id: str = Field(description="Source pose handle.")
-    engine: Literal["fastrelax", "openmm"] = Field(default="fastrelax", description="'fastrelax' (Rosetta beta2016) or 'openmm' (AMBER ff14SB + GBn2).")
+    engine: Literal["fastrelax", "openmm"] = Field(
+        default="fastrelax",
+        description="'fastrelax' (Rosetta beta2016) or 'openmm' (AMBER ff14SB + GBn2).",
+    )
     repeats: int = Field(default=1, ge=1, le=5, description="FastRelax repeats.")
     constrain_ca: bool = Field(default=True, description="Apply harmonic CA backbone restraints.")
-    output_pose_id: str | None = Field(default=None, description="Optional handle for relaxed pose.")
+    output_pose_id: str | None = Field(
+        default=None, description="Optional handle for relaxed pose."
+    )
 
 
 class AnalyzeInterfaceInput(_StrictToolInput):
     pose_id: str = Field(description="Complex pose handle.")
     interface: str = Field(description="Interface chain split, e.g. 'E_I' or 'HL_A'.")
-    pack_separated: bool = Field(default=True, description="Symmetrically repack bound & separated interface states.")
+    pack_separated: bool = Field(
+        default=True, description="Symmetrically repack bound & separated interface states."
+    )
     replicates: int = Field(default=2, ge=1, le=10, description="Stochastic packer replicates.")
-    compute_openmm_mmgbsa: bool = Field(default=False, description="Cross-validate binding free energy with OpenMM AMBER/GBn2.")
+    compute_openmm_mmgbsa: bool = Field(
+        default=False, description="Cross-validate binding free energy with OpenMM AMBER/GBn2."
+    )
 
 
 class AlanineScanInput(_StrictToolInput):
@@ -340,7 +410,9 @@ class AlanineScanInput(_StrictToolInput):
 
 
 class AnalyzeLigandInput(_StrictToolInput):
-    pose_id: str = Field(description="Protein-ligand pose handle (loaded with prepare_ligands=True).")
+    pose_id: str = Field(
+        description="Protein-ligand pose handle (loaded with prepare_ligands=True)."
+    )
     ligand_resname: str | None = Field(default=None, description="Optional 3-letter ligand code.")
     compute_strain: bool = Field(default=True, description="Compute internal ligand strain energy.")
 
@@ -353,18 +425,28 @@ class DevelopabilityInput(_StrictToolInput):
 class DockPoseInput(_StrictToolInput):
     pose_id: str = Field(description="Complex pose handle.")
     interface: str = Field(description="Interface spec, e.g. 'A_D'.")
-    n_decoys: int = Field(default=3, ge=1, le=20, description="Number of local docking trajectories.")
-    output_pose_id: str | None = Field(default=None, description="Optional handle for best refined decoy.")
+    n_decoys: int = Field(
+        default=3, ge=1, le=20, description="Number of local docking trajectories."
+    )
+    output_pose_id: str | None = Field(
+        default=None, description="Optional handle for best refined decoy."
+    )
 
 
 class CampaignRankInput(_StrictToolInput):
-    pose_ids: list[str] = Field(min_length=1, description="List of pose handles to compare and Pareto-rank.")
-    interface: str | None = Field(default=None, description="Optional interface spec for interface objectives.")
+    pose_ids: list[str] = Field(
+        min_length=1, description="List of pose handles to compare and Pareto-rank."
+    )
+    interface: str | None = Field(
+        default=None, description="Optional interface spec for interface objectives."
+    )
 
 
 class MakeDecoysInput(_StrictToolInput):
     pose_id: str = Field(description="Reference positive pose handle.")
-    interface: str | None = Field(default=None, description="Optional interface spec like 'E_I' (required for rigid_body).")
+    interface: str | None = Field(
+        default=None, description="Optional interface spec like 'E_I' (required for rigid_body)."
+    )
     kinds: list[DecoyKind] = Field(
         default=["sequence_scramble", "surface_shuffle", "greasy_interface", "charge_swap"],
         description="Adversarial decoy kinds: sequence_scramble, surface_shuffle, chain_reverse, greasy_interface, charge_swap, rigid_body.",
@@ -388,146 +470,291 @@ class CertifyDescriptorInput(_StrictToolInput):
     )
     control_pose_ids: list[str] = Field(min_length=1, description="Positive control pose handles.")
     decoy_pose_ids: list[str] = Field(min_length=1, description="Negative decoy pose handles.")
-    interface: str | None = Field(default=None, description="Required for interface metrics (sc_value, dG_separated, dG_cross, delta_unsat_hbonds).")
-    target_fpr: float = Field(default=0.05, ge=0.0, lt=1.0, description="Target false-positive rate for cutoff calibration.")
-    min_samples_per_class: int = Field(default=5, ge=1, description="Minimum controls and decoys for full certification.")
+    interface: str | None = Field(
+        default=None,
+        description="Required for interface metrics (sc_value, dG_separated, dG_cross, delta_unsat_hbonds).",
+    )
+    target_fpr: float = Field(
+        default=0.05,
+        ge=0.0,
+        lt=1.0,
+        description="Target false-positive rate for cutoff calibration.",
+    )
+    min_samples_per_class: int = Field(
+        default=5, ge=1, description="Minimum controls and decoys for full certification."
+    )
 
 
 class ScoreInterfaceEnsembleInput(_StrictToolInput):
     pose_id: str = Field(description="Complex pose handle.")
     interface: str = Field(description="Interface spec like 'E_I'.")
-    n: int = Field(default=5, ge=2, le=20, description="Number of independent stochastic packing draws.")
-    pack_separated: bool = Field(default=True, description="Symmetrically repack bound & unbound states per draw.")
+    n: int = Field(
+        default=5, ge=2, le=20, description="Number of independent stochastic packing draws."
+    )
+    pack_separated: bool = Field(
+        default=True, description="Symmetrically repack bound & unbound states per draw."
+    )
 
 
 class ShortlistDiverseInput(_StrictToolInput):
     pose_ids: list[str] = Field(min_length=1, description="Candidate pose handles to shortlist.")
-    k: int = Field(default=5, ge=1, le=100, description="Maximum number of diverse candidates to return.")
-    interface: str | None = Field(default=None, description="Optional interface spec for interface objectives.")
-    tm_threshold: float = Field(default=0.80, ge=0.0, le=1.0, description="TM-score clustering threshold.")
-    seq_id_threshold: float = Field(default=0.85, ge=0.0, le=1.0, description="Sequence identity clustering threshold.")
-    max_clashscore: float = Field(default=15.0, ge=0.0, description="Hard veto cutoff on MolProbity clashscore.")
+    k: int = Field(
+        default=5, ge=1, le=100, description="Maximum number of diverse candidates to return."
+    )
+    interface: str | None = Field(
+        default=None, description="Optional interface spec for interface objectives."
+    )
+    tm_threshold: float = Field(
+        default=0.80, ge=0.0, le=1.0, description="TM-score clustering threshold."
+    )
+    seq_id_threshold: float = Field(
+        default=0.85, ge=0.0, le=1.0, description="Sequence identity clustering threshold."
+    )
+    max_clashscore: float = Field(
+        default=15.0, ge=0.0, description="Hard veto cutoff on MolProbity clashscore."
+    )
 
 
 class AnalyzeAntibodyInput(_StrictToolInput):
     pose_id: str = Field(description="Antibody or nanobody (VHH) complex pose handle.")
-    antibody_chains: list[str] | None = Field(default=None, description="Optional antibody chain IDs (auto-detected via IMGT anchors if omitted).")
-    antigen_chains: list[str] | None = Field(default=None, description="Optional antigen chain IDs (remaining chains if omitted).")
-    target_epitope: list[str] | None = Field(default=None, description="Optional requested target epitope residue labels, e.g. ['C:45', 'C:48-52'].")
-    contact_cutoff: float = Field(default=4.5, gt=0.0, le=12.0, description="Heavy-atom contact distance cutoff in Angstroms.")
-    ph: float = Field(default=7.4, ge=1.0, le=13.0, description="Solution pH for TAP electrostatic calculations.")
+    antibody_chains: list[str] | None = Field(
+        default=None,
+        description="Optional antibody chain IDs (auto-detected via IMGT anchors if omitted).",
+    )
+    antigen_chains: list[str] | None = Field(
+        default=None, description="Optional antigen chain IDs (remaining chains if omitted)."
+    )
+    target_epitope: list[str] | None = Field(
+        default=None,
+        description="Optional requested target epitope residue labels, e.g. ['C:45', 'C:48-52'].",
+    )
+    contact_cutoff: float = Field(
+        default=4.5, gt=0.0, le=12.0, description="Heavy-atom contact distance cutoff in Angstroms."
+    )
+    ph: float = Field(
+        default=7.4, ge=1.0, le=13.0, description="Solution pH for TAP electrostatic calculations."
+    )
 
 
 class AnalyzeStabilityInput(_StrictToolInput):
-    pose_id: str = Field(description="Pose handle to analyze for monomer stability (or bound complex).")
-    unbound_pose_id: str | None = Field(default=None, description="Optional unbound monomer pose handle to compute bound-vs-unbound conformational pre-organization & reorganization strain.")
-    binder_chains: list[str] | None = Field(default=None, description="Optional binder chain IDs within bound complex (required when unbound_pose_id is provided on a multichain complex).")
+    pose_id: str = Field(
+        description="Pose handle to analyze for monomer stability (or bound complex)."
+    )
+    unbound_pose_id: str | None = Field(
+        default=None,
+        description="Optional unbound monomer pose handle to compute bound-vs-unbound conformational pre-organization & reorganization strain.",
+    )
+    binder_chains: list[str] | None = Field(
+        default=None,
+        description="Optional binder chain IDs within bound complex (required when unbound_pose_id is provided on a multichain complex).",
+    )
 
 
 class CheckSpecificityInput(_StrictToolInput):
-    design_name: str = Field(default="design", description="Name of the candidate binder being audited.")
-    on_target_scores: list[float] = Field(min_length=1, description="On-target binding scores (or ensemble draws).")
-    off_target_scores: dict[str, list[float]] = Field(description="Mapping off_target_name -> list of off-target scores.")
-    metric_name: str = Field(default="dG_separated", description="Name of the binding metric being compared.")
-    higher_is_better: bool = Field(default=False, description="True for ipSAE/Sc; False for dG_separated/KD.")
-    margin_threshold: float = Field(default=1.0, ge=0.0, description="Minimum selectivity margin required to pass.")
+    design_name: str = Field(
+        default="design", description="Name of the candidate binder being audited."
+    )
+    on_target_scores: list[float] = Field(
+        min_length=1, description="On-target binding scores (or ensemble draws)."
+    )
+    off_target_scores: dict[str, list[float]] = Field(
+        description="Mapping off_target_name -> list of off-target scores."
+    )
+    metric_name: str = Field(
+        default="dG_separated", description="Name of the binding metric being compared."
+    )
+    higher_is_better: bool = Field(
+        default=False, description="True for ipSAE/Sc; False for dG_separated/KD."
+    )
+    margin_threshold: float = Field(
+        default=1.0, ge=0.0, description="Minimum selectivity margin required to pass."
+    )
 
 
 class DBTLDesignItem(_StrictToolInput):
     design_id: str = Field(description="Unique design identifier.")
     round_id: int = Field(default=0, ge=0, description="Design round index.")
-    sequence: str = Field(default="", description="Optional 1-letter sequence for sequence kernel & clone filtering.")
-    features: dict[str, float] = Field(default_factory=dict, description="Numeric in-silico descriptor dictionary.")
-    failure_bucket: str = Field(default="unknown", description="Optional biophysical failure bucket.")
-    in_silico_passed: bool = Field(default=True, description="Whether design passed computational gating.")
+    sequence: str = Field(
+        default="", description="Optional 1-letter sequence for sequence kernel & clone filtering."
+    )
+    features: dict[str, float] = Field(
+        default_factory=dict, description="Numeric in-silico descriptor dictionary."
+    )
+    failure_bucket: str = Field(
+        default="unknown", description="Optional biophysical failure bucket."
+    )
+    in_silico_passed: bool = Field(
+        default=True, description="Whether design passed computational gating."
+    )
 
 
 class DBTLAssayItem(_StrictToolInput):
     design_id: str = Field(description="Measured design identifier.")
     value: float = Field(description="Measured assay value (or censoring bound).")
-    higher_is_better: bool = Field(default=False, description="True for affinity/Tm/enrichment; False for KD/IC50.")
-    censoring: CensoringKind = Field(default="exact", description="'exact', 'right_censored', or 'left_censored'.")
-    outcome_status: OutcomeStatus | None = Field(default=None, description="Optional rich status: 'quantitative', 'censored', 'no_detected_binding', 'failed_expression', 'assay_failed', 'not_tested'.")
+    higher_is_better: bool = Field(
+        default=False, description="True for affinity/Tm/enrichment; False for KD/IC50."
+    )
+    censoring: CensoringKind = Field(
+        default="exact", description="'exact', 'right_censored', or 'left_censored'."
+    )
+    outcome_status: OutcomeStatus | None = Field(
+        default=None,
+        description="Optional rich status: 'quantitative', 'censored', 'no_detected_binding', 'failed_expression', 'assay_failed', 'not_tested'.",
+    )
     is_hit: bool | None = Field(default=None, description="Optional explicit boolean hit verdict.")
     hit_threshold: float | None = Field(default=None, description="Optional numeric hit cutoff.")
 
 
 class DBTLAdviseInput(_StrictToolInput):
     assay_name: str = Field(description="Wet-lab assay name (e.g. 'spr_kd_nm', 'binding_binary').")
-    designs: list[DBTLDesignItem] = Field(min_length=2, description="List of registered design items.")
-    assays: list[DBTLAssayItem] = Field(min_length=2, description="List of wet-lab assay measurement items.")
-    batch_size: int = Field(default=4, ge=1, le=96, description="Number of untested candidates to propose for the next wet-lab round.")
-    acquisition: AcquisitionKind = Field(default="ei", description="Active-learning acquisition function: 'ei', 'ucb', 'pi', or 'ts'.")
-    log_transform: bool = Field(default=False, description="Apply log10 transform to assay values (recommended for KD/IC50 in nM).")
-    ledger_path: str | None = Field(default=None, description="Optional persistent JSONL path to load/append DBTL ledger across sessions.")
+    designs: list[DBTLDesignItem] = Field(
+        min_length=2, description="List of registered design items."
+    )
+    assays: list[DBTLAssayItem] = Field(
+        min_length=2, description="List of wet-lab assay measurement items."
+    )
+    batch_size: int = Field(
+        default=4,
+        ge=1,
+        le=96,
+        description="Number of untested candidates to propose for the next wet-lab round.",
+    )
+    acquisition: AcquisitionKind = Field(
+        default="ei",
+        description="Active-learning acquisition function: 'ei', 'ucb', 'pi', or 'ts'.",
+    )
+    log_transform: bool = Field(
+        default=False,
+        description="Apply log10 transform to assay values (recommended for KD/IC50 in nM).",
+    )
+    ledger_path: str | None = Field(
+        default=None,
+        description="Optional persistent JSONL path to load/append DBTL ledger across sessions.",
+    )
 
 
 class AnalyzeSolvationInput(_StrictToolInput):
     pose_id: str = Field(description="Complex pose handle.")
     interface: str = Field(description="Interface split, e.g. 'E_I' or 'AB_C'.")
-    grid_spacing: float = Field(default=0.85, ge=0.5, le=2.0, description="3D interfacial cavity water grid spacing in Angstroms.")
+    grid_spacing: float = Field(
+        default=0.85,
+        ge=0.5,
+        le=2.0,
+        description="3D interfacial cavity water grid spacing in Angstroms.",
+    )
 
 
 class SteerPoseInput(_StrictToolInput):
     pose_id: str = Field(description="Source pose handle to steer with differentiable physics.")
     interface: str | None = Field(default=None, description="Optional interface spec like 'E_I'.")
-    target_epitope: list[str] | None = Field(default=None, description="Optional target epitope residue labels.")
-    n_steps: int = Field(default=20, ge=1, le=200, description="Number of differentiable physics steering gradient steps.")
+    target_epitope: list[str] | None = Field(
+        default=None, description="Optional target epitope residue labels."
+    )
+    n_steps: int = Field(
+        default=20,
+        ge=1,
+        le=200,
+        description="Number of differentiable physics steering gradient steps.",
+    )
     lr: float = Field(default=0.025, gt=0.0, le=0.5, description="Coordinate steering step size.")
-    tether_weight: float = Field(default=0.5, ge=0.0, le=10.0, description="Harmonic backbone tether weight.")
-    output_pose_id: str | None = Field(default=None, description="Optional handle name for the steered pose.")
+    tether_weight: float = Field(
+        default=0.5, ge=0.0, le=10.0, description="Harmonic backbone tether weight."
+    )
+    output_pose_id: str | None = Field(
+        default=None, description="Optional handle name for the steered pose."
+    )
 
 
 class AnalyzePHSwitchInput(_StrictToolInput):
     pose_id: str = Field(description="Complex pose handle.")
     interface: str = Field(description="Interface split, e.g. 'E_I' or 'AB_C'.")
-    ph_high: float = Field(default=7.4, ge=1.0, le=13.0, description="Physiological pH (default 7.4).")
-    ph_low: float = Field(default=5.5, ge=1.0, le=13.0, description="Acidic endosomal pH (default 5.5).")
+    ph_high: float = Field(
+        default=7.4, ge=1.0, le=13.0, description="Physiological pH (default 7.4)."
+    )
+    ph_low: float = Field(
+        default=5.5, ge=1.0, le=13.0, description="Acidic endosomal pH (default 5.5)."
+    )
 
 
 class ScoreMLIPInput(_StrictToolInput):
     pose_id: str = Field(description="Pose handle to evaluate with the pluggable MLIP backend.")
-    interface: str | None = Field(default=None, description="Optional interface split (e.g. 'E_I') to also compute rigid binding dG in kcal/mol.")
-    total_charge: int = Field(default=0, description="Formal net system charge (used for charge-conserving electrostatics and MLIP backends).")
+    interface: str | None = Field(
+        default=None,
+        description="Optional interface split (e.g. 'E_I') to also compute rigid binding dG in kcal/mol.",
+    )
+    total_charge: int = Field(
+        default=0,
+        description="Formal net system charge (used for charge-conserving electrostatics and MLIP backends).",
+    )
 
 
 class VoICandidateItem(_StrictToolInput):
     candidate_id: str = Field(description="Unique candidate identifier.")
     mean_utility: float = Field(description="Posterior mean utility estimate.")
     std_utility: float = Field(ge=0.0, description="Posterior uncertainty (standard deviation).")
-    is_vetoed: bool = Field(default=False, description="True if candidate failed a hard safety veto.")
+    is_vetoed: bool = Field(
+        default=False, description="True if candidate failed a hard safety veto."
+    )
 
 
 class VoIActionItem(_StrictToolInput):
     action_id: str = Field(description="Unique action identifier.")
-    action_kind: ActionKind = Field(description="Type of computation or wet-lab assay (canonical demotic.planning.voi.ActionKind).")
+    action_kind: ActionKind = Field(
+        description="Type of computation or wet-lab assay (canonical demotic.planning.voi.ActionKind)."
+    )
     candidate_id: str = Field(description="Target candidate_id to evaluate.")
     cost_usd: float = Field(gt=0.0, description="Direct financial cost in USD (> 0).")
-    turnaround_hours: float = Field(default=1.0, ge=0.0, description="Wall-clock turnaround in hours.")
-    measurement_noise_std: float = Field(default=0.05, ge=0.0, description="Expected measurement noise std.")
+    turnaround_hours: float = Field(
+        default=1.0, ge=0.0, description="Wall-clock turnaround in hours."
+    )
+    measurement_noise_std: float = Field(
+        default=0.05, ge=0.0, description="Expected measurement noise std."
+    )
     description: str = Field(default="", description="Optional action description.")
 
 
 class PlanNextActionInput(_StrictToolInput):
-    candidates: list[VoICandidateItem] = Field(min_length=1, description="List of candidate posterior belief items.")
-    actions: list[VoIActionItem] = Field(min_length=1, description="List of available computation or wet-lab action items.")
-    budget_usd: float = Field(default=1000.0, gt=0.0, description="Remaining financial budget in USD.")
-    time_cost_per_hour_usd: float = Field(default=0.0, ge=0.0, description="Optional wall-clock opportunity cost per hour.")
-    min_voi_per_effective_cost: float = Field(default=1e-4, ge=0.0, description="Stopping rule ROI threshold.")
+    candidates: list[VoICandidateItem] = Field(
+        min_length=1, description="List of candidate posterior belief items."
+    )
+    actions: list[VoIActionItem] = Field(
+        min_length=1, description="List of available computation or wet-lab action items."
+    )
+    budget_usd: float = Field(
+        default=1000.0, gt=0.0, description="Remaining financial budget in USD."
+    )
+    time_cost_per_hour_usd: float = Field(
+        default=0.0, ge=0.0, description="Optional wall-clock opportunity cost per hour."
+    )
+    min_voi_per_effective_cost: float = Field(
+        default=1e-4, ge=0.0, description="Stopping rule ROI threshold."
+    )
 
 
 class RouteToAssayInput(_StrictToolInput):
-    pose_id: str | None = Field(default=None, description="Workspace pose handle (optional if sequence is provided).")
-    sequence: str | None = Field(default=None, description="1-letter amino acid sequence ('/' separated for multi-chain).")
-    is_cyclic: bool = Field(default=False, description="Whether the peptide is head-to-tail or disulfide cyclic.")
-    has_noncanonical_aa: bool = Field(default=False, description="Whether the construct requires non-canonical amino acids.")
+    pose_id: str | None = Field(
+        default=None, description="Workspace pose handle (optional if sequence is provided)."
+    )
+    sequence: str | None = Field(
+        default=None, description="1-letter amino acid sequence ('/' separated for multi-chain)."
+    )
+    is_cyclic: bool = Field(
+        default=False, description="Whether the peptide is head-to-tail or disulfide cyclic."
+    )
+    has_noncanonical_aa: bool = Field(
+        default=False, description="Whether the construct requires non-canonical amino acids."
+    )
 
 
 class MetricRuleItem(_StrictToolInput):
     name: str = Field(description="Metric key name.")
-    direction: Literal["max", "min"] = Field(default="max", description="'max' (higher is better) or 'min' (lower is better).")
+    direction: Literal["max", "min"] = Field(
+        default="max", description="'max' (higher is better) or 'min' (lower is better)."
+    )
     min_gain: float = Field(default=0.0, description="Minimum required oriented improvement.")
-    max_regression: float = Field(default=0.0, ge=0.0, description="Maximum tolerated oriented regression.")
+    max_regression: float = Field(
+        default=0.0, ge=0.0, description="Maximum tolerated oriented regression."
+    )
 
 
 class VetoRuleItem(_StrictToolInput):
@@ -539,101 +766,215 @@ class VetoRuleItem(_StrictToolInput):
 class AcceptImprovementInput(_StrictToolInput):
     baseline: dict[str, float] = Field(description="Baseline candidate metric dictionary.")
     candidate: dict[str, float] = Field(description="Proposed candidate metric dictionary.")
-    primary_rules: list[MetricRuleItem] = Field(default_factory=list, description="Primary gain rules.")
-    orthogonal_rules: list[MetricRuleItem] = Field(default_factory=list, description="Orthogonal non-regression/corroboration rules.")
-    vetoes: list[VetoRuleItem] = Field(default_factory=list, description="Hard biophysical safety veto rules.")
+    primary_rules: list[MetricRuleItem] = Field(
+        default_factory=list, description="Primary gain rules."
+    )
+    orthogonal_rules: list[MetricRuleItem] = Field(
+        default_factory=list, description="Orthogonal non-regression/corroboration rules."
+    )
+    vetoes: list[VetoRuleItem] = Field(
+        default_factory=list, description="Hard biophysical safety veto rules."
+    )
     require_n_orthogonal_non_regressing: int = Field(default=0, ge=0)
     require_n_orthogonal_improving: int = Field(default=0, ge=0)
-    reject_if_missing_orthogonal: bool = Field(default=False, description="Fail closed if any declared orthogonal metric is missing.")
+    reject_if_missing_orthogonal: bool = Field(
+        default=False, description="Fail closed if any declared orthogonal metric is missing."
+    )
 
 
 class SaveWorkspaceInput(_StrictToolInput):
-    directory: str = Field(description="Destination directory path for durable workspace snapshot (poses + PredictedComplex arrays + SHA-256 ledger).")
+    directory: str = Field(
+        description="Destination directory path for durable workspace snapshot (poses + PredictedComplex arrays + SHA-256 ledger)."
+    )
 
 
 class LoadWorkspaceInput(_StrictToolInput):
-    directory: str = Field(description="Source directory path of a previously saved AgentWorkspace snapshot.")
-    device: str | None = Field(default=None, description="Optional device override ('auto', 'cuda', or 'cpu').")
+    directory: str = Field(
+        description="Source directory path of a previously saved AgentWorkspace snapshot."
+    )
+    device: str | None = Field(
+        default=None, description="Optional device override ('auto', 'cuda', or 'cpu')."
+    )
 
 
 class DropPoseInput(_StrictToolInput):
-    pose_id: str = Field(description="Pose handle to drop from workspace memory (provenance ledger remains immutable).")
+    pose_id: str = Field(
+        description="Pose handle to drop from workspace memory (provenance ledger remains immutable)."
+    )
 
 
 class SelectHitPortfolioInput(_StrictToolInput):
-    hit_probabilities: dict[str, float] = Field(description="Mapping design_name -> calibrated hit probability in [0, 1].")
-    k: int = Field(default=5, ge=1, le=96, description="Wet-lab synthesis budget (number of designs to select).")
-    pose_ids: list[str] | None = Field(default=None, description="Optional workspace pose handles matching keys in hit_probabilities for 3D TM+sequence similarity.")
-    sequences: dict[str, str] | None = Field(default=None, description="Optional mapping design_name -> sequence for similarity correlation.")
-    correlation: float = Field(default=0.80, ge=0.0, le=1.0, description="Copula correlation strength rho in [0, 1].")
+    hit_probabilities: dict[str, float] = Field(
+        description="Mapping design_name -> calibrated hit probability in [0, 1]."
+    )
+    k: int = Field(
+        default=5,
+        ge=1,
+        le=96,
+        description="Wet-lab synthesis budget (number of designs to select).",
+    )
+    pose_ids: list[str] | None = Field(
+        default=None,
+        description="Optional workspace pose handles matching keys in hit_probabilities for 3D TM+sequence similarity.",
+    )
+    sequences: dict[str, str] | None = Field(
+        default=None,
+        description="Optional mapping design_name -> sequence for similarity correlation.",
+    )
+    correlation: float = Field(
+        default=0.80, ge=0.0, le=1.0, description="Copula correlation strength rho in [0, 1]."
+    )
 
 
 class FunnelRungItem(_StrictToolInput):
     name: str = Field(description="Rung identifier (e.g. 'rung1_screen').")
     total_draws: int = Field(ge=1, le=50, description="Cumulative stochastic draws at this rung.")
     threshold: float | None = Field(default=None, description="Optional numeric pass threshold.")
-    acceptance: AcceptanceMode | None = Field(default=None, description="'any_max', 'mean', 'median', or 'lcb'.")
-    sigma_w: float | None = Field(default=None, gt=0.0, description="Optional within-design noise std for sigma-margin thresholding.")
-    z_margin: float = Field(default=1.65, ge=0.0, description="Sigma-margin multiplier for noise-aware early rungs.")
+    acceptance: AcceptanceMode | None = Field(
+        default=None, description="'any_max', 'mean', 'median', or 'lcb'."
+    )
+    sigma_w: float | None = Field(
+        default=None,
+        gt=0.0,
+        description="Optional within-design noise std for sigma-margin thresholding.",
+    )
+    z_margin: float = Field(
+        default=1.65, ge=0.0, description="Sigma-margin multiplier for noise-aware early rungs."
+    )
 
 
 class PlanFunnelInput(_StrictToolInput):
-    rungs: list[FunnelRungItem] = Field(min_length=1, description="Ordered successive-halving funnel rungs.")
+    rungs: list[FunnelRungItem] = Field(
+        min_length=1, description="Ordered successive-halving funnel rungs."
+    )
     true_positive_mean: float = Field(description="Expected true-positive metric mean.")
-    sigma_w: float = Field(gt=0.0, description="Within-design stochastic draw standard deviation (> 0).")
-    default_threshold: float | None = Field(default=None, description="Default pass cutoff if a rung omits threshold.")
+    sigma_w: float = Field(
+        gt=0.0, description="Within-design stochastic draw standard deviation (> 0)."
+    )
+    default_threshold: float | None = Field(
+        default=None, description="Default pass cutoff if a rung omits threshold."
+    )
     higher_is_better: bool = Field(default=True, description="Metric orientation.")
-    default_acceptance: AcceptanceMode = Field(default="mean", description="Default rung acceptance mode.")
-    lcb_alpha: float = Field(default=0.10, gt=0.0, lt=0.5, description="One-sided alpha for LCB non-central-t FNR calculation.")
+    default_acceptance: AcceptanceMode = Field(
+        default="mean", description="Default rung acceptance mode."
+    )
+    lcb_alpha: float = Field(
+        default=0.10,
+        gt=0.0,
+        lt=0.5,
+        description="One-sided alpha for LCB non-central-t FNR calculation.",
+    )
 
 
 class CheckRankingFragilityInput(_StrictToolInput):
-    scores_by_condition: dict[str, dict[str, float]] = Field(description="Mapping condition_name -> {candidate_id: score} (>= 2 conditions).")
-    top_k: int = Field(default=5, ge=1, le=100, description="Shortlist size to audit for membership flips.")
+    scores_by_condition: dict[str, dict[str, float]] = Field(
+        description="Mapping condition_name -> {candidate_id: score} (>= 2 conditions)."
+    )
+    top_k: int = Field(
+        default=5, ge=1, le=100, description="Shortlist size to audit for membership flips."
+    )
     higher_is_better: bool = Field(default=True, description="Score orientation.")
 
 
 class GuidedTriageInput(_StrictToolInput):
-    path: str | None = Field(default=None, description="Optional PDB/mmCIF path to load automatically (if pose_id is not already loaded).")
-    boltz_dir: str | None = Field(default=None, description="Optional Boltz output directory to load automatically.")
-    alphafold_dir: str | None = Field(default=None, description="Optional AlphaFold output directory to load automatically.")
-    pose_id: str | None = Field(default=None, description="Existing workspace pose_id (or friendly name when loading from path).")
-    interface: str | None = Field(default=None, description="Optional interface spec like 'E_I' or 'HL_A' (auto-inferred on 2-chain complexes if omitted!).")
-    target_epitope: list[str] | None = Field(default=None, description="Optional required target epitope labels (e.g. ['C:45', 'C:48-52']).")
-    forbidden_patches: list[str] | None = Field(default=None, description="Optional forbidden target patch labels; triggers automatic pre-flight `audit_design_spec` contradiction check!")
-    prepare_ligands: bool = Field(default=False, description="Parameterize small-molecule ligands with RosettaGenFF when loading mmCIF.")
+    path: str | None = Field(
+        default=None,
+        description="Optional PDB/mmCIF path to load automatically (if pose_id is not already loaded).",
+    )
+    boltz_dir: str | None = Field(
+        default=None, description="Optional Boltz output directory to load automatically."
+    )
+    alphafold_dir: str | None = Field(
+        default=None, description="Optional AlphaFold output directory to load automatically."
+    )
+    pose_id: str | None = Field(
+        default=None,
+        description="Existing workspace pose_id (or friendly name when loading from path).",
+    )
+    interface: str | None = Field(
+        default=None,
+        description="Optional interface spec like 'E_I' or 'HL_A' (auto-inferred on 2-chain complexes if omitted!).",
+    )
+    target_epitope: list[str] | None = Field(
+        default=None,
+        description="Optional required target epitope labels (e.g. ['C:45', 'C:48-52']).",
+    )
+    forbidden_patches: list[str] | None = Field(
+        default=None,
+        description="Optional forbidden target patch labels; triggers automatic pre-flight `audit_design_spec` contradiction check!",
+    )
+    prepare_ligands: bool = Field(
+        default=False,
+        description="Parameterize small-molecule ligands with RosettaGenFF when loading mmCIF.",
+    )
     ph: float = Field(default=7.4, ge=1.0, le=13.0, description="Operating pH.")
 
 
 class RunMDStabilityInput(_StrictToolInput):
     pose_id: str = Field(description="Workspace pose handle to simulate.")
-    duration_ns: float = Field(default=0.004, gt=0.0, le=100.0, description="MD duration in nanoseconds (default 0.004 ns = 4 ps fast check).")
-    interface: str | None = Field(default=None, description="Optional interface spec like 'E_I' to track contact & H-bond retention + MM-GBSA.")
-    solvent: MDSolventModel = Field(default="gbn2", description="'gbn2' (fast implicit), 'obc2', 'vacuum', or 'explicit_tip3p' (TIP3P water box + 150 mM NaCl + PME/NPT).")
-    temperature_k: float = Field(default=300.0, gt=0.0, le=600.0, description="Simulation temperature in Kelvin.")
-    output_pose_id: str | None = Field(default=None, description="Optional workspace handle for final MD frame.")
+    duration_ns: float = Field(
+        default=0.004,
+        gt=0.0,
+        le=100.0,
+        description="MD duration in nanoseconds (default 0.004 ns = 4 ps fast check).",
+    )
+    interface: str | None = Field(
+        default=None,
+        description="Optional interface spec like 'E_I' to track contact & H-bond retention + MM-GBSA.",
+    )
+    solvent: MDSolventModel = Field(
+        default="gbn2",
+        description="'gbn2' (fast implicit), 'obc2', 'vacuum', or 'explicit_tip3p' (TIP3P water box + 150 mM NaCl + PME/NPT).",
+    )
+    temperature_k: float = Field(
+        default=300.0, gt=0.0, le=600.0, description="Simulation temperature in Kelvin."
+    )
+    output_pose_id: str | None = Field(
+        default=None, description="Optional workspace handle for final MD frame."
+    )
 
 
 class AggregationPropensityInput(_StrictToolInput):
-    pose_id: str | None = Field(default=None, description="Workspace pose handle (for 1D AGGRESCAN/CamSol + 3D SAP exposure fusion).")
-    sequence: str | None = Field(default=None, description="Raw 1-letter amino acid sequence (pre-folding 1D aggregation screen).")
+    pose_id: str | None = Field(
+        default=None,
+        description="Workspace pose handle (for 1D AGGRESCAN/CamSol + 3D SAP exposure fusion).",
+    )
+    sequence: str | None = Field(
+        default=None,
+        description="Raw 1-letter amino acid sequence (pre-folding 1D aggregation screen).",
+    )
     ph: float = Field(default=7.4, ge=1.0, le=13.0, description="Operating pH.")
 
 
 class SelfSimilarityScreenInput(_StrictToolInput):
     pose_id: str | None = Field(default=None, description="Workspace pose handle to screen.")
     sequence: str | None = Field(default=None, description="Raw 1-letter sequence to screen.")
-    proteome_fasta: str | None = Field(default=None, description="Optional path to reference proteome FASTA (.fa/.fasta/.fa.gz). Uses curated human sentinel panel if omitted.")
-    align_top_n: int = Field(default=5, ge=1, le=50, description="Number of top k-mer hits to align with BLOSUM62 Smith-Waterman.")
+    proteome_fasta: str | None = Field(
+        default=None,
+        description="Optional path to reference proteome FASTA (.fa/.fasta/.fa.gz). Uses curated human sentinel panel if omitted.",
+    )
+    align_top_n: int = Field(
+        default=5,
+        ge=1,
+        le=50,
+        description="Number of top k-mer hits to align with BLOSUM62 Smith-Waterman.",
+    )
 
 
 class InverseFoldInput(_StrictToolInput):
     pose_id: str = Field(description="Fixed-backbone workspace pose handle.")
     design_chains: list[str] = Field(min_length=1, description="Chain ID(s) to inverse-fold.")
     n: int = Field(default=4, ge=1, le=32, description="Number of sequence samples to generate.")
-    temperatures: list[float] = Field(default=[0.1, 0.2], min_length=1, description="Sampling temperatures.")
-    fixed_positions: list[str] = Field(default_factory=list, description="PDB labels to keep fixed (e.g. protected anchors).")
-    interface: str | None = Field(default=None, description="Optional interface spec to also diagnose sequence-vs-backbone bottleneck.")
+    temperatures: list[float] = Field(
+        default=[0.1, 0.2], min_length=1, description="Sampling temperatures."
+    )
+    fixed_positions: list[str] = Field(
+        default_factory=list, description="PDB labels to keep fixed (e.g. protected anchors)."
+    )
+    interface: str | None = Field(
+        default=None,
+        description="Optional interface spec to also diagnose sequence-vs-backbone bottleneck.",
+    )
 
 
 class DiscoverPredictorsInput(_StrictToolInput):
@@ -642,149 +983,346 @@ class DiscoverPredictorsInput(_StrictToolInput):
 
 class AuditDesignSpecInput(_StrictToolInput):
     pose_id: str = Field(description="Target structure pose handle in workspace.")
-    required_epitope: list[str] = Field(default_factory=list, description="Target residues binder MUST contact (e.g. ['A:45-52', 'A:78']).")
-    forbidden_patches: list[str] = Field(default_factory=list, description="Soft forbidden target residues binder should avoid.")
-    hard_forbidden: list[str] = Field(default_factory=list, description="Hard-forbidden residues (covalent glycans/catalytic sites; strict precedence over required).")
-    min_sep_A: float = Field(default=10.0, ge=0.0, le=50.0, description="Minimum 3D heavy-atom steric separation (A) between required and forbidden residues.")
-    min_required_rsa: float = Field(default=0.15, ge=0.0, le=1.0, description="Minimum FreeSASA relative solvent accessibility for required residues.")
-    max_paratope_span_A: float = Field(default=32.0, gt=0.0, le=200.0, description="Max single-binder 3D epitope diameter (A).")
-    strict: bool = Field(default=False, description="If True, any critical conflict marks satisfiable=False even if a reconciled subset remains.")
+    required_epitope: list[str] = Field(
+        default_factory=list,
+        description="Target residues binder MUST contact (e.g. ['A:45-52', 'A:78']).",
+    )
+    forbidden_patches: list[str] = Field(
+        default_factory=list, description="Soft forbidden target residues binder should avoid."
+    )
+    hard_forbidden: list[str] = Field(
+        default_factory=list,
+        description="Hard-forbidden residues (covalent glycans/catalytic sites; strict precedence over required).",
+    )
+    min_sep_A: float = Field(
+        default=10.0,
+        ge=0.0,
+        le=50.0,
+        description="Minimum 3D heavy-atom steric separation (A) between required and forbidden residues.",
+    )
+    min_required_rsa: float = Field(
+        default=0.15,
+        ge=0.0,
+        le=1.0,
+        description="Minimum FreeSASA relative solvent accessibility for required residues.",
+    )
+    max_paratope_span_A: float = Field(
+        default=32.0, gt=0.0, le=200.0, description="Max single-binder 3D epitope diameter (A)."
+    )
+    strict: bool = Field(
+        default=False,
+        description="If True, any critical conflict marks satisfiable=False even if a reconciled subset remains.",
+    )
 
 
 class ScreenAndConfirmInput(_StrictToolInput):
-    cohort_scores: dict[str, float | list[float]] = Field(description="Mapping candidate_id -> initial single draw OR list of stochastic draws.")
-    sigma_w: float = Field(ge=0.0, description="Within-design stochastic draw standard deviation (e.g. from check_reproducibility).")
-    target_threshold: float = Field(description="True-mean target score cutoff that designs must genuinely clear.")
-    min_confirm_draws: int = Field(default=3, ge=2, le=50, description="Minimum draws required before ANY candidate may be marked confirmed (refuses 1-draw confirmation!).")
+    cohort_scores: dict[str, float | list[float]] = Field(
+        description="Mapping candidate_id -> initial single draw OR list of stochastic draws."
+    )
+    sigma_w: float = Field(
+        ge=0.0,
+        description="Within-design stochastic draw standard deviation (e.g. from check_reproducibility).",
+    )
+    target_threshold: float = Field(
+        description="True-mean target score cutoff that designs must genuinely clear."
+    )
+    min_confirm_draws: int = Field(
+        default=3,
+        ge=2,
+        le=50,
+        description="Minimum draws required before ANY candidate may be marked confirmed (refuses 1-draw confirmation!).",
+    )
     higher_is_better: bool = Field(default=True, description="Score orientation.")
-    alpha: float = Field(default=0.05, gt=0.0, lt=0.5, description="One-sided alpha for Student-t lower confidence bound confirmation.")
-    screen_z_margin: float = Field(default=1.645, ge=0.0, description="Noise-tolerant screening margin multiplier.")
+    alpha: float = Field(
+        default=0.05,
+        gt=0.0,
+        lt=0.5,
+        description="One-sided alpha for Student-t lower confidence bound confirmation.",
+    )
+    screen_z_margin: float = Field(
+        default=1.645, ge=0.0, description="Noise-tolerant screening margin multiplier."
+    )
 
 
 class AnalyzeEpitopeUsageInput(_StrictToolInput):
-    pose_ids: list[str] = Field(min_length=2, description="Workspace pose handles for the cohort of binder-target complexes.")
-    labels: dict[str, bool | int | float] = Field(description="Mapping pose_id -> binary hit (True/False or 1/0) or continuous score (e.g. ipSAE).")
+    pose_ids: list[str] = Field(
+        min_length=2,
+        description="Workspace pose handles for the cohort of binder-target complexes.",
+    )
+    labels: dict[str, bool | int | float] = Field(
+        description="Mapping pose_id -> binary hit (True/False or 1/0) or continuous score (e.g. ipSAE)."
+    )
     interface: str = Field(description="Interface specification, e.g. 'E_I' or 'A_B'.")
-    target_chains: list[str] | None = Field(default=None, description="Optional explicit target chain IDs.")
-    good_threshold: float | None = Field(default=None, description="Cutoff separating good vs bad when continuous labels are provided.")
+    target_chains: list[str] | None = Field(
+        default=None, description="Optional explicit target chain IDs."
+    )
+    good_threshold: float | None = Field(
+        default=None,
+        description="Cutoff separating good vs bad when continuous labels are provided.",
+    )
     higher_is_better: bool = Field(default=True, description="Orientation for continuous labels.")
-    contact_cutoff_A: float = Field(default=4.5, gt=1.0, le=15.0, description="Heavy-atom contact distance cutoff (A).")
-    patch_cluster_cutoff_A: float = Field(default=8.0, gt=1.0, le=30.0, description="3D spatial patch clustering cutoff (A).")
-    required_epitope: list[str] | None = Field(default=None, description="Optional required epitope to cross-check against good designs.")
-    forbidden_patches: list[str] | None = Field(default=None, description="Optional forbidden patch to cross-check against good designs.")
+    contact_cutoff_A: float = Field(
+        default=4.5, gt=1.0, le=15.0, description="Heavy-atom contact distance cutoff (A)."
+    )
+    patch_cluster_cutoff_A: float = Field(
+        default=8.0, gt=1.0, le=30.0, description="3D spatial patch clustering cutoff (A)."
+    )
+    required_epitope: list[str] | None = Field(
+        default=None, description="Optional required epitope to cross-check against good designs."
+    )
+    forbidden_patches: list[str] | None = Field(
+        default=None, description="Optional forbidden patch to cross-check against good designs."
+    )
 
 
 class RunReferenceValidationInput(_StrictToolInput):
-    pose_id: str = Field(description="Reference complex pose handle (e.g. 2PTC) to run independent reference-agreement checks against.")
+    pose_id: str = Field(
+        description="Reference complex pose handle (e.g. 2PTC) to run independent reference-agreement checks against."
+    )
     interface: str = Field(default="E_I", description="Interface specification, e.g. 'E_I'.")
-    timing_repeats: int = Field(default=3, ge=1, le=20, description="Number of repeated timing runs.")
+    timing_repeats: int = Field(
+        default=3, ge=1, le=20, description="Number of repeated timing runs."
+    )
 
 
 class EvidenceCheckItem(_StrictToolInput):
-    check_name: str = Field(description="Required check name (e.g. 'ipsae_min', 'clashscore', 'monomer_collapse').")
+    check_name: str = Field(
+        description="Required check name (e.g. 'ipsae_min', 'clashscore', 'monomer_collapse')."
+    )
     status: CheckStatus = Field(description="'passed', 'failed', 'missing', or 'not_applicable'.")
-    score_definition: str = Field(description="Exact metric/aggregation definition (e.g. 'ipsae_min (Dunbrack d0res)').")
+    score_definition: str = Field(
+        description="Exact metric/aggregation definition (e.g. 'ipsae_min (Dunbrack d0res)')."
+    )
     value: float | None = Field(default=None, description="Observed numeric value if available.")
     unit: str = Field(default="", description="Physical unit.")
     threshold_desc: str = Field(default="", description="Pass threshold description.")
-    optimized_by_generator: bool = Field(default=False, description="True if generator/repairer directly optimized this metric.")
+    optimized_by_generator: bool = Field(
+        default=False, description="True if generator/repairer directly optimized this metric."
+    )
     source_report_ref: str = Field(default="", description="Click-through provenance reference.")
 
 
 class BuildCandidateEvidenceReportInput(_StrictToolInput):
     candidate_id: str = Field(description="Stable candidate identifier.")
-    pose_id: str | None = Field(default=None, description="Optional workspace pose handle for structure_sha256 & sequence verification.")
-    sequence: str | None = Field(default=None, description="Optional 1-letter sequence (verified against pose if both provided!).")
+    pose_id: str | None = Field(
+        default=None,
+        description="Optional workspace pose handle for structure_sha256 & sequence verification.",
+    )
+    sequence: str | None = Field(
+        default=None,
+        description="Optional 1-letter sequence (verified against pose if both provided!).",
+    )
     target_id: str = Field(description="Target antigen/receptor identifier.")
     construct_id: str = Field(default="wt", description="Construct identifier.")
     cohort_id: str = Field(description="Explicit cohort label.")
     generation_spec_version: str = Field(description="Generation specification version.")
-    checks: list[EvidenceCheckItem] = Field(min_length=1, description="Required checks with explicit score definitions and statuses.")
-    html_output_path: str | None = Field(default=None, description="Optional path to save self-contained PI-friendly HTML review report.")
+    checks: list[EvidenceCheckItem] = Field(
+        min_length=1, description="Required checks with explicit score definitions and statuses."
+    )
+    html_output_path: str | None = Field(
+        default=None,
+        description="Optional path to save self-contained PI-friendly HTML review report.",
+    )
 
 
 class PreviewExperimentalImportInput(_StrictToolInput):
     csv_path: str = Field(description="Path to wet-lab experimental CSV/TSV file.")
-    design_id_col: str = Field(default="design_id", description="Column containing candidate design IDs.")
-    value_col: str = Field(default="value", description="Column containing numeric measurements or censoring limits ('>10000', 'NDB', etc.).")
-    ledger_path: str | None = Field(default=None, description="Optional DBTLLedger JSONL path to check candidate registration status.")
-    default_assay_name: str = Field(default="spr_kd_nm", description="Assay name if column is absent.")
+    design_id_col: str = Field(
+        default="design_id", description="Column containing candidate design IDs."
+    )
+    value_col: str = Field(
+        default="value",
+        description="Column containing numeric measurements or censoring limits ('>10000', 'NDB', etc.).",
+    )
+    ledger_path: str | None = Field(
+        default=None,
+        description="Optional DBTLLedger JSONL path to check candidate registration status.",
+    )
+    default_assay_name: str = Field(
+        default="spr_kd_nm", description="Assay name if column is absent."
+    )
     default_unit: str = Field(default="nM", description="Measurement unit if column is absent.")
 
 
 class VerifyReproductionPackageInput(_StrictToolInput):
-    package_dir: str = Field(description="Path to an exported Workflow Run RO-Crate reproduction package directory.")
-    device_override: str | None = Field(default=None, description="Optional 'cpu' or 'cuda' override during replay.")
+    package_dir: str = Field(
+        description="Path to an exported Workflow Run RO-Crate reproduction package directory."
+    )
+    device_override: str | None = Field(
+        default=None, description="Optional 'cpu' or 'cuda' override during replay."
+    )
 
 
 class RepairDesignSpecInput(_StrictToolInput):
     pose_id: str = Field(description="Target antigen/receptor pose handle.")
-    required_epitope: list[str] = Field(default_factory=list, description="Required target epitope residue labels/ranges (e.g. ['E:40-45', 'E:57']).")
-    forbidden_patches: list[str] = Field(default_factory=list, description="Soft forbidden target patch labels/ranges to avoid.")
-    hard_forbidden: list[str] = Field(default_factory=list, description="Hard-forbidden residues (covalent glycans/catalytic sites) with strict precedence hard_forbidden > required > soft_forbidden.")
-    min_sep_A: float = Field(default=10.0, gt=0.0, le=50.0, description="Minimum 3D heavy-atom separation between required & forbidden residues (A).")
-    max_paratope_span_A: float = Field(default=32.0, gt=5.0, le=100.0, description="Maximum binder paratope diameter (A).")
-    min_rsa: float = Field(default=0.15, ge=0.0, le=1.0, description="Minimum Tien-2013 relative solvent accessibility.")
-    suggest_surface_substitutes: bool = Field(default=True, description="Replace buried required residues with nearest exposed non-colliding surface neighbors.")
-    avoid_glycan_masked: bool = Field(default=False, description="Drop required residues masked by exposed N-glycosylation cones.")
-    reconcile_soft_forbidden: bool = Field(default=False, description="Enforce strict 3-tier precedence hard_forbidden > required > soft forbidden_patches (drop conflicting soft forbidden instead of required).")
-    yaml_output_path: str | None = Field(default=None, description="Optional file path to save the repaired spec YAML.")
+    required_epitope: list[str] = Field(
+        default_factory=list,
+        description="Required target epitope residue labels/ranges (e.g. ['E:40-45', 'E:57']).",
+    )
+    forbidden_patches: list[str] = Field(
+        default_factory=list, description="Soft forbidden target patch labels/ranges to avoid."
+    )
+    hard_forbidden: list[str] = Field(
+        default_factory=list,
+        description="Hard-forbidden residues (covalent glycans/catalytic sites) with strict precedence hard_forbidden > required > soft_forbidden.",
+    )
+    min_sep_A: float = Field(
+        default=10.0,
+        gt=0.0,
+        le=50.0,
+        description="Minimum 3D heavy-atom separation between required & forbidden residues (A).",
+    )
+    max_paratope_span_A: float = Field(
+        default=32.0, gt=5.0, le=100.0, description="Maximum binder paratope diameter (A)."
+    )
+    min_rsa: float = Field(
+        default=0.15,
+        ge=0.0,
+        le=1.0,
+        description="Minimum Tien-2013 relative solvent accessibility.",
+    )
+    suggest_surface_substitutes: bool = Field(
+        default=True,
+        description="Replace buried required residues with nearest exposed non-colliding surface neighbors.",
+    )
+    avoid_glycan_masked: bool = Field(
+        default=False, description="Drop required residues masked by exposed N-glycosylation cones."
+    )
+    reconcile_soft_forbidden: bool = Field(
+        default=False,
+        description="Enforce strict 3-tier precedence hard_forbidden > required > soft forbidden_patches (drop conflicting soft forbidden instead of required).",
+    )
+    yaml_output_path: str | None = Field(
+        default=None, description="Optional file path to save the repaired spec YAML."
+    )
 
 
 class RecommendCampaignActionInput(_StrictToolInput):
     campaign_name: str = Field(default="campaign", description="Campaign identifier.")
-    artifact_path: str | None = Field(default=None, description="Optional path to a saved CanonicalCampaignArtifact JSON.")
-    n_cohorts_completed: int = Field(default=0, ge=0, description="Completed cohorts (ignored if artifact_path provided).")
+    artifact_path: str | None = Field(
+        default=None, description="Optional path to a saved CanonicalCampaignArtifact JSON."
+    )
+    n_cohorts_completed: int = Field(
+        default=0, ge=0, description="Completed cohorts (ignored if artifact_path provided)."
+    )
     n_designs_evaluated: int = Field(default=0, ge=0, description="Total designs evaluated.")
-    n_confirmed_pass: int = Field(default=0, ge=0, description="Designs passing all gates with >= min_confirm_draws.")
-    n_under_measured_pass_or_near: int = Field(default=0, ge=0, description="Under-measured passers or near-misses needing confirmation.")
-    n_repairable_packing_or_dev: int = Field(default=0, ge=0, description="On-epitope designs failing localized packing/SAP.")
-    n_cross_family_verified: int = Field(default=0, ge=0, description="Confirmed designs verified by >= 2 independent predictor families.")
-    confirmed_hit_probs: list[float] = Field(default_factory=list, description="Per-confirmed-design hit probabilities in [0, 1].")
-    spec_satisfiable: bool = Field(default=True, description="Whether pre-flight audit_design_spec passed.")
-    dominant_failure_cause: str | None = Field(default=None, description="Dominant cohort failure pillar if known.")
-    dominant_failure_rate: float | None = Field(default=None, ge=0.0, le=1.0, description="Fraction of cohort affected by dominant cause (None = infer from artifact, or 0.0 in manual mode).")
-    consecutive_zero_yield_cohorts: int = Field(default=0, ge=0, description="Trailing zero-yield cohort streak.")
-    remaining_budget_usd: float = Field(default=1000.0, ge=0.0, description="Remaining compute budget (USD).")
-    target_portfolio_hit_prob: float = Field(default=0.85, gt=0.0, le=1.0, description="Target portfolio P(>=1 hit).")
-    target_min_confirmed: int = Field(default=3, ge=1, description="Target minimum number of confirmed designs.")
-    cross_family_required: bool = Field(default=True, description="Require >= 2 independent predictor families before wet-lab handoff.")
+    n_confirmed_pass: int = Field(
+        default=0, ge=0, description="Designs passing all gates with >= min_confirm_draws."
+    )
+    n_under_measured_pass_or_near: int = Field(
+        default=0, ge=0, description="Under-measured passers or near-misses needing confirmation."
+    )
+    n_repairable_packing_or_dev: int = Field(
+        default=0, ge=0, description="On-epitope designs failing localized packing/SAP."
+    )
+    n_cross_family_verified: int = Field(
+        default=0,
+        ge=0,
+        description="Confirmed designs verified by >= 2 independent predictor families.",
+    )
+    confirmed_hit_probs: list[float] = Field(
+        default_factory=list, description="Per-confirmed-design hit probabilities in [0, 1]."
+    )
+    spec_satisfiable: bool = Field(
+        default=True, description="Whether pre-flight audit_design_spec passed."
+    )
+    dominant_failure_cause: str | None = Field(
+        default=None, description="Dominant cohort failure pillar if known."
+    )
+    dominant_failure_rate: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description="Fraction of cohort affected by dominant cause (None = infer from artifact, or 0.0 in manual mode).",
+    )
+    consecutive_zero_yield_cohorts: int = Field(
+        default=0, ge=0, description="Trailing zero-yield cohort streak."
+    )
+    remaining_budget_usd: float = Field(
+        default=1000.0, ge=0.0, description="Remaining compute budget (USD)."
+    )
+    target_portfolio_hit_prob: float = Field(
+        default=0.85, gt=0.0, le=1.0, description="Target portfolio P(>=1 hit)."
+    )
+    target_min_confirmed: int = Field(
+        default=3, ge=1, description="Target minimum number of confirmed designs."
+    )
+    cross_family_required: bool = Field(
+        default=True,
+        description="Require >= 2 independent predictor families before wet-lab handoff.",
+    )
 
 
 class AttributeCohortFailuresInput(_StrictToolInput):
     artifact_path: str = Field(description="Path to a saved CanonicalCampaignArtifact JSON.")
-    min_confirm_draws: int = Field(default=5, ge=1, description="Minimum confirmation draws required per candidate.")
+    min_confirm_draws: int = Field(
+        default=5, ge=1, description="Minimum confirmation draws required per candidate."
+    )
 
 
 class CheckBenchPowerInput(_StrictToolInput):
     bench_name: str = Field(default="calibration_bench", description="Benchmark identifier.")
     n_controls: int = Field(ge=1, description="Number of positive controls in benchmark.")
     n_decoys: int = Field(ge=1, description="Number of negative decoys in benchmark.")
-    n_unique_control_parents: int | None = Field(default=None, ge=1, description="Optional unique positive parent structures.")
-    n_unique_decoy_parents: int | None = Field(default=None, ge=1, description="Optional unique decoy parent structures.")
+    n_unique_control_parents: int | None = Field(
+        default=None, ge=1, description="Optional unique positive parent structures."
+    )
+    n_unique_decoy_parents: int | None = Field(
+        default=None, ge=1, description="Optional unique decoy parent structures."
+    )
     target_auc: float = Field(default=0.75, gt=0.5, lt=1.0, description="Target ROC-AUC to power.")
-    max_detectable_auc: float = Field(default=0.92, gt=0.5, le=1.0, description="Maximum allowable min_detectable_auc for certification.")
-    min_samples_per_class: int = Field(default=5, ge=1, description="Minimum sample count per class.")
-    min_unique_parents: int | None = Field(default=None, ge=1, description="Optional minimum unique parent lineages required.")
+    max_detectable_auc: float = Field(
+        default=0.92,
+        gt=0.5,
+        le=1.0,
+        description="Maximum allowable min_detectable_auc for certification.",
+    )
+    min_samples_per_class: int = Field(
+        default=5, ge=1, description="Minimum sample count per class."
+    )
+    min_unique_parents: int | None = Field(
+        default=None, ge=1, description="Optional minimum unique parent lineages required."
+    )
 
 
 class ExportCampaignDossierInput(_StrictToolInput):
     artifact_path: str = Field(description="Path to a saved CanonicalCampaignArtifact JSON.")
-    out_dir: str = Field(description="Destination directory for dossier.html, dossier.md, and dossier.json.")
+    out_dir: str = Field(
+        description="Destination directory for dossier.html, dossier.md, and dossier.json."
+    )
     top_k: int = Field(default=10, ge=1, le=100, description="Max shortlist candidates to feature.")
-    remaining_budget_usd: float = Field(default=1000.0, ge=0.0, description="Remaining budget for strategic next-action section.")
+    remaining_budget_usd: float = Field(
+        default=1000.0, ge=0.0, description="Remaining budget for strategic next-action section."
+    )
     title: str | None = Field(default=None, description="Optional custom dossier title.")
 
 
 class ProofCarryingAuditInput(_StrictToolInput):
-    pose_id: str | None = Field(default=None, description="Optional target pose handle for glycan-cone & spherical-separation certification.")
-    complex_pose_id: str | None = Field(default=None, description="Optional complex pose handle for binder-vs-glycan-cone clash verification.")
+    pose_id: str | None = Field(
+        default=None,
+        description="Optional target pose handle for glycan-cone & spherical-separation certification.",
+    )
+    complex_pose_id: str | None = Field(
+        default=None,
+        description="Optional complex pose handle for binder-vs-glycan-cone clash verification.",
+    )
     target_chains: list[str] | None = Field(default=None, description="Target chain IDs.")
-    binder_chains: list[str] | None = Field(default=None, description="Binder chain IDs (required when complex_pose_id is set).")
-    required_epitope: list[str] = Field(default_factory=list, description="Required epitope residue labels/ranges.")
-    forbidden_patches: list[str] = Field(default_factory=list, description="Soft forbidden patch labels/ranges.")
-    hard_forbidden: list[str] = Field(default_factory=list, description="Hard-forbidden residues (strict precedence over required).")
-    auto_shield_glycans: bool = Field(default=True, description="Auto-compute directional GlycoSHIELD cones and reachability.")
+    binder_chains: list[str] | None = Field(
+        default=None, description="Binder chain IDs (required when complex_pose_id is set)."
+    )
+    required_epitope: list[str] = Field(
+        default_factory=list, description="Required epitope residue labels/ranges."
+    )
+    forbidden_patches: list[str] = Field(
+        default_factory=list, description="Soft forbidden patch labels/ranges."
+    )
+    hard_forbidden: list[str] = Field(
+        default_factory=list,
+        description="Hard-forbidden residues (strict precedence over required).",
+    )
+    auto_shield_glycans: bool = Field(
+        default=True, description="Auto-compute directional GlycoSHIELD cones and reachability."
+    )
     glycan_constraint_mode: Literal["volumetric_reachability", "contact_prohibition"] = Field(
         default="volumetric_reachability",
         description=(
@@ -793,159 +1331,447 @@ class ProofCarryingAuditInput(_StrictToolInput):
             "the 16 A cone by a second 10 A min_sep_A halo) or 'contact_prohibition' (legacy blanket hard_forbidden)."
         ),
     )
-    explicit_glycan_sites: list[str] = Field(default_factory=list, description="Optional explicit glycosylated residue labels.")
-    n_observed_negatives: int | None = Field(default=None, ge=1, description="Observed calibration negatives for n*=59 / BH=100 sample-complexity audit.")
-    n_designs: int | None = Field(default=None, ge=1, description="Cohort size N for simultaneous-FWER draw audit.")
-    sigma_w: float | None = Field(default=None, gt=0.0, description="Per-draw measurement noise std.")
-    threshold_margin: float | None = Field(default=None, gt=0.0, description="Distance between candidate mean and threshold.")
-    observed_draws: int | None = Field(default=None, ge=1, description="Observed independent confirmation draws per design.")
-    prevalence_pi: float | None = Field(default=None, gt=0.0, lt=1.0, description="Positive class prevalence pi for separability ceiling.")
-    tv_distance: float | None = Field(default=None, ge=0.0, le=1.0, description="True total-variation separation TV(P, Q).")
-    observed_roc_auc: float | None = Field(default=None, ge=0.0, le=1.0, description="Observed ROC-AUC for synthetic-decoy optimism check.")
-    p_hit: float | None = Field(default=None, gt=0.0, lt=1.0, description="Marginal per-design hit probability for portfolio saturation bound.")
-    portfolio_correlation_rho: float | None = Field(default=None, ge=0.0, le=1.0, description="Pairwise failure correlation rho in [0, 1].")
+    explicit_glycan_sites: list[str] = Field(
+        default_factory=list, description="Optional explicit glycosylated residue labels."
+    )
+    n_observed_negatives: int | None = Field(
+        default=None,
+        ge=1,
+        description="Observed calibration negatives for n*=59 / BH=100 sample-complexity audit.",
+    )
+    n_designs: int | None = Field(
+        default=None, ge=1, description="Cohort size N for simultaneous-FWER draw audit."
+    )
+    sigma_w: float | None = Field(
+        default=None, gt=0.0, description="Per-draw measurement noise std."
+    )
+    threshold_margin: float | None = Field(
+        default=None, gt=0.0, description="Distance between candidate mean and threshold."
+    )
+    observed_draws: int | None = Field(
+        default=None, ge=1, description="Observed independent confirmation draws per design."
+    )
+    prevalence_pi: float | None = Field(
+        default=None,
+        gt=0.0,
+        lt=1.0,
+        description="Positive class prevalence pi for separability ceiling.",
+    )
+    tv_distance: float | None = Field(
+        default=None, ge=0.0, le=1.0, description="True total-variation separation TV(P, Q)."
+    )
+    observed_roc_auc: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description="Observed ROC-AUC for synthetic-decoy optimism check.",
+    )
+    p_hit: float | None = Field(
+        default=None,
+        gt=0.0,
+        lt=1.0,
+        description="Marginal per-design hit probability for portfolio saturation bound.",
+    )
+    portfolio_correlation_rho: float | None = Field(
+        default=None, ge=0.0, le=1.0, description="Pairwise failure correlation rho in [0, 1]."
+    )
     portfolio_k: int | None = Field(default=None, ge=1, description="Wet-lab synthesis budget k.")
-    target_hit_prob: float | None = Field(default=None, gt=0.0, lt=1.0, description="Target P(>= 1 hit) for portfolio impossibility check.")
-    proxy_error_std: float | None = Field(default=None, ge=0.0, description="Proxy-vs-true error std for Goodhart drift ceiling.")
-    selection_fraction: float | None = Field(default=None, gt=0.0, lt=1.0, description="Top-alpha selection fraction (e.g. 0.01 for top 1%).")
+    target_hit_prob: float | None = Field(
+        default=None,
+        gt=0.0,
+        lt=1.0,
+        description="Target P(>= 1 hit) for portfolio impossibility check.",
+    )
+    proxy_error_std: float | None = Field(
+        default=None, ge=0.0, description="Proxy-vs-true error std for Goodhart drift ceiling."
+    )
+    selection_fraction: float | None = Field(
+        default=None,
+        gt=0.0,
+        lt=1.0,
+        description="Top-alpha selection fraction (e.g. 0.01 for top 1%).",
+    )
     n_proxies: int = Field(default=1, ge=1, description="Number of averaged proxy scores.")
-    proxy_correlation: float = Field(default=0.0, ge=-1.0, le=1.0, description="Pairwise error correlation among proxy scores.")
-    max_tolerable_drift: float | None = Field(default=None, gt=0.0, description="Optional max tolerable Goodhart drift.")
-    single_site_kd_ratio: float | None = Field(default=None, gt=1.0, description="Single-site K_D(off)/K_D(on) ratio for Hopfield valency barrier.")
-    theta_on: float = Field(default=0.90, gt=0.0, lt=1.0, description="Required on-target occupancy.")
-    theta_off: float = Field(default=0.01, gt=0.0, lt=1.0, description="Maximum tolerated off-target occupancy.")
+    proxy_correlation: float = Field(
+        default=0.0, ge=-1.0, le=1.0, description="Pairwise error correlation among proxy scores."
+    )
+    max_tolerable_drift: float | None = Field(
+        default=None, gt=0.0, description="Optional max tolerable Goodhart drift."
+    )
+    single_site_kd_ratio: float | None = Field(
+        default=None,
+        gt=1.0,
+        description="Single-site K_D(off)/K_D(on) ratio for Hopfield valency barrier.",
+    )
+    theta_on: float = Field(
+        default=0.90, gt=0.0, lt=1.0, description="Required on-target occupancy."
+    )
+    theta_off: float = Field(
+        default=0.01, gt=0.0, lt=1.0, description="Maximum tolerated off-target occupancy."
+    )
     current_valency: int = Field(default=1, ge=1, description="Current binder valency n.")
-    nonequilibrium_affinity_kbt: float | None = Field(default=None, ge=0.0, description="Optional driving chemical affinity F (in k_B T).")
-    geometry_source: Literal["raw", "relaxed"] | None = Field(default=None, description="Coordinate state ('raw' vs 'relaxed') for unrelaxed-clash guardrail.")
-    raw_clashscore: float | None = Field(default=None, ge=0.0, description="Observed clashscore on raw coordinates.")
-    raw_dg_separated: float | None = Field(default=None, description="Observed dG_separated on raw coordinates.")
-    target_mean_plddt: float | None = Field(default=None, ge=0.0, le=100.0, description="Target chain mean pLDDT (0-1 or 0-100) for fold-collapse guardrail.")
-    binder_length_range: tuple[int, int] | None = Field(default=None, description="Optional (min_len, max_len) binder length window to audit against generative attractors (e.g. 73-76 aa ubiquitin).")
-    single_draw_icc: float | None = Field(default=None, ge=-1.0, le=1.0, description="Single-draw ICC(1,1) for Spearman-Brown replicate & R^2 attenuation certification.")
-    observed_replicates: int | None = Field(default=None, ge=1, description="Observed replicates per design for ICC certification.")
-    e_values: list[float] | None = Field(default=None, description="Sequential e-values for Ville anytime-valid optional stopping.")
-    epistasis_fitness_values: list[float] | None = Field(default=None, description="Combinatorial fitness vector of length 2^L for Walsh-Hadamard sign-epistasis audit.")
-    variant_scores: list[float] | None = Field(default=None, description="Per-variant/serotype potency scores for Log-Sum-Exp broad-spectrum minimax certification.")
-    min_breadth_floor: float | None = Field(default=None, description="Minimum acceptable broad-spectrum LSE potency floor.")
-    conformal_weights: list[float] | None = Field(default=None, description="Covariate-shift importance weights for Kish-ESS conformal triviality audit.")
-    consensus_member_probs: list[float] | None = Field(default=None, description="Calibrated member probabilities for Chernoff consensus disagreement audit.")
-    pareto_front_2d: list[tuple[float, float]] | None = Field(default=None, description="2D minimization Pareto front to check linear-scalarization blindness.")
+    nonequilibrium_affinity_kbt: float | None = Field(
+        default=None, ge=0.0, description="Optional driving chemical affinity F (in k_B T)."
+    )
+    geometry_source: Literal["raw", "relaxed"] | None = Field(
+        default=None,
+        description="Coordinate state ('raw' vs 'relaxed') for unrelaxed-clash guardrail.",
+    )
+    raw_clashscore: float | None = Field(
+        default=None, ge=0.0, description="Observed clashscore on raw coordinates."
+    )
+    raw_dg_separated: float | None = Field(
+        default=None, description="Observed dG_separated on raw coordinates."
+    )
+    target_mean_plddt: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=100.0,
+        description="Target chain mean pLDDT (0-1 or 0-100) for fold-collapse guardrail.",
+    )
+    binder_length_range: tuple[int, int] | None = Field(
+        default=None,
+        description="Optional (min_len, max_len) binder length window to audit against generative attractors (e.g. 73-76 aa ubiquitin).",
+    )
+    single_draw_icc: float | None = Field(
+        default=None,
+        ge=-1.0,
+        le=1.0,
+        description="Single-draw ICC(1,1) for Spearman-Brown replicate & R^2 attenuation certification.",
+    )
+    observed_replicates: int | None = Field(
+        default=None, ge=1, description="Observed replicates per design for ICC certification."
+    )
+    e_values: list[float] | None = Field(
+        default=None, description="Sequential e-values for Ville anytime-valid optional stopping."
+    )
+    epistasis_fitness_values: list[float] | None = Field(
+        default=None,
+        description="Combinatorial fitness vector of length 2^L for Walsh-Hadamard sign-epistasis audit.",
+    )
+    variant_scores: list[float] | None = Field(
+        default=None,
+        description="Per-variant/serotype potency scores for Log-Sum-Exp broad-spectrum minimax certification.",
+    )
+    min_breadth_floor: float | None = Field(
+        default=None, description="Minimum acceptable broad-spectrum LSE potency floor."
+    )
+    conformal_weights: list[float] | None = Field(
+        default=None,
+        description="Covariate-shift importance weights for Kish-ESS conformal triviality audit.",
+    )
+    consensus_member_probs: list[float] | None = Field(
+        default=None,
+        description="Calibrated member probabilities for Chernoff consensus disagreement audit.",
+    )
+    pareto_front_2d: list[tuple[float, float]] | None = Field(
+        default=None,
+        description="2D minimization Pareto front to check linear-scalarization blindness.",
+    )
 
 
 class CheckGlycanShieldInput(_StrictToolInput):
     pose_id: str = Field(description="Target or complex pose handle in workspace.")
-    target_chains: list[str] | None = Field(default=None, description="Target chain IDs (default: all chains).")
-    binder_chains: list[str] | None = Field(default=None, description="Optional binder chain IDs to check 3D binder penetration into target glycan cones.")
-    explicit_sites: list[str] = Field(default_factory=list, description="Optional explicit glycosylated residue labels (e.g. ['A:120']).")
-    core_radius_A: float = Field(default=10.0, gt=0.0, le=30.0, description="Proximal glycan core sphere radius around Asn ND2 (A).")
-    cone_length_A: float = Field(default=16.0, gt=0.0, le=40.0, description="Outward glycan cone length along CG->ND2 (A).")
-    cone_half_angle_deg: float = Field(default=55.0, gt=1.0, lt=89.0, description="Forward glycan cone half-angle (degrees).")
-    strict_asn_atoms: bool = Field(default=False, description="Mark glycan sites missing physical Asn CG/ND2 atoms as 'indeterminate' instead of falling back.")
-    sweep_radii_A: list[float] | None = Field(default=None, description="Optional list of core radii (e.g. [5.0, 7.0, 10.0]) for multi-radius clash sensitivity sweep (requires binder_chains).")
+    target_chains: list[str] | None = Field(
+        default=None, description="Target chain IDs (default: all chains)."
+    )
+    binder_chains: list[str] | None = Field(
+        default=None,
+        description="Optional binder chain IDs to check 3D binder penetration into target glycan cones.",
+    )
+    explicit_sites: list[str] = Field(
+        default_factory=list,
+        description="Optional explicit glycosylated residue labels (e.g. ['A:120']).",
+    )
+    core_radius_A: float = Field(
+        default=10.0,
+        gt=0.0,
+        le=30.0,
+        description="Proximal glycan core sphere radius around Asn ND2 (A).",
+    )
+    cone_length_A: float = Field(
+        default=16.0, gt=0.0, le=40.0, description="Outward glycan cone length along CG->ND2 (A)."
+    )
+    cone_half_angle_deg: float = Field(
+        default=55.0, gt=1.0, lt=89.0, description="Forward glycan cone half-angle (degrees)."
+    )
+    strict_asn_atoms: bool = Field(
+        default=False,
+        description="Mark glycan sites missing physical Asn CG/ND2 atoms as 'indeterminate' instead of falling back.",
+    )
+    sweep_radii_A: list[float] | None = Field(
+        default=None,
+        description="Optional list of core radii (e.g. [5.0, 7.0, 10.0]) for multi-radius clash sensitivity sweep (requires binder_chains).",
+    )
 
 
 class CertifyFwerDrawsInput(_StrictToolInput):
-    n_designs: int = Field(ge=1, le=1_000_000_000, description="Number of candidates N screened simultaneously.")
+    n_designs: int = Field(
+        ge=1, le=1_000_000_000, description="Number of candidates N screened simultaneously."
+    )
     sigma: float = Field(gt=0.0, description="Within-design per-draw noise standard deviation.")
     margin: float = Field(gt=0.0, description="Distance |mean - threshold| to certify.")
-    delta: float = Field(default=0.05, gt=0.0, lt=0.5, description="Target simultaneous family-wise error rate delta.")
-    observed_draws: int | None = Field(default=None, ge=1, description="Optional observed draws per design to certify or refuse.")
+    delta: float = Field(
+        default=0.05,
+        gt=0.0,
+        lt=0.5,
+        description="Target simultaneous family-wise error rate delta.",
+    )
+    observed_draws: int | None = Field(
+        default=None, ge=1, description="Optional observed draws per design to certify or refuse."
+    )
 
 
 class CertifySelectivityBarrierInput(_StrictToolInput):
-    single_site_kd_ratio: float = Field(gt=1.0, description="Single-site affinity selectivity ratio K_D(off) / K_D(on) > 1.")
-    theta_on: float = Field(default=0.90, gt=0.0, lt=1.0, description="Required on-target occupancy.")
-    theta_off: float = Field(default=0.01, gt=0.0, lt=1.0, description="Maximum tolerated off-target occupancy.")
-    current_valency: int = Field(default=1, ge=1, description="Current binder valency n (1 = monovalent).")
-    nonequilibrium_affinity_kbt: float | None = Field(default=None, ge=0.0, description="Optional driving chemical affinity F (in k_B T) for kinetic proofreading ceiling.")
+    single_site_kd_ratio: float = Field(
+        gt=1.0, description="Single-site affinity selectivity ratio K_D(off) / K_D(on) > 1."
+    )
+    theta_on: float = Field(
+        default=0.90, gt=0.0, lt=1.0, description="Required on-target occupancy."
+    )
+    theta_off: float = Field(
+        default=0.01, gt=0.0, lt=1.0, description="Maximum tolerated off-target occupancy."
+    )
+    current_valency: int = Field(
+        default=1, ge=1, description="Current binder valency n (1 = monovalent)."
+    )
+    nonequilibrium_affinity_kbt: float | None = Field(
+        default=None,
+        ge=0.0,
+        description="Optional driving chemical affinity F (in k_B T) for kinetic proofreading ceiling.",
+    )
 
 
 class CertifyGoodhartAndShiftInput(_StrictToolInput):
-    proxy_error_std: float = Field(ge=0.0, description="Proxy-vs-true error standard deviation sigma_eps.")
-    selection_fraction: float | None = Field(default=None, gt=0.0, lt=1.0, description="Top-alpha selection fraction (e.g. 0.01 for top 1%).")
-    p_base: list[float] | None = Field(default=None, description="Optional discrete baseline distribution p.")
-    q_selected: list[float] | None = Field(default=None, description="Optional discrete selected distribution q.")
+    proxy_error_std: float = Field(
+        ge=0.0, description="Proxy-vs-true error standard deviation sigma_eps."
+    )
+    selection_fraction: float | None = Field(
+        default=None,
+        gt=0.0,
+        lt=1.0,
+        description="Top-alpha selection fraction (e.g. 0.01 for top 1%).",
+    )
+    p_base: list[float] | None = Field(
+        default=None, description="Optional discrete baseline distribution p."
+    )
+    q_selected: list[float] | None = Field(
+        default=None, description="Optional discrete selected distribution q."
+    )
     n_proxies: int = Field(default=1, ge=1, description="Number of averaged proxies k.")
-    proxy_correlation: float = Field(default=0.0, ge=-1.0, le=1.0, description="Pairwise proxy error correlation rho.")
-    max_tolerable_drift: float | None = Field(default=None, gt=0.0, description="Optional max tolerable Goodhart drift.")
-    p_source: list[float] | None = Field(default=None, description="Optional source-domain distribution P for covariate-shift ESS/anchoring.")
-    q_target: list[float] | None = Field(default=None, description="Optional target-domain distribution Q.")
-    n_source_samples: int = Field(default=100, ge=1, description="Source sample count n for optimal clipped IW M*(n).")
-    anchor_lambda: float | None = Field(default=None, gt=0.0, lt=1.0, description="Optional target-domain anchor mixture fraction lambda.")
+    proxy_correlation: float = Field(
+        default=0.0, ge=-1.0, le=1.0, description="Pairwise proxy error correlation rho."
+    )
+    max_tolerable_drift: float | None = Field(
+        default=None, gt=0.0, description="Optional max tolerable Goodhart drift."
+    )
+    p_source: list[float] | None = Field(
+        default=None,
+        description="Optional source-domain distribution P for covariate-shift ESS/anchoring.",
+    )
+    q_target: list[float] | None = Field(
+        default=None, description="Optional target-domain distribution Q."
+    )
+    n_source_samples: int = Field(
+        default=100, ge=1, description="Source sample count n for optimal clipped IW M*(n)."
+    )
+    anchor_lambda: float | None = Field(
+        default=None,
+        gt=0.0,
+        lt=1.0,
+        description="Optional target-domain anchor mixture fraction lambda.",
+    )
 
 
 class CheckEpitopeReachabilityInput(_StrictToolInput):
     pose_id: str = Field(description="Target antigen pose handle in workspace.")
-    required_epitope: list[str] = Field(min_length=1, description="Required epitope residue labels/ranges (e.g. ['A:20-30']).")
+    required_epitope: list[str] = Field(
+        min_length=1, description="Required epitope residue labels/ranges (e.g. ['A:20-30'])."
+    )
     target_chains: list[str] | None = Field(default=None, description="Optional target chain IDs.")
-    explicit_glycan_sites: list[str] = Field(default_factory=list, description="Optional explicit N-glycan residue labels.")
-    contact_shell_A: float = Field(default=6.0, gt=1.0, le=20.0, description="Fibonacci-sphere approach shell radius (A).")
-    n_directions: int = Field(default=64, ge=8, le=512, description="Number of Fibonacci-sphere approach directions per residue.")
+    explicit_glycan_sites: list[str] = Field(
+        default_factory=list, description="Optional explicit N-glycan residue labels."
+    )
+    contact_shell_A: float = Field(
+        default=6.0, gt=1.0, le=20.0, description="Fibonacci-sphere approach shell radius (A)."
+    )
+    n_directions: int = Field(
+        default=64,
+        ge=8,
+        le=512,
+        description="Number of Fibonacci-sphere approach directions per residue.",
+    )
 
 
 class ReconcileChainNumberingInput(_StrictToolInput):
-    reference_pose_id: str = Field(description="Full-length reference target pose handle (e.g. AlphaFold/UniProt numbering).")
-    query_pose_id: str = Field(description="Cropped/renumbered complex pose handle (e.g. Boltz-2 prediction).")
+    reference_pose_id: str = Field(
+        description="Full-length reference target pose handle (e.g. AlphaFold/UniProt numbering)."
+    )
+    query_pose_id: str = Field(
+        description="Cropped/renumbered complex pose handle (e.g. Boltz-2 prediction)."
+    )
     ref_chain: str | None = Field(default=None, description="Optional reference chain ID.")
     query_chain: str | None = Field(default=None, description="Optional query chain ID.")
-    labels_to_map: list[str] = Field(default_factory=list, description="Reference residue labels to remap onto query numbering.")
+    labels_to_map: list[str] = Field(
+        default_factory=list, description="Reference residue labels to remap onto query numbering."
+    )
 
 
 class CertifyAnytimeSequentialInput(_StrictToolInput):
-    cohort_pass_counts: list[tuple[int, int]] | None = Field(default=None, description="Sequential [(n_pass, n_total), ...] cohort outcomes for anytime-valid binomial e-process.")
-    null_rate: float = Field(default=0.02, gt=0.0, lt=1.0, description="Null hit rate H0: p <= null_rate.")
-    alt_rate: float = Field(default=0.10, gt=0.0, lt=1.0, description="Alternative hit rate H1: p = alt_rate > null_rate.")
-    alpha: float = Field(default=0.05, gt=0.0, lt=0.5, description="Anytime-valid Type-I error level alpha (Ville threshold 1/alpha).")
-    single_draw_icc: float | None = Field(default=None, ge=-1.0, le=1.0, description="Optional single-draw ICC(1,1) for exact Spearman-Brown replicate planning.")
-    target_reliability: float = Field(default=0.90, gt=0.0, lt=1.0, description="Target Spearman-Brown reliability.")
-    observed_replicates: int | None = Field(default=None, ge=1, description="Optional observed replicate count.")
+    cohort_pass_counts: list[tuple[int, int]] | None = Field(
+        default=None,
+        description="Sequential [(n_pass, n_total), ...] cohort outcomes for anytime-valid binomial e-process.",
+    )
+    null_rate: float = Field(
+        default=0.02, gt=0.0, lt=1.0, description="Null hit rate H0: p <= null_rate."
+    )
+    alt_rate: float = Field(
+        default=0.10,
+        gt=0.0,
+        lt=1.0,
+        description="Alternative hit rate H1: p = alt_rate > null_rate.",
+    )
+    alpha: float = Field(
+        default=0.05,
+        gt=0.0,
+        lt=0.5,
+        description="Anytime-valid Type-I error level alpha (Ville threshold 1/alpha).",
+    )
+    single_draw_icc: float | None = Field(
+        default=None,
+        ge=-1.0,
+        le=1.0,
+        description="Optional single-draw ICC(1,1) for exact Spearman-Brown replicate planning.",
+    )
+    target_reliability: float = Field(
+        default=0.90, gt=0.0, lt=1.0, description="Target Spearman-Brown reliability."
+    )
+    observed_replicates: int | None = Field(
+        default=None, ge=1, description="Optional observed replicate count."
+    )
 
 
 class CertifyEpistasisAndResistanceInput(_StrictToolInput):
-    epistasis_fitness_values: list[float] | None = Field(default=None, description="Combinatorial fitness vector of length 2^L (WT, singles, doubles...) for Walsh-Hadamard epistasis audit.")
-    max_epistatic_fraction: float = Field(default=0.25, ge=0.0, le=1.0, description="Maximum acceptable epistatic variance fraction.")
-    variant_scores: list[float] | None = Field(default=None, description="Potency/affinity scores across serotypes, isoforms, or escape mutants.")
-    minimax_beta: float = Field(default=2.0, gt=0.0, description="Inverse temperature beta for broad-spectrum LSE minimax sandwich.")
-    min_breadth_floor: float | None = Field(default=None, description="Optional minimum acceptable broad-spectrum LSE potency.")
-    n_pop: int | None = Field(default=None, ge=1, le=10**12, description="Optional pathogen population size for cross-resistance escape audit.")
-    n_drugs: int | None = Field(default=None, ge=1, le=1000, description="Number of orthogonal drugs/binders in cocktail.")
-    mutation_rate: float | None = Field(default=None, gt=0.0, lt=1.0, description="Per-target escape mutation probability mu.")
-    cross_resistance_rho: float | None = Field(default=None, gt=0.0, le=1.0, description="Cross-resistance probability rho.")
+    epistasis_fitness_values: list[float] | None = Field(
+        default=None,
+        description="Combinatorial fitness vector of length 2^L (WT, singles, doubles...) for Walsh-Hadamard epistasis audit.",
+    )
+    max_epistatic_fraction: float = Field(
+        default=0.25, ge=0.0, le=1.0, description="Maximum acceptable epistatic variance fraction."
+    )
+    variant_scores: list[float] | None = Field(
+        default=None,
+        description="Potency/affinity scores across serotypes, isoforms, or escape mutants.",
+    )
+    minimax_beta: float = Field(
+        default=2.0,
+        gt=0.0,
+        description="Inverse temperature beta for broad-spectrum LSE minimax sandwich.",
+    )
+    min_breadth_floor: float | None = Field(
+        default=None, description="Optional minimum acceptable broad-spectrum LSE potency."
+    )
+    n_pop: int | None = Field(
+        default=None,
+        ge=1,
+        le=10**12,
+        description="Optional pathogen population size for cross-resistance escape audit.",
+    )
+    n_drugs: int | None = Field(
+        default=None, ge=1, le=1000, description="Number of orthogonal drugs/binders in cocktail."
+    )
+    mutation_rate: float | None = Field(
+        default=None, gt=0.0, lt=1.0, description="Per-target escape mutation probability mu."
+    )
+    cross_resistance_rho: float | None = Field(
+        default=None, gt=0.0, le=1.0, description="Cross-resistance probability rho."
+    )
 
 
 class DiscoverEpitopesInput(_StrictToolInput):
     pose_id: str = Field(description="Target antigen/receptor pose handle in workspace.")
-    target_chains: list[str] | None = Field(default=None, description="Optional target chain IDs (default: all chains).")
-    hard_forbidden: list[str] = Field(default_factory=list, description="Hard-forbidden residue labels/ranges (catalytic/autoimmune/off-target).")
-    explicit_glycan_sites: list[str] = Field(default_factory=list, description="Optional explicit N-glycan residue labels.")
-    min_rsa: float = Field(default=0.25, ge=0.0, le=1.0, description="Minimum relative solvent accessibility (Tien-2013 RSA).")
-    min_sep_A: float = Field(default=10.0, gt=0.0, le=30.0, description="Minimum 3D heavy-atom separation from hard_forbidden (A).")
-    patch_size: int = Field(default=8, ge=3, le=30, description="Number of target residues per discovered epitope patch.")
-    max_paratope_span_A: float = Field(default=26.0, gt=5.0, le=60.0, description="Maximum CA-CA diameter of each patch (A).")
-    top_k: int = Field(default=3, ge=1, le=10, description="Number of non-overlapping top-ranked epitopes to return.")
-    n_directions: int = Field(default=32, ge=8, le=256, description="Fibonacci-sphere directions per residue for 6 A reachability.")
+    target_chains: list[str] | None = Field(
+        default=None, description="Optional target chain IDs (default: all chains)."
+    )
+    hard_forbidden: list[str] = Field(
+        default_factory=list,
+        description="Hard-forbidden residue labels/ranges (catalytic/autoimmune/off-target).",
+    )
+    explicit_glycan_sites: list[str] = Field(
+        default_factory=list, description="Optional explicit N-glycan residue labels."
+    )
+    min_rsa: float = Field(
+        default=0.25,
+        ge=0.0,
+        le=1.0,
+        description="Minimum relative solvent accessibility (Tien-2013 RSA).",
+    )
+    min_sep_A: float = Field(
+        default=10.0,
+        gt=0.0,
+        le=30.0,
+        description="Minimum 3D heavy-atom separation from hard_forbidden (A).",
+    )
+    patch_size: int = Field(
+        default=8,
+        ge=3,
+        le=30,
+        description="Number of target residues per discovered epitope patch.",
+    )
+    max_paratope_span_A: float = Field(
+        default=26.0, gt=5.0, le=60.0, description="Maximum CA-CA diameter of each patch (A)."
+    )
+    top_k: int = Field(
+        default=3,
+        ge=1,
+        le=10,
+        description="Number of non-overlapping top-ranked epitopes to return.",
+    )
+    n_directions: int = Field(
+        default=32,
+        ge=8,
+        le=256,
+        description="Fibonacci-sphere directions per residue for 6 A reachability.",
+    )
 
 
 class PlanDesignCampaignInput(_StrictToolInput):
     pose_id: str = Field(description="Target antigen/receptor pose handle in workspace.")
     target_id: str | None = Field(default=None, description="Optional human-readable target name.")
-    required_epitope: list[str] = Field(default_factory=list, description="Optional required epitope labels/ranges (auto-discovered if omitted).")
-    forbidden_patches: list[str] = Field(default_factory=list, description="Optional soft forbidden patch labels/ranges.")
-    hard_forbidden: list[str] = Field(default_factory=list, description="Optional hard-forbidden residue labels/ranges.")
-    explicit_glycan_sites: list[str] = Field(default_factory=list, description="Optional explicit N-glycan residue labels.")
+    required_epitope: list[str] = Field(
+        default_factory=list,
+        description="Optional required epitope labels/ranges (auto-discovered if omitted).",
+    )
+    forbidden_patches: list[str] = Field(
+        default_factory=list, description="Optional soft forbidden patch labels/ranges."
+    )
+    hard_forbidden: list[str] = Field(
+        default_factory=list, description="Optional hard-forbidden residue labels/ranges."
+    )
+    explicit_glycan_sites: list[str] = Field(
+        default_factory=list, description="Optional explicit N-glycan residue labels."
+    )
     target_chains: list[str] | None = Field(default=None, description="Optional target chain IDs.")
     n_designs: int = Field(default=48, ge=1, description="Number of candidate designs N to screen.")
-    sigma_w: float = Field(default=0.063, gt=0.0, description="Within-design measurement noise std.")
+    sigma_w: float = Field(
+        default=0.063, gt=0.0, description="Within-design measurement noise std."
+    )
     threshold: float = Field(default=0.70, description="Selection pass threshold.")
     margin: float = Field(default=0.03, gt=0.0, description="Target margin above/below threshold.")
     delta: float = Field(default=0.05, gt=0.0, lt=0.5, description="Simultaneous FWER level delta.")
-    target_recall: float = Field(default=0.95, gt=0.0, lt=1.0, description="Minimum true-positive recall across schedule.")
-    single_draw_icc: float | None = Field(default=None, ge=-1.0, le=1.0, description="Optional single-draw ICC(1,1) reliability.")
+    target_recall: float = Field(
+        default=0.95, gt=0.0, lt=1.0, description="Minimum true-positive recall across schedule."
+    )
+    single_draw_icc: float | None = Field(
+        default=None, ge=-1.0, le=1.0, description="Optional single-draw ICC(1,1) reliability."
+    )
     modality: Literal["miniprotein", "vhh_nanobody"] = Field(
         default="miniprotein",
         description="Binder modality ('miniprotein' -> 50..64 aa or 'vhh_nanobody' -> 112..130 aa, both avoiding 73..76 aa ubiquitin attractor).",
     )
-    cost_per_eval_usd: float | None = Field(default=None, ge=0.0, description="Optional USD cost per structure-prediction evaluation.")
+    cost_per_eval_usd: float | None = Field(
+        default=None, ge=0.0, description="Optional USD cost per structure-prediction evaluation."
+    )
 
 
 class OptimizeDrawScheduleInput(_StrictToolInput):
@@ -954,23 +1780,62 @@ class OptimizeDrawScheduleInput(_StrictToolInput):
     threshold: float = Field(description="Selection pass threshold.")
     margin: float = Field(gt=0.0, description="True-positive margin above/below threshold.")
     delta: float = Field(default=0.05, gt=0.0, lt=0.5, description="Simultaneous FWER level delta.")
-    target_recall: float = Field(default=0.95, gt=0.0, lt=1.0, description="Minimum true-positive recall.")
-    single_draw_icc: float | None = Field(default=None, ge=-1.0, le=1.0, description="Optional single-draw ICC(1,1) for Spearman-Brown replicate floor.")
-    target_reliability: float = Field(default=0.90, gt=0.0, lt=1.0, description="Target Spearman-Brown reliability.")
-    higher_is_better: bool = Field(default=True, description="True if higher score is better (e.g. ipSAE/ipTM).")
-    cost_per_eval_usd: float | None = Field(default=None, ge=0.0, description="Optional USD cost per evaluation.")
-    selection_fraction: float = Field(default=0.05, gt=0.0, lt=1.0, description="Top-alpha selection fraction for Goodhart drift check.")
+    target_recall: float = Field(
+        default=0.95, gt=0.0, lt=1.0, description="Minimum true-positive recall."
+    )
+    single_draw_icc: float | None = Field(
+        default=None,
+        ge=-1.0,
+        le=1.0,
+        description="Optional single-draw ICC(1,1) for Spearman-Brown replicate floor.",
+    )
+    target_reliability: float = Field(
+        default=0.90, gt=0.0, lt=1.0, description="Target Spearman-Brown reliability."
+    )
+    higher_is_better: bool = Field(
+        default=True, description="True if higher score is better (e.g. ipSAE/ipTM)."
+    )
+    cost_per_eval_usd: float | None = Field(
+        default=None, ge=0.0, description="Optional USD cost per evaluation."
+    )
+    selection_fraction: float = Field(
+        default=0.05,
+        gt=0.0,
+        lt=1.0,
+        description="Top-alpha selection fraction for Goodhart drift check.",
+    )
 
 
 class CheckSiteClearanceInput(_StrictToolInput):
     pose_id: str = Field(description="Complex pose handle in workspace.")
     target_chains: list[str] = Field(min_length=1, description="Target chain IDs.")
     binder_chains: list[str] = Field(min_length=1, description="Binder chain IDs.")
-    site_residues: list[str] = Field(default_factory=list, description="Optional target site/epitope residue labels/ranges (default: all target chains).")
-    forbidden_residues: list[str] = Field(default_factory=list, description="Optional forbidden/protected residue labels/ranges to check for heavy-atom contacts.")
-    vdw_tolerance_A: float = Field(default=0.40, ge=0.0, le=2.0, description="Allowed Bondi VDW interpenetration (A; MolProbity 0.40 A keeps H-bonds clear).")
-    hard_overlap_A: float = Field(default=2.20, gt=0.1, le=4.0, description="Hard heavy-atom distance floor (A) for physically_impossible overlaps.")
-    contact_cutoff_A: float = Field(default=4.50, gt=0.5, le=12.0, description="Heavy-atom contact cutoff (A) for forbidden_residues.")
+    site_residues: list[str] = Field(
+        default_factory=list,
+        description="Optional target site/epitope residue labels/ranges (default: all target chains).",
+    )
+    forbidden_residues: list[str] = Field(
+        default_factory=list,
+        description="Optional forbidden/protected residue labels/ranges to check for heavy-atom contacts.",
+    )
+    vdw_tolerance_A: float = Field(
+        default=0.40,
+        ge=0.0,
+        le=2.0,
+        description="Allowed Bondi VDW interpenetration (A; MolProbity 0.40 A keeps H-bonds clear).",
+    )
+    hard_overlap_A: float = Field(
+        default=2.20,
+        gt=0.1,
+        le=4.0,
+        description="Hard heavy-atom distance floor (A) for physically_impossible overlaps.",
+    )
+    contact_cutoff_A: float = Field(
+        default=4.50,
+        gt=0.5,
+        le=12.0,
+        description="Heavy-atom contact cutoff (A) for forbidden_residues.",
+    )
     geometry_source: Literal["raw", "relaxed", "crystal"] = Field(
         default="raw",
         description="Coordinate provenance ('raw', 'relaxed', or 'crystal') for raw-geometry clash guardrails.",
@@ -984,51 +1849,102 @@ class AnalyzeIccVarianceInput(_StrictToolInput):
             "AND cohort single_draw_icc) or flat {design_id: [draws...]} (for between-design cohort ICC)."
         )
     )
-    primary_floor: float | None = Field(default=None, description="Optional primary metric pass floor for convergence rate.")
+    primary_floor: float | None = Field(
+        default=None, description="Optional primary metric pass floor for convergence rate."
+    )
     secondary_draws: dict[str, dict[str, list[float]]] | None = Field(
-        default=None, description="Optional aligned secondary metric draws per design (e.g. epitope_recall)."
+        default=None,
+        description="Optional aligned secondary metric draws per design (e.g. epitope_recall).",
     )
     secondary_floors: dict[str, float] | None = Field(
         default=None, description="Optional minimum pass floors for secondary_draws metrics."
     )
-    higher_is_better: bool = Field(default=True, description="True if higher primary metric is better.")
-    alpha: float = Field(default=0.05, gt=0.0, lt=0.5, description="Confidence interval alpha (default 0.05 -> 95% CI).")
-    target_reliability: float = Field(default=0.90, gt=0.0, lt=1.0, description="Target Spearman-Brown reliability.")
+    higher_is_better: bool = Field(
+        default=True, description="True if higher primary metric is better."
+    )
+    alpha: float = Field(
+        default=0.05,
+        gt=0.0,
+        lt=0.5,
+        description="Confidence interval alpha (default 0.05 -> 95% CI).",
+    )
+    target_reliability: float = Field(
+        default=0.90, gt=0.0, lt=1.0, description="Target Spearman-Brown reliability."
+    )
 
 
 class SubsetCandidateInput(_StrictToolInput):
     candidate_id: str = Field(description="Unique candidate design identifier.")
-    chains: dict[str, str] = Field(description="Chain ID -> amino-acid sequence map for co-folding.")
+    chains: dict[str, str] = Field(
+        description="Chain ID -> amino-acid sequence map for co-folding."
+    )
     interface: str = Field(description="Interface split spec (e.g. 'A_B').")
-    stage1_draws: list[float] = Field(default_factory=list, description="Stage-1 score draws already collected.")
-    stage1_seeds: list[int] = Field(default_factory=list, description="Stage-1 random seeds already used.")
-    target_id: str | None = Field(default=None, description="Optional target identifier for per-target stratification.")
+    stage1_draws: list[float] = Field(
+        default_factory=list, description="Stage-1 score draws already collected."
+    )
+    stage1_seeds: list[int] = Field(
+        default_factory=list, description="Stage-1 random seeds already used."
+    )
+    target_id: str | None = Field(
+        default=None, description="Optional target identifier for per-target stratification."
+    )
 
 
 class PlanConfirmationSubsetInput(_StrictToolInput):
-    candidates: list[SubsetCandidateInput] = Field(min_length=1, description="Stage-1 candidate pool.")
+    candidates: list[SubsetCandidateInput] = Field(
+        min_length=1, description="Stage-1 candidate pool."
+    )
     target_threshold: float = Field(description="Target pass threshold (e.g. 0.70 ipSAE).")
-    sigma_w: float | None = Field(default=None, ge=0.0, description="Within-design noise std (auto-estimated from Stage-1 draws if omitted).")
-    stage2_total_draws: int = Field(default=8, ge=2, description="Target cumulative draws per selected candidate.")
+    sigma_w: float | None = Field(
+        default=None,
+        ge=0.0,
+        description="Within-design noise std (auto-estimated from Stage-1 draws if omitted).",
+    )
+    stage2_total_draws: int = Field(
+        default=8, ge=2, description="Target cumulative draws per selected candidate."
+    )
     selection_mode: Literal["provisional_and_borderline", "top_k", "explicit_subset"] = Field(
         default="provisional_and_borderline",
         description="Selection strategy: Winner's-Curse provisional/borderline, top_k, or explicit_subset.",
     )
-    include_ids: list[str] = Field(default_factory=list, description="Explicit candidate IDs to fold (required for explicit_subset).")
-    exclude_ids: list[str] = Field(default_factory=list, description="Candidate IDs to exclude from Stage-2 folding.")
-    max_candidates: int | None = Field(default=None, ge=1, description="Optional global cap on selected candidates.")
-    max_per_target: int | None = Field(default=None, ge=1, description="Optional per-target cap on selected candidates.")
-    top_k: int | None = Field(default=None, ge=1, description="Number of top candidates for selection_mode='top_k'.")
+    include_ids: list[str] = Field(
+        default_factory=list,
+        description="Explicit candidate IDs to fold (required for explicit_subset).",
+    )
+    exclude_ids: list[str] = Field(
+        default_factory=list, description="Candidate IDs to exclude from Stage-2 folding."
+    )
+    max_candidates: int | None = Field(
+        default=None, ge=1, description="Optional global cap on selected candidates."
+    )
+    max_per_target: int | None = Field(
+        default=None, ge=1, description="Optional per-target cap on selected candidates."
+    )
+    top_k: int | None = Field(
+        default=None, ge=1, description="Number of top candidates for selection_mode='top_k'."
+    )
     higher_is_better: bool = Field(default=True, description="True if higher score is better.")
-    manifest_output_path: str | None = Field(default=None, description="Optional path to write portable Stage-2 JSON manifest.")
+    manifest_output_path: str | None = Field(
+        default=None, description="Optional path to write portable Stage-2 JSON manifest."
+    )
 
 
 class ProjectBackboneKinematicsInput(_StrictToolInput):
-    pose_id: str = Field(description="Pose handle in workspace to project via zero-parameter SE(3) POCS kinematics.")
-    output_pose_id: str | None = Field(default=None, description="Optional workspace handle name for projected pose.")
-    n_iters: int = Field(default=12, ge=1, le=64, description="Number of POCS/SHAKE-RATTLE projection iterations.")
-    ca_bond_A: float = Field(default=3.804, gt=1.0, le=6.0, description="Target intra-chain CA-CA bond length (A).")
-    steric_min_A: float = Field(default=3.70, gt=1.0, le=6.0, description="Minimum non-adjacent CA-CA steric clearance (A).")
+    pose_id: str = Field(
+        description="Pose handle in workspace to project via zero-parameter SE(3) POCS kinematics."
+    )
+    output_pose_id: str | None = Field(
+        default=None, description="Optional workspace handle name for projected pose."
+    )
+    n_iters: int = Field(
+        default=12, ge=1, le=64, description="Number of POCS/SHAKE-RATTLE projection iterations."
+    )
+    ca_bond_A: float = Field(
+        default=3.804, gt=1.0, le=6.0, description="Target intra-chain CA-CA bond length (A)."
+    )
+    steric_min_A: float = Field(
+        default=3.70, gt=1.0, le=6.0, description="Minimum non-adjacent CA-CA steric clearance (A)."
+    )
 
 
 class RunDomainOracleInput(_StrictToolInput):
@@ -1047,89 +1963,228 @@ class RunDomainOracleInput(_StrictToolInput):
         "preregistered_comparison",
         "manuscript_claim_audit",
     ] = Field(description="Registered Demotic domain oracle ID.")
-    pose_id: str | None = Field(default=None, description="Optional workspace pose handle for structure-based oracles.")
-    config: dict[str, Any] = Field(default_factory=dict, description="Oracle-specific configuration dictionary.")
-    sealed_holdout: bool = Field(default=False, description="Mark evaluation as sealed holdout in the ARAH evidence bundle.")
+    pose_id: str | None = Field(
+        default=None, description="Optional workspace pose handle for structure-based oracles."
+    )
+    config: dict[str, Any] = Field(
+        default_factory=dict, description="Oracle-specific configuration dictionary."
+    )
+    sealed_holdout: bool = Field(
+        default=False, description="Mark evaluation as sealed holdout in the ARAH evidence bundle."
+    )
     seed: int = Field(default=42, description="Deterministic replay seed.")
-    claim_id: str | None = Field(default=None, description="Optional ARAH claim_id to also emit a bind_artifact_claim bridge payload.")
+    claim_id: str | None = Field(
+        default=None,
+        description="Optional ARAH claim_id to also emit a bind_artifact_claim bridge payload.",
+    )
     claim_statement: str | None = Field(default=None, description="Optional ARAH claim statement.")
-    claim_field_path: str | None = Field(default=None, description="Dotted path inside oracle canonical payload (e.g. 'metrics.bond_rmsd_A').")
+    claim_field_path: str | None = Field(
+        default=None,
+        description="Dotted path inside oracle canonical payload (e.g. 'metrics.bond_rmsd_A').",
+    )
 
 
 class ProbeInterfaceCounterfactualsInput(_StrictToolInput):
     pose_id: str = Field(description="Complex pose handle in workspace.")
     interface: str = Field(description="Interface split spec (e.g. 'E_I' or 'HL_A').")
-    contact_cutoff_A: float = Field(default=4.5, gt=1.0, le=10.0, description="Heavy-atom cross-chain contact cutoff (A).")
-    top_k: int = Field(default=8, ge=1, le=30, description="Number of top causal hotspot/defect levers to return.")
-    n_controls: int = Field(default=4, ge=0, le=20, description="Number of matched non-interface surface controls.")
-    ph: float = Field(default=7.4, ge=1.0, le=14.0, description="Physiological pH for sidechain charge evaluation.")
+    contact_cutoff_A: float = Field(
+        default=4.5, gt=1.0, le=10.0, description="Heavy-atom cross-chain contact cutoff (A)."
+    )
+    top_k: int = Field(
+        default=8, ge=1, le=30, description="Number of top causal hotspot/defect levers to return."
+    )
+    n_controls: int = Field(
+        default=4, ge=0, le=20, description="Number of matched non-interface surface controls."
+    )
+    ph: float = Field(
+        default=7.4,
+        ge=1.0,
+        le=14.0,
+        description="Physiological pH for sidechain charge evaluation.",
+    )
 
 
 class CertifyGeneratorVsSelectorInput(_StrictToolInput):
-    mean_oracle_quality: float = Field(ge=0.0, le=1.0, description="Mean Best-of-K oracle ceiling quality in [0, 1].")
-    mean_selected_quality: float = Field(ge=0.0, le=1.0, description="Mean selector-chosen quality in [0, 1].")
-    mean_random_quality: float | None = Field(default=None, ge=0.0, le=1.0, description="Optional mean random-draw quality.")
-    per_sample_hit_prob: float | None = Field(default=None, gt=0.0, lt=1.0, description="Optional per-sample success probability p for Best-of-K sample wall.")
+    mean_oracle_quality: float = Field(
+        ge=0.0, le=1.0, description="Mean Best-of-K oracle ceiling quality in [0, 1]."
+    )
+    mean_selected_quality: float = Field(
+        ge=0.0, le=1.0, description="Mean selector-chosen quality in [0, 1]."
+    )
+    mean_random_quality: float | None = Field(
+        default=None, ge=0.0, le=1.0, description="Optional mean random-draw quality."
+    )
+    per_sample_hit_prob: float | None = Field(
+        default=None,
+        gt=0.0,
+        lt=1.0,
+        description="Optional per-sample success probability p for Best-of-K sample wall.",
+    )
     k_samples: int | None = Field(default=None, ge=1, description="Optional sample budget K.")
-    scorer_error_eps: float | None = Field(default=None, ge=0.0, description="Optional uniform scorer error bound eps for 2*eps top-1 margin.")
-    unit_roundoff: float | None = Field(default=None, ge=0.0, description="Optional floating-point unit roundoff u (e.g. 2^-8 for BF16) to also certify PrecisionDrift.lean.")
-    n_ops: int = Field(default=1, ge=1, description="Number of sequential operations for Higham gamma_K.")
-    proposed_update_abs: float | None = Field(default=None, ge=0.0, description="Optional update magnitude to check sub-ULP stagnation.")
-    gdt_fractions: tuple[float, float, float, float] | None = Field(default=None, description="Optional (f1, f2, f4, f8) GDT cutoff fractions to certify StructMetric.lean.")
-    d0_A: float | None = Field(default=None, gt=0.0, description="TM-score length scale d0 (A) when gdt_fractions is provided.")
-    observed_tm: float | None = Field(default=None, ge=0.0, le=1.0, description="Optional observed TM-score for layer-cake sandwich check.")
-    observed_rmsd_A: float | None = Field(default=None, ge=0.0, description="Optional observed RMSD (A) for 85/256 Markov floor check.")
+    scorer_error_eps: float | None = Field(
+        default=None,
+        ge=0.0,
+        description="Optional uniform scorer error bound eps for 2*eps top-1 margin.",
+    )
+    unit_roundoff: float | None = Field(
+        default=None,
+        ge=0.0,
+        description="Optional floating-point unit roundoff u (e.g. 2^-8 for BF16) to also certify PrecisionDrift.lean.",
+    )
+    n_ops: int = Field(
+        default=1, ge=1, description="Number of sequential operations for Higham gamma_K."
+    )
+    proposed_update_abs: float | None = Field(
+        default=None, ge=0.0, description="Optional update magnitude to check sub-ULP stagnation."
+    )
+    gdt_fractions: tuple[float, float, float, float] | None = Field(
+        default=None,
+        description="Optional (f1, f2, f4, f8) GDT cutoff fractions to certify StructMetric.lean.",
+    )
+    d0_A: float | None = Field(
+        default=None,
+        gt=0.0,
+        description="TM-score length scale d0 (A) when gdt_fractions is provided.",
+    )
+    observed_tm: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description="Optional observed TM-score for layer-cake sandwich check.",
+    )
+    observed_rmsd_A: float | None = Field(
+        default=None,
+        ge=0.0,
+        description="Optional observed RMSD (A) for 85/256 Markov floor check.",
+    )
 
 
 class GetCapabilityManifestInput(_StrictToolInput):
-    include_tool_schemas: bool = Field(default=False, description="Include full JSON input schemas for all registered tools (False keeps payload compact for LLMs).")
+    include_tool_schemas: bool = Field(
+        default=False,
+        description="Include full JSON input schemas for all registered tools (False keeps payload compact for LLMs).",
+    )
 
 
 class RefineStructurePortfolioInput(_StrictToolInput):
-    pose_id: str = Field(description="Workspace pose handle to refine via zero-training deterministic physics portfolio.")
-    output_pose_id: str | None = Field(default=None, description="Optional handle name for selected best feasible pose.")
-    arms: list[PortfolioArmName] = Field(default=["raw", "pocs", "pack", "pocs_pack"], description="Deterministic refinement arms to evaluate.")
-    include_openmm: bool = Field(default=False, description="Also include AMBER ff14SB/GBn2 heavy-atom restrained OpenMM minimization.")
-    max_bond_rmsd_A: float = Field(default=0.10, gt=0.0, le=2.0, description="Hard G4 CA bond RMSD feasibility ceiling (A).")
-    max_severe_clashes: int = Field(default=1, ge=0, description="Hard G4 severe clash count (>= 1.0 A overlap) ceiling.")
+    pose_id: str = Field(
+        description="Workspace pose handle to refine via zero-training deterministic physics portfolio."
+    )
+    output_pose_id: str | None = Field(
+        default=None, description="Optional handle name for selected best feasible pose."
+    )
+    arms: list[PortfolioArmName] = Field(
+        default=["raw", "pocs", "pack", "pocs_pack"],
+        description="Deterministic refinement arms to evaluate.",
+    )
+    include_openmm: bool = Field(
+        default=False,
+        description="Also include AMBER ff14SB/GBn2 heavy-atom restrained OpenMM minimization.",
+    )
+    max_bond_rmsd_A: float = Field(
+        default=0.10, gt=0.0, le=2.0, description="Hard G4 CA bond RMSD feasibility ceiling (A)."
+    )
+    max_severe_clashes: int = Field(
+        default=1, ge=0, description="Hard G4 severe clash count (>= 1.0 A overlap) ceiling."
+    )
     pocs_iters: int = Field(default=16, ge=1, le=64, description="SE(3) POCS iterations.")
-    pack_trajectories: int = Field(default=32, ge=4, le=256, description="Rotamer packing trajectories.")
+    pack_trajectories: int = Field(
+        default=32, ge=4, le=256, description="Rotamer packing trajectories."
+    )
 
 
 class EvaluateLigandPoseBustersInput(_StrictToolInput):
-    smiles: str = Field(description="Ligand SMILES string for RDKit graph automorphism & PoseBusters chemical checks.")
-    pred_lig_coords: list[list[float]] = Field(description="Predicted ligand heavy-atom coordinates [N, 3] (A).")
-    ref_lig_coords: list[list[float]] = Field(description="Reference native ligand heavy-atom coordinates [N, 3] (A).")
-    pred_prot_ca: list[list[float]] = Field(description="Predicted receptor CA coordinates [M, 3] (A).")
-    ref_prot_ca: list[list[float]] = Field(description="Reference receptor CA coordinates [M, 3] (A).")
-    pocket_cutoff_A: float = Field(default=10.0, gt=2.0, le=25.0, description="Binding-pocket alignment radius around native ligand (A).")
-    rmsd_success_threshold_A: float = Field(default=2.0, gt=0.1, le=10.0, description="PoseBusters pose-accuracy RMSD threshold (A).")
+    smiles: str = Field(
+        description="Ligand SMILES string for RDKit graph automorphism & PoseBusters chemical checks."
+    )
+    pred_lig_coords: list[list[float]] = Field(
+        description="Predicted ligand heavy-atom coordinates [N, 3] (A)."
+    )
+    ref_lig_coords: list[list[float]] = Field(
+        description="Reference native ligand heavy-atom coordinates [N, 3] (A)."
+    )
+    pred_prot_ca: list[list[float]] = Field(
+        description="Predicted receptor CA coordinates [M, 3] (A)."
+    )
+    ref_prot_ca: list[list[float]] = Field(
+        description="Reference receptor CA coordinates [M, 3] (A)."
+    )
+    pocket_cutoff_A: float = Field(
+        default=10.0,
+        gt=2.0,
+        le=25.0,
+        description="Binding-pocket alignment radius around native ligand (A).",
+    )
+    rmsd_success_threshold_A: float = Field(
+        default=2.0, gt=0.1, le=10.0, description="PoseBusters pose-accuracy RMSD threshold (A)."
+    )
 
 
 class EvaluateNucleicAcidInput(_StrictToolInput):
-    pred_c1p: list[list[float]] = Field(description="Predicted C1' nucleotide coordinates [L, 3] (A).")
-    ref_c1p: list[list[float]] = Field(description="Reference native C1' nucleotide coordinates [L, 3] (A).")
-    modality: Literal["rna", "dna"] = Field(default="rna", description="Nucleic acid modality ('rna' or 'dna').")
-    pred_partner_coords: list[list[float]] | None = Field(default=None, description="Optional predicted partner coordinates for contact recall.")
-    ref_partner_coords: list[list[float]] | None = Field(default=None, description="Optional reference partner coordinates for contact recall.")
+    pred_c1p: list[list[float]] = Field(
+        description="Predicted C1' nucleotide coordinates [L, 3] (A)."
+    )
+    ref_c1p: list[list[float]] = Field(
+        description="Reference native C1' nucleotide coordinates [L, 3] (A)."
+    )
+    modality: Literal["rna", "dna"] = Field(
+        default="rna", description="Nucleic acid modality ('rna' or 'dna')."
+    )
+    pred_partner_coords: list[list[float]] | None = Field(
+        default=None, description="Optional predicted partner coordinates for contact recall."
+    )
+    ref_partner_coords: list[list[float]] | None = Field(
+        default=None, description="Optional reference partner coordinates for contact recall."
+    )
 
 
 class ReweightBoltzmannEnsembleInput(_StrictToolInput):
-    energies_kcal_mol: list[float] | None = Field(default=None, description="Pre-computed target physics energies (kcal/mol) for each state.")
-    pose_ids: list[str] | None = Field(default=None, description="Optional list of workspace pose_ids to score with beta2016 when energies are omitted.")
-    log_proposal_densities: list[float] | None = Field(default=None, description="Optional log q(x_i) proposal densities from a Boltzmann generator / flow model.")
-    temperature_K: float = Field(default=300.0, gt=1.0, le=2000.0, description="Thermodynamic temperature (K).")
-    min_ess_fraction: float = Field(default=0.10, gt=0.0, le=1.0, description="Minimum Kish ESS / N fraction before flagging weight collapse.")
-    observables: dict[str, list[float]] | None = Field(default=None, description="Optional dict of observable arrays to Boltzmann-reweight.")
+    energies_kcal_mol: list[float] | None = Field(
+        default=None, description="Pre-computed target physics energies (kcal/mol) for each state."
+    )
+    pose_ids: list[str] | None = Field(
+        default=None,
+        description="Optional list of workspace pose_ids to score with beta2016 when energies are omitted.",
+    )
+    log_proposal_densities: list[float] | None = Field(
+        default=None,
+        description="Optional log q(x_i) proposal densities from a Boltzmann generator / flow model.",
+    )
+    temperature_K: float = Field(
+        default=300.0, gt=1.0, le=2000.0, description="Thermodynamic temperature (K)."
+    )
+    min_ess_fraction: float = Field(
+        default=0.10,
+        gt=0.0,
+        le=1.0,
+        description="Minimum Kish ESS / N fraction before flagging weight collapse.",
+    )
+    observables: dict[str, list[float]] | None = Field(
+        default=None, description="Optional dict of observable arrays to Boltzmann-reweight."
+    )
 
 
 class ScreenHLAImmunogenicityInput(_StrictToolInput):
-    pose_id: str | None = Field(default=None, description="Workspace pose handle (optional if sequence is provided).")
-    chain: str | None = Field(default=None, description="Optional chain ID when screening a workspace pose.")
-    sequence: str | None = Field(default=None, description="1-letter amino acid sequence (>= 9 aa).")
-    alleles: list[str] | None = Field(default=None, description="Optional HLA allele whitelist (defaults to all 11 global supertypes).")
-    strong_threshold: float = Field(default=0.65, gt=0.0, lt=1.0, description="Strong presentation cutoff in (0, 1).")
-    protected_positions_1based: list[int] = Field(default_factory=list, description="1-based hotspot positions protected from de-immunization mutations.")
+    pose_id: str | None = Field(
+        default=None, description="Workspace pose handle (optional if sequence is provided)."
+    )
+    chain: str | None = Field(
+        default=None, description="Optional chain ID when screening a workspace pose."
+    )
+    sequence: str | None = Field(
+        default=None, description="1-letter amino acid sequence (>= 9 aa)."
+    )
+    alleles: list[str] | None = Field(
+        default=None,
+        description="Optional HLA allele whitelist (defaults to all 11 global supertypes).",
+    )
+    strong_threshold: float = Field(
+        default=0.65, gt=0.0, lt=1.0, description="Strong presentation cutoff in (0, 1)."
+    )
+    protected_positions_1based: list[int] = Field(
+        default_factory=list,
+        description="1-based hotspot positions protected from de-immunization mutations.",
+    )
 
 
 class AnalyzeClinicalPKWindowInput(_StrictToolInput):
@@ -1137,32 +2192,58 @@ class AnalyzeClinicalPKWindowInput(_StrictToolInput):
     volume_L: float = Field(gt=0.0, description="Apparent volume of distribution V (L).")
     half_life_h: float = Field(gt=0.0, description="Elimination half-life t_{1/2} (hours).")
     dosing_interval_h: float = Field(gt=0.0, description="Dosing interval tau (hours).")
-    c_eff_mg_L: float = Field(gt=0.0, description="Minimum effective trough concentration C_eff (mg/L).")
-    c_tox_mg_L: float = Field(gt=0.0, description="Maximum tolerated peak concentration C_tox (mg/L).")
-    use_loading_dose: bool = Field(default=False, description="Simulate exact day-1 loading dose D_L = D / (1 - r).")
+    c_eff_mg_L: float = Field(
+        gt=0.0, description="Minimum effective trough concentration C_eff (mg/L)."
+    )
+    c_tox_mg_L: float = Field(
+        gt=0.0, description="Maximum tolerated peak concentration C_tox (mg/L)."
+    )
+    use_loading_dose: bool = Field(
+        default=False, description="Simulate exact day-1 loading dose D_L = D / (1 - r)."
+    )
 
 
 class EvaluateBindCraftFiltersInput(_StrictToolInput):
     pose_id: str | None = Field(default=None, description="Optional workspace complex pose handle.")
-    interface: str | None = Field(default=None, description="Interface split (e.g. 'E_I') when pose_id is given.")
-    metrics: dict[str, float] | None = Field(default=None, description="Optional pre-computed metrics dict (plddt, i_ptm, i_pae, dG_separated, sc_value, etc.).")
-    preset: BindCraftPresetName = Field(default="miniprotein_default", description="BindCraft-compatible preset profile.")
-    pack_separated: bool = Field(default=False, description="Repack unbound partners inside InterfaceAnalyzer.")
+    interface: str | None = Field(
+        default=None, description="Interface split (e.g. 'E_I') when pose_id is given."
+    )
+    metrics: dict[str, float] | None = Field(
+        default=None,
+        description="Optional pre-computed metrics dict (plddt, i_ptm, i_pae, dG_separated, sc_value, etc.).",
+    )
+    preset: BindCraftPresetName = Field(
+        default="miniprotein_default", description="BindCraft-compatible preset profile."
+    )
+    pack_separated: bool = Field(
+        default=False, description="Repack unbound partners inside InterfaceAnalyzer."
+    )
 
 
 class MintPublicationFigureInput(_StrictToolInput):
     data: dict[str, Any] = Field(description="Source numeric artifact dictionary to plot.")
-    output_dir: str = Field(description="Directory path to write <figure_id>.svg, .png, and .mint.json.")
+    output_dir: str = Field(
+        description="Directory path to write <figure_id>.svg, .png, and .mint.json."
+    )
     figure_id: str = Field(description="Unique filename stem for the minted figure.")
     kind: FigureKind = Field(description="Figure chart type.")
     title: str = Field(description="Publication figure title.")
-    subtitle: str = Field(default="Demotic Proof-Carrying Scientific Figure", description="Figure subtitle.")
-    journal_style: JournalStyle = Field(default="nature_single", description="Journal column sizing preset.")
-    caption_claims: dict[str, float] = Field(default_factory=dict, description="Numeric caption claims verified against source data before minting.")
+    subtitle: str = Field(
+        default="Demotic Proof-Carrying Scientific Figure", description="Figure subtitle."
+    )
+    journal_style: JournalStyle = Field(
+        default="nature_single", description="Journal column sizing preset."
+    )
+    caption_claims: dict[str, float] = Field(
+        default_factory=dict,
+        description="Numeric caption claims verified against source data before minting.",
+    )
 
 
 class VerifyMintedFigureInput(_StrictToolInput):
-    sidecar_path: str = Field(description="Path to the <figure_id>.mint.json sidecar file to verify cryptographically.")
+    sidecar_path: str = Field(
+        description="Path to the <figure_id>.mint.json sidecar file to verify cryptographically."
+    )
 
 
 class CertifyFrontierBarrierInput(_StrictToolInput):
@@ -1183,58 +2264,137 @@ class CertifyFrontierBarrierInput(_StrictToolInput):
 
 
 class RerankMultimodelCandidatesInput(_StrictToolInput):
-    candidate_pose_ids: dict[str, str] = Field(description="Mapping of candidate_label -> workspace pose_id (>= 2 models).")
-    neural_confidences: dict[str, float] | None = Field(default=None, description="Optional neural confidence score per candidate_label.")
-    source_models: dict[str, str] | None = Field(default=None, description="Optional generator family label per candidate_label (e.g. AF3, OpenDDE, Protenix).")
-    interface: str | None = Field(default=None, description="Optional complex interface split (e.g. 'E_I').")
-    physics_weight: float = Field(default=0.65, ge=0.0, le=1.0, description="Weight on orthogonal all-atom physics vs neural confidence.")
-    use_openmm: bool = Field(default=False, description="Also include OpenMM AMBER/GBn2 per-residue energy.")
+    candidate_pose_ids: dict[str, str] = Field(
+        description="Mapping of candidate_label -> workspace pose_id (>= 2 models)."
+    )
+    neural_confidences: dict[str, float] | None = Field(
+        default=None, description="Optional neural confidence score per candidate_label."
+    )
+    source_models: dict[str, str] | None = Field(
+        default=None,
+        description="Optional generator family label per candidate_label (e.g. AF3, OpenDDE, Protenix).",
+    )
+    interface: str | None = Field(
+        default=None, description="Optional complex interface split (e.g. 'E_I')."
+    )
+    physics_weight: float = Field(
+        default=0.65,
+        ge=0.0,
+        le=1.0,
+        description="Weight on orthogonal all-atom physics vs neural confidence.",
+    )
+    use_openmm: bool = Field(
+        default=False, description="Also include OpenMM AMBER/GBn2 per-residue energy."
+    )
 
 
 class EvaluatePreRegisteredComparisonInput(_StrictToolInput):
-    panel_name: str = Field(default="sealed_panel", description="Pre-registered benchmark panel name.")
+    panel_name: str = Field(
+        default="sealed_panel", description="Pre-registered benchmark panel name."
+    )
     case_ids: list[str] = Field(description="Exact ordered list of pre-registered case IDs.")
-    required_condition: dict[str, Any] = Field(description="Required BenchmarkRunCondition dict (msa_mode, n_samples, n_recycles, metric_name, seed_policy).")
+    required_condition: dict[str, Any] = Field(
+        description="Required BenchmarkRunCondition dict (msa_mode, n_samples, n_recycles, metric_name, seed_policy)."
+    )
     baseline_condition: dict[str, Any] = Field(description="Actual baseline run condition dict.")
     candidate_condition: dict[str, Any] = Field(description="Actual candidate run condition dict.")
     baseline_scores: dict[str, float] = Field(description="Mapping case_id -> baseline score.")
     candidate_scores: dict[str, float] = Field(description="Mapping case_id -> candidate score.")
-    alpha: float = Field(default=0.05, gt=0.0, lt=1.0, description="Significance level for anytime-valid e-process.")
-    min_meaningful_delta: float = Field(default=0.005, ge=0.0, description="Minimum meaningful paired gain required to claim a win.")
-    prior_exposures: int = Field(default=0, ge=0, description="Number of prior queries to this panel (0 required for generalization claims).")
+    alpha: float = Field(
+        default=0.05, gt=0.0, lt=1.0, description="Significance level for anytime-valid e-process."
+    )
+    min_meaningful_delta: float = Field(
+        default=0.005, ge=0.0, description="Minimum meaningful paired gain required to claim a win."
+    )
+    prior_exposures: int = Field(
+        default=0,
+        ge=0,
+        description="Number of prior queries to this panel (0 required for generalization claims).",
+    )
 
 
 class AnalyzeElectrostaticsInput(_StrictToolInput):
     pose_id: str = Field(description="Workspace pose handle.")
-    interface: str | None = Field(default=None, description="Optional complex interface split (e.g. 'E_I').")
+    interface: str | None = Field(
+        default=None, description="Optional complex interface split (e.g. 'E_I')."
+    )
     ph: float = Field(default=7.4, ge=1.0, le=14.0, description="Solution pH.")
-    ionic_strength_M: float = Field(default=0.15, gt=0.0, le=5.0, description="Ionic strength I (M).")
-    dielectric_eff: float = Field(default=16.0, gt=1.0, le=100.0, description="Effective interior/interface dielectric constant.")
-    polyelectrolyte_charge_spacing_A: float | None = Field(default=None, gt=0.0, description="Optional charge spacing b (A) for Manning condensation check (e.g. 1.7 A for dsDNA).")
+    ionic_strength_M: float = Field(
+        default=0.15, gt=0.0, le=5.0, description="Ionic strength I (M)."
+    )
+    dielectric_eff: float = Field(
+        default=16.0,
+        gt=1.0,
+        le=100.0,
+        description="Effective interior/interface dielectric constant.",
+    )
+    polyelectrolyte_charge_spacing_A: float | None = Field(
+        default=None,
+        gt=0.0,
+        description="Optional charge spacing b (A) for Manning condensation check (e.g. 1.7 A for dsDNA).",
+    )
 
 
 class AnalyzeSpatialTMEInput(_StrictToolInput):
-    cell_coords_um: list[list[float]] = Field(description="2D or 3D cell coordinates [N, 2] or [N, 3] in micrometers.")
-    cell_types: list[str] = Field(description="Cell-type label per cell (e.g. 'tumor', 't_cell', 'vessel', 'stroma').")
-    modality: ModalityTransport = Field(default="miniprotein", description="Therapeutic modality for Krogh/Thiele binding-site barrier penetration.")
-    infiltration_radius_um: float = Field(default=35.0, gt=1.0, description="Immune infiltration proximity cutoff around tumor cells (um).")
-    oral_fa: float | None = Field(default=None, ge=0.0, le=1.0, description="Optional oral absorbed fraction f_a.")
-    oral_fg: float | None = Field(default=None, ge=0.0, le=1.0, description="Optional gut availability f_g.")
-    hepatic_eh: float | None = Field(default=None, ge=0.0, le=1.0, description="Optional hepatic extraction ratio E_H.")
+    cell_coords_um: list[list[float]] = Field(
+        description="2D or 3D cell coordinates [N, 2] or [N, 3] in micrometers."
+    )
+    cell_types: list[str] = Field(
+        description="Cell-type label per cell (e.g. 'tumor', 't_cell', 'vessel', 'stroma')."
+    )
+    modality: ModalityTransport = Field(
+        default="miniprotein",
+        description="Therapeutic modality for Krogh/Thiele binding-site barrier penetration.",
+    )
+    infiltration_radius_um: float = Field(
+        default=35.0,
+        gt=1.0,
+        description="Immune infiltration proximity cutoff around tumor cells (um).",
+    )
+    oral_fa: float | None = Field(
+        default=None, ge=0.0, le=1.0, description="Optional oral absorbed fraction f_a."
+    )
+    oral_fg: float | None = Field(
+        default=None, ge=0.0, le=1.0, description="Optional gut availability f_g."
+    )
+    hepatic_eh: float | None = Field(
+        default=None, ge=0.0, le=1.0, description="Optional hepatic extraction ratio E_H."
+    )
 
 
 class AnalyzeConformationalEnsembleInput(_StrictToolInput):
-    pose_ids: list[str] | None = Field(default=None, description="Optional list of >= 2 workspace pose_ids representing conformational frames.")
-    ca_frames: list[list[list[float]]] | None = Field(default=None, description="Optional raw CA coordinate frames [K, L, 3] if pose_ids omitted.")
-    energies_kcal_mol: list[float] | None = Field(default=None, description="Optional energies per frame (kcal/mol) for joint Boltzmann + Sagawa-Ueda audit.")
-    cluster_cutoff_A: float = Field(default=2.0, gt=0.1, description="CA RMSD cutoff for conformational clustering (A).")
-    constrained_indices_0based: list[int] | None = Field(default=None, description="Optional 0-based fixed-motif residue indices to check Gibbs constraint adherence.")
+    pose_ids: list[str] | None = Field(
+        default=None,
+        description="Optional list of >= 2 workspace pose_ids representing conformational frames.",
+    )
+    ca_frames: list[list[list[float]]] | None = Field(
+        default=None, description="Optional raw CA coordinate frames [K, L, 3] if pose_ids omitted."
+    )
+    energies_kcal_mol: list[float] | None = Field(
+        default=None,
+        description="Optional energies per frame (kcal/mol) for joint Boltzmann + Sagawa-Ueda audit.",
+    )
+    cluster_cutoff_A: float = Field(
+        default=2.0, gt=0.1, description="CA RMSD cutoff for conformational clustering (A)."
+    )
+    constrained_indices_0based: list[int] | None = Field(
+        default=None,
+        description="Optional 0-based fixed-motif residue indices to check Gibbs constraint adherence.",
+    )
 
 
 class AuditManuscriptClaimsInput(_StrictToolInput):
-    report_text: str | None = Field(default=None, description="Markdown/plain-text report or abstract with key=value numeric claims.")
-    explicit_claims: dict[str, float] | None = Field(default=None, description="Optional explicit dict of claim_key -> claimed_value.")
-    artifacts: dict[str, Any] = Field(default_factory=dict, description="Mapping of sealed Demotic/mintfig JSON payloads to audit claims against.")
+    report_text: str | None = Field(
+        default=None,
+        description="Markdown/plain-text report or abstract with key=value numeric claims.",
+    )
+    explicit_claims: dict[str, float] | None = Field(
+        default=None, description="Optional explicit dict of claim_key -> claimed_value."
+    )
+    artifacts: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Mapping of sealed Demotic/mintfig JSON payloads to audit claims against.",
+    )
     rel_tol: float = Field(default=1e-2, ge=0.0, description="Relative numeric tolerance.")
 
 
@@ -1268,65 +2428,149 @@ class CertifyMetrologyBarrierInput(_StrictToolInput):
 
 class DiagnoseScalingAndMSAInput(_StrictToolInput):
     n_samples: int = Field(ge=2, description="Training/dev sample count N.")
-    noise_sigma_sq: float = Field(gt=0.0, description="Per-case irreducible target noise variance sigma^2.")
-    df_small: float = Field(ge=0.0, description="Effective parameter count / DoF of smaller baseline head.")
-    df_large: float = Field(gt=0.0, description="Effective parameter count / DoF of proposed wider head.")
-    observed_gain: float | None = Field(default=None, description="Optional observed validation gain of the wider head.")
-    msa_cluster_sizes: list[float] | None = Field(default=None, description="Optional MSA sequence cluster sizes m_i >= 1 to certify effective depth N_eff.")
-    n_features_p: int | None = Field(default=None, ge=1, description="Optional feature dimension p for Marchenko-Pastur conditioning check.")
+    noise_sigma_sq: float = Field(
+        gt=0.0, description="Per-case irreducible target noise variance sigma^2."
+    )
+    df_small: float = Field(
+        ge=0.0, description="Effective parameter count / DoF of smaller baseline head."
+    )
+    df_large: float = Field(
+        gt=0.0, description="Effective parameter count / DoF of proposed wider head."
+    )
+    observed_gain: float | None = Field(
+        default=None, description="Optional observed validation gain of the wider head."
+    )
+    msa_cluster_sizes: list[float] | None = Field(
+        default=None,
+        description="Optional MSA sequence cluster sizes m_i >= 1 to certify effective depth N_eff.",
+    )
+    n_features_p: int | None = Field(
+        default=None,
+        ge=1,
+        description="Optional feature dimension p for Marchenko-Pastur conditioning check.",
+    )
 
 
 class OpenBoxAutopilotBriefInput(_StrictToolInput):
     pose_id: str = Field(description="Workspace pose handle to inspect and route.")
-    interface: str | None = Field(default=None, description="Optional complex interface split (e.g. 'E_I').")
-    preset: BindCraftPresetName = Field(default="miniprotein_default", description="BindCraft filter profile when interface is supplied.")
-    ph: float = Field(default=7.4, ge=1.0, le=14.0, description="Solution pH for electrostatics audit.")
+    interface: str | None = Field(
+        default=None, description="Optional complex interface split (e.g. 'E_I')."
+    )
+    preset: BindCraftPresetName = Field(
+        default="miniprotein_default",
+        description="BindCraft filter profile when interface is supplied.",
+    )
+    ph: float = Field(
+        default=7.4, ge=1.0, le=14.0, description="Solution pH for electrostatics audit."
+    )
 
 
 class PredictVirtualCellShiftInput(_StrictToolInput):
-    expression_tpm: dict[str, float] = Field(description="Baseline single-cell / bulk gene expression map (gene -> TPM >= 0).")
-    perturbation_name: str = Field(description="Drug, cytokine, CRISPR, or regimen identifier (e.g. 'trametinib', 'IFNG', 'osimertinib').")
-    perturbation_class: PerturbationClass = Field(default="small_molecule", description="CellGemma perturbation class.")
+    expression_tpm: dict[str, float] = Field(
+        description="Baseline single-cell / bulk gene expression map (gene -> TPM >= 0)."
+    )
+    perturbation_name: str = Field(
+        description="Drug, cytokine, CRISPR, or regimen identifier (e.g. 'trametinib', 'IFNG', 'osimertinib')."
+    )
+    perturbation_class: PerturbationClass = Field(
+        default="small_molecule", description="CellGemma perturbation class."
+    )
     smiles: str | None = Field(default=None, description="Optional small-molecule SMILES string.")
-    target_genes: list[str] = Field(default_factory=list, description="Target gene symbol(s) for CRISPR or targeted blockade.")
-    edit_mode: EditMode = Field(default="inhibition", description="Perturbation mode (knockout, knockdown, inhibition, activation, stimulation).")
+    target_genes: list[str] = Field(
+        default_factory=list, description="Target gene symbol(s) for CRISPR or targeted blockade."
+    )
+    edit_mode: EditMode = Field(
+        default="inhibition",
+        description="Perturbation mode (knockout, knockdown, inhibition, activation, stimulation).",
+    )
     dose_uM: float | None = Field(default=None, ge=0.0, description="Optional drug dose in uM.")
-    duration_h: float = Field(default=24.0, gt=0.0, description="Perturbation exposure duration in hours.")
-    cell_type: str = Field(default="solid_tumor", description="Cell-type annotation for the CellSentence header.")
-    tissue: str = Field(default="tumor", description="Tissue annotation for the CellSentence header.")
-    ppi_neighbors: dict[str, list[str]] = Field(default_factory=dict, description="Optional local STRING PPI neighborhood context.")
+    duration_h: float = Field(
+        default=24.0, gt=0.0, description="Perturbation exposure duration in hours."
+    )
+    cell_type: str = Field(
+        default="solid_tumor", description="Cell-type annotation for the CellSentence header."
+    )
+    tissue: str = Field(
+        default="tumor", description="Tissue annotation for the CellSentence header."
+    )
+    ppi_neighbors: dict[str, list[str]] = Field(
+        default_factory=dict, description="Optional local STRING PPI neighborhood context."
+    )
 
 
 class CoDesignVirtualCellToStructureInput(_StrictToolInput):
-    target_gene: str = Field(description="Surface target gene symbol (e.g. 'GPNMB', 'EGFR', 'ERBB2').")
-    tumor_expression_tpm: dict[str, float] = Field(description="Baseline tumor cell gene expression map (TPM).")
+    target_gene: str = Field(
+        description="Surface target gene symbol (e.g. 'GPNMB', 'EGFR', 'ERBB2')."
+    )
+    tumor_expression_tpm: dict[str, float] = Field(
+        description="Baseline tumor cell gene expression map (TPM)."
+    )
     healthy_vital_expression_tpm: dict[str, dict[str, float]] = Field(
         description="Healthy vital-organ baseline expression maps (e.g. {'heart': {...}, 'brain': {...}, 'lung': {...}, 'liver': {...}})."
     )
-    priming_name: str | None = Field(default=None, description="Optional priming drug/cytokine name (e.g. 'trametinib', 'IFNG', 'vorinostat').")
-    priming_class: PerturbationClass = Field(default="small_molecule", description="Priming perturbation class.")
+    priming_name: str | None = Field(
+        default=None,
+        description="Optional priming drug/cytokine name (e.g. 'trametinib', 'IFNG', 'vorinostat').",
+    )
+    priming_class: PerturbationClass = Field(
+        default="small_molecule", description="Priming perturbation class."
+    )
     priming_smiles: str | None = Field(default=None, description="Optional priming drug SMILES.")
-    priming_target_genes: list[str] = Field(default_factory=list, description="Optional priming target genes (for CRISPR priming).")
-    priming_dose_uM: float | None = Field(default=None, ge=0.0, description="Optional priming dose in uM.")
-    pose_id: str | None = Field(default=None, description="Optional loaded workspace Pose handle for 3D HLA + acidic-TME electrostatics coupling.")
-    interface: str | None = Field(default=None, description="Optional complex interface split (e.g. 'E_I') when pose_id is supplied.")
-    binder_chain: str | None = Field(default=None, description="Optional binder chain ID for priming-amplified HLA screening.")
-    preferred_modality: ModalityTransport = Field(default="igg_antibody", description="Initial biologic modality before BSB paradox audit.")
-    median_vessel_distance_um: float = Field(default=110.0, gt=0.0, description="Median tumor-to-vessel Krogh distance in um.")
-    min_engageable_tpm: float = Field(default=15.0, ge=0.0, description="Minimum post-priming tumor target TPM required for effective engagement.")
+    priming_target_genes: list[str] = Field(
+        default_factory=list, description="Optional priming target genes (for CRISPR priming)."
+    )
+    priming_dose_uM: float | None = Field(
+        default=None, ge=0.0, description="Optional priming dose in uM."
+    )
+    pose_id: str | None = Field(
+        default=None,
+        description="Optional loaded workspace Pose handle for 3D HLA + acidic-TME electrostatics coupling.",
+    )
+    interface: str | None = Field(
+        default=None,
+        description="Optional complex interface split (e.g. 'E_I') when pose_id is supplied.",
+    )
+    binder_chain: str | None = Field(
+        default=None, description="Optional binder chain ID for priming-amplified HLA screening."
+    )
+    preferred_modality: ModalityTransport = Field(
+        default="igg_antibody", description="Initial biologic modality before BSB paradox audit."
+    )
+    median_vessel_distance_um: float = Field(
+        default=110.0, gt=0.0, description="Median tumor-to-vessel Krogh distance in um."
+    )
+    min_engageable_tpm: float = Field(
+        default=15.0,
+        ge=0.0,
+        description="Minimum post-priming tumor target TPM required for effective engagement.",
+    )
 
 
 class EvaluatePerturbationBenchmarkInput(_StrictToolInput):
-    observed_deltas: dict[str, dict[str, float]] = Field(description="Ground-truth observed per-perturbation gene LFC deltas.")
-    predicted_deltas: dict[str, dict[str, float]] = Field(description="Model-predicted per-perturbation gene LFC deltas.")
-    population_mean_delta: dict[str, float] | None = Field(default=None, description="Optional fixed population-average baseline shift vector.")
-    donor_or_cellline_cluster_sizes: list[int] | None = Field(default=None, description="Optional cluster sizes for Lean-4 SplitLeakage.lean audit.")
-    top_k: int = Field(default=20, ge=1, le=500, description="Top-k residual DEG count for directional sign accuracy and Jaccard.")
+    observed_deltas: dict[str, dict[str, float]] = Field(
+        description="Ground-truth observed per-perturbation gene LFC deltas."
+    )
+    predicted_deltas: dict[str, dict[str, float]] = Field(
+        description="Model-predicted per-perturbation gene LFC deltas."
+    )
+    population_mean_delta: dict[str, float] | None = Field(
+        default=None, description="Optional fixed population-average baseline shift vector."
+    )
+    donor_or_cellline_cluster_sizes: list[int] | None = Field(
+        default=None, description="Optional cluster sizes for Lean-4 SplitLeakage.lean audit."
+    )
+    top_k: int = Field(
+        default=20,
+        ge=1,
+        le=500,
+        description="Top-k residual DEG count for directional sign accuracy and Jaccard.",
+    )
 
 
 # ---------------------------------------------------------------------------
 # Tool Response & Tool Spec
 # ---------------------------------------------------------------------------
+
 
 @dataclass(frozen=True)
 class ToolResponse:
@@ -1385,9 +2629,18 @@ def _infer_tool_preconditions(name: str, model: type[BaseModel]) -> tuple[str, .
     if "pose_ids" in fields:
         conds.append("every pose_id in pose_ids must exist in workspace")
     if "interface" in fields:
-        conds.append("when interface is provided, it must use '<chains_A>_<chains_B>' format with chains present in pose")
-    if name in ("preregistered_audit", "certify_attainability", "plan_funnel", "screen_and_confirm"):
-        conds.append("statistical threshold/effect parameters must be finite and satisfy attainability invariants")
+        conds.append(
+            "when interface is provided, it must use '<chains_A>_<chains_B>' format with chains present in pose"
+        )
+    if name in (
+        "preregistered_audit",
+        "certify_attainability",
+        "plan_funnel",
+        "screen_and_confirm",
+    ):
+        conds.append(
+            "statistical threshold/effect parameters must be finite and satisfy attainability invariants"
+        )
     return tuple(conds)
 
 
@@ -1402,10 +2655,13 @@ def _recovery_hint_for(exc: Exception, tool_name: str) -> str:
         return "Call `list_poses` to inspect active pose handles, or `load_pose` to load a structure first."
     if "not found" in low and "chain" in low:
         return "Call `inspect_pose` to check valid chain IDs before specifying `interface` or `chains`."
-    if "interface" in low and ("format" in low or "must contain" in low or "partner" in low or "split" in low):
+    if "interface" in low and (
+        "format" in low or "must contain" in low or "partner" in low or "split" in low
+    ):
         return "Specify `interface` as '<chains_A>_<chains_B>', e.g. 'E_I' or 'HL_A'."
     if "prepare_ligands" in low or (
-        "ligand" in low and ("not found" in low or "no ligand" in low or "missing" in low or "parameteriz" in low)
+        "ligand" in low
+        and ("not found" in low or "no ligand" in low or "missing" in low or "parameteriz" in low)
     ):
         return "Reload the mmCIF structure with `load_pose(path=..., prepare_ligands=True)`."
     if isinstance(exc, FileNotFoundError):
@@ -1439,7 +2695,9 @@ class AgentToolbox:
         *,
         preconditions: Sequence[str] = (),
     ) -> None:
-        resolved_pre = tuple(preconditions) if preconditions else _infer_tool_preconditions(name, model)
+        resolved_pre = (
+            tuple(preconditions) if preconditions else _infer_tool_preconditions(name, model)
+        )
         self._specs[name] = ToolSpec(
             name=name,
             description=description,
@@ -1459,7 +2717,12 @@ class AgentToolbox:
         """MS-19 Pre-Dispatch Gate: refuse unsatisfied workspace/chain/interface preconditions BEFORE execution."""
         avail_poses = [str(r["pose_id"]) for r in self.workspace.list_poses()]
         single_pid = getattr(parsed, "pose_id", None)
-        if spec.name != "load_pose" and isinstance(single_pid, str) and single_pid and single_pid not in avail_poses:
+        if (
+            spec.name != "load_pose"
+            and isinstance(single_pid, str)
+            and single_pid
+            and single_pid not in avail_poses
+        ):
             return ToolResponse(
                 ok=False,
                 tool=spec.name,
@@ -1475,7 +2738,12 @@ class AgentToolbox:
                 recovery_hint="Call `list_poses` to inspect active pose handles, or `load_pose(path=...)` first.",
             )
 
-        for field_name in ("before_pose_id", "after_pose_id", "reference_pose_id", "target_pose_id"):
+        for field_name in (
+            "before_pose_id",
+            "after_pose_id",
+            "reference_pose_id",
+            "target_pose_id",
+        ):
             pid = getattr(parsed, field_name, None)
             if isinstance(pid, str) and pid and pid not in avail_poses:
                 return ToolResponse(
@@ -1540,11 +2808,13 @@ class AgentToolbox:
             schema = s.input_model.model_json_schema()
             if s.preconditions:
                 schema["x_preconditions"] = list(s.preconditions)
-            out.append({
-                "name": s.name,
-                "description": s.description,
-                "inputSchema": schema,
-            })
+            out.append(
+                {
+                    "name": s.name,
+                    "description": s.description,
+                    "inputSchema": schema,
+                }
+            )
         return out
 
     def openai_tools(self) -> list[dict[str, Any]]:
@@ -2213,7 +3483,13 @@ class AgentToolbox:
         )
 
     def _handle_load_pose(self, inp: LoadPoseInput) -> ToolResponse:
-        sources = [bool(inp.path), bool(inp.sequence), bool(inp.boltz_dir), bool(inp.alphafold_dir), bool(inp.chai_dir)]
+        sources = [
+            bool(inp.path),
+            bool(inp.sequence),
+            bool(inp.boltz_dir),
+            bool(inp.alphafold_dir),
+            bool(inp.chai_dir),
+        ]
         if sum(sources) != 1:
             raise ValueError(
                 "Provide exactly one of `path`, `sequence`, `boltz_dir`, `alphafold_dir`, or `chai_dir`."
@@ -2292,13 +3568,17 @@ class AgentToolbox:
             }
         else:
             if inp.sequence is None:
-                raise ValueError("sequence must be provided when no file/directory source is given.")
+                raise ValueError(
+                    "sequence must be provided when no file/directory source is given."
+                )
             pose = Pose.from_sequence(inp.sequence, device=dev, name=inp.pose_id or "seq_pose")
             loaded_obj = pose
             op = "from_sequence"
             params = {"sequence_len": len(inp.sequence)}
 
-        entry = self.workspace.register(loaded_obj, pose_id=inp.pose_id, operation=op, params=params)
+        entry = self.workspace.register(
+            loaded_obj, pose_id=inp.pose_id, operation=op, params=params
+        )
         ligs = [f"{r.pdb_label}:{r.res_name}" for r in pose.ligand_residues]
         data: dict[str, Any] = {
             "ledger_entry": entry.to_dict(),
@@ -2316,7 +3596,12 @@ class AgentToolbox:
                 f"ligands={ligs}, device={pose.device}, sha256={entry.sha256})."
             ),
             data=data,
-            next_suggested_tools=("diagnose_pose", "score_pose", "analyze_interface", "analyze_ligand"),
+            next_suggested_tools=(
+                "diagnose_pose",
+                "score_pose",
+                "analyze_interface",
+                "analyze_ligand",
+            ),
         )
 
     def _handle_list_poses(self, _: ListPosesInput) -> ToolResponse:
@@ -2397,9 +3682,7 @@ class AgentToolbox:
         top_defects = [f"{d.defect_type}@{','.join(d.residues)}" for d in rep.defects[:4]]
         guards: list[str] = []
         if rep.protected_anchors:
-            guards.append(
-                f"DO NOT MUTATE protected binding anchors: {rep.protected_anchors[:8]}."
-            )
+            guards.append(f"DO NOT MUTATE protected binding anchors: {rep.protected_anchors[:8]}.")
         guards.append(
             "In-silico scores are relative physical indicators, not wet-lab proof; verify edits with explain_diff and accept_improvement."
         )
@@ -2476,19 +3759,22 @@ class AgentToolbox:
                     "Use `analyze_ligand` to inspect ligand contacts instead."
                 )
             if not inp.allow_disulfide_mutation:
-                ds_idx = {b.res_i for b in find_disulfides(pose)} | {b.res_j for b in find_disulfides(pose)}
+                ds_idx = {b.res_i for b in find_disulfides(pose)} | {
+                    b.res_j for b in find_disulfides(pose)
+                }
                 if target_res.index in ds_idx:
                     raise ValueError(
                         f"Refusing to mutate structural disulfide cysteine `{inp.target}` "
                         "(breaking a disulfide destabilizes the fold). Pass `allow_disulfide_mutation=True` "
                         "only if disulfide removal is explicitly intended."
                     )
-        mut = MutateResidueMover(
-            inp.target, inp.new_aa, repack_radius=inp.repack_radius
-        ).apply(pose)
+        mut = MutateResidueMover(inp.target, inp.new_aa, repack_radius=inp.repack_radius).apply(
+            pose
+        )
         entry = self.workspace.register(
             mut,
-            pose_id=inp.output_pose_id or f"{inp.pose_id}_{inp.target.replace(':', '')}{inp.new_aa}",
+            pose_id=inp.output_pose_id
+            or f"{inp.pose_id}_{inp.target.replace(':', '')}{inp.new_aa}",
             parent_id=inp.pose_id,
             operation="mutate_pose",
             params={"target": inp.target, "new_aa": inp.new_aa, "repack_radius": inp.repack_radius},
@@ -2510,14 +3796,18 @@ class AgentToolbox:
         sfxn = ScoreFunction.beta2016(device=pose.device, param_db=pose.param_db)
         e0 = sfxn.score(pose)
         if inp.engine.lower() == "fastrelax":
-            rel = FastRelaxMover(sfxn, num_repeats=inp.repeats, constrain_ca=inp.constrain_ca).apply(pose)
+            rel = FastRelaxMover(
+                sfxn, num_repeats=inp.repeats, constrain_ca=inp.constrain_ca
+            ).apply(pose)
         elif inp.engine.lower() == "openmm":
             rel = OpenMMRelaxMover(
                 solvent="gbn2",
                 restraint_atoms="ca" if inp.constrain_ca else "none",
             ).apply(pose)
         else:
-            raise ValueError(f"Unknown relax engine {inp.engine!r}; expected 'fastrelax' or 'openmm'.")
+            raise ValueError(
+                f"Unknown relax engine {inp.engine!r}; expected 'fastrelax' or 'openmm'."
+            )
         e1 = sfxn.score(rel)
         entry = self.workspace.register(
             rel,
@@ -2584,7 +3874,7 @@ class AgentToolbox:
             pose_id=inp.pose_id,
             summary=(
                 f"`{inp.pose_id}` ligand {rep.ligand_resname}: dG_cross={rep.dG_cross:.2f} REU, "
-                f"LE={rep.ligand_efficiency:.2f}, buried={100*rep.ligand_buried_fraction:.1f}%, "
+                f"LE={rep.ligand_efficiency:.2f}, buried={100 * rep.ligand_buried_fraction:.1f}%, "
                 f"Sc={rep.sc_value:.3f}, HB={len(rep.interactions.hbonds)}."
             ),
             data=rep.to_dict(),
@@ -2644,7 +3934,12 @@ class AgentToolbox:
                 f"({[e.name for e in rep.pareto_front[:5]]}); top bottleneck gate: `{top_bottle}`."
             ),
             data=rep.to_dict(),
-            next_suggested_tools=("shortlist_diverse", "select_hit_portfolio", "diagnose_pose", "repair_pose"),
+            next_suggested_tools=(
+                "shortlist_diverse",
+                "select_hit_portfolio",
+                "diagnose_pose",
+                "repair_pose",
+            ),
         )
 
     def _handle_make_decoys(self, inp: MakeDecoysInput) -> ToolResponse:
@@ -2666,7 +3961,11 @@ class AgentToolbox:
                 pose_id=dec.pose.name,
                 parent_id=inp.pose_id,
                 operation=f"make_decoy_{dec.kind}",
-                params={"kind": dec.kind, "interface": inp.interface, "n_mutations": dec.n_mutations},
+                params={
+                    "kind": dec.kind,
+                    "interface": inp.interface,
+                    "n_mutations": dec.n_mutations,
+                },
             )
             decoy_ids.append(entry.pose_id)
             meta = dec.to_dict()
@@ -2699,9 +3998,7 @@ class AgentToolbox:
             "delta_unsat_hbonds": False,
         }
         if m not in higher_map:
-            raise ValueError(
-                f"Unknown metric {m!r}. Supported: {sorted(higher_map.keys())}."
-            )
+            raise ValueError(f"Unknown metric {m!r}. Supported: {sorted(higher_map.keys())}.")
 
         def _eval(p: Pose) -> float:
             if m == "total_score":
@@ -2902,7 +4199,9 @@ class AgentToolbox:
         al_dict: dict[str, object] | None = None
         untested = ledger.untested_designs(inp.assay_name)
         if untested:
-            advisor = ActiveLearningAdvisor(acquisition=inp.acquisition, log_transform=inp.log_transform)
+            advisor = ActiveLearningAdvisor(
+                acquisition=inp.acquisition, log_transform=inp.log_transform
+            )
             al_rep = advisor.propose_next_round(
                 ledger,
                 inp.assay_name,
@@ -3140,10 +4439,7 @@ class AgentToolbox:
                 )
                 for r in inp.orthogonal_rules
             ),
-            vetoes=tuple(
-                VetoRule(name=v.name, op=v.op, threshold=v.threshold)
-                for v in inp.vetoes
-            ),
+            vetoes=tuple(VetoRule(name=v.name, op=v.op, threshold=v.threshold) for v in inp.vetoes),
             require_n_orthogonal_non_regressing=inp.require_n_orthogonal_non_regressing,
             require_n_orthogonal_improving=inp.require_n_orthogonal_improving,
             reject_if_missing_orthogonal=inp.reject_if_missing_orthogonal,
@@ -3320,7 +4616,9 @@ class AgentToolbox:
         elif inp.pose_id:
             pid = inp.pose_id
         else:
-            raise ValueError("Provide an existing `pose_id` or a structure source (`path`, `boltz_dir`, or `alphafold_dir`).")
+            raise ValueError(
+                "Provide an existing `pose_id` or a structure source (`path`, `boltz_dir`, or `alphafold_dir`)."
+            )
 
         pose_or_pred = self.workspace.get_pose_or_complex(pid)
         pose = self.workspace.get(pid)
@@ -3374,51 +4672,63 @@ class AgentToolbox:
         next_tools: list[str] = []
         if diag.overall_status == "fail":
             if diag.clash_report.clashscore > 15.0:
-                action_plan.append({
-                    "step": len(action_plan) + 1,
-                    "tool": "relax_pose",
-                    "args": {"pose_id": pid, "engine": "fastrelax", "constrain_ca": True},
-                    "why": f"High steric clashscore ({diag.clash_report.clashscore:.1f} > 15.0); relax before mutation scanning.",
-                })
+                action_plan.append(
+                    {
+                        "step": len(action_plan) + 1,
+                        "tool": "relax_pose",
+                        "args": {"pose_id": pid, "engine": "fastrelax", "constrain_ca": True},
+                        "why": f"High steric clashscore ({diag.clash_report.clashscore:.1f} > 15.0); relax before mutation scanning.",
+                    }
+                )
                 next_tools.append("relax_pose")
-            action_plan.append({
-                "step": len(action_plan) + 1,
-                "tool": "repair_pose",
-                "args": {"pose_id": pid, "interface": inferred_iface, "max_mutations": 2},
-                "why": f"Closed-loop verified repair targeting top causal bottlenecks ({bucket.primary_bucket}) while protecting anchors/disulfides/ligands.",
-            })
+            action_plan.append(
+                {
+                    "step": len(action_plan) + 1,
+                    "tool": "repair_pose",
+                    "args": {"pose_id": pid, "interface": inferred_iface, "max_mutations": 2},
+                    "why": f"Closed-loop verified repair targeting top causal bottlenecks ({bucket.primary_bucket}) while protecting anchors/disulfides/ligands.",
+                }
+            )
             next_tools.append("repair_pose")
-            action_plan.append({
-                "step": len(action_plan) + 1,
-                "tool": "explain_diff",
-                "args": {"pose_before": pid, "pose_after": f"{pid}_repaired"},
-                "why": "Verify causal energy, clash, and H-bond improvements after repair.",
-            })
+            action_plan.append(
+                {
+                    "step": len(action_plan) + 1,
+                    "tool": "explain_diff",
+                    "args": {"pose_before": pid, "pose_after": f"{pid}_repaired"},
+                    "why": "Verify causal energy, clash, and H-bond improvements after repair.",
+                }
+            )
             next_tools.append("explain_diff")
         else:
             if inferred_iface:
-                action_plan.append({
-                    "step": len(action_plan) + 1,
-                    "tool": "score_interface_ensemble",
-                    "args": {"pose_id": pid, "interface": inferred_iface, "n": 5},
-                    "why": "Quantify median/IQR and floor convergence across stochastic packing draws.",
-                })
+                action_plan.append(
+                    {
+                        "step": len(action_plan) + 1,
+                        "tool": "score_interface_ensemble",
+                        "args": {"pose_id": pid, "interface": inferred_iface, "n": 5},
+                        "why": "Quantify median/IQR and floor convergence across stochastic packing draws.",
+                    }
+                )
                 next_tools.append("score_interface_ensemble")
-            action_plan.append({
-                "step": len(action_plan) + 1,
-                "tool": "save_workspace",
-                "args": {"directory": "./demotic_workspace_snapshot"},
-                "why": "Checkpoint verified pose and SHA-256 provenance DAG.",
-            })
+            action_plan.append(
+                {
+                    "step": len(action_plan) + 1,
+                    "tool": "save_workspace",
+                    "args": {"directory": "./demotic_workspace_snapshot"},
+                    "why": "Checkpoint verified pose and SHA-256 provenance DAG.",
+                }
+            )
             next_tools.append("save_workspace")
 
         if inp.target_epitope and ab_chains:
-            action_plan.append({
-                "step": len(action_plan) + 1,
-                "tool": "analyze_antibody",
-                "args": {"pose_id": pid, "target_epitope": inp.target_epitope, "ph": inp.ph},
-                "why": "Verify exact contact recall/precision on requested target epitope.",
-            })
+            action_plan.append(
+                {
+                    "step": len(action_plan) + 1,
+                    "tool": "analyze_antibody",
+                    "args": {"pose_id": pid, "target_epitope": inp.target_epitope, "ph": inp.ph},
+                    "why": "Verify exact contact recall/precision on requested target epitope.",
+                }
+            )
             if "analyze_antibody" not in next_tools:
                 next_tools.append("analyze_antibody")
 
@@ -3488,7 +4798,11 @@ class AgentToolbox:
             pose_id=inp.output_pose_id or f"{inp.pose_id}_md",
             parent_id=inp.pose_id,
             operation=f"md_{inp.solvent}",
-            params={"duration_ns": inp.duration_ns, "interface": inp.interface, "solvent": inp.solvent},
+            params={
+                "duration_ns": inp.duration_ns,
+                "interface": inp.interface,
+                "solvent": inp.solvent,
+            },
             metrics={"ca_rmsd_mean_A": rep.ca_rmsd_mean_A},
         )
         return ToolResponse(
@@ -3542,7 +4856,7 @@ class AgentToolbox:
             pose_id=inp.pose_id,
             summary=(
                 f"Self-similarity ({rep.proteome_source}, {rep.n_reference_proteins} refs): "
-                f"verdict={rep.risk_verdict.upper()}, max_local_id={100*rep.max_local_identity:.1f}%, "
+                f"verdict={rep.risk_verdict.upper()}, max_local_id={100 * rep.max_local_identity:.1f}%, "
                 f"exact_8mers={rep.total_exact_8mer_hits}."
             ),
             data=rep.to_dict(),
@@ -3585,7 +4899,7 @@ class AgentToolbox:
             pose_id=inp.pose_id,
             summary=(
                 f"Inverse-folded `{inp.pose_id}` chains={inp.design_chains} ({rep.n_samples} samples, "
-                f"backend={rep.backend_name}): mean recovery={100*rep.mean_native_recovery:.1f}%, "
+                f"backend={rep.backend_name}): mean recovery={100 * rep.mean_native_recovery:.1f}%, "
                 f"mean entropy={rep.mean_shannon_entropy:.2f} bits."
             ),
             data=rep.to_dict(),
@@ -3650,7 +4964,11 @@ class AgentToolbox:
             tool="screen_and_confirm",
             summary=rep.summary,
             data=rep.to_dict(),
-            next_suggested_tools=("plan_funnel", "score_interface_ensemble", "select_hit_portfolio"),
+            next_suggested_tools=(
+                "plan_funnel",
+                "score_interface_ensemble",
+                "select_hit_portfolio",
+            ),
             guardrails=(
                 "NEVER promote `provisional_needs_confirmation` candidates without collecting "
                 f">= {inp.min_confirm_draws} independent draws (cohort 1-draw Winner's Curse inflation = "
@@ -3791,9 +5109,7 @@ class AgentToolbox:
         self, inp: VerifyReproductionPackageInput
     ) -> ToolResponse:
         pkg_p = self.workspace.resolve_path(inp.package_dir, label="package_dir")
-        rep = verify_reproduction_package(
-            pkg_p, device_override=inp.device_override
-        )
+        rep = verify_reproduction_package(pkg_p, device_override=inp.device_override)
         guards: tuple[str, ...] = (
             (
                 "Verification status is `integrity_only` (unkeyed SHA-256): protects against accidental corruption only, "
@@ -3865,9 +5181,7 @@ class AgentToolbox:
                     else attr.dominant_pillar
                 ),
                 dominant_failure_rate=(
-                    inp.dominant_failure_rate
-                    if inp.dominant_failure_rate is not None
-                    else dom_rate
+                    inp.dominant_failure_rate if inp.dominant_failure_rate is not None else dom_rate
                 ),
             )
         else:
@@ -3915,7 +5229,11 @@ class AgentToolbox:
             tool="attribute_cohort_failures",
             summary=rep.summary,
             data=rep.to_dict(),
-            next_suggested_tools=("recommend_campaign_action", "repair_design_spec", "export_campaign_dossier"),
+            next_suggested_tools=(
+                "recommend_campaign_action",
+                "repair_design_spec",
+                "export_campaign_dossier",
+            ),
         )
 
     def _handle_check_bench_power(self, inp: CheckBenchPowerInput) -> ToolResponse:
@@ -3925,9 +5243,7 @@ class AgentToolbox:
             else inp.n_controls
         )
         n_dp = (
-            inp.n_unique_decoy_parents
-            if inp.n_unique_decoy_parents is not None
-            else inp.n_decoys
+            inp.n_unique_decoy_parents if inp.n_unique_decoy_parents is not None else inp.n_decoys
         )
         rep = evaluate_bench_power(
             bench_name=inp.bench_name,
@@ -4040,7 +5356,9 @@ class AgentToolbox:
         # Derive unbound target chains BEFORE computing glycan_shield so binder chains never occlude target SASA
         # or leak into masked_target_residues!
         eff_t = inp.target_chains or (
-            [c for c in pose.chains if c not in set(inp.binder_chains)] if inp.binder_chains else None
+            [c for c in pose.chains if c not in set(inp.binder_chains)]
+            if inp.binder_chains
+            else None
         )
         shield = compute_glycan_cone_mask(
             pose,
@@ -4113,7 +5431,9 @@ class AgentToolbox:
             guardrails=(cert.actionable_fix,) if cert.verdict != "certified" else (),
         )
 
-    def _handle_certify_selectivity_barrier(self, inp: CertifySelectivityBarrierInput) -> ToolResponse:
+    def _handle_certify_selectivity_barrier(
+        self, inp: CertifySelectivityBarrierInput
+    ) -> ToolResponse:
         cert = certify_selectivity_barrier(
             single_site_kd_ratio=inp.single_site_kd_ratio,
             theta_on=inp.theta_on,
@@ -4163,7 +5483,9 @@ class AgentToolbox:
             guardrails=tuple(guards),
         )
 
-    def _handle_check_epitope_reachability(self, inp: CheckEpitopeReachabilityInput) -> ToolResponse:
+    def _handle_check_epitope_reachability(
+        self, inp: CheckEpitopeReachabilityInput
+    ) -> ToolResponse:
         pose = self.workspace.get(inp.pose_id)
         rep = check_epitope_reachability(
             pose,
@@ -4214,7 +5536,9 @@ class AgentToolbox:
             guardrails=guards,
         )
 
-    def _handle_certify_anytime_sequential(self, inp: CertifyAnytimeSequentialInput) -> ToolResponse:
+    def _handle_certify_anytime_sequential(
+        self, inp: CertifyAnytimeSequentialInput
+    ) -> ToolResponse:
         if inp.cohort_pass_counts is None and inp.single_draw_icc is None:
             raise ValueError("Provide cohort_pass_counts and/or single_draw_icc.")
         data: dict[str, Any] = {}
@@ -4224,7 +5548,9 @@ class AgentToolbox:
             mon = AnytimeSequentialMonitor(name="agent_sequential_monitor", alpha=inp.alpha)
             st = mon.status()
             for n_pass, n_tot in inp.cohort_pass_counts:
-                st = mon.update_binomial_cohort(n_pass, n_tot, null_rate=inp.null_rate, alt_rate=inp.alt_rate)
+                st = mon.update_binomial_cohort(
+                    n_pass, n_tot, null_rate=inp.null_rate, alt_rate=inp.alt_rate
+                )
             data["anytime_status"] = st.to_dict()
             parts.append(st.summary)
             if not st.rejected_null:
@@ -4249,9 +5575,17 @@ class AgentToolbox:
             guardrails=tuple(guards),
         )
 
-    def _handle_certify_epistasis_and_resistance(self, inp: CertifyEpistasisAndResistanceInput) -> ToolResponse:
-        if inp.epistasis_fitness_values is None and inp.variant_scores is None and inp.n_pop is None:
-            raise ValueError("Provide epistasis_fitness_values, variant_scores, and/or n_pop+n_drugs+mutation_rate.")
+    def _handle_certify_epistasis_and_resistance(
+        self, inp: CertifyEpistasisAndResistanceInput
+    ) -> ToolResponse:
+        if (
+            inp.epistasis_fitness_values is None
+            and inp.variant_scores is None
+            and inp.n_pop is None
+        ):
+            raise ValueError(
+                "Provide epistasis_fitness_values, variant_scores, and/or n_pop+n_drugs+mutation_rate."
+            )
         data: dict[str, Any] = {}
         parts: list[str] = []
         guards: list[str] = []
@@ -4302,7 +5636,9 @@ class AgentToolbox:
             n_directions=inp.n_directions,
         )
         guards: tuple[str, ...] = (
-            ("No reachable, glycan-free surface epitopes satisfied all constraints on this target.",)
+            (
+                "No reachable, glycan-free surface epitopes satisfied all constraints on this target.",
+            )
             if not rep.epitopes
             else ()
         )
@@ -4456,7 +5792,9 @@ class AgentToolbox:
         )
         data = plan.to_dict()
         if inp.manifest_output_path:
-            safe_mp = self.workspace.resolve_path(inp.manifest_output_path, label="manifest_output_path")
+            safe_mp = self.workspace.resolve_path(
+                inp.manifest_output_path, label="manifest_output_path"
+            )
             out_p = plan.write_manifest(safe_mp)
             data["manifest_path"] = str(out_p)
         return ToolResponse(
@@ -4504,7 +5842,9 @@ class AgentToolbox:
             "lean4_theorems": {k: v.to_dict() for k, v in sorted(THEOREM_REGISTRY.items())},
             "n_domain_oracles": len(ORACLE_REGISTRY),
             "domain_oracles": {k: v.to_dict() for k, v in sorted(ORACLE_REGISTRY.items())},
-            "canonical_donors": {k: v.to_dict() for k, v in sorted(CANONICAL_DONOR_CATALOG.items())},
+            "canonical_donors": {
+                k: v.to_dict() for k, v in sorted(CANONICAL_DONOR_CATALOG.items())
+            },
         }
         if include_tool_schemas:
             core["mcp_tool_schemas"] = self.mcp_tools()
@@ -4513,7 +5853,9 @@ class AgentToolbox:
         out["manifest_sha256"] = manifest_sha
         return out
 
-    def _handle_project_backbone_kinematics(self, inp: ProjectBackboneKinematicsInput) -> ToolResponse:
+    def _handle_project_backbone_kinematics(
+        self, inp: ProjectBackboneKinematicsInput
+    ) -> ToolResponse:
         pose = self.workspace.get(inp.pose_id)
         rep = project_pose_backbone(
             pose,
@@ -4527,7 +5869,11 @@ class AgentToolbox:
             pose_id=out_id,
             parent_id=inp.pose_id,
             operation="project_backbone_kinematics",
-            params={"n_iters": inp.n_iters, "ca_bond_A": inp.ca_bond_A, "steric_min_A": inp.steric_min_A},
+            params={
+                "n_iters": inp.n_iters,
+                "ca_bond_A": inp.ca_bond_A,
+                "steric_min_A": inp.steric_min_A,
+            },
         )
         return ToolResponse(
             ok=True,
@@ -4537,7 +5883,9 @@ class AgentToolbox:
             data=rep.to_dict(),
             next_suggested_tools=("run_domain_oracle", "relax_pose"),
             guardrails=(
-                ("Projected backbone still has CA clashes; increase n_iters or follow with relax_pose.",)
+                (
+                    "Projected backbone still has CA clashes; increase n_iters or follow with relax_pose.",
+                )
                 if rep.after.n_ca_clashes > 0
                 else ()
             ),
@@ -4569,7 +5917,9 @@ class AgentToolbox:
             guardrails=bundle.warnings,
         )
 
-    def _handle_probe_interface_counterfactuals(self, inp: ProbeInterfaceCounterfactualsInput) -> ToolResponse:
+    def _handle_probe_interface_counterfactuals(
+        self, inp: ProbeInterfaceCounterfactualsInput
+    ) -> ToolResponse:
         pose = self.workspace.get(inp.pose_id)
         rep = probe_interface_counterfactuals(
             pose,
@@ -4599,7 +5949,9 @@ class AgentToolbox:
             guardrails=tuple(guards),
         )
 
-    def _handle_certify_generator_vs_selector(self, inp: CertifyGeneratorVsSelectorInput) -> ToolResponse:
+    def _handle_certify_generator_vs_selector(
+        self, inp: CertifyGeneratorVsSelectorInput
+    ) -> ToolResponse:
         gcert = certify_generator_selector(
             mean_oracle_quality=inp.mean_oracle_quality,
             mean_selected_quality=inp.mean_selected_quality,
@@ -4659,7 +6011,9 @@ class AgentToolbox:
             next_suggested_tools=("plan_design_campaign", "run_domain_oracle"),
         )
 
-    def _handle_refine_structure_portfolio(self, inp: RefineStructurePortfolioInput) -> ToolResponse:
+    def _handle_refine_structure_portfolio(
+        self, inp: RefineStructurePortfolioInput
+    ) -> ToolResponse:
         pose = self.workspace.get(inp.pose_id)
         rep = refine_structure_portfolio(
             pose,
@@ -4686,13 +6040,17 @@ class AgentToolbox:
             data=rep.to_dict(),
             next_suggested_tools=("evaluate_bindcraft_filters", "run_domain_oracle"),
             guardrails=(
-                ("No portfolio arm cleared all hard G4 feasibility thresholds; enable include_openmm=True.",)
+                (
+                    "No portfolio arm cleared all hard G4 feasibility thresholds; enable include_openmm=True.",
+                )
                 if not rep.selected_feasible
                 else ()
             ),
         )
 
-    def _handle_evaluate_ligand_posebusters(self, inp: EvaluateLigandPoseBustersInput) -> ToolResponse:
+    def _handle_evaluate_ligand_posebusters(
+        self, inp: EvaluateLigandPoseBustersInput
+    ) -> ToolResponse:
         import numpy as np
 
         rep = evaluate_ligand_posebusters(
@@ -4711,7 +6069,9 @@ class AgentToolbox:
             data=rep.to_dict(),
             next_suggested_tools=("mint_publication_figure",),
             guardrails=(
-                ("Chemical validity passed but ligand pocket RMSD exceeded threshold (do NOT report as PoseBusters success).",)
+                (
+                    "Chemical validity passed but ligand pocket RMSD exceeded threshold (do NOT report as PoseBusters success).",
+                )
                 if rep.pb_chemical_valid and not rep.rmsd_le_2A
                 else ()
             ),
@@ -4724,8 +6084,12 @@ class AgentToolbox:
             np.asarray(inp.pred_c1p, dtype=np.float64),
             np.asarray(inp.ref_c1p, dtype=np.float64),
             modality=inp.modality,
-            pred_partner_coords=None if inp.pred_partner_coords is None else np.asarray(inp.pred_partner_coords, dtype=np.float64),
-            ref_partner_coords=None if inp.ref_partner_coords is None else np.asarray(inp.ref_partner_coords, dtype=np.float64),
+            pred_partner_coords=None
+            if inp.pred_partner_coords is None
+            else np.asarray(inp.pred_partner_coords, dtype=np.float64),
+            ref_partner_coords=None
+            if inp.ref_partner_coords is None
+            else np.asarray(inp.ref_partner_coords, dtype=np.float64),
         )
         return ToolResponse(
             ok=True,
@@ -4735,7 +6099,9 @@ class AgentToolbox:
             next_suggested_tools=("mint_publication_figure",),
         )
 
-    def _handle_reweight_boltzmann_ensemble(self, inp: ReweightBoltzmannEnsembleInput) -> ToolResponse:
+    def _handle_reweight_boltzmann_ensemble(
+        self, inp: ReweightBoltzmannEnsembleInput
+    ) -> ToolResponse:
         poses = [self.workspace.get(pid) for pid in inp.pose_ids] if inp.pose_ids else None
         rep = reweight_boltzmann_ensemble(
             inp.energies_kcal_mol,
@@ -4752,7 +6118,9 @@ class AgentToolbox:
             data=rep.to_dict(),
             next_suggested_tools=("mint_publication_figure", "run_domain_oracle"),
             guardrails=(
-                ("Boltzmann importance weights collapsed (Kish ESS below threshold); sample more states or improve proposal.",)
+                (
+                    "Boltzmann importance weights collapsed (Kish ESS below threshold); sample more states or improve proposal.",
+                )
                 if rep.weight_collapsed
                 else ()
             ),
@@ -4763,7 +6131,9 @@ class AgentToolbox:
             raise ValueError(
                 "Provide exactly one of `pose_id` or `sequence` to `screen_hla_immunogenicity`, not both or neither."
             )
-        src: str | Pose = self.workspace.get(inp.pose_id) if inp.pose_id is not None else str(inp.sequence)
+        src: str | Pose = (
+            self.workspace.get(inp.pose_id) if inp.pose_id is not None else str(inp.sequence)
+        )
         rep = screen_hla_immunogenicity(
             src,
             chain=inp.chain,
@@ -4779,7 +6149,9 @@ class AgentToolbox:
             data=rep.to_dict(),
             next_suggested_tools=("mutate_pose", "mint_publication_figure"),
             guardrails=(
-                ("High MHC-I/II epitope burden detected; apply hotspot-preserving deimmunization_proposals.",)
+                (
+                    "High MHC-I/II epitope burden detected; apply hotspot-preserving deimmunization_proposals.",
+                )
                 if rep.risk == "high_immunogenicity_risk"
                 else ()
             ),
@@ -4804,7 +6176,9 @@ class AgentToolbox:
             guardrails=(rep.pk_certificate.actionable_fix,) if not rep.regimen_feasible else (),
         )
 
-    def _handle_evaluate_bindcraft_filters(self, inp: EvaluateBindCraftFiltersInput) -> ToolResponse:
+    def _handle_evaluate_bindcraft_filters(
+        self, inp: EvaluateBindCraftFiltersInput
+    ) -> ToolResponse:
         pose = self.workspace.get(inp.pose_id) if inp.pose_id else None
         rep = evaluate_bindcraft_filters(
             pose=pose,
@@ -4813,7 +6187,11 @@ class AgentToolbox:
             preset=inp.preset,
             pack_separated=inp.pack_separated,
         )
-        nxt = (rep.recommended_next_tool,) if rep.recommended_next_tool else ("screen_hla_immunogenicity",)
+        nxt = (
+            (rep.recommended_next_tool,)
+            if rep.recommended_next_tool
+            else ("screen_hla_immunogenicity",)
+        )
         return ToolResponse(
             ok=True,
             tool="evaluate_bindcraft_filters",
@@ -4821,7 +6199,9 @@ class AgentToolbox:
             summary=rep.summary,
             data=rep.to_dict(),
             next_suggested_tools=nxt,
-            guardrails=(f"Failed BindCraft gates: {list(rep.failed_gates)}",) if not rep.passed else (),
+            guardrails=(f"Failed BindCraft gates: {list(rep.failed_gates)}",)
+            if not rep.passed
+            else (),
         )
 
     def _handle_mint_publication_figure(self, inp: MintPublicationFigureInput) -> ToolResponse:
@@ -4888,7 +6268,9 @@ class AgentToolbox:
             guardrails=(cert.actionable_fix,) if cert.verdict != "certified" else (),
         )
 
-    def _handle_rerank_multimodel_candidates(self, inp: RerankMultimodelCandidatesInput) -> ToolResponse:
+    def _handle_rerank_multimodel_candidates(
+        self, inp: RerankMultimodelCandidatesInput
+    ) -> ToolResponse:
         cands = {label: self.workspace.get(pid) for label, pid in inp.candidate_pose_ids.items()}
         rep = rerank_multimodel_candidates(
             cands,
@@ -4900,9 +6282,13 @@ class AgentToolbox:
         )
         guards: list[str] = []
         if not rep.winner_feasible:
-            guards.append("No candidate cleared hard G4 physics gates; run refine_structure_portfolio on the top candidate.")
+            guards.append(
+                "No candidate cleared hard G4 physics gates; run refine_structure_portfolio on the top candidate."
+            )
         if rep.overturned_neural_top1:
-            guards.append(f"Orthogonal physics overturned neural top-1 `{rep.neural_top1_id}` in favor of `{rep.winner_id}`.")
+            guards.append(
+                f"Orthogonal physics overturned neural top-1 `{rep.neural_top1_id}` in favor of `{rep.winner_id}`."
+            )
         return ToolResponse(
             ok=True,
             tool="rerank_multimodel_candidates",
@@ -4961,7 +6347,9 @@ class AgentToolbox:
             data=rep.to_dict(),
             next_suggested_tools=("probe_interface_counterfactuals", "repair_pose"),
             guardrails=(
-                (f"{rep.n_repulsive_hotspots} repulsive electrostatic hotspot pair(s) >= +0.5 kcal/mol detected.",)
+                (
+                    f"{rep.n_repulsive_hotspots} repulsive electrostatic hotspot pair(s) >= +0.5 kcal/mol detected.",
+                )
                 if rep.n_repulsive_hotspots > 0
                 else ()
             ),
@@ -4984,7 +6372,9 @@ class AgentToolbox:
             data=rep.to_dict(),
             next_suggested_tools=("analyze_clinical_pk_window", "mint_publication_figure"),
             guardrails=(
-                ("Binding-site barrier limits tumor penetration; consider smaller miniprotein/VHH modality or affinity tuning.",)
+                (
+                    "Binding-site barrier limits tumor penetration; consider smaller miniprotein/VHH modality or affinity tuning.",
+                )
                 if not rep.penetrates_median_vessel_distance
                 else ()
             ),
@@ -5039,7 +6429,9 @@ class AgentToolbox:
             ),
         )
 
-    def _handle_certify_biophysics_barrier(self, inp: CertifyBiophysicsBarrierInput) -> ToolResponse:
+    def _handle_certify_biophysics_barrier(
+        self, inp: CertifyBiophysicsBarrierInput
+    ) -> ToolResponse:
         dispatch: dict[str, Callable[..., Any]] = {
             "pocs_projection": certify_pocs_projection,
             "symplectic_md": certify_symplectic_md,
@@ -5112,7 +6504,10 @@ class AgentToolbox:
             tool="diagnose_scaling_and_msa",
             summary=" | ".join(parts),
             data=data,
-            next_suggested_tools=("rerank_multimodel_candidates", "evaluate_preregistered_comparison"),
+            next_suggested_tools=(
+                "rerank_multimodel_candidates",
+                "evaluate_preregistered_comparison",
+            ),
             guardrails=tuple(guards),
         )
 
@@ -5138,7 +6533,11 @@ class AgentToolbox:
             do_not_do.append(f"DO NOT mutate ligand residues: {ligs[:6]}")
 
         next_call: dict[str, Any]
-        if kin.bond_rmsd_A >= 0.10 or n_sev > 1 or (kin.l_chirality_fraction is not None and kin.l_chirality_fraction < 0.99):
+        if (
+            kin.bond_rmsd_A >= 0.10
+            or n_sev > 1
+            or (kin.l_chirality_fraction is not None and kin.l_chirality_fraction < 0.99)
+        ):
             blockers.append(
                 f"Hard G4 physics defect: bond_rmsd={kin.bond_rmsd_A:.4f} A, severe_clashes={n_sev}, L-chiral={kin.l_chirality_fraction}"
             )
@@ -5157,25 +6556,36 @@ class AgentToolbox:
                     _, pb = parse_interface_spec(pose, inp.interface)
                     next_call = {
                         "tool": "repair_pose",
-                        "arguments": {"pose_id": inp.pose_id, "interface": inp.interface, "designable_chains": list(pb)},
+                        "arguments": {
+                            "pose_id": inp.pose_id,
+                            "interface": inp.interface,
+                            "designable_chains": list(pb),
+                        },
                     }
                 else:
                     next_call = {"tool": next_tool, "arguments": {"pose_id": inp.pose_id}}
             else:
-                next_call = {"tool": "screen_hla_immunogenicity", "arguments": {"pose_id": inp.pose_id}}
+                next_call = {
+                    "tool": "screen_hla_immunogenicity",
+                    "arguments": {"pose_id": inp.pose_id},
+                }
             brief_iface = {
                 "bindcraft_passed": bc.passed,
                 "failed_gates": list(bc.failed_gates),
                 "sole_blocker": bc.sole_blocker,
                 "top_stabilizing_hotspots": [e.to_dict() for e in cf.top_stabilizing_hotspots[:4]],
-                "top_destabilizing_defects": [e.to_dict() for e in cf.top_destabilizing_defects[:4]],
+                "top_destabilizing_defects": [
+                    e.to_dict() for e in cf.top_destabilizing_defects[:4]
+                ],
             }
         else:
             brief_iface = None
             next_call = {"tool": "plan_design_campaign", "arguments": {"pose_id": inp.pose_id}}
 
         if elec.n_repulsive_hotspots > 0:
-            blockers.append(f"{elec.n_repulsive_hotspots} repulsive electrostatic hotspot(s) >= +0.5 kcal/mol")
+            blockers.append(
+                f"{elec.n_repulsive_hotspots} repulsive electrostatic hotspot(s) >= +0.5 kcal/mol"
+            )
 
         brief = {
             "pose_id": inp.pose_id,
@@ -5236,7 +6646,8 @@ class AgentToolbox:
         data["cell_sentence"] = cs.to_dict()
         data["backend_discovery"] = discover_cellgemma_backend()
         guards = [
-            f"Resistance pathway activated: {flag}" for flag in shift.activated_resistance_pathways[:4]
+            f"Resistance pathway activated: {flag}"
+            for flag in shift.activated_resistance_pathways[:4]
         ]
         if shift.antigen_presentation_delta_lfc >= 0.4:
             guards.append(
@@ -5248,12 +6659,19 @@ class AgentToolbox:
             tool="predict_virtual_cell_shift",
             summary=shift.summary,
             data=data,
-            next_suggested_tools=("codesign_virtual_cell_to_structure", "evaluate_perturbation_benchmark"),
+            next_suggested_tools=(
+                "codesign_virtual_cell_to_structure",
+                "evaluate_perturbation_benchmark",
+            ),
             guardrails=tuple(guards),
         )
 
-    def _handle_codesign_virtual_cell_to_structure(self, inp: CoDesignVirtualCellToStructureInput) -> ToolResponse:
-        tumor_cs = encode_cell_sentence(inp.tumor_expression_tpm, cell_type="solid_tumor", tissue="tumor")
+    def _handle_codesign_virtual_cell_to_structure(
+        self, inp: CoDesignVirtualCellToStructureInput
+    ) -> ToolResponse:
+        tumor_cs = encode_cell_sentence(
+            inp.tumor_expression_tpm, cell_type="solid_tumor", tissue="tumor"
+        )
         healthy_map = {
             org: encode_cell_sentence(expr, cell_type=f"healthy_{org}", tissue=org)
             for org, expr in inp.healthy_vital_expression_tpm.items()
@@ -5295,7 +6713,9 @@ class AgentToolbox:
             guardrails=rep.do_not_do,
         )
 
-    def _handle_evaluate_perturbation_benchmark(self, inp: EvaluatePerturbationBenchmarkInput) -> ToolResponse:
+    def _handle_evaluate_perturbation_benchmark(
+        self, inp: EvaluatePerturbationBenchmarkInput
+    ) -> ToolResponse:
         rep = evaluate_perturbation_benchmark(
             observed_deltas=inp.observed_deltas,
             predicted_deltas=inp.predicted_deltas,
@@ -5305,8 +6725,13 @@ class AgentToolbox:
         )
         guards: list[str] = []
         if not rep.beats_population_baseline:
-            guards.append("Model did NOT certify a statistically distinguishable lift over the population-average baseline.")
-        if rep.split_leakage_certificate is not None and rep.split_leakage_certificate.verdict != "certified":
+            guards.append(
+                "Model did NOT certify a statistically distinguishable lift over the population-average baseline."
+            )
+        if (
+            rep.split_leakage_certificate is not None
+            and rep.split_leakage_certificate.verdict != "certified"
+        ):
             guards.append(rep.split_leakage_certificate.summary)
         return ToolResponse(
             ok=True,

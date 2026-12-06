@@ -75,19 +75,51 @@ _EXTENDED_AA3_TO_AA1: dict[str, str] = {
 
 # Kyte & Doolittle (1982) hydrophobicity scale shifted to [0, 1] for TAP-style PSH patch scoring
 _KYTE_DOOLITTLE: dict[str, float] = {
-    "ILE": 4.5, "VAL": 4.2, "LEU": 3.8, "PHE": 2.8, "CYS": 2.5,
-    "MET": 1.9, "ALA": 1.8, "GLY": -0.4, "THR": -0.7, "SER": -0.8,
-    "TRP": -0.9, "TYR": -1.3, "PRO": -1.6, "HIS": -3.2, "GLU": -3.5,
-    "GLN": -3.5, "ASP": -3.5, "ASN": -3.5, "LYS": -3.9, "ARG": -4.5,
+    "ILE": 4.5,
+    "VAL": 4.2,
+    "LEU": 3.8,
+    "PHE": 2.8,
+    "CYS": 2.5,
+    "MET": 1.9,
+    "ALA": 1.8,
+    "GLY": -0.4,
+    "THR": -0.7,
+    "SER": -0.8,
+    "TRP": -0.9,
+    "TYR": -1.3,
+    "PRO": -1.6,
+    "HIS": -3.2,
+    "GLU": -3.5,
+    "GLN": -3.5,
+    "ASP": -3.5,
+    "ASN": -3.5,
+    "LYS": -3.9,
+    "ARG": -4.5,
 }
 
 # Tien et al. (2013, PLoS ONE) empirical max total (backbone + sidechain) SASA in Gly-X-Gly tripeptides (A^2)
 # Matches FreeSASA per-residue total SASA cleanly without inflating Glycine or small-sidechain RSAs.
 _REF_TOTAL_SASA_TIEN: dict[str, float] = {
-    "ALA": 129.0, "ARG": 274.0, "ASN": 195.0, "ASP": 193.0, "CYS": 167.0,
-    "GLN": 225.0, "GLU": 223.0, "GLY": 104.0, "HIS": 224.0, "ILE": 197.0,
-    "LEU": 201.0, "LYS": 236.0, "MET": 224.0, "PHE": 240.0, "PRO": 159.0,
-    "SER": 155.0, "THR": 172.0, "TRP": 285.0, "TYR": 263.0, "VAL": 174.0,
+    "ALA": 129.0,
+    "ARG": 274.0,
+    "ASN": 195.0,
+    "ASP": 193.0,
+    "CYS": 167.0,
+    "GLN": 225.0,
+    "GLU": 223.0,
+    "GLY": 104.0,
+    "HIS": 224.0,
+    "ILE": 197.0,
+    "LEU": 201.0,
+    "LYS": 236.0,
+    "MET": 224.0,
+    "PHE": 240.0,
+    "PRO": 159.0,
+    "SER": 155.0,
+    "THR": 172.0,
+    "TRP": 285.0,
+    "TYR": 263.0,
+    "VAL": 174.0,
 }
 
 # J-motif at start of FR4 (IMGT 118-121): canonical [WF]G.G plus camelid/engineered [WFRY]G.[GAS]
@@ -275,7 +307,9 @@ def annotate_antibody_chain(pose: Pose, chain_id: str) -> AntibodyChainAnnotatio
                     fr4_tail = seq[j1 + 4 : min(n, j1 + 12)]
                     if "T" in fr4_tail[:3]:
                         score += 6.0
-                    if any(tok in fr4_tail for tok in ("TVS", "VTV", "LEI", "VEI", "LTV", "KLE", "KVE")):
+                    if any(
+                        tok in fr4_tail for tok in ("TVS", "VTV", "LEI", "VEI", "LTV", "KLE", "KVE")
+                    ):
                         score += 10.0
                     # Slight preference for downstream terminal J-motif over early internal hit when tied
                     score += 0.15 * min(dcj, 24)
@@ -503,7 +537,9 @@ def analyze_epitope_targeting(
     b_chains = (binder_chains,) if isinstance(binder_chains, str) else tuple(binder_chains)
     t_chains = (target_chains,) if isinstance(target_chains, str) else tuple(target_chains)
     if not target_epitope:
-        raise ValueError("target_epitope must contain at least one residue PDB label (e.g. 'C:45').")
+        raise ValueError(
+            "target_epitope must contain at least one residue PDB label (e.g. 'C:45')."
+        )
 
     res_by_idx = {r.index: r for r in actual_pose.residues}
     b_set = set(b_chains)
@@ -538,11 +574,11 @@ def analyze_epitope_targeting(
         dists, _ = tree_b.query(coords[ep_mask], k=1)
         min_ep_dist = float(np.min(dists))
 
-    contacted_t_labels = tuple(
-        res_by_idx[i].pdb_label for i in sorted(contacted_t_idx)
-    )
+    contacted_t_labels = tuple(res_by_idx[i].pdb_label for i in sorted(contacted_t_idx))
     contacted_ep = tuple(
-        lbl for lbl in requested_labels if any(res_by_idx[i].pdb_label == lbl for i in contacted_t_idx)
+        lbl
+        for lbl in requested_labels
+        if any(res_by_idx[i].pdb_label == lbl for i in contacted_t_idx)
     )
     missed_ep = tuple(lbl for lbl in requested_labels if lbl not in set(contacted_ep))
     off_ep = tuple(lbl for lbl in contacted_t_labels if lbl not in set(requested_labels))
@@ -596,7 +632,9 @@ class TAPProfile:
     ppc_flag: TAPFlag
     pnc_cdr: float  # Patches of Negative Charge in CDR vicinity
     pnc_flag: TAPFlag
-    sfvcsp: float | None  # Structural Fv Charge Symmetry Parameter (VH_charge * VL_charge); None for VHH
+    sfvcsp: (
+        float | None
+    )  # Structural Fv Charge Symmetry Parameter (VH_charge * VL_charge); None for VHH
     sfvcsp_flag: TAPFlag | None
     n_red_flags: int
     n_amber_flags: int
@@ -762,7 +800,9 @@ def _compute_tap_profile(
 ) -> TAPProfile:
     """Compute TAP (Raybould et al. 2019, PNAS) 5-metric profile on CDR vicinity surface."""
     ab_chains = list(ab_annotations.keys())
-    ab_pose = pose.extract_chains(ab_chains, no_opt_h=True) if len(ab_chains) < len(pose.chains) else pose
+    ab_pose = (
+        pose.extract_chains(ab_chains, no_opt_h=True) if len(ab_chains) < len(pose.chains) else pose
+    )
 
     # Map original pose residue index -> ab_pose residue index
     ab_lookup = {(r.chain_id, r.res_id, r.ins_code): r.index for r in ab_pose.residues}
@@ -881,7 +921,9 @@ def _compute_tap_profile(
     # identical/independent VHH or Fv copies (e.g. 1MEL ASU with 2 VHH chains A & B) so healthy
     # multi-copy crystal structures never raise spurious RED flags against single-unit bounds!
     is_fv = bool(vh_chains and vl_chains)
-    n_bio_units = min(len(vh_chains), len(vl_chains)) if is_fv else max(1, len(vh_chains) + len(vl_chains))
+    n_bio_units = (
+        min(len(vh_chains), len(vl_chains)) if is_fv else max(1, len(vh_chains) + len(vl_chains))
+    )
     norm_cdr_len = int(round(total_cdr_len / max(n_bio_units, 1)))
     psh_norm = psh / max(n_bio_units, 1)
     ppc_norm = ppc / max(n_bio_units, 1)
@@ -983,7 +1025,9 @@ def analyze_antibody_interface(
             )
         ab_chains = tuple(ab_ann.keys())
     else:
-        ab_chains = (antibody_chains,) if isinstance(antibody_chains, str) else tuple(antibody_chains)
+        ab_chains = (
+            (antibody_chains,) if isinstance(antibody_chains, str) else tuple(antibody_chains)
+        )
         ab_ann = annotate_antibody(actual_pose, chains=ab_chains)
         non_ab = [ch for ch, a in ab_ann.items() if not a.is_antibody]
         if non_ab:
@@ -1042,8 +1086,12 @@ def analyze_antibody_interface(
         coords, atom_res = _heavy_atom_coords_and_res_idx(actual_pose)
         ab_set = set(ab_chains)
         ag_set = set(ag_chains)
-        ab_atom_mask = np.array([res_by_idx[int(i)].chain_id in ab_set for i in atom_res], dtype=bool)
-        ag_atom_mask = np.array([res_by_idx[int(i)].chain_id in ag_set for i in atom_res], dtype=bool)
+        ab_atom_mask = np.array(
+            [res_by_idx[int(i)].chain_id in ab_set for i in atom_res], dtype=bool
+        )
+        ag_atom_mask = np.array(
+            [res_by_idx[int(i)].chain_id in ag_set for i in atom_res], dtype=bool
+        )
         if np.any(ab_atom_mask) and np.any(ag_atom_mask):
             tree_ab = cKDTree(coords[ab_atom_mask])
             tree_ag = cKDTree(coords[ag_atom_mask])
@@ -1063,9 +1111,7 @@ def analyze_antibody_interface(
                 else:
                     n_fw_contacts += 1
 
-    cdr_contact_fraction = (
-        n_cdr_contacts / n_total_contacts if n_total_contacts > 0 else 0.0
-    )
+    cdr_contact_fraction = n_cdr_contacts / n_total_contacts if n_total_contacts > 0 else 0.0
     paratope_residues = tuple(res_by_idx[i].pdb_label for i in sorted(paratope_idx))
 
     # 2. Germinal CDR secondary-structure collapse check (per-residue P-SEA alpha-helix fraction in CDRs)
@@ -1087,9 +1133,7 @@ def analyze_antibody_interface(
     dev_rep = compute_developability(ab_only_pose, ph=ph)
     all_cdr_labels = {res_by_idx[i].pdb_label for i in all_cdr_set}
     cdr_liabilities = tuple(
-        liab
-        for liab in dev_rep.liabilities
-        if liab.is_exposed and liab.pdb_label in all_cdr_labels
+        liab for liab in dev_rep.liabilities if liab.is_exposed and liab.pdb_label in all_cdr_labels
     )
 
     # 4. Optional epitope-targeting audit
@@ -1127,7 +1171,9 @@ def analyze_antibody_interface(
         high_cdr = [x for x in cdr_liabilities if x.severity == "high"]
         if high_cdr:
             lbls = ", ".join(f"{x.pdb_label}({x.liability_type})" for x in high_cdr[:5])
-            warnings.append(f"3D-exposed high-risk chemical liabilities inside CDR paratope: {lbls}.")
+            warnings.append(
+                f"3D-exposed high-risk chemical liabilities inside CDR paratope: {lbls}."
+            )
     if ep_report is not None and not ep_report.on_epitope:
         warnings.append(
             f"Off-epitope drift detected: epitope recall={ep_report.epitope_recall:.2f} "

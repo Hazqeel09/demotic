@@ -114,7 +114,14 @@ class TestCLI:
 
         res_dq = runner.invoke(
             app,
-            ["dockq", str(FIXTURES / "2PTC.pdb"), str(FIXTURES / "2PTC.pdb"), "-i", "E_I", "--json"],
+            [
+                "dockq",
+                str(FIXTURES / "2PTC.pdb"),
+                str(FIXTURES / "2PTC.pdb"),
+                "-i",
+                "E_I",
+                "--json",
+            ],
         )
         assert res_dq.exit_code == 0
         dq = json.loads(res_dq.stdout)

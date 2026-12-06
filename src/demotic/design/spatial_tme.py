@@ -117,7 +117,9 @@ def analyze_spatial_tme(
     if len(cell_types) != pts.shape[0]:
         raise ValueError(f"cell_types length ({len(cell_types)}) must match N ({pts.shape[0]}).")
     if modality not in _MODALITY_DIFFUSIVITY_UM2_S:
-        raise ValueError(f"Unknown modality {modality!r}; valid: {sorted(_MODALITY_DIFFUSIVITY_UM2_S)}.")
+        raise ValueError(
+            f"Unknown modality {modality!r}; valid: {sorted(_MODALITY_DIFFUSIVITY_UM2_S)}."
+        )
 
     labels = [str(t).strip().lower() for t in cell_types]
     counts: dict[str, int] = {}
@@ -127,7 +129,9 @@ def analyze_spatial_tme(
     tumor_idx = np.array([i for i, lb in enumerate(labels) if lb == tumor_label.lower()], dtype=int)
     immune_set = {s.lower() for s in immune_labels}
     immune_idx = np.array([i for i, lb in enumerate(labels) if lb in immune_set], dtype=int)
-    vessel_idx = np.array([i for i, lb in enumerate(labels) if lb == vessel_label.lower()], dtype=int)
+    vessel_idx = np.array(
+        [i for i, lb in enumerate(labels) if lb == vessel_label.lower()], dtype=int
+    )
     if tumor_idx.size == 0:
         raise ValueError(f"No cells with tumor_label={tumor_label!r} found in cell_types.")
 

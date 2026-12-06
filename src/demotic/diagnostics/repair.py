@@ -76,7 +76,9 @@ class RepairReport(DemoticReport):
 
     @property
     def delta_total_score(self) -> float:
-        return self.after_diagnosis.score_breakdown.total - self.before_diagnosis.score_breakdown.total
+        return (
+            self.after_diagnosis.score_breakdown.total - self.before_diagnosis.score_breakdown.total
+        )
 
     @property
     def delta_dG_separated(self) -> float | None:
@@ -134,10 +136,18 @@ class DesignRepairer:
         geometry_source: GeometrySource = "raw",
         relax_before_repair: bool = False,
     ) -> None:
-        if isinstance(max_verify_drop, bool) or not math.isfinite(float(max_verify_drop)) or float(max_verify_drop) < 0.0:
-            raise ValueError(f"max_verify_drop must be finite and >= 0 (not bool), got {max_verify_drop!r}.")
+        if (
+            isinstance(max_verify_drop, bool)
+            or not math.isfinite(float(max_verify_drop))
+            or float(max_verify_drop) < 0.0
+        ):
+            raise ValueError(
+                f"max_verify_drop must be finite and >= 0 (not bool), got {max_verify_drop!r}."
+            )
         if geometry_source not in ("raw", "relaxed"):
-            raise ValueError(f"geometry_source must be 'raw' or 'relaxed', got {geometry_source!r}.")
+            raise ValueError(
+                f"geometry_source must be 'raw' or 'relaxed', got {geometry_source!r}."
+            )
         self.interface = interface
         self.designable_chains = list(designable_chains) if designable_chains is not None else None
         self.max_sites = max(1, int(max_sites))
@@ -177,8 +187,14 @@ class DesignRepairer:
             else bool(verify_higher_is_better)
         )
         eff_max_drop = self.max_verify_drop if max_verify_drop is None else float(max_verify_drop)
-        if isinstance(max_verify_drop, bool) or not math.isfinite(eff_max_drop) or eff_max_drop < 0.0:
-            raise ValueError(f"max_verify_drop must be finite and >= 0 (not bool), got {max_verify_drop!r}.")
+        if (
+            isinstance(max_verify_drop, bool)
+            or not math.isfinite(eff_max_drop)
+            or eff_max_drop < 0.0
+        ):
+            raise ValueError(
+                f"max_verify_drop must be finite and >= 0 (not bool), got {max_verify_drop!r}."
+            )
 
         sfxn = self.scorefxn or ScoreFunction.beta2016(device=pose.device, param_db=pose.param_db)
         eff_geo: GeometrySource = self.geometry_source
@@ -235,7 +251,11 @@ class DesignRepairer:
                         r_idx = _resolve_residue_index(work_pose, lbl)
                     except KeyError:
                         continue
-                    if lig_mask[r_idx] or r_idx in disulfide_idx or not work_pose.residues[r_idx].is_polymer:
+                    if (
+                        lig_mask[r_idx]
+                        or r_idx in disulfide_idx
+                        or not work_pose.residues[r_idx].is_polymer
+                    ):
                         continue
                     if r_idx not in selected_sites:
                         if len(selected_sites) >= self.max_sites:
@@ -270,7 +290,10 @@ class DesignRepairer:
         # Pick best verified improving mutation per distinct site (up to max_mutations_to_apply)
         best_per_site: dict[int, MutationScanResult] = {}
         for cand in tested:
-            if cand.ddg_mean <= self.min_ddg_improvement and cand.residue_index not in best_per_site:
+            if (
+                cand.ddg_mean <= self.min_ddg_improvement
+                and cand.residue_index not in best_per_site
+            ):
                 best_per_site[cand.residue_index] = cand
 
         chosen = sorted(best_per_site.values(), key=lambda r: r.ddg_mean)[
@@ -306,7 +329,11 @@ class DesignRepairer:
                 cur = FastRelaxMover(sfxn, num_repeats=1, constrain_ca=True).apply(cur)
                 did_rel = True
             aft_geo: GeometrySource = "relaxed" if did_rel else eff_geo
-            aft = before if (not app and not did_rel) else doctor.diagnose(cur, geometry_source=aft_geo)
+            aft = (
+                before
+                if (not app and not did_rel)
+                else doctor.diagnose(cur, geometry_source=aft_geo)
+            )
             return cur, app, did_rel, aft, pre_relax_pose
 
         def _check_acceptable(
@@ -420,7 +447,9 @@ class DesignRepairer:
                 rolled_back = True
                 goodhart_rollback = bool(goodhart_hit or any_single_goodhart)
                 joint_verified = False
-                base_desc = "pre-relaxed baseline pose" if self.relax_before_repair else "original pose"
+                base_desc = (
+                    "pre-relaxed baseline pose" if self.relax_before_repair else "original pose"
+                )
                 rollback_reason = f"Rolled back mutations to {base_desc}: {fail_reason}"
 
         # Compute apples-to-apples epistasis_delta strictly AFTER rollback and on the SAME pre-relax
@@ -449,7 +478,9 @@ class DesignRepairer:
                 )
                 pre_diag = doctor.diagnose(pre_relax_pose) if did_relax else after
                 e_after = float(
-                    pre_diag.interface_report.dG_cross if pre_diag.interface_report is not None else pre_diag.score_breakdown.total
+                    pre_diag.interface_report.dG_cross
+                    if pre_diag.interface_report is not None
+                    else pre_diag.score_breakdown.total
                 )
                 joint_delta = e_after - e_before
             else:

@@ -101,7 +101,9 @@ class CandidateRequirementEval:
             "req_id": self.req_id,
             "observable": self.observable,
             "verdict": self.verdict,
-            "observed_value": None if self.observed_value is None else round(self.observed_value, 4),
+            "observed_value": None
+            if self.observed_value is None
+            else round(self.observed_value, 4),
             "detail": self.detail,
         }
 
@@ -214,7 +216,9 @@ class RequirementPlanReport:
             "required_engines": list(self.required_engines),
             "required_experiments": list(self.required_experiments),
             "computable_requirements": [r.to_dict() for r in self.computable_requirements],
-            "experimental_only_requirements": [r.to_dict() for r in self.experimental_only_requirements],
+            "experimental_only_requirements": [
+                r.to_dict() for r in self.experimental_only_requirements
+            ],
             "summary": self.summary,
             "provenance": self.provenance.to_dict() if self.provenance else None,
         }
@@ -232,11 +236,7 @@ def compile_requirements(
     exp_only = tuple(r for r in requirements if not r.evaluable_in_silico)
     states = tuple(dict.fromkeys(r.state_id for r in requirements))
     engines = tuple(dict.fromkeys(r.recommended_engine for r in comp if r.recommended_engine))
-    experiments = tuple(
-        dict.fromkeys(
-            (r.required_experiment or r.observable) for r in exp_only
-        )
-    )
+    experiments = tuple(dict.fromkeys((r.required_experiment or r.observable) for r in exp_only))
     summary = (
         f"Available models can evaluate {len(comp)}/{len(requirements)} requirement(s) "
         f"(via {list(engines)}); {len(exp_only)} requirement(s) require experimental measurement "

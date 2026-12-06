@@ -1,15 +1,15 @@
 """Comprehensive verification suite for Demotic v0.14.0 Moonshot Symphony:
-  1. DEMOTIC-0001 (.cif.gz/.pdb.gz magic-byte I/O), DEMOTIC-0002 (broken-backbone gap-safe
-     in-place POCS + AtomArray POCS at sigma=0.40..1.50 A), DEMOTIC-0003 (warmup_demotic)
-  2. All 11 new Lean-4 theorem families (40 total in THEOREM_REGISTRY)
-  3. 83-element HyFF/OMol25 MLIP bridge, conservative-force audit, & multi-fidelity control variate
-  4. Zero-Training Proof-Carrying PhysicsPortfolioRefiner + G4 hard feasibility gate
-  5. Multimodal PoseBusters 2024 (symmetry-corrected RMSD + 9 checks), RNA/DNA, Ion, clean-vs-contam
-  6. Boltzmann Ensemble Reweighting (Gibbs/PBG/MD thermodynamics + Kish ESS collapse detection)
-  7. Glass-Box BindCraft-compatible filter presets & JSON import/export
-  8. Translational HLA-I/II immunogenicity + de-immunization, CellGemma/LUNA tissue selectivity, & PK window
-  9. Proof-Carrying Publication Figure Minter (mintfig SVG + PNG + SHA-256 tamper & claim-drift audit)
- 10. 10 Domain Oracles, 85 MCP tools, Capability Manifest, & 6 new CLI commands
+ 1. DEMOTIC-0001 (.cif.gz/.pdb.gz magic-byte I/O), DEMOTIC-0002 (broken-backbone gap-safe
+    in-place POCS + AtomArray POCS at sigma=0.40..1.50 A), DEMOTIC-0003 (warmup_demotic)
+ 2. All 11 new Lean-4 theorem families (40 total in THEOREM_REGISTRY)
+ 3. 83-element HyFF/OMol25 MLIP bridge, conservative-force audit, & multi-fidelity control variate
+ 4. Zero-Training Proof-Carrying PhysicsPortfolioRefiner + G4 hard feasibility gate
+ 5. Multimodal PoseBusters 2024 (symmetry-corrected RMSD + 9 checks), RNA/DNA, Ion, clean-vs-contam
+ 6. Boltzmann Ensemble Reweighting (Gibbs/PBG/MD thermodynamics + Kish ESS collapse detection)
+ 7. Glass-Box BindCraft-compatible filter presets & JSON import/export
+ 8. Translational HLA-I/II immunogenicity + de-immunization, CellGemma/LUNA tissue selectivity, & PK window
+ 9. Proof-Carrying Publication Figure Minter (mintfig SVG + PNG + SHA-256 tamper & claim-drift audit)
+10. 10 Domain Oracles, 85 MCP tools, Capability Manifest, & 6 new CLI commands
 """
 
 from __future__ import annotations
@@ -71,7 +71,11 @@ class TestV014CoreHardening:
             for idx in range(pose.n_residues):
                 shift = torch.tensor(rng.normal(0.0, sigma, size=(3,)), dtype=coords.dtype)
                 s = int(block_offset[idx].item())
-                e = int(block_offset[idx + 1].item()) if idx + 1 < pose.n_residues else coords.shape[0]
+                e = (
+                    int(block_offset[idx + 1].item())
+                    if idx + 1 < pose.n_residues
+                    else coords.shape[0]
+                )
                 coords[s:e] += shift
             broken = pose.with_coords(coords)
 
@@ -118,12 +122,22 @@ class TestV014FrontierLeanTheorems:
 
         # 31. PKCompartment.lean
         pk_ok = dm.certify_pk_compartment(
-            dose_mg=100.0, volume_L=10.0, half_life_h=12.0, dosing_interval_h=12.0, c_eff_mg_L=8.0, c_tox_mg_L=25.0
+            dose_mg=100.0,
+            volume_L=10.0,
+            half_life_h=12.0,
+            dosing_interval_h=12.0,
+            c_eff_mg_L=8.0,
+            c_tox_mg_L=25.0,
         )
         assert pk_ok.verdict == "certified"
         assert pk_ok.metrics["loading_dose_mg"] == pytest.approx(200.0, rel=1e-4)
         pk_imp = dm.certify_pk_compartment(
-            dose_mg=100.0, volume_L=10.0, half_life_h=4.0, dosing_interval_h=24.0, c_eff_mg_L=8.0, c_tox_mg_L=16.0
+            dose_mg=100.0,
+            volume_L=10.0,
+            half_life_h=4.0,
+            dosing_interval_h=24.0,
+            c_eff_mg_L=8.0,
+            c_tox_mg_L=16.0,
         )
         assert pk_imp.verdict == "impossible"
 
@@ -153,7 +167,9 @@ class TestV014FrontierLeanTheorems:
         assert pc_ok.metrics["sandwich_verified"] is True
 
         # 36. EnsembleBlend.lean
-        eb_ok = dm.certify_ensemble_diversity([0.7, 0.8, 0.9], target_value=0.82, equicorrelation_rho=0.2, member_variance=0.04)
+        eb_ok = dm.certify_ensemble_diversity(
+            [0.7, 0.8, 0.9], target_value=0.82, equicorrelation_rho=0.2, member_variance=0.04
+        )
         assert eb_ok.verdict == "certified"
         assert eb_ok.metrics["ensemble_mse"] < eb_ok.metrics["member_weighted_mse"]
 
@@ -165,12 +181,18 @@ class TestV014FrontierLeanTheorems:
 
         # 38. MultiFidelity + SurrogateParadox.lean
         mf_ok = dm.certify_multifidelity_surrogate(
-            corr_surrogate_truth=0.92, cost_high_fidelity=100.0, cost_low_fidelity=1.0, corr_treatment_surrogate=0.85
+            corr_surrogate_truth=0.92,
+            cost_high_fidelity=100.0,
+            cost_low_fidelity=1.0,
+            corr_treatment_surrogate=0.85,
         )
         assert mf_ok.verdict == "certified"
         assert mf_ok.metrics["mf_effective_speedup"] > 3.0
         mf_paradox = dm.certify_multifidelity_surrogate(
-            corr_surrogate_truth=0.5, cost_high_fidelity=100.0, cost_low_fidelity=1.0, corr_treatment_surrogate=0.5
+            corr_surrogate_truth=0.5,
+            cost_high_fidelity=100.0,
+            cost_low_fidelity=1.0,
+            corr_treatment_surrogate=0.5,
         )
         assert mf_paradox.verdict == "refused"
 
@@ -199,21 +221,32 @@ class TestV014FrontierLeanTheorems:
 class TestHyFFAndMultiFidelity:
     def test_hyff_backend_conservative_forces_and_multifidelity_cv(self) -> None:
         assert "hyff" in dm.discover_mlip_backends()
+
         # Harmonic potential E = 0.5 * sum ||x||^2 -> exact conservative force F = -x
-        def harmonic_eval(zs: np.ndarray, xyz: np.ndarray, charge: int, spin: int) -> tuple[float, np.ndarray]:
+        def harmonic_eval(
+            zs: np.ndarray, xyz: np.ndarray, charge: int, spin: int
+        ) -> tuple[float, np.ndarray]:
             e = 0.5 * float(np.sum(xyz**2))
             f = -xyz.copy()
             return e, f
 
-        hyff = dm.HyFFBackend(variant="andante", spin_multiplicity=1, evaluator=harmonic_eval, units="kcal/mol")
-        zs = np.array([6, 7, 8, 78], dtype=np.int64)  # includes Pt (Z=78) from 83-element OMol25 table
-        xyz = np.array([[1.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, -1.5], [1.2, -0.5, 0.8]], dtype=np.float64)
+        hyff = dm.HyFFBackend(
+            variant="andante", spin_multiplicity=1, evaluator=harmonic_eval, units="kcal/mol"
+        )
+        zs = np.array(
+            [6, 7, 8, 78], dtype=np.int64
+        )  # includes Pt (Z=78) from 83-element OMol25 table
+        xyz = np.array(
+            [[1.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, -1.5], [1.2, -0.5, 0.8]], dtype=np.float64
+        )
         audit_ok = dm.audit_conservative_forces(hyff, zs, xyz)
         assert audit_ok.passed is True
         assert audit_ok.max_abs_error_kcal_mol_A < 1e-6
 
         # Non-conservative direct force field must FAIL the conservative-force audit!
-        def nonconservative_eval(zs: np.ndarray, xyz: np.ndarray, charge: int, spin: int) -> tuple[float, np.ndarray]:
+        def nonconservative_eval(
+            zs: np.ndarray, xyz: np.ndarray, charge: int, spin: int
+        ) -> tuple[float, np.ndarray]:
             return 0.5 * float(np.sum(xyz**2)), np.zeros_like(xyz)
 
         bad_hyff = dm.HyFFBackend(evaluator=nonconservative_eval, units="kcal/mol")
@@ -226,7 +259,12 @@ class TestHyFFAndMultiFidelity:
         high_p = 1.05 * low_p + rng.normal(0.0, 0.5, size=20)
         low_all = np.concatenate([low_p, rng.normal(-19.0, 4.0, size=200)])
         mf = dm.evaluate_multifidelity_mlip(
-            low_p, high_p, cost_low=1.0, cost_high=50.0, low_all=low_all, corr_treatment_surrogate=0.85
+            low_p,
+            high_p,
+            cost_low=1.0,
+            cost_high=50.0,
+            low_all=low_all,
+            corr_treatment_surrogate=0.85,
         )
         assert mf.certificate.verdict == "certified"
         assert mf.estimated_variance_reduction > 5.0
@@ -267,10 +305,14 @@ class TestPortfolioRefinerAndMultimodal:
         AllChem.EmbedMolecule(mol, randomSeed=42)
         mol_no_h = Chem.RemoveHs(mol)
         conf = mol_no_h.GetConformer()
-        ref_lig = np.array([list(conf.GetAtomPosition(i)) for i in range(mol_no_h.GetNumAtoms())], dtype=np.float64)
+        ref_lig = np.array(
+            [list(conf.GetAtomPosition(i)) for i in range(mol_no_h.GetNumAtoms())], dtype=np.float64
+        )
         # Cyclic atom permutation (60 deg ring symmetry!) gives naive RMSD > 1 A, sym RMSD == 0 A!
         pred_lig_sym = np.roll(ref_lig, shift=1, axis=0)
-        prot_ca = np.array([[8.0, 0.0, 0.0], [0.0, 8.0, 0.0], [0.0, 0.0, 8.0], [-8.0, 0.0, 0.0]], dtype=np.float64)
+        prot_ca = np.array(
+            [[8.0, 0.0, 0.0], [0.0, 8.0, 0.0], [0.0, 0.0, 8.0], [-8.0, 0.0, 0.0]], dtype=np.float64
+        )
 
         pb_ok = dm.evaluate_ligand_posebusters("c1ccccc1", pred_lig_sym, ref_lig, prot_ca, prot_ca)
         assert pb_ok.pocket_aligned_naive_rmsd_A > 1.0
@@ -280,7 +322,9 @@ class TestPortfolioRefinerAndMultimodal:
         assert pb_ok.posebusters_pose_success is True
 
         # Displaced valid benzene (15 A away) MUST pass pb_chemical_valid but FAIL posebusters_pose_success!
-        pb_far = dm.evaluate_ligand_posebusters("c1ccccc1", ref_lig + np.array([15.0, 0.0, 0.0]), ref_lig, prot_ca, prot_ca)
+        pb_far = dm.evaluate_ligand_posebusters(
+            "c1ccccc1", ref_lig + np.array([15.0, 0.0, 0.0]), ref_lig, prot_ca, prot_ca
+        )
         assert pb_far.pb_chemical_valid is True
         assert pb_far.rmsd_le_2A is False
         assert pb_far.posebusters_pose_success is False
@@ -332,12 +376,17 @@ class TestBoltzmannAndBindCraft:
         )
         assert ens.weight_collapsed is False
         assert ens.kish_ess > 3.0
-        assert ens.reweighted_observables["rg_A"]["boltzmann_mean"] < ens.reweighted_observables["rg_A"]["unweighted_mean"]
+        assert (
+            ens.reweighted_observables["rg_A"]["boltzmann_mean"]
+            < ens.reweighted_observables["rg_A"]["unweighted_mean"]
+        )
         assert ens.smc_ess_certificate.theorem_id == "feynman_kac_smc_barriers"
         assert ens.diversity_certificate.theorem_id == "ensemble_diversity_barriers"
 
         # Single ultra-low energy outlier collapses Kish ESS -> flagged immediately!
-        collapsed = dm.reweight_boltzmann_ensemble([-50.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+        collapsed = dm.reweight_boltzmann_ensemble(
+            [-50.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        )
         assert collapsed.weight_collapsed is True
         assert collapsed.kish_ess == pytest.approx(1.0, abs=1e-3)
 
@@ -355,7 +404,13 @@ class TestBoltzmannAndBindCraft:
         # Sole-blocker identification
         sb = dm.evaluate_bindcraft_filters(
             preset="peptide_relaxed",
-            metrics={"dG_separated": -12.0, "sc_value": 0.65, "dSASA_int": 500.0, "delta_unsat_hbonds": 9.0, "clashscore": 5.0},
+            metrics={
+                "dG_separated": -12.0,
+                "sc_value": 0.65,
+                "dSASA_int": 500.0,
+                "delta_unsat_hbonds": 9.0,
+                "clashscore": 5.0,
+            },
         )
         assert sb.passed is False
         assert sb.sole_blocker == "delta_unsat_hbonds"
@@ -395,14 +450,25 @@ class TestTranslationalAndMintFig:
 
         # Clinical PK window
         pk = dm.analyze_clinical_pk_window(
-            dose_mg=100.0, volume_L=10.0, half_life_h=12.0, dosing_interval_h=12.0, c_eff_mg_L=8.0, c_tox_mg_L=25.0, use_loading_dose=True
+            dose_mg=100.0,
+            volume_L=10.0,
+            half_life_h=12.0,
+            dosing_interval_h=12.0,
+            c_eff_mg_L=8.0,
+            c_tox_mg_L=25.0,
+            use_loading_dose=True,
         )
         assert pk.regimen_feasible is True
         assert pk.trajectory_conc_mg_L[0] == pytest.approx(pk.c_ss_peak_mg_L, rel=1e-4)
 
     def test_mint_publication_figure_and_tamper_detection(self, tmp_path: Path) -> None:
         pk = dm.analyze_clinical_pk_window(
-            dose_mg=100.0, volume_L=10.0, half_life_h=12.0, dosing_interval_h=12.0, c_eff_mg_L=8.0, c_tox_mg_L=25.0
+            dose_mg=100.0,
+            volume_L=10.0,
+            half_life_h=12.0,
+            dosing_interval_h=12.0,
+            c_eff_mg_L=8.0,
+            c_tox_mg_L=25.0,
         )
         payload = pk.to_dict()
 
@@ -425,7 +491,10 @@ class TestTranslationalAndMintFig:
             kind="pk_dosing_window",
             title="Multi-Dose Clinical PK Window",
             journal_style="nature_single",
-            caption_claims={"c_ss_peak_mg_L": round(pk.c_ss_peak_mg_L, 5), "tau_max_h": round(pk.tau_max_h, 4)},
+            caption_claims={
+                "c_ss_peak_mg_L": round(pk.c_ss_peak_mg_L, 5),
+                "tau_max_h": round(pk.tau_max_h, 4),
+            },
         )
         assert Path(rep.svg_path).is_file()
         assert Path(rep.png_path).is_file()
@@ -453,7 +522,14 @@ class TestV014OraclesMCPAndCLI:
         assert len(dm.ORACLE_REGISTRY) >= 10
         ob_pk = dm.run_domain_oracle(
             "clinical_pk_window",
-            config={"dose_mg": 100.0, "volume_L": 10.0, "half_life_h": 12.0, "dosing_interval_h": 12.0, "c_eff_mg_L": 8.0, "c_tox_mg_L": 25.0},
+            config={
+                "dose_mg": 100.0,
+                "volume_L": 10.0,
+                "half_life_h": 12.0,
+                "dosing_interval_h": 12.0,
+                "c_eff_mg_L": 8.0,
+                "c_tox_mg_L": 25.0,
+            },
         )
         assert ob_pk.passed is True
         assert dm.verify_oracle_bundle_digest(ob_pk) is True
@@ -490,14 +566,26 @@ class TestV014OraclesMCPAndCLI:
 
         r_pk = tb.call(
             "analyze_clinical_pk_window",
-            {"dose_mg": 100.0, "volume_L": 10.0, "half_life_h": 12.0, "dosing_interval_h": 12.0, "c_eff_mg_L": 8.0, "c_tox_mg_L": 25.0},
+            {
+                "dose_mg": 100.0,
+                "volume_L": 10.0,
+                "half_life_h": 12.0,
+                "dosing_interval_h": 12.0,
+                "c_eff_mg_L": 8.0,
+                "c_tox_mg_L": 25.0,
+            },
         )
         assert r_pk.ok is True and r_pk.data["regimen_feasible"] is True
 
-        r_bc = tb.call("evaluate_bindcraft_filters", {"pose_id": "ptc", "interface": "E_I", "preset": "peptide_relaxed"})
+        r_bc = tb.call(
+            "evaluate_bindcraft_filters",
+            {"pose_id": "ptc", "interface": "E_I", "preset": "peptide_relaxed"},
+        )
         assert r_bc.ok is True
 
-        r_bolt = tb.call("reweight_boltzmann_ensemble", {"energies_kcal_mol": [-10.0, -9.7, -9.5, -9.3]})
+        r_bolt = tb.call(
+            "reweight_boltzmann_ensemble", {"energies_kcal_mol": [-10.0, -9.7, -9.5, -9.3]}
+        )
         assert r_bolt.ok is True and r_bolt.data["weight_collapsed"] is False
 
         r_fig = tb.call(
@@ -515,7 +603,10 @@ class TestV014OraclesMCPAndCLI:
         r_ver = tb.call("verify_minted_figure", {"sidecar_path": r_fig.data["sidecar_path"]})
         assert r_ver.ok is True and r_ver.data["verified"] is True
 
-        r_fr = tb.call("certify_frontier_barrier", {"family": "flow_matching", "params": {"step_displacements": [1.0, 1.0, 1.0]}})
+        r_fr = tb.call(
+            "certify_frontier_barrier",
+            {"family": "flow_matching", "params": {"step_displacements": [1.0, 1.0, 1.0]}},
+        )
         assert r_fr.ok is True and r_fr.data["verdict"] == "certified"
 
     def test_v014_cli_commands(self, tmp_path: Path) -> None:
@@ -523,7 +614,22 @@ class TestV014OraclesMCPAndCLI:
 
         r_pk = runner.invoke(
             app,
-            ["pk-window", "--dose", "100", "--volume", "10", "--half-life", "12", "--tau", "12", "--c-eff", "8", "--c-tox", "25", "--json"],
+            [
+                "pk-window",
+                "--dose",
+                "100",
+                "--volume",
+                "10",
+                "--half-life",
+                "12",
+                "--tau",
+                "12",
+                "--c-eff",
+                "8",
+                "--c-tox",
+                "25",
+                "--json",
+            ],
         )
         assert r_pk.exit_code == 0, r_pk.output
         pk_data = json.loads(r_pk.output)
@@ -534,7 +640,18 @@ class TestV014OraclesMCPAndCLI:
 
         r_mint = runner.invoke(
             app,
-            ["mint-figure", str(data_file), "-o", str(tmp_path / "figs"), "--id", "cli_pk", "--kind", "pk_dosing_window", "--title", "CLI PK"],
+            [
+                "mint-figure",
+                str(data_file),
+                "-o",
+                str(tmp_path / "figs"),
+                "--id",
+                "cli_pk",
+                "--kind",
+                "pk_dosing_window",
+                "--title",
+                "CLI PK",
+            ],
         )
         assert r_mint.exit_code == 0, r_mint.output
         mint_out = json.loads(r_mint.output)
@@ -547,6 +664,9 @@ class TestV014OraclesMCPAndCLI:
         assert r_hla.exit_code == 0, r_hla.output
         assert json.loads(r_hla.output)["n_strong_hits"] >= 1
 
-        r_bc = runner.invoke(app, ["bindcraft-eval", str(PTC_PDB), "-i", "E_I", "--preset", "peptide_relaxed", "--json"])
+        r_bc = runner.invoke(
+            app,
+            ["bindcraft-eval", str(PTC_PDB), "-i", "E_I", "--preset", "peptide_relaxed", "--json"],
+        )
         assert r_bc.exit_code == 0, r_bc.output
         assert "metrics_evaluated" in json.loads(r_bc.output)

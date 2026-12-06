@@ -74,7 +74,9 @@ class TestAdversarialEdgeCases:
         # Empty selector must be handled cleanly (no-op, no crash)
         empty = dm.NoneSelector()
         assert empty.count(pep) == 0
-        out_opt = dm.DifferentiableOptimizeMover(mobile_selector=empty, optimizer="adam", steps=5).apply(pep)
+        out_opt = dm.DifferentiableOptimizeMover(
+            mobile_selector=empty, optimizer="adam", steps=5
+        ).apply(pep)
         assert torch.allclose(out_opt.coords, pep.coords, atol=1e-6)
         out_rb = dm.RigidBodyPerturbMover(selector=empty, seed=42).apply(pep)
         assert torch.allclose(out_rb.coords, pep.coords, atol=1e-6)

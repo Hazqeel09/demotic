@@ -62,7 +62,9 @@ class CampaignDossierReport:
             "decision": self.decision.to_dict(),
             "failure_attribution": self.failure_attribution.to_dict(),
             "cohort_reconciliation": (
-                self.cohort_reconciliation.to_dict() if self.cohort_reconciliation is not None else None
+                self.cohort_reconciliation.to_dict()
+                if self.cohort_reconciliation is not None
+                else None
             ),
             "spec_audit": self.spec_audit.to_dict() if self.spec_audit is not None else None,
             "artifact": self.artifact.to_dict(),
@@ -101,7 +103,9 @@ class CampaignDossierReport:
                 m_parts = []
                 for mname, md in list(d.draws.items())[:3]:
                     lo, hi = md.ci95
-                    m_parts.append(f"`{mname}`={md.median:.3f} [{lo:.3f}, {hi:.3f}] (n={md.n_draws})")
+                    m_parts.append(
+                        f"`{mname}`={md.median:.3f} [{lo:.3f}, {hi:.3f}] (n={md.n_draws})"
+                    )
                 lines.append(
                     f"| {idx} | `{d.uid}` | `{d.verdict}` | {d.min_draws_across_metrics} | "
                     f"{d.n_distinct_predictor_families} | {p_s} | {'; '.join(m_parts) or '-'} |"
@@ -109,7 +113,9 @@ class CampaignDossierReport:
         else:
             lines.append("*No designs currently meet shortlist criteria.*")
 
-        lines.extend(["", "## 2. Cohort Failure Attribution", "", self.failure_attribution.to_markdown()])
+        lines.extend(
+            ["", "## 2. Cohort Failure Attribution", "", self.failure_attribution.to_markdown()]
+        )
 
         if self.cohort_reconciliation is not None:
             lines.extend(
@@ -125,7 +131,9 @@ class CampaignDossierReport:
                 lines.append(f"- Difference: {diff}")
 
         if self.spec_audit is not None:
-            lines.extend(["", "## 4. Pre-Flight Specification Audit", "", self.spec_audit.to_markdown()])
+            lines.extend(
+                ["", "## 4. Pre-Flight Specification Audit", "", self.spec_audit.to_markdown()]
+            )
 
         if self.candidate_reports:
             lines.extend(["", "## 5. Detailed Candidate Evidence Reports", ""])
@@ -252,7 +260,9 @@ class CampaignDossierReport:
         )
 
 
-def _rank_shortlist_key(d: DesignResult, min_confirm_draws: int) -> tuple[int, float, int, int, str]:
+def _rank_shortlist_key(
+    d: DesignResult, min_confirm_draws: int
+) -> tuple[int, float, int, int, str]:
     """Rank confirmed multi-draw passes strictly ahead of unconfirmed 1-draw passes & near-misses."""
     if d.is_confirmed_pass(min_confirm_draws):
         tier = 0
@@ -324,7 +334,11 @@ def export_campaign_dossier(
     dossier_title = title or f"Demotic Campaign Review Dossier — {artifact.campaign_name}"
     prov = capture_provenance(
         input_sha256=hash_payload([artifact.campaign_name, list(shortlist), dec.action]),
-        parameters={"campaign_name": artifact.campaign_name, "n_designs": artifact.n_designs, "top_k": top_k},
+        parameters={
+            "campaign_name": artifact.campaign_name,
+            "n_designs": artifact.n_designs,
+            "top_k": top_k,
+        },
     )
 
     draft = CampaignDossierReport(

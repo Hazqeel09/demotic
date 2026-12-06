@@ -157,7 +157,13 @@ def test_toolbox_multi_turn_glass_box_agent_workflow(tmp_path: Path) -> None:
     # 4. Mutate -> Explain Diff
     r_mut = tb.call(
         "mutate_pose",
-        {"pose_id": "ubq", "target": "A:42", "new_aa": "A", "repack_radius": 5.0, "output_pose_id": "ubq_r42a"},
+        {
+            "pose_id": "ubq",
+            "target": "A:42",
+            "new_aa": "A",
+            "repack_radius": 5.0,
+            "output_pose_id": "ubq_r42a",
+        },
     )
     assert r_mut.ok and r_mut.pose_id == "ubq_r42a"
 
@@ -183,7 +189,9 @@ def test_toolbox_multi_turn_glass_box_agent_workflow(tmp_path: Path) -> None:
     # 6. Interface analysis on 2PTC
     r_ptc = tb.call("load_pose", {"path": str(PTC), "pose_id": "ptc"})
     assert r_ptc.ok
-    r_iface = tb.call("analyze_interface", {"pose_id": "ptc", "interface": "E_I", "pack_separated": False})
+    r_iface = tb.call(
+        "analyze_interface", {"pose_id": "ptc", "interface": "E_I", "pack_separated": False}
+    )
     assert r_iface.ok
     assert r_iface.data["sc_value"] > 0.70
 
@@ -209,7 +217,9 @@ def test_toolbox_ligand_and_alanine_scan() -> None:
     # Interface alanine scan (1BRS A_D)
     r_brs = tb.call("load_pose", {"path": str(BRS), "chains": ["A", "D"], "pose_id": "brs"})
     assert r_brs.ok
-    r_scan = tb.call("alanine_scan", {"pose_id": "brs", "interface": "A_D", "replicates": 1, "top_k": 5})
+    r_scan = tb.call(
+        "alanine_scan", {"pose_id": "brs", "interface": "A_D", "replicates": 1, "top_k": 5}
+    )
     assert r_scan.ok
     assert r_scan.data["n_scanned"] >= 20
     assert r_scan.data["n_hotspots"] >= 3
@@ -257,7 +267,9 @@ def test_mcp_server_protocol_and_stdio_roundtrip() -> None:
     # Build a full multi-message stdio session including notifications and protocol edge cases
     requests = [
         json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
-        json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}),  # must produce NO reply
+        json.dumps(
+            {"jsonrpc": "2.0", "method": "notifications/initialized"}
+        ),  # must produce NO reply
         json.dumps({"jsonrpc": "2.0", "id": 2, "method": "ping"}),
         json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/list"}),
         json.dumps(
@@ -265,7 +277,10 @@ def test_mcp_server_protocol_and_stdio_roundtrip() -> None:
                 "jsonrpc": "2.0",
                 "id": 4,
                 "method": "tools/call",
-                "params": {"name": "load_pose", "arguments": {"path": str(UBQ), "pose_id": "ubq_mcp"}},
+                "params": {
+                    "name": "load_pose",
+                    "arguments": {"path": str(UBQ), "pose_id": "ubq_mcp"},
+                },
             }
         ),
         json.dumps(

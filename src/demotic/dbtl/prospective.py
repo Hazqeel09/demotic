@@ -138,7 +138,9 @@ class ProspectiveStudyProtocol:
             eligibility_rules=tuple(str(x) for x in d.get("eligibility_rules", ())),
             analysis_plan=str(d.get("analysis_plan", "")),
             replicate_policy=d.get("replicate_policy", "primary_only"),
-            missingness_policy=str(d.get("missingness_policy", "report_both_overall_yield_and_assay_evaluable")),
+            missingness_policy=str(
+                d.get("missingness_policy", "report_both_overall_yield_and_assay_evaluable")
+            ),
             stopping_criteria=str(d.get("stopping_criteria", "")),
             software_version=str(d.get("software_version", _default_software_version())),
             model_version=str(d.get("model_version", "")),
@@ -250,20 +252,34 @@ class ProspectiveStudyReport:
                 "n_hits": self.n_hits,
             },
             "overall_process_yield": round(self.overall_process_yield, 4),
-            "overall_yield_ci95": [round(self.overall_yield_ci95[0], 4), round(self.overall_yield_ci95[1], 4)],
+            "overall_yield_ci95": [
+                round(self.overall_yield_ci95[0], 4),
+                round(self.overall_yield_ci95[1], 4),
+            ],
             "assay_evaluable_hit_rate": (
-                None if self.assay_evaluable_hit_rate is None else round(self.assay_evaluable_hit_rate, 4)
+                None
+                if self.assay_evaluable_hit_rate is None
+                else round(self.assay_evaluable_hit_rate, 4)
             ),
             "assay_evaluable_ci95": (
                 None
                 if self.assay_evaluable_ci95 is None
-                else [round(self.assay_evaluable_ci95[0], 4), round(self.assay_evaluable_ci95[1], 4)]
+                else [
+                    round(self.assay_evaluable_ci95[0], 4),
+                    round(self.assay_evaluable_ci95[1], 4),
+                ]
             ),
             "brier_score": None if self.brier_score is None else round(self.brier_score, 5),
-            "mean_predicted_prob": None if self.mean_predicted_prob is None else round(self.mean_predicted_prob, 4),
+            "mean_predicted_prob": None
+            if self.mean_predicted_prob is None
+            else round(self.mean_predicted_prob, 4),
             "roc_auc": None if self.roc_auc is None else round(self.roc_auc, 4),
-            "comparator_hit_rate": None if self.comparator_hit_rate is None else round(self.comparator_hit_rate, 4),
-            "lift_over_comparator": None if self.lift_over_comparator is None else round(self.lift_over_comparator, 4),
+            "comparator_hit_rate": None
+            if self.comparator_hit_rate is None
+            else round(self.comparator_hit_rate, 4),
+            "lift_over_comparator": None
+            if self.lift_over_comparator is None
+            else round(self.lift_over_comparator, 4),
             "n_primary_measurements": self.n_primary_measurements,
             "n_repeat_measurements": self.n_repeat_measurements,
             "n_deviations": self.n_deviations,
@@ -299,7 +315,9 @@ class ProspectiveStudyReport:
             )
         if self.brier_score is not None:
             auc_s = f"{self.roc_auc:.3f}" if self.roc_auc is not None else "n/a"
-            lines.append(f"- **Prospective Calibration:** Brier=`{self.brier_score:.4f}`, ROC-AUC=`{auc_s}`")
+            lines.append(
+                f"- **Prospective Calibration:** Brier=`{self.brier_score:.4f}`, ROC-AUC=`{auc_s}`"
+            )
         if self.n_deviations > 0:
             lines.extend(["", f"## 2. Protocol Deviations ({self.n_deviations})", ""])
             for dev in self.deviations:
@@ -356,9 +374,13 @@ class ProspectiveStudyManager:
                 "Record an append-only amendment instead of overwriting."
             )
         if not protocol.candidate_ids:
-            raise ProtocolViolationError("ProspectiveStudyProtocol requires at least one candidate_id.")
+            raise ProtocolViolationError(
+                "ProspectiveStudyProtocol requires at least one candidate_id."
+            )
         if len(set(protocol.candidate_ids)) != len(protocol.candidate_ids):
-            raise ProtocolViolationError("ProspectiveStudyProtocol candidate_ids must be unique (no duplicates).")
+            raise ProtocolViolationError(
+                "ProspectiveStudyProtocol candidate_ids must be unique (no duplicates)."
+            )
 
         cand_set = set(protocol.candidate_ids)
         missing_preds = [c for c in protocol.candidate_ids if c not in predicted_hit_probabilities]
@@ -386,7 +408,9 @@ class ProspectiveStudyManager:
         for cid in protocol.candidate_ids:
             pv = float(predicted_hit_probabilities[cid])
             if not np.isfinite(pv):
-                raise ProtocolViolationError(f"Predicted probability for {cid!r} must be finite, got {pv!r}.")
+                raise ProtocolViolationError(
+                    f"Predicted probability for {cid!r} must be finite, got {pv!r}."
+                )
             clean_preds[cid] = float(np.clip(pv, 0.0, 1.0))
 
         proto_dict = protocol.to_dict()
@@ -513,7 +537,10 @@ class ProspectiveStudyManager:
     ) -> ProtocolDeviation:
         """Record an append-only protocol amendment; refuses silently changing the sealed primary endpoint."""
         pkg = self.verify_integrity()
-        if new_primary_endpoint is not None and new_primary_endpoint != pkg["protocol"]["primary_endpoint"]:
+        if (
+            new_primary_endpoint is not None
+            and new_primary_endpoint != pkg["protocol"]["primary_endpoint"]
+        ):
             raise ProtocolViolationError(
                 f"Cannot alter sealed primary_endpoint {pkg['protocol']['primary_endpoint']!r} to "
                 f"{new_primary_endpoint!r} on registered study {pkg['study_id']!r}. "
@@ -756,7 +783,11 @@ class ProspectiveStudyManager:
                             else bool(agg_val <= ref_m.hit_threshold)
                         )
                     else:
-                        hits_q = [m.resolved_is_hit() for m in quant_obs if m.resolved_is_hit() is not None]
+                        hits_q = [
+                            m.resolved_is_hit()
+                            for m in quant_obs
+                            if m.resolved_is_hit() is not None
+                        ]
                         hit = (sum(1 for h in hits_q if h) * 2 >= len(hits_q)) if hits_q else None
                     chosen = ref_m
                 else:

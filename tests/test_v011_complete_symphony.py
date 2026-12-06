@@ -61,14 +61,24 @@ class TestComplete23LeanTheorems:
     def test_wyman_ph_switch_impossibility_and_optimality(self) -> None:
         # 1 site across pH 7.4 -> 6.0 (Delta pH = 1.4, r = 25.12): at 50% retention, S_max ~ 13.06
         cert_ok = dm.certify_wyman_ph_switch(
-            ph_high=7.4, ph_low=6.0, n_ionizable_sites=1, delta_pka=2.0, min_neutral_retention=0.5, target_switch_ratio=5.0
+            ph_high=7.4,
+            ph_low=6.0,
+            n_ionizable_sites=1,
+            delta_pka=2.0,
+            min_neutral_retention=0.5,
+            target_switch_ratio=5.0,
         )
         assert cert_ok.verdict == "certified"
         assert cert_ok.lean_module == "Formal/Biophysics/WymanLinkage.lean"
 
         # Requesting 100x switch from 1 site across Delta pH=1.4 is thermodynamically IMPOSSIBLE!
         cert_imp = dm.certify_wyman_ph_switch(
-            ph_high=7.4, ph_low=6.0, n_ionizable_sites=1, delta_pka=2.0, min_neutral_retention=0.5, target_switch_ratio=100.0
+            ph_high=7.4,
+            ph_low=6.0,
+            n_ionizable_sites=1,
+            delta_pka=2.0,
+            min_neutral_retention=0.5,
+            target_switch_ratio=100.0,
         )
         assert cert_imp.verdict == "impossible"
         assert cert_imp.metrics["min_sites_for_target"] == 2
@@ -147,7 +157,11 @@ class TestComplete23LeanTheorems:
 
         # Therapeutic window impossibility
         cert_win = dm.certify_drug_resistance(
-            hill_eff=1.0, hill_tox=1.0, eps_eff=0.10, delta_tox=0.10, observed_selectivity_ratio=10.0
+            hill_eff=1.0,
+            hill_tox=1.0,
+            eps_eff=0.10,
+            delta_tox=0.10,
+            observed_selectivity_ratio=10.0,
         )
         assert cert_win.verdict == "impossible"
         assert cert_win.metrics["min_selectivity_ratio"] == pytest.approx(81.0, abs=1e-4)
@@ -194,7 +208,9 @@ class TestComplete23LeanTheorems:
         assert c_under.metrics["min_replicates_k"] == 91
 
         # Default (arbitrary dependence) averages dependent e-values safely rather than multiplying
-        c_ev_safe = dm.certify_reliability_and_evalue(e_values=[2.0, 3.0, 4.0], alpha=Fraction(1, 20), n_peeks=3)
+        c_ev_safe = dm.certify_reliability_and_evalue(
+            e_values=[2.0, 3.0, 4.0], alpha=Fraction(1, 20), n_peeks=3
+        )
         assert c_ev_safe.metrics["anytime_valid_reject"] is False
         assert c_ev_safe.metrics["max_e_process"] == pytest.approx(3.0)
 
@@ -252,7 +268,9 @@ class TestPhase1SymphonyFixesAndMedicineUnblockers:
         # Collapsed single-sequence chain pLDDT (0-1 scale like Boltz-2: 0.52) MUST trigger fold-collapse fail!
         collapsed_plddt = np.full(ubq.n_residues, 0.52, dtype=np.float64)
         rep_col = doc.diagnose(ubq, plddt=collapsed_plddt)
-        assert any(g.name == "chain_fold_integrity_plddt" and g.status == "fail" for g in rep_col.gates)
+        assert any(
+            g.name == "chain_fold_integrity_plddt" and g.status == "fail" for g in rep_col.gates
+        )
         assert any("FOLD-COLLAPSE GUARDRAIL" in w for w in rep_col.warnings)
 
     def test_check_monomer_collapse_normalizes_boltz_0_to_1_plddt(self) -> None:
@@ -272,9 +290,13 @@ class TestPhase1SymphonyFixesAndMedicineUnblockers:
     def test_repair_spec_three_tier_precedence_and_ubiquitin_attractor_warning(self) -> None:
         ptc = dm.Pose.from_file(PTC, device="cpu")
         # Audit flags 65..85 aa overlapping 73..76 aa ubiquitin attractor; 50..64 aa does not
-        aud_bad = dm.audit_design_spec(ptc, required_epitope=["E:60", "E:61"], binder_length_range=(65, 85))
+        aud_bad = dm.audit_design_spec(
+            ptc, required_epitope=["E:60", "E:61"], binder_length_range=(65, 85)
+        )
         assert any(c.kind == "generative_attractor_overlap" for c in aud_bad.conflicts)
-        aud_ok = dm.audit_design_spec(ptc, required_epitope=["E:60", "E:61"], binder_length_range=(50, 64))
+        aud_ok = dm.audit_design_spec(
+            ptc, required_epitope=["E:60", "E:61"], binder_length_range=(50, 64)
+        )
         assert not any(c.kind == "generative_attractor_overlap" for c in aud_ok.conflicts)
 
         # True 3-tier precedence: hard_forbidden > required > soft forbidden_patches
@@ -350,8 +372,12 @@ class TestPhase3NativeCertificateWirings:
         rng = np.random.default_rng(7)
         s_pos = rng.normal(0.8, 0.08, 30)
         s_neg = rng.normal(0.2, 0.08, 30)
-        cal_a = dm.fit_score_calibrator(np.concatenate([s_pos, s_neg]), np.array([1] * 30 + [0] * 30))
-        cal_b = dm.fit_score_calibrator(np.concatenate([s_pos, s_neg]), np.array([1] * 30 + [0] * 30))
+        cal_a = dm.fit_score_calibrator(
+            np.concatenate([s_pos, s_neg]), np.array([1] * 30 + [0] * 30)
+        )
+        cal_b = dm.fit_score_calibrator(
+            np.concatenate([s_pos, s_neg]), np.array([1] * 30 + [0] * 30)
+        )
         crep = dm.aggregate_predictor_consensus(
             {"boltz": 0.82, "af3": 0.80},
             calibrators={"boltz": cal_a, "af3": cal_b},
@@ -361,7 +387,9 @@ class TestPhase3NativeCertificateWirings:
         assert crep.consensus_certificate.theorem_id == "consensus_scoring_barriers"
 
         # PrefilterLadder WCP importance weights + ConformalShift.lean certificate + NaN rejection
-        ladder = dm.PrefilterLadder([dm.PrefilterTier("score", lambda x: float(x), higher_is_better=True)])
+        ladder = dm.PrefilterLadder(
+            [dm.PrefilterTier("score", lambda x: float(x), higher_is_better=True)]
+        )
         pos = [0.7 + 0.01 * i for i in range(25)]
         neg = [0.2 + 0.01 * i for i in range(25)]
         cal_rep = ladder.calibrate(pos, neg, min_recall=0.90, importance_weights=[1.0] * 25)
@@ -384,12 +412,16 @@ class TestPhase3NativeCertificateWirings:
 
         # Sub-Gaussian draw monitor
         mon_g = dm.AnytimeSequentialMonitor(name="candidate_r02", alpha=0.05)
-        st_g = mon_g.update_subgaussian_draws([0.76, 0.77, 0.75, 0.78, 0.76, 0.77], null_threshold=0.70, sigma=0.04, alt_margin=0.06)
+        st_g = mon_g.update_subgaussian_draws(
+            [0.76, 0.77, 0.75, 0.78, 0.76, 0.77], null_threshold=0.70, sigma=0.04, alt_margin=0.06
+        )
         assert st_g.rejected_null is True
 
         # check_reproducibility attaches reliability_certificate
         rng = np.random.default_rng(11)
-        det = dm.check_reproducibility(lambda x: float(x + rng.normal(0.0, 0.05)), [0.2, 0.5, 0.8], n_repeats=4)
+        det = dm.check_reproducibility(
+            lambda x: float(x + rng.normal(0.0, 0.05)), [0.2, 0.5, 0.8], n_repeats=4
+        )
         assert det.reliability_certificate is not None
         assert det.reliability_certificate.theorem_id == "reliability_attenuation_barriers"
 
@@ -463,21 +495,31 @@ class TestCausalAutopilotAndToolSchemaParity:
 
         # 1. Every entry in proof_audit._TOOL_BY_CERT exists in AgentToolbox
         for cert_key, tool_name in _TOOL_BY_CERT.items():
-            assert tool_name in valid_tools, f"_TOOL_BY_CERT[{cert_key!r}] -> {tool_name!r} missing from AgentToolbox!"
+            assert tool_name in valid_tools, (
+                f"_TOOL_BY_CERT[{cert_key!r}] -> {tool_name!r} missing from AgentToolbox!"
+            )
 
         # 2. Every next_suggested_tools string in toolbox.py exists in AgentToolbox
-        tb_src = (pathlib.Path(__file__).parents[1] / "src/demotic/agent/toolbox.py").read_text(encoding="utf-8")
+        tb_src = (pathlib.Path(__file__).parents[1] / "src/demotic/agent/toolbox.py").read_text(
+            encoding="utf-8"
+        )
         for m in re.finditer(r"next_suggested_tools\s*=\s*\(([^)]*)\)", tb_src, re.S):
             for tname in re.findall(r"\"([a-z0-9_]+)\"", m.group(1)):
-                assert tname in valid_tools, f"Invalid next_suggested_tools entry {tname!r} in toolbox.py!"
+                assert tname in valid_tools, (
+                    f"Invalid next_suggested_tools entry {tname!r} in toolbox.py!"
+                )
 
         # 3. Every CampaignDecisionReport.next_tool_call tool exists AND every emitted argument is a valid schema property!
         states = [
             dm.CampaignDecisionState(spec_satisfiable=False),
-            dm.CampaignDecisionState(n_confirmed_pass=3, n_cross_family_verified=3, confirmed_hit_probs=(0.7, 0.7, 0.7)),
+            dm.CampaignDecisionState(
+                n_confirmed_pass=3, n_cross_family_verified=3, confirmed_hit_probs=(0.7, 0.7, 0.7)
+            ),
             dm.CampaignDecisionState(n_under_measured_pass_or_near=4, remaining_budget_usd=500.0),
             dm.CampaignDecisionState(n_repairable_packing_or_dev=3, remaining_budget_usd=500.0),
-            dm.CampaignDecisionState(n_designs_evaluated=24, n_confirmed_pass=1, remaining_budget_usd=500.0),
+            dm.CampaignDecisionState(
+                n_designs_evaluated=24, n_confirmed_pass=1, remaining_budget_usd=500.0
+            ),
             dm.CampaignDecisionState(consecutive_zero_yield_cohorts=3, remaining_budget_usd=500.0),
             dm.CampaignDecisionState(remaining_budget_usd=0.0),
         ]
@@ -489,27 +531,42 @@ class TestCausalAutopilotAndToolSchemaParity:
             assert isinstance(args, dict)
             allowed_props = set(mcp_schemas[tname].get("properties", {}).keys())
             for arg_k in args:
-                assert arg_k in allowed_props, f"decision.py emitted unknown arg {arg_k!r} for tool {tname!r}!"
+                assert arg_k in allowed_props, (
+                    f"decision.py emitted unknown arg {arg_k!r} for tool {tname!r}!"
+                )
 
     def test_new_mcp_tools_end_to_end(self) -> None:
         ws = AgentWorkspace(default_device="cpu")
         tb = AgentToolbox(ws)
         tb.call("load_pose", {"path": str(PTC), "pose_id": "ptc"})
 
-        r_reach = tb.call("check_epitope_reachability", {"pose_id": "ptc", "required_epitope": ["E:60", "E:61"], "n_directions": 32})
+        r_reach = tb.call(
+            "check_epitope_reachability",
+            {"pose_id": "ptc", "required_epitope": ["E:60", "E:61"], "n_directions": 32},
+        )
         assert r_reach.ok is True
         assert r_reach.data["n_required"] == 2
 
         r_rec = tb.call(
             "reconcile_chain_numbering",
-            {"reference_pose_id": "ptc", "query_pose_id": "ptc", "ref_chain": "E", "query_chain": "E", "labels_to_map": ["E:60"]},
+            {
+                "reference_pose_id": "ptc",
+                "query_pose_id": "ptc",
+                "ref_chain": "E",
+                "query_chain": "E",
+                "labels_to_map": ["E:60"],
+            },
         )
         assert r_rec.ok is True
         assert r_rec.data["remapped_labels"] == ["E:60"]
 
         r_any = tb.call(
             "certify_anytime_sequential",
-            {"cohort_pass_counts": [[0, 12], [5, 12]], "single_draw_icc": 0.09, "observed_replicates": 5},
+            {
+                "cohort_pass_counts": [[0, 12], [5, 12]],
+                "single_draw_icc": 0.09,
+                "observed_replicates": 5,
+            },
         )
         assert r_any.ok is True
         assert r_any.data["anytime_status"]["rejected_null"] is True
@@ -517,7 +574,11 @@ class TestCausalAutopilotAndToolSchemaParity:
 
         r_epi = tb.call(
             "certify_epistasis_and_resistance",
-            {"epistasis_fitness_values": [0.0, 2.0, 3.0, -2.0], "variant_scores": [0.8, 0.7, 0.1], "min_breadth_floor": 0.5},
+            {
+                "epistasis_fitness_values": [0.0, 2.0, 3.0, -2.0],
+                "variant_scores": [0.8, 0.7, 0.1],
+                "min_breadth_floor": 0.5,
+            },
         )
         assert r_epi.ok is True
         assert r_epi.data["epistasis_certificate"]["verdict"] == "refused"

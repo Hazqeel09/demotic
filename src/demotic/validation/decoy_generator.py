@@ -140,9 +140,8 @@ def _apply_mutations_and_repack(
         cloned.name = name
         return cloned, ()
 
-    can_use_seq_mover = (
-        not np.any(pose.ligand_mask)
-        and all(r.res_name in AA3_TO_AA1 for r in pose.residues)
+    can_use_seq_mover = not np.any(pose.ligand_mask) and all(
+        r.res_name in AA3_TO_AA1 for r in pose.residues
     )
     if can_use_seq_mover:
         # Single GPU call via MutateSequenceMover for canonical protein poses
@@ -259,9 +258,13 @@ def make_decoys(
         disulf_indices.add(dsb.res_j)
 
     target_chain_mask = ChainSelector(list(t_chains)).apply(pose)
-    target_all_idx = _canonical_protein_indices(pose, target_chain_mask, skip_indices=disulf_indices)
+    target_all_idx = _canonical_protein_indices(
+        pose, target_chain_mask, skip_indices=disulf_indices
+    )
     if not target_all_idx:
-        raise ValueError(f"No canonical mutable protein residues found in target chains {t_chains}.")
+        raise ValueError(
+            f"No canonical mutable protein residues found in target chains {t_chains}."
+        )
 
     # Surface or interface region on target chains
     if iface_mask is not None:
@@ -312,8 +315,13 @@ def make_decoys(
                         break
                 mut_map = dict(zip(movable, perm, strict=True))
                 dec_pose, muts = _apply_mutations_and_repack(
-                    pose, mut_map, sfxn=sfxn, repack=repack, repack_radius=repack_radius,
-                    seed=step_seed, name=decoy_name,
+                    pose,
+                    mut_map,
+                    sfxn=sfxn,
+                    repack=repack,
+                    repack_radius=repack_radius,
+                    seed=step_seed,
+                    name=decoy_name,
                 )
 
             elif kind == "surface_shuffle":
@@ -332,8 +340,13 @@ def make_decoys(
                         break
                 mut_map = dict(zip(movable, perm, strict=True))
                 dec_pose, muts = _apply_mutations_and_repack(
-                    pose, mut_map, sfxn=sfxn, repack=repack, repack_radius=repack_radius,
-                    seed=step_seed, name=decoy_name,
+                    pose,
+                    mut_map,
+                    sfxn=sfxn,
+                    repack=repack,
+                    repack_radius=repack_radius,
+                    seed=step_seed,
+                    name=decoy_name,
                 )
 
             elif kind == "chain_reverse":
@@ -344,7 +357,9 @@ def make_decoys(
                     ch_mask = ChainSelector([ch]).apply(pose)
                     ch_idx = [
                         idx
-                        for idx in _canonical_protein_indices(pose, ch_mask, skip_indices=disulf_indices)
+                        for idx in _canonical_protein_indices(
+                            pose, ch_mask, skip_indices=disulf_indices
+                        )
                         if AA3_TO_AA1[pose.residues[idx].res_name] not in {"P", "G"}
                     ]
                     if len(ch_idx) < 2:
@@ -356,8 +371,13 @@ def make_decoys(
                     for idx, aa in zip(ch_idx, rev_aas, strict=True):
                         mut_map[idx] = aa
                 dec_pose, muts = _apply_mutations_and_repack(
-                    pose, mut_map, sfxn=sfxn, repack=repack, repack_radius=repack_radius,
-                    seed=step_seed, name=decoy_name,
+                    pose,
+                    mut_map,
+                    sfxn=sfxn,
+                    repack=repack,
+                    repack_radius=repack_radius,
+                    seed=step_seed,
+                    name=decoy_name,
                 )
 
             elif kind == "greasy_interface":
@@ -376,13 +396,15 @@ def make_decoys(
                 # Mutate up to 60% (at least 3) polar interface sites to hydrophobic grease
                 n_mut = min(len(polar_sites), max(3, int(np.ceil(0.6 * len(polar_sites)))))
                 chosen = rng.choice(polar_sites, size=n_mut, replace=False).tolist()
-                mut_map = {
-                    int(idx): str(rng.choice(_GREASY_AAS))
-                    for idx in chosen
-                }
+                mut_map = {int(idx): str(rng.choice(_GREASY_AAS)) for idx in chosen}
                 dec_pose, muts = _apply_mutations_and_repack(
-                    pose, mut_map, sfxn=sfxn, repack=repack, repack_radius=repack_radius,
-                    seed=step_seed, name=decoy_name,
+                    pose,
+                    mut_map,
+                    sfxn=sfxn,
+                    repack=repack,
+                    repack_radius=repack_radius,
+                    seed=step_seed,
+                    name=decoy_name,
                 )
 
             elif kind == "charge_swap":
@@ -390,7 +412,8 @@ def make_decoys(
                 charged_sites = [
                     idx
                     for idx in focus_idx
-                    if AA3_TO_AA1.get(pose.residues[idx].res_name, "") in (_POS_TO_NEG | _NEG_TO_POS)
+                    if AA3_TO_AA1.get(pose.residues[idx].res_name, "")
+                    in (_POS_TO_NEG | _NEG_TO_POS)
                 ]
                 mut_map = {}
                 if charged_sites:
@@ -398,13 +421,23 @@ def make_decoys(
                         chosen_ch = charged_sites
                     else:
                         n_sub = max(2, int(round(len(charged_sites) * 0.75)))
-                        chosen_ch = [int(x) for x in rng.choice(charged_sites, size=n_sub, replace=False)]
+                        chosen_ch = [
+                            int(x) for x in rng.choice(charged_sites, size=n_sub, replace=False)
+                        ]
                     for idx in chosen_ch:
                         aa = AA3_TO_AA1[pose.residues[idx].res_name]
                         if aa in _POS_TO_NEG:
-                            mut_map[idx] = _POS_TO_NEG[aa] if rep_i % 2 == 0 else ("D" if _POS_TO_NEG[aa] == "E" else "E")
+                            mut_map[idx] = (
+                                _POS_TO_NEG[aa]
+                                if rep_i % 2 == 0
+                                else ("D" if _POS_TO_NEG[aa] == "E" else "E")
+                            )
                         elif aa in _NEG_TO_POS:
-                            mut_map[idx] = _NEG_TO_POS[aa] if rep_i % 2 == 0 else ("K" if _NEG_TO_POS[aa] == "R" else "R")
+                            mut_map[idx] = (
+                                _NEG_TO_POS[aa]
+                                if rep_i % 2 == 0
+                                else ("K" if _NEG_TO_POS[aa] == "R" else "R")
+                            )
                 # If no charged residues in focus region, introduce clashing like-charges on polar sites
                 if not mut_map:
                     polar_sites = [
@@ -414,12 +447,19 @@ def make_decoys(
                     ]
                     if polar_sites:
                         k_pick = min(4, len(polar_sites))
-                        picked = [int(x) for x in rng.choice(polar_sites, size=k_pick, replace=False)]
+                        picked = [
+                            int(x) for x in rng.choice(polar_sites, size=k_pick, replace=False)
+                        ]
                         for idx in picked:
                             mut_map[idx] = "E" if rep_i % 2 == 0 else "R"
                 dec_pose, muts = _apply_mutations_and_repack(
-                    pose, mut_map, sfxn=sfxn, repack=repack, repack_radius=repack_radius,
-                    seed=step_seed, name=decoy_name,
+                    pose,
+                    mut_map,
+                    sfxn=sfxn,
+                    repack=repack,
+                    repack_radius=repack_radius,
+                    seed=step_seed,
+                    name=decoy_name,
                 )
 
             elif kind == "rigid_body":
@@ -516,7 +556,9 @@ class PredictorSensitivityReport:
     mean_drop_by_depth: dict[int, float]  # positive drop = score worsened as expected!
     mean_drop_by_kind: dict[str, float]
     depth_monotonicity_spearman: float
-    single_mutant_insensitive: bool  # True if depth-1 barely moves while depth>=3 collapses (AF/Boltz artifact)
+    single_mutant_insensitive: (
+        bool  # True if depth-1 barely moves while depth>=3 collapses (AF/Boltz artifact)
+    )
     collapse_depth: int | None  # lowest depth whose mean drop >= collapse_threshold
     item_drops: list[dict[str, object]]
     provenance: ProvenanceStamp | None = None
@@ -544,7 +586,12 @@ def mutant_panel(
     *,
     interface: str | tuple[Sequence[str], Sequence[str]],
     depths: Sequence[int] = (1, 3),
-    kinds: Sequence[MutantPanelKind] = ("ala", "charge_reversal", "hydrophobic_knockout", "interface_scramble"),
+    kinds: Sequence[MutantPanelKind] = (
+        "ala",
+        "charge_reversal",
+        "hydrophobic_knockout",
+        "interface_scramble",
+    ),
     target_chains: Sequence[str] | None = None,
     interface_cutoff: float = 8.0,
     repack: bool = True,
@@ -553,7 +600,9 @@ def mutant_panel(
 ) -> list[MutantPanelItem]:
     """Generate a disulfide-safe progressive-depth interface mutant panel to test predictor sensitivity."""
     chains_a, chains_b = _parse_interface_spec(pose, interface)
-    t_chains = tuple(str(c) for c in target_chains) if target_chains is not None else tuple(chains_b)
+    t_chains = (
+        tuple(str(c) for c in target_chains) if target_chains is not None else tuple(chains_b)
+    )
 
     disulf: set[int] = set()
     for dsb in find_disulfides(pose):
@@ -589,8 +638,7 @@ def mutant_panel(
                     extra = [i for i in pool if i not in chosen]
                     chosen.extend(extra[: d_eff - len(chosen)])
                 mut_map = {
-                    i: charge_flip.get(AA3_TO_AA1[pose.residues[i].res_name], "E")
-                    for i in chosen
+                    i: charge_flip.get(AA3_TO_AA1[pose.residues[i].res_name], "E") for i in chosen
                 }
             elif kind == "hydrophobic_knockout":
                 hydros = [i for i in pool if AA3_TO_AA1[pose.residues[i].res_name] in hydro_set]

@@ -7,9 +7,12 @@ commercial profit-sharing above that threshold).
 
 Vendored Formal Proofs
 ----------------------
-- `src/demotic/theorems/lean_proofs/Formal/**` (68 Lean 4.34.1 / Mathlib proof modules)
-  Source: https://github.com/Hazqeel09/solved (commit 47d3a1e7ff1f03e7700b4a90c788c9b23171c387)
+- `src/demotic/theorems/lean_proofs/Formal/**` (68 theorem families across 76 upstream Lean 4.34.1 /
+  Mathlib proof modules + `DemoticInvariants.lean` = 77 `.lean` files, 693 theorems / 949 declarations)
+  Source: https://github.com/Hazqeel09/solved (commit fd7aec042333ac5f694fdd446dbb676ca7ca4889)
   License: MIT License.
+- Mathlib4 (`leanprover-community/mathlib4`, v4.34.1, referenced via `lakefile.toml` / `lake-manifest.json`
+  for upstream Lean 4 proof compilation; not vendored in wheel): Apache-2.0 License.
 
 Core Scientific Dependencies (installed separately, not vendored)
 -----------------------------------------------------------------

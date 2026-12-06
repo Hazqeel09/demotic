@@ -108,8 +108,8 @@ def _independent_published_formulas(
 @pytest.mark.parametrize(
     ("fixture_path", "chains", "iface", "pae_if_val", "plddt_val"),
     [
-        (PTC, None, "E_I", 3.5, 92.0),   # high-confidence crystal interface
-        (PTC, None, "E_I", 7.2, 78.0),   # borderline interface (catches Zhu 2023 constant bugs!)
+        (PTC, None, "E_I", 3.5, 92.0),  # high-confidence crystal interface
+        (PTC, None, "E_I", 7.2, 78.0),  # borderline interface (catches Zhu 2023 constant bugs!)
         (BRS, ["A", "D"], "A_D", 5.0, 85.0),
     ],
 )
@@ -155,7 +155,9 @@ def test_confidence_golden_regression_table(
 
     for key, expected in ref.items():
         actual = getattr(rep, key)
-        assert actual == pytest.approx(expected, abs=1e-6), f"Golden mismatch on {key}: {actual} vs {expected}"
+        assert actual == pytest.approx(expected, abs=1e-6), (
+            f"Golden mismatch on {key}: {actual} vs {expected}"
+        )
 
     # Explicit guard against wrong Zhu 2023 pDockQ2 constants (0.084 / 74.75 vs exact 0.075 / 84.733)
     if fixture_path == PTC and pae_if_val == 7.2:

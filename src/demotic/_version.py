@@ -1,3 +1,3 @@
 """Single-source package version for Demotic (Layer 0, zero imports)."""
 
-__version__ = "0.17.1"
+__version__ = "0.17.2"

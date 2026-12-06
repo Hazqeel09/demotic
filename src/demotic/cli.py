@@ -58,7 +58,9 @@ def score(
     structure: Annotated[Path, typer.Argument(help="Input PDB or mmCIF structure.")],
     chains: Annotated[str | None, typer.Option("--chains", help="Comma-separated chains.")] = None,
     device: Annotated[str, typer.Option("--device", help="auto, cuda, or cpu.")] = "auto",
-    openmm_check: Annotated[bool, typer.Option("--openmm", help="Also score with OpenMM AMBER/GBn2.")] = False,
+    openmm_check: Annotated[
+        bool, typer.Option("--openmm", help="Also score with OpenMM AMBER/GBn2.")
+    ] = False,
     json_out: Annotated[bool, typer.Option("--json", help="Emit JSON output.")] = False,
 ) -> None:
     """Evaluate all-atom Rosetta beta2016 (and optional OpenMM AMBER/GBn2) energy breakdown."""
@@ -91,7 +93,9 @@ def score(
     if openmm_check:
         omm_d = payload["openmm_gbn2"]
         if not isinstance(omm_d, dict):
-            raise RuntimeError(f"Expected dict for openmm_gbn2 payload, got {type(omm_d).__name__}.")
+            raise RuntimeError(
+                f"Expected dict for openmm_gbn2 payload, got {type(omm_d).__name__}."
+            )
         console.print(
             f"[bold green]OpenMM AMBER ff14SB + GBn2:[/bold green] "
             f"{omm_d['total_kcal_mol']:.2f} kcal/mol "
@@ -115,7 +119,9 @@ def relax(
     e_before = sfxn.score(pose)
 
     if engine.lower() == "fastrelax":
-        relaxed = dm.FastRelaxMover(sfxn, num_repeats=repeats, constrain_ca=constrain_ca).apply(pose)
+        relaxed = dm.FastRelaxMover(sfxn, num_repeats=repeats, constrain_ca=constrain_ca).apply(
+            pose
+        )
     elif engine.lower() == "openmm":
         relaxed = dm.OpenMMRelaxMover(
             solvent="gbn2",
@@ -136,7 +142,9 @@ def relax(
 @app.command()
 def interface(
     structure: Annotated[Path, typer.Argument(help="Input complex PDB or mmCIF.")],
-    partners: Annotated[str, typer.Option("-i", "--interface", help="Interface spec, e.g. 'A_B' or 'HL_A'.")],
+    partners: Annotated[
+        str, typer.Option("-i", "--interface", help="Interface spec, e.g. 'A_B' or 'HL_A'.")
+    ],
     pack_separated: Annotated[bool, typer.Option("--pack-separated/--no-pack-separated")] = True,
     replicates: Annotated[int, typer.Option("--replicates")] = 3,
     openmm_mmgbsa: Annotated[bool, typer.Option("--openmm-mmgbsa")] = False,
@@ -162,14 +170,28 @@ def interface(
     table.add_column("Value", justify="right", style="bold")
     table.add_row("dG_separated (REU)", f"{rep.dG_separated:.2f} ± {rep.dG_separated_std:.2f}")
     table.add_row("dG_cross (REU)", f"{rep.dG_cross:.2f}")
-    table.add_row("dSASA_int (A^2)", f"{rep.dSASA_int:.1f} (polar: {rep.dSASA_polar:.1f}, apolar: {rep.dSASA_hydrophobic:.1f})")
+    table.add_row(
+        "dSASA_int (A^2)",
+        f"{rep.dSASA_int:.1f} (polar: {rep.dSASA_polar:.1f}, apolar: {rep.dSASA_hydrophobic:.1f})",
+    )
     table.add_row("dG / dSASA * 100", f"{rep.dG_per_dSASA:.2f}")
-    table.add_row("Shape Complementarity (Sc)", f"{rep.sc_value:.4f} (median d={rep.sc_median_distance:.3f} A)")
-    table.add_row("Interface PackStat", f"{rep.interface_packstat:.3f} (global: {rep.packstat:.3f})")
-    table.add_row("Interface H-bonds", f"{rep.interface_hbonds} (energy: {rep.interface_hbond_energy:.2f} REU)")
+    table.add_row(
+        "Shape Complementarity (Sc)",
+        f"{rep.sc_value:.4f} (median d={rep.sc_median_distance:.3f} A)",
+    )
+    table.add_row(
+        "Interface PackStat", f"{rep.interface_packstat:.3f} (global: {rep.packstat:.3f})"
+    )
+    table.add_row(
+        "Interface H-bonds",
+        f"{rep.interface_hbonds} (energy: {rep.interface_hbond_energy:.2f} REU)",
+    )
     table.add_row("Delta Unsat H-bonds (dBUNS)", str(rep.delta_unsat_hbonds))
     table.add_row("Interface Salt Bridges", str(rep.interface_salt_bridges))
-    table.add_row("Interface Residues", f"{rep.interface_nres_a} + {rep.interface_nres_b} ({rep.interface_hydrophobicity_pct:.1f}% hydrophobic)")
+    table.add_row(
+        "Interface Residues",
+        f"{rep.interface_nres_a} + {rep.interface_nres_b} ({rep.interface_hydrophobicity_pct:.1f}% hydrophobic)",
+    )
     if rep.openmm_dG_mmgbsa_kcal_mol is not None:
         table.add_row("OpenMM MM-GBSA dG (kcal/mol)", f"{rep.openmm_dG_mmgbsa_kcal_mol:.2f}")
     console.print(table)
@@ -227,12 +249,18 @@ def validate(
     table.add_column("Metric", style="cyan")
     table.add_column("Value", justify="right", style="bold")
     table.add_row("Residues / Atoms", f"{rep.n_residues} / {rep.n_atoms}")
-    table.add_row("MolProbity Clashscore", f"{rep.clashscore:.2f} ({rep.n_clashes} clashes, max overlap {rep.max_clash_overlap:.2f} A)")
+    table.add_row(
+        "MolProbity Clashscore",
+        f"{rep.clashscore:.2f} ({rep.n_clashes} clashes, max overlap {rep.max_clash_overlap:.2f} A)",
+    )
     table.add_row("Ramachandran Favored", f"{rep.rama_favored_pct:.1f}%")
     table.add_row("Ramachandran Allowed", f"{rep.rama_allowed_pct:.1f}%")
     table.add_row("Ramachandran Outliers", f"{rep.rama_outlier_pct:.1f}%")
     table.add_row("Cis non-Pro peptides", str(rep.n_cis_nonpro))
-    table.add_row("Secondary Structure", f"H={rep.helix_pct:.1f}% E={rep.sheet_pct:.1f}% C={rep.coil_pct:.1f}%")
+    table.add_row(
+        "Secondary Structure",
+        f"H={rep.helix_pct:.1f}% E={rep.sheet_pct:.1f}% C={rep.coil_pct:.1f}%",
+    )
     console.print(table)
 
 
@@ -271,7 +299,9 @@ def dockq(
 @app.command()
 def ligand(
     structure: Annotated[Path, typer.Argument(help="Input protein-ligand mmCIF/PDB structure.")],
-    resname: Annotated[str | None, typer.Option("--ligand", help="Ligand 3-letter code (auto if omitted).")] = None,
+    resname: Annotated[
+        str | None, typer.Option("--ligand", help="Ligand 3-letter code (auto if omitted).")
+    ] = None,
     strain: Annotated[bool, typer.Option("--strain/--no-strain")] = True,
     device: Annotated[str, typer.Option("--device")] = "auto",
     json_out: Annotated[bool, typer.Option("--json")] = False,
@@ -283,13 +313,18 @@ def ligand(
         typer.echo(_dump_json(rep.to_dict()))
         return
 
-    table = Table(title=f"Ligand Analysis: {structure.name} ({rep.ligand_label}:{rep.ligand_resname})")
+    table = Table(
+        title=f"Ligand Analysis: {structure.name} ({rep.ligand_label}:{rep.ligand_resname})"
+    )
     table.add_column("Metric", style="cyan")
     table.add_column("Value", justify="right", style="bold")
     table.add_row("dG_cross / dG_separated (REU)", f"{rep.dG_cross:.2f} / {rep.dG_separated:.2f}")
     table.add_row("Ligand Efficiency (LE)", f"{rep.ligand_efficiency:.3f} REU/heavy")
     table.add_row("Ligand Strain (REU)", f"{rep.ligand_strain_reu:.2f}")
-    table.add_row("Buried SASA", f"{rep.ligand_buried_sasa:.1f} A^2 ({100.0 * rep.ligand_buried_fraction:.1f}%)")
+    table.add_row(
+        "Buried SASA",
+        f"{rep.ligand_buried_sasa:.1f} A^2 ({100.0 * rep.ligand_buried_fraction:.1f}%)",
+    )
     table.add_row("Shape Complementarity (Sc)", f"{rep.sc_value:.4f}")
     table.add_row(
         "PLIP Interactions",
@@ -325,9 +360,17 @@ def developability(
     table.add_column("Value", justify="right", style="bold")
     table.add_row("Net Charge / pI", f"{rep.net_charge:+.2f} / pI={rep.isoelectric_point:.2f}")
     table.add_row("SAP 5A (pos sum / max)", f"{rep.sap_positive_sum_5a:.2f} / {rep.sap_max_5a:.3f}")
-    table.add_row("SAP 10A (pos sum / max)", f"{rep.sap_positive_sum_10a:.2f} / {rep.sap_max_10a:.3f}")
-    table.add_row("Charge Patches 10A (+ / -)", f"{rep.max_positive_patch_10a:.2f} / {rep.max_negative_patch_10a:.2f}")
-    table.add_row("Chemical Liabilities (exposed high)", f"{len(rep.liabilities)} ({rep.n_exposed_high_risk_liabilities})")
+    table.add_row(
+        "SAP 10A (pos sum / max)", f"{rep.sap_positive_sum_10a:.2f} / {rep.sap_max_10a:.3f}"
+    )
+    table.add_row(
+        "Charge Patches 10A (+ / -)",
+        f"{rep.max_positive_patch_10a:.2f} / {rep.max_negative_patch_10a:.2f}",
+    )
+    table.add_row(
+        "Chemical Liabilities (exposed high)",
+        f"{len(rep.liabilities)} ({rep.n_exposed_high_risk_liabilities})",
+    )
     console.print(table)
 
 
@@ -416,12 +459,18 @@ def dock(
 @app.command()
 def diagnose(
     structure: Annotated[Path, typer.Argument(help="Input PDB/mmCIF structure.")],
-    partners: Annotated[str | None, typer.Option("-i", "--interface", help="Optional interface spec, e.g. 'E_I'.")] = None,
-    designable: Annotated[str | None, typer.Option("--designable", help="Comma-separated editable chain IDs.")] = None,
+    partners: Annotated[
+        str | None, typer.Option("-i", "--interface", help="Optional interface spec, e.g. 'E_I'.")
+    ] = None,
+    designable: Annotated[
+        str | None, typer.Option("--designable", help="Comma-separated editable chain IDs.")
+    ] = None,
     prepare_ligands: Annotated[bool, typer.Option("--ligand")] = False,
     chains: Annotated[str | None, typer.Option("--chains")] = None,
     device: Annotated[str, typer.Option("--device")] = "auto",
-    markdown_out: Annotated[Path | None, typer.Option("--markdown", help="Write Markdown diagnostic report.")] = None,
+    markdown_out: Annotated[
+        Path | None, typer.Option("--markdown", help="Write Markdown diagnostic report.")
+    ] = None,
     json_out: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
     """Glass-Box DesignDoctor: explain what works, root-cause every defect, and prioritize fixes."""
@@ -500,7 +549,9 @@ def repair(
 
 @app.command()
 def campaign(
-    structures: Annotated[list[Path], typer.Argument(help="Two or more candidate PDB/mmCIF files.")],
+    structures: Annotated[
+        list[Path], typer.Argument(help="Two or more candidate PDB/mmCIF files.")
+    ],
     partners: Annotated[str | None, typer.Option("-i", "--interface")] = None,
     chains: Annotated[str | None, typer.Option("--chains")] = None,
     device: Annotated[str, typer.Option("--device")] = "auto",
@@ -521,7 +572,9 @@ def campaign(
 
 @app.command()
 def mcp(
-    device: Annotated[str, typer.Option("--device", help="Default compute device: auto, cuda, or cpu.")] = "auto",
+    device: Annotated[
+        str, typer.Option("--device", help="Default compute device: auto, cuda, or cpu.")
+    ] = "auto",
     sandbox_root: Annotated[
         Path | None,
         typer.Option(
@@ -555,7 +608,9 @@ def mcp(
 def tools_schema(
     provider: Annotated[
         str,
-        typer.Option("--provider", "-p", help="Target schema format: mcp, openai, anthropic, or gemini."),
+        typer.Option(
+            "--provider", "-p", help="Target schema format: mcp, openai, anthropic, or gemini."
+        ),
     ] = "mcp",
 ) -> None:
     """Export Demotic's strict Pydantic agent tool schemas for MCP, OpenAI, Anthropic, or Gemini."""
@@ -578,8 +633,12 @@ def tools_schema(
 
 @app.command()
 def provenance(
-    structure: Annotated[Path | None, typer.Argument(help="Optional file to include SHA-256 fingerprint.")] = None,
-    strict_clean: Annotated[bool, typer.Option("--strict-clean", help="Fail if working tree has uncommitted edits.")] = False,
+    structure: Annotated[
+        Path | None, typer.Argument(help="Optional file to include SHA-256 fingerprint.")
+    ] = None,
+    strict_clean: Annotated[
+        bool, typer.Option("--strict-clean", help="Fail if working tree has uncommitted edits.")
+    ] = False,
     json_out: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
     """Emit Demotic cryptographic provenance stamp (commit, dirty flag, dirty files, versions)."""
@@ -601,7 +660,9 @@ def provenance(
 def ensemble(
     structure: Annotated[Path, typer.Argument(help="Input complex PDB/mmCIF.")],
     partners: Annotated[str, typer.Option("-i", "--interface", help="Interface spec, e.g. 'E_I'.")],
-    draws: Annotated[int, typer.Option("-n", "--draws", help="Number of independent packing draws.")] = 5,
+    draws: Annotated[
+        int, typer.Option("-n", "--draws", help="Number of independent packing draws.")
+    ] = 5,
     chains: Annotated[str | None, typer.Option("--chains")] = None,
     device: Annotated[str, typer.Option("--device")] = "auto",
     json_out: Annotated[bool, typer.Option("--json")] = False,
@@ -618,7 +679,9 @@ def ensemble(
 @app.command()
 def decoys(
     structure: Annotated[Path, typer.Argument(help="Reference positive PDB/mmCIF structure.")],
-    output_dir: Annotated[Path, typer.Option("-o", "--output-dir", help="Directory to write decoy PDB files.")],
+    output_dir: Annotated[
+        Path, typer.Option("-o", "--output-dir", help="Directory to write decoy PDB files.")
+    ],
     partners: Annotated[str | None, typer.Option("-i", "--interface")] = None,
     kinds: Annotated[
         str,
@@ -654,14 +717,28 @@ def decoys(
     if json_out:
         typer.echo(_dump_json(saved))
         return
-    console.print(f"[bold green]Generated {len(saved)} adversarial decoy(s)[/bold green] in {output_dir}")
+    console.print(
+        f"[bold green]Generated {len(saved)} adversarial decoy(s)[/bold green] in {output_dir}"
+    )
 
 
 @app.command()
 def triage(
     structure: Annotated[Path, typer.Argument(help="Input PDB/mmCIF structure file.")],
-    partners: Annotated[str | None, typer.Option("-i", "--interface", help="Interface split (auto-inferred on 2-chain/antibody complexes).")] = None,
-    prepare_ligands: Annotated[bool, typer.Option("--prepare-ligands", help="Parameterize small-molecule ligands with RosettaGenFF.")] = False,
+    partners: Annotated[
+        str | None,
+        typer.Option(
+            "-i",
+            "--interface",
+            help="Interface split (auto-inferred on 2-chain/antibody complexes).",
+        ),
+    ] = None,
+    prepare_ligands: Annotated[
+        bool,
+        typer.Option(
+            "--prepare-ligands", help="Parameterize small-molecule ligands with RosettaGenFF."
+        ),
+    ] = False,
     ph: Annotated[float, typer.Option("--ph")] = 7.4,
     device: Annotated[str, typer.Option("--device")] = "auto",
     json_out: Annotated[bool, typer.Option("--json")] = False,
@@ -692,7 +769,10 @@ def triage(
 @app.command()
 def antibody(
     structure: Annotated[Path, typer.Argument(help="Input antibody / VHH complex PDB or mmCIF.")],
-    epitope: Annotated[str | None, typer.Option("--epitope", help="Comma-separated epitope specs, e.g. 'C:45,C:48-52'.")] = None,
+    epitope: Annotated[
+        str | None,
+        typer.Option("--epitope", help="Comma-separated epitope specs, e.g. 'C:45,C:48-52'."),
+    ] = None,
     ph: Annotated[float, typer.Option("--ph")] = 7.4,
     device: Annotated[str, typer.Option("--device")] = "auto",
     json_out: Annotated[bool, typer.Option("--json")] = False,
@@ -710,7 +790,9 @@ def antibody(
 @app.command()
 def solvation(
     structure: Annotated[Path, typer.Argument(help="Input complex PDB or mmCIF.")],
-    partners: Annotated[str, typer.Option("-i", "--interface", help="Interface split, e.g. 'E_I' or 'HL_A'.")],
+    partners: Annotated[
+        str, typer.Option("-i", "--interface", help="Interface split, e.g. 'E_I' or 'HL_A'.")
+    ],
     grid_spacing: Annotated[float, typer.Option("--grid-spacing")] = 0.85,
     device: Annotated[str, typer.Option("--device")] = "auto",
     json_out: Annotated[bool, typer.Option("--json")] = False,
@@ -727,7 +809,9 @@ def solvation(
 @app.command("ph-switch")
 def ph_switch(
     structure: Annotated[Path, typer.Argument(help="Input complex PDB or mmCIF.")],
-    partners: Annotated[str, typer.Option("-i", "--interface", help="Interface split, e.g. 'A_D'.")],
+    partners: Annotated[
+        str, typer.Option("-i", "--interface", help="Interface split, e.g. 'A_D'.")
+    ],
     ph_high: Annotated[float, typer.Option("--ph-high")] = 7.4,
     ph_low: Annotated[float, typer.Option("--ph-low")] = 5.5,
     device: Annotated[str, typer.Option("--device")] = "auto",
@@ -749,7 +833,10 @@ def ph_switch(
 @app.command()
 def mlip(
     structure: Annotated[Path, typer.Argument(help="Input PDB or mmCIF structure.")],
-    partners: Annotated[str | None, typer.Option("-i", "--interface", help="Optional interface split for binding dG.")] = None,
+    partners: Annotated[
+        str | None,
+        typer.Option("-i", "--interface", help="Optional interface split for binding dG."),
+    ] = None,
     device: Annotated[str, typer.Option("--device")] = "auto",
     json_out: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
@@ -798,11 +885,28 @@ def route_assay(
 
 @app.command("audit-spec")
 def audit_spec(
-    structure: Annotated[Path, typer.Argument(help="Target antigen/receptor PDB or mmCIF structure.")],
-    required: Annotated[str, typer.Option("--required", help="Comma-separated required epitope labels (e.g. 'E:40-45,E:57').")] = "",
-    forbidden: Annotated[str, typer.Option("--forbidden", help="Comma-separated soft forbidden patch labels.")] = "",
-    hard_forbidden: Annotated[str, typer.Option("--hard-forbidden", help="Comma-separated hard-forbidden labels (glycans/catalytic sites; strict precedence over required).")] = "",
-    min_sep: Annotated[float, typer.Option("--min-sep", help="Minimum 3D heavy-atom separation (A).")] = 10.0,
+    structure: Annotated[
+        Path, typer.Argument(help="Target antigen/receptor PDB or mmCIF structure.")
+    ],
+    required: Annotated[
+        str,
+        typer.Option(
+            "--required", help="Comma-separated required epitope labels (e.g. 'E:40-45,E:57')."
+        ),
+    ] = "",
+    forbidden: Annotated[
+        str, typer.Option("--forbidden", help="Comma-separated soft forbidden patch labels.")
+    ] = "",
+    hard_forbidden: Annotated[
+        str,
+        typer.Option(
+            "--hard-forbidden",
+            help="Comma-separated hard-forbidden labels (glycans/catalytic sites; strict precedence over required).",
+        ),
+    ] = "",
+    min_sep: Annotated[
+        float, typer.Option("--min-sep", help="Minimum 3D heavy-atom separation (A).")
+    ] = 10.0,
     strict: Annotated[bool, typer.Option("--strict")] = False,
     device: Annotated[str, typer.Option("--device")] = "auto",
     json_out: Annotated[bool, typer.Option("--json")] = False,
@@ -833,8 +937,12 @@ def audit_spec(
 
 @app.command("validate-ref")
 def validate_ref(
-    structure: Annotated[Path, typer.Argument(help="Reference complex PDB/mmCIF structure (e.g. 2PTC.pdb).")],
-    partners: Annotated[str, typer.Option("-i", "--interface", help="Interface split, e.g. 'E_I'.")] = "E_I",
+    structure: Annotated[
+        Path, typer.Argument(help="Reference complex PDB/mmCIF structure (e.g. 2PTC.pdb).")
+    ],
+    partners: Annotated[
+        str, typer.Option("-i", "--interface", help="Interface split, e.g. 'E_I'.")
+    ] = "E_I",
     repeats: Annotated[int, typer.Option("--repeats", help="Timing repeats.")] = 3,
     device: Annotated[str, typer.Option("--device")] = "cpu",
     json_out: Annotated[bool, typer.Option("--json")] = False,
@@ -851,9 +959,16 @@ def validate_ref(
 @app.command("export-repro")
 def export_repro(
     structure: Annotated[Path, typer.Argument(help="Input PDB/mmCIF structure to bundle.")],
-    out_dir: Annotated[Path, typer.Option("-o", "--out", help="Output directory for Workflow Run RO-Crate package.")],
-    partners: Annotated[str | None, typer.Option("-i", "--interface", help="Optional interface split, e.g. 'E_I'.")] = "E_I",
-    name: Annotated[str, typer.Option("--name", help="Reproduction package name.")] = "demotic_repro",
+    out_dir: Annotated[
+        Path,
+        typer.Option("-o", "--out", help="Output directory for Workflow Run RO-Crate package."),
+    ],
+    partners: Annotated[
+        str | None, typer.Option("-i", "--interface", help="Optional interface split, e.g. 'E_I'.")
+    ] = "E_I",
+    name: Annotated[
+        str, typer.Option("--name", help="Reproduction package name.")
+    ] = "demotic_repro",
     device: Annotated[str, typer.Option("--device")] = "cpu",
     json_out: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
@@ -892,13 +1007,31 @@ def verify_repro(
 
 @app.command("repair-spec")
 def repair_spec(
-    structure: Annotated[Path, typer.Argument(help="Target antigen/receptor PDB or mmCIF structure.")],
-    required: Annotated[str, typer.Option("--required", help="Comma-separated required epitope labels.")] = "",
-    forbidden: Annotated[str, typer.Option("--forbidden", help="Comma-separated soft forbidden patch labels.")] = "",
-    hard_forbidden: Annotated[str, typer.Option("--hard-forbidden", help="Comma-separated hard-forbidden labels (strict precedence over required).")] = "",
-    min_sep: Annotated[float, typer.Option("--min-sep", help="Minimum 3D heavy-atom separation (A).")] = 10.0,
-    max_span: Annotated[float, typer.Option("--max-span", help="Maximum paratope diameter (A).")] = 32.0,
-    out_yaml: Annotated[Path | None, typer.Option("-o", "--out-yaml", help="Optional path to write repaired YAML.")] = None,
+    structure: Annotated[
+        Path, typer.Argument(help="Target antigen/receptor PDB or mmCIF structure.")
+    ],
+    required: Annotated[
+        str, typer.Option("--required", help="Comma-separated required epitope labels.")
+    ] = "",
+    forbidden: Annotated[
+        str, typer.Option("--forbidden", help="Comma-separated soft forbidden patch labels.")
+    ] = "",
+    hard_forbidden: Annotated[
+        str,
+        typer.Option(
+            "--hard-forbidden",
+            help="Comma-separated hard-forbidden labels (strict precedence over required).",
+        ),
+    ] = "",
+    min_sep: Annotated[
+        float, typer.Option("--min-sep", help="Minimum 3D heavy-atom separation (A).")
+    ] = 10.0,
+    max_span: Annotated[
+        float, typer.Option("--max-span", help="Maximum paratope diameter (A).")
+    ] = 32.0,
+    out_yaml: Annotated[
+        Path | None, typer.Option("-o", "--out-yaml", help="Optional path to write repaired YAML.")
+    ] = None,
     device: Annotated[str, typer.Option("--device")] = "cpu",
     json_out: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
@@ -926,8 +1059,12 @@ def repair_spec(
 @app.command("next-action")
 def next_action_cmd(
     artifact: Annotated[Path, typer.Argument(help="Path to a CanonicalCampaignArtifact JSON.")],
-    budget_usd: Annotated[float, typer.Option("--budget", help="Remaining compute budget (USD).")] = 1000.0,
-    spec_ok: Annotated[bool, typer.Option("--spec-ok/--spec-bad", help="Pre-flight spec satisfiability.")] = True,
+    budget_usd: Annotated[
+        float, typer.Option("--budget", help="Remaining compute budget (USD).")
+    ] = 1000.0,
+    spec_ok: Annotated[
+        bool, typer.Option("--spec-ok/--spec-bad", help="Pre-flight spec satisfiability.")
+    ] = True,
     json_out: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
     """Compute the optimal strategic next campaign action from a canonical campaign artifact."""
@@ -950,14 +1087,20 @@ def next_action_cmd(
 @app.command("export-dossier")
 def export_dossier_cmd(
     artifact: Annotated[Path, typer.Argument(help="Path to a CanonicalCampaignArtifact JSON.")],
-    out_dir: Annotated[Path, typer.Option("-o", "--out", help="Output directory for HTML/MD/JSON dossier.")],
+    out_dir: Annotated[
+        Path, typer.Option("-o", "--out", help="Output directory for HTML/MD/JSON dossier.")
+    ],
     top_k: Annotated[int, typer.Option("--top-k", help="Max shortlist candidates.")] = 10,
-    budget_usd: Annotated[float, typer.Option("--budget", help="Remaining compute budget (USD).")] = 1000.0,
+    budget_usd: Annotated[
+        float, typer.Option("--budget", help="Remaining compute budget (USD).")
+    ] = 1000.0,
     json_out: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
     """Export a unified HTML + Markdown + JSON campaign & shortlist review dossier."""
     art = dm.CanonicalCampaignArtifact.load(artifact)
-    rep = dm.export_campaign_dossier(art, out_dir=out_dir, top_k=top_k, remaining_budget_usd=budget_usd)
+    rep = dm.export_campaign_dossier(
+        art, out_dir=out_dir, top_k=top_k, remaining_budget_usd=budget_usd
+    )
     if json_out:
         typer.echo(_dump_json(rep.to_dict()))
         return
@@ -970,12 +1113,28 @@ def export_dossier_cmd(
 @app.command("glycan-shield")
 def glycan_shield_cmd(
     structure: Annotated[Path, typer.Argument(help="Target or complex PDB/mmCIF structure.")],
-    target_chains: Annotated[str, typer.Option("--target-chains", help="Comma-separated target chain IDs (default: all).")] = "",
-    binder_chains: Annotated[str, typer.Option("--binder-chains", help="Optional comma-separated binder chain IDs for clash check.")] = "",
-    explicit_sites: Annotated[str, typer.Option("--sites", help="Optional explicit glycosylated residue labels.")] = "",
-    core_radius: Annotated[float, typer.Option("--core-radius", help="Core sphere radius around Asn ND2 (A).")] = 10.0,
-    cone_length: Annotated[float, typer.Option("--cone-length", help="Forward cone length along CG->ND2 (A).")] = 16.0,
-    half_angle: Annotated[float, typer.Option("--half-angle", help="Forward cone half-angle (deg).")] = 55.0,
+    target_chains: Annotated[
+        str,
+        typer.Option("--target-chains", help="Comma-separated target chain IDs (default: all)."),
+    ] = "",
+    binder_chains: Annotated[
+        str,
+        typer.Option(
+            "--binder-chains", help="Optional comma-separated binder chain IDs for clash check."
+        ),
+    ] = "",
+    explicit_sites: Annotated[
+        str, typer.Option("--sites", help="Optional explicit glycosylated residue labels.")
+    ] = "",
+    core_radius: Annotated[
+        float, typer.Option("--core-radius", help="Core sphere radius around Asn ND2 (A).")
+    ] = 10.0,
+    cone_length: Annotated[
+        float, typer.Option("--cone-length", help="Forward cone length along CG->ND2 (A).")
+    ] = 16.0,
+    half_angle: Annotated[
+        float, typer.Option("--half-angle", help="Forward cone half-angle (deg).")
+    ] = 55.0,
     device: Annotated[str, typer.Option("--device")] = "cpu",
     json_out: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
@@ -1013,28 +1172,66 @@ def glycan_shield_cmd(
         return
     console.print(shield.to_markdown())
     if clash is not None:
-        console.print(f"[bold yellow]Binder Glycan Clash ({clash.verdict.upper()}):[/bold yellow] {clash.summary}")
+        console.print(
+            f"[bold yellow]Binder Glycan Clash ({clash.verdict.upper()}):[/bold yellow] {clash.summary}"
+        )
 
 
 @app.command("proof-audit")
 def proof_audit_cmd(
-    structure: Annotated[Path | None, typer.Option("--structure", help="Optional target PDB/mmCIF structure.")] = None,
-    required: Annotated[str, typer.Option("--required", help="Comma-separated required epitope labels.")] = "",
-    forbidden: Annotated[str, typer.Option("--forbidden", help="Comma-separated soft forbidden labels.")] = "",
-    hard_forbidden: Annotated[str, typer.Option("--hard-forbidden", help="Comma-separated hard-forbidden labels.")] = "",
-    n_designs: Annotated[int | None, typer.Option("--n-designs", help="Cohort size N for FWER draw audit.")] = None,
-    sigma_w: Annotated[float | None, typer.Option("--sigma-w", help="Within-design measurement noise std.")] = None,
-    margin: Annotated[float | None, typer.Option("--margin", help="Distance |mean - threshold|.")] = None,
-    observed_draws: Annotated[int | None, typer.Option("--observed-draws", help="Observed confirmation draws per design.")] = None,
-    p_hit: Annotated[float | None, typer.Option("--p-hit", help="Marginal per-design hit probability.")] = None,
-    rho: Annotated[float | None, typer.Option("--rho", help="Pairwise portfolio failure correlation.")] = None,
-    portfolio_k: Annotated[int | None, typer.Option("--portfolio-k", help="Synthesis budget k.")] = None,
-    target_hit_prob: Annotated[float | None, typer.Option("--target-hit-prob", help="Target P(>=1 hit).")] = None,
-    kd_ratio: Annotated[float | None, typer.Option("--kd-ratio", help="Single-site K_D(off)/K_D(on) ratio.")] = None,
+    structure: Annotated[
+        Path | None, typer.Option("--structure", help="Optional target PDB/mmCIF structure.")
+    ] = None,
+    required: Annotated[
+        str, typer.Option("--required", help="Comma-separated required epitope labels.")
+    ] = "",
+    forbidden: Annotated[
+        str, typer.Option("--forbidden", help="Comma-separated soft forbidden labels.")
+    ] = "",
+    hard_forbidden: Annotated[
+        str, typer.Option("--hard-forbidden", help="Comma-separated hard-forbidden labels.")
+    ] = "",
+    n_designs: Annotated[
+        int | None, typer.Option("--n-designs", help="Cohort size N for FWER draw audit.")
+    ] = None,
+    sigma_w: Annotated[
+        float | None, typer.Option("--sigma-w", help="Within-design measurement noise std.")
+    ] = None,
+    margin: Annotated[
+        float | None, typer.Option("--margin", help="Distance |mean - threshold|.")
+    ] = None,
+    observed_draws: Annotated[
+        int | None, typer.Option("--observed-draws", help="Observed confirmation draws per design.")
+    ] = None,
+    p_hit: Annotated[
+        float | None, typer.Option("--p-hit", help="Marginal per-design hit probability.")
+    ] = None,
+    rho: Annotated[
+        float | None, typer.Option("--rho", help="Pairwise portfolio failure correlation.")
+    ] = None,
+    portfolio_k: Annotated[
+        int | None, typer.Option("--portfolio-k", help="Synthesis budget k.")
+    ] = None,
+    target_hit_prob: Annotated[
+        float | None, typer.Option("--target-hit-prob", help="Target P(>=1 hit).")
+    ] = None,
+    kd_ratio: Annotated[
+        float | None, typer.Option("--kd-ratio", help="Single-site K_D(off)/K_D(on) ratio.")
+    ] = None,
     valency: Annotated[int, typer.Option("--valency", help="Current binder valency n.")] = 1,
-    proxy_std: Annotated[float | None, typer.Option("--proxy-std", help="Proxy error std for Goodhart risk.")] = None,
-    select_frac: Annotated[float | None, typer.Option("--select-frac", help="Top-alpha selection fraction.")] = None,
-    target_plddt: Annotated[float | None, typer.Option("--target-plddt", help="Optional target mean pLDDT (0-1 or 0-100) for fold-collapse guard.")] = None,
+    proxy_std: Annotated[
+        float | None, typer.Option("--proxy-std", help="Proxy error std for Goodhart risk.")
+    ] = None,
+    select_frac: Annotated[
+        float | None, typer.Option("--select-frac", help="Top-alpha selection fraction.")
+    ] = None,
+    target_plddt: Annotated[
+        float | None,
+        typer.Option(
+            "--target-plddt",
+            help="Optional target mean pLDDT (0-1 or 0-100) for fold-collapse guard.",
+        ),
+    ] = None,
     device: Annotated[str, typer.Option("--device")] = "cpu",
     json_out: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
@@ -1068,10 +1265,18 @@ def proof_audit_cmd(
 @app.command("reachability")
 def reachability_cmd(
     structure: Annotated[Path, typer.Argument(help="Target PDB/mmCIF structure.")],
-    required: Annotated[str, typer.Option("--required", help="Comma-separated required epitope labels/ranges.")],
-    explicit_sites: Annotated[str, typer.Option("--sites", help="Optional explicit N-glycan labels.")] = "",
-    contact_shell: Annotated[float, typer.Option("--shell", help="Fibonacci-sphere approach shell radius (A).")] = 6.0,
-    n_dirs: Annotated[int, typer.Option("--dirs", help="Number of Fibonacci directions per residue.")] = 64,
+    required: Annotated[
+        str, typer.Option("--required", help="Comma-separated required epitope labels/ranges.")
+    ],
+    explicit_sites: Annotated[
+        str, typer.Option("--sites", help="Optional explicit N-glycan labels.")
+    ] = "",
+    contact_shell: Annotated[
+        float, typer.Option("--shell", help="Fibonacci-sphere approach shell radius (A).")
+    ] = 6.0,
+    n_dirs: Annotated[
+        int, typer.Option("--dirs", help="Number of Fibonacci directions per residue.")
+    ] = 64,
     device: Annotated[str, typer.Option("--device")] = "cpu",
     json_out: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
@@ -1094,9 +1299,15 @@ def reachability_cmd(
 def reconcile_chains_cmd(
     reference: Annotated[Path, typer.Argument(help="Full-length reference target PDB/mmCIF.")],
     query: Annotated[Path, typer.Argument(help="Cropped/renumbered complex PDB/mmCIF.")],
-    ref_chain: Annotated[str | None, typer.Option("--ref-chain", help="Reference chain ID.")] = None,
-    query_chain: Annotated[str | None, typer.Option("--query-chain", help="Query chain ID.")] = None,
-    labels: Annotated[str, typer.Option("--labels", help="Comma-separated reference residue labels to remap.")] = "",
+    ref_chain: Annotated[
+        str | None, typer.Option("--ref-chain", help="Reference chain ID.")
+    ] = None,
+    query_chain: Annotated[
+        str | None, typer.Option("--query-chain", help="Query chain ID.")
+    ] = None,
+    labels: Annotated[
+        str, typer.Option("--labels", help="Comma-separated reference residue labels to remap.")
+    ] = "",
     device: Annotated[str, typer.Option("--device")] = "cpu",
     json_out: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
@@ -1118,12 +1329,27 @@ def reconcile_chains_cmd(
 
 @app.command("discover-epitopes")
 def discover_epitopes_cmd(
-    structure: Annotated[Path, typer.Argument(help="Target antigen/receptor PDB or mmCIF structure.")],
-    target_chains: Annotated[str, typer.Option("--target-chains", help="Optional comma-separated target chain IDs.")] = "",
-    hard_forbidden: Annotated[str, typer.Option("--hard-forbidden", help="Comma-separated hard-forbidden residue labels/ranges.")] = "",
-    explicit_sites: Annotated[str, typer.Option("--glycan-sites", help="Optional explicit N-glycan labels.")] = "",
-    patch_size: Annotated[int, typer.Option("--patch-size", help="Residues per discovered patch.")] = 8,
-    max_span: Annotated[float, typer.Option("--max-span", help="Max paratope CA-CA diameter (A).")] = 26.0,
+    structure: Annotated[
+        Path, typer.Argument(help="Target antigen/receptor PDB or mmCIF structure.")
+    ],
+    target_chains: Annotated[
+        str, typer.Option("--target-chains", help="Optional comma-separated target chain IDs.")
+    ] = "",
+    hard_forbidden: Annotated[
+        str,
+        typer.Option(
+            "--hard-forbidden", help="Comma-separated hard-forbidden residue labels/ranges."
+        ),
+    ] = "",
+    explicit_sites: Annotated[
+        str, typer.Option("--glycan-sites", help="Optional explicit N-glycan labels.")
+    ] = "",
+    patch_size: Annotated[
+        int, typer.Option("--patch-size", help="Residues per discovered patch.")
+    ] = 8,
+    max_span: Annotated[
+        float, typer.Option("--max-span", help="Max paratope CA-CA diameter (A).")
+    ] = 26.0,
     top_k: Annotated[int, typer.Option("--top-k", help="Number of top epitopes to discover.")] = 3,
     device: Annotated[str, typer.Option("--device")] = "cpu",
     json_out: Annotated[bool, typer.Option("--json")] = False,
@@ -1152,22 +1378,42 @@ def discover_epitopes_cmd(
 
 @app.command("plan-campaign")
 def plan_campaign_cmd(
-    structure: Annotated[Path, typer.Argument(help="Target antigen/receptor PDB or mmCIF structure.")],
-    required: Annotated[str, typer.Option("--required", help="Optional comma-separated required epitope labels (auto-discovered if omitted).")] = "",
-    forbidden: Annotated[str, typer.Option("--forbidden", help="Optional soft forbidden labels.")] = "",
-    hard_forbidden: Annotated[str, typer.Option("--hard-forbidden", help="Optional hard-forbidden labels.")] = "",
+    structure: Annotated[
+        Path, typer.Argument(help="Target antigen/receptor PDB or mmCIF structure.")
+    ],
+    required: Annotated[
+        str,
+        typer.Option(
+            "--required",
+            help="Optional comma-separated required epitope labels (auto-discovered if omitted).",
+        ),
+    ] = "",
+    forbidden: Annotated[
+        str, typer.Option("--forbidden", help="Optional soft forbidden labels.")
+    ] = "",
+    hard_forbidden: Annotated[
+        str, typer.Option("--hard-forbidden", help="Optional hard-forbidden labels.")
+    ] = "",
     n_designs: Annotated[int, typer.Option("--n-designs", help="Number of designs N.")] = 48,
     sigma_w: Annotated[float, typer.Option("--sigma-w", help="Within-design noise std.")] = 0.063,
-    threshold: Annotated[float, typer.Option("--threshold", help="Selection pass threshold.")] = 0.70,
+    threshold: Annotated[
+        float, typer.Option("--threshold", help="Selection pass threshold.")
+    ] = 0.70,
     margin: Annotated[float, typer.Option("--margin", help="True-positive margin.")] = 0.03,
-    modality: Annotated[str, typer.Option("--modality", help="miniprotein or vhh_nanobody.")] = "miniprotein",
-    single_draw_icc: Annotated[float | None, typer.Option("--icc", help="Optional single-draw ICC(1,1).")] = None,
+    modality: Annotated[
+        str, typer.Option("--modality", help="miniprotein or vhh_nanobody.")
+    ] = "miniprotein",
+    single_draw_icc: Annotated[
+        float | None, typer.Option("--icc", help="Optional single-draw ICC(1,1).")
+    ] = None,
     device: Annotated[str, typer.Option("--device")] = "cpu",
     json_out: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
     """Compile a complete designability-certified, compute-priced binder campaign plan BEFORE GPU."""
     if modality not in {"miniprotein", "vhh_nanobody"}:
-        raise typer.BadParameter(f"Unknown modality {modality!r}; expected 'miniprotein' or 'vhh_nanobody'.")
+        raise typer.BadParameter(
+            f"Unknown modality {modality!r}; expected 'miniprotein' or 'vhh_nanobody'."
+        )
     pose = dm.Pose.from_file(structure, device=device)
     plan = dm.compile_campaign_plan(
         pose,
@@ -1190,17 +1436,29 @@ def plan_campaign_cmd(
 @app.command("site-clearance")
 def site_clearance_cmd(
     structure: Annotated[Path, typer.Argument(help="Complex PDB or mmCIF structure.")],
-    target_chains: Annotated[str, typer.Option("--target-chains", help="Comma-separated target chain IDs.")],
-    binder_chains: Annotated[str, typer.Option("--binder-chains", help="Comma-separated binder chain IDs.")],
-    site: Annotated[str, typer.Option("--site", help="Optional comma-separated target site residue specs.")] = "",
-    forbidden: Annotated[str, typer.Option("--forbidden", help="Optional comma-separated forbidden residue specs.")] = "",
-    geometry_source: Annotated[str, typer.Option("--geometry-source", help="raw, relaxed, or crystal.")] = "raw",
+    target_chains: Annotated[
+        str, typer.Option("--target-chains", help="Comma-separated target chain IDs.")
+    ],
+    binder_chains: Annotated[
+        str, typer.Option("--binder-chains", help="Comma-separated binder chain IDs.")
+    ],
+    site: Annotated[
+        str, typer.Option("--site", help="Optional comma-separated target site residue specs.")
+    ] = "",
+    forbidden: Annotated[
+        str, typer.Option("--forbidden", help="Optional comma-separated forbidden residue specs.")
+    ] = "",
+    geometry_source: Annotated[
+        str, typer.Option("--geometry-source", help="raw, relaxed, or crystal.")
+    ] = "raw",
     device: Annotated[str, typer.Option("--device")] = "cpu",
     json_out: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
     """Audit element-aware Bondi VDW steric clearance & forbidden-patch contacts on a complex."""
     if geometry_source not in {"raw", "relaxed", "crystal"}:
-        raise typer.BadParameter(f"Unknown geometry_source {geometry_source!r}; expected raw, relaxed, or crystal.")
+        raise typer.BadParameter(
+            f"Unknown geometry_source {geometry_source!r}; expected raw, relaxed, or crystal."
+        )
     pose = dm.Pose.from_file(structure, device=device)
     rep = dm.check_site_steric_clearance(
         pose,
@@ -1218,9 +1476,19 @@ def site_clearance_cmd(
 
 @app.command("icc-variance")
 def icc_variance_cmd(
-    cohort_json: Annotated[Path, typer.Argument(help="JSON mapping design_id -> {seed_id: [draws...]} or design_id -> [draws...].")],
-    primary_floor: Annotated[float | None, typer.Option("--floor", help="Optional primary pass floor for convergence rate.")] = None,
-    target_reliability: Annotated[float, typer.Option("--target-reliability", help="Target Spearman-Brown reliability.")] = 0.90,
+    cohort_json: Annotated[
+        Path,
+        typer.Argument(
+            help="JSON mapping design_id -> {seed_id: [draws...]} or design_id -> [draws...]."
+        ),
+    ],
+    primary_floor: Annotated[
+        float | None,
+        typer.Option("--floor", help="Optional primary pass floor for convergence rate."),
+    ] = None,
+    target_reliability: Annotated[
+        float, typer.Option("--target-reliability", help="Target Spearman-Brown reliability.")
+    ] = 0.90,
     json_out: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
     """Decompose between-seed vs within-seed ICC(1) and cohort single_draw_icc with Searle F-CI & Lean-4 certificate."""
@@ -1242,19 +1510,35 @@ def icc_variance_cmd(
 def confirm_subset_cmd(
     candidates_json: Annotated[Path, typer.Argument(help="JSON list of Stage-1 candidate dicts.")],
     threshold: Annotated[float, typer.Option("--threshold", help="Target pass threshold.")] = 0.70,
-    sigma_w: Annotated[float | None, typer.Option("--sigma-w", help="Within-design noise std (auto-estimated if omitted).")] = None,
-    total_draws: Annotated[int, typer.Option("--total-draws", help="Target cumulative draws per selected candidate.")] = 8,
-    mode: Annotated[str, typer.Option("--mode", help="provisional_and_borderline, top_k, or explicit_subset.")] = "provisional_and_borderline",
-    include_ids: Annotated[str, typer.Option("--include", help="Comma-separated candidate IDs to include explicitly.")] = "",
-    exclude_ids: Annotated[str, typer.Option("--exclude", help="Comma-separated candidate IDs to exclude.")] = "",
+    sigma_w: Annotated[
+        float | None,
+        typer.Option("--sigma-w", help="Within-design noise std (auto-estimated if omitted)."),
+    ] = None,
+    total_draws: Annotated[
+        int, typer.Option("--total-draws", help="Target cumulative draws per selected candidate.")
+    ] = 8,
+    mode: Annotated[
+        str, typer.Option("--mode", help="provisional_and_borderline, top_k, or explicit_subset.")
+    ] = "provisional_and_borderline",
+    include_ids: Annotated[
+        str, typer.Option("--include", help="Comma-separated candidate IDs to include explicitly.")
+    ] = "",
+    exclude_ids: Annotated[
+        str, typer.Option("--exclude", help="Comma-separated candidate IDs to exclude.")
+    ] = "",
     max_candidates: Annotated[int | None, typer.Option("--max-candidates")] = None,
     max_per_target: Annotated[int | None, typer.Option("--max-per-target")] = None,
-    manifest_out: Annotated[Path | None, typer.Option("-o", "--manifest-out", help="Optional path to write Stage-2 JSON manifest.")] = None,
+    manifest_out: Annotated[
+        Path | None,
+        typer.Option("-o", "--manifest-out", help="Optional path to write Stage-2 JSON manifest."),
+    ] = None,
     json_out: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
     """Select a chosen/provisional Stage-2 confirmation subset, allocate disjoint seeds, and emit a portable manifest."""
     if mode not in {"provisional_and_borderline", "top_k", "explicit_subset"}:
-        raise typer.BadParameter(f"Unknown mode {mode!r}; expected provisional_and_borderline, top_k, or explicit_subset.")
+        raise typer.BadParameter(
+            f"Unknown mode {mode!r}; expected provisional_and_borderline, top_k, or explicit_subset."
+        )
     raw_list = json.loads(candidates_json.read_text(encoding="utf-8"))
     if not isinstance(raw_list, list):
         raise typer.BadParameter("candidates_json must contain a JSON list of candidate objects.")
@@ -1290,7 +1574,10 @@ def confirm_subset_cmd(
 
 @app.command("capabilities")
 def capabilities_cmd(
-    include_schemas: Annotated[bool, typer.Option("--include-schemas", help="Include full JSON schemas for all 98 MCP tools.")] = False,
+    include_schemas: Annotated[
+        bool,
+        typer.Option("--include-schemas", help="Include full JSON schemas for all 98 MCP tools."),
+    ] = False,
 ) -> None:
     """Emit Demotic's SHA-256-fingerprinted machine-readable capability manifest (for DeepSeek & ARAH)."""
     tb = dm.AgentToolbox(dm.AgentWorkspace(default_device="cpu"))
@@ -1300,7 +1587,9 @@ def capabilities_cmd(
 @app.command("project-kinematics")
 def project_kinematics_cmd(
     structure: Annotated[Path, typer.Argument(help="Input PDB or mmCIF structure.")],
-    output: Annotated[Path | None, typer.Option("-o", "--output", help="Optional output PDB/mmCIF path.")] = None,
+    output: Annotated[
+        Path | None, typer.Option("-o", "--output", help="Optional output PDB/mmCIF path.")
+    ] = None,
     n_iters: Annotated[int, typer.Option("--iters", help="POCS/SHAKE-RATTLE iterations.")] = 12,
     device: Annotated[str, typer.Option("--device")] = "cpu",
     json_out: Annotated[bool, typer.Option("--json")] = False,
@@ -1318,16 +1607,27 @@ def project_kinematics_cmd(
 
 @app.command("run-oracle")
 def run_oracle_cmd(
-    oracle_id: Annotated[str, typer.Argument(help="Oracle ID (any of the 14 keys in ORACLE_REGISTRY, e.g. backbone_kinematics, bindcraft_filters, orthogonal_selector, preregistered_comparison, virtual_cell_codesign).")],
-    structure: Annotated[Path | None, typer.Option("--structure", help="Optional PDB/mmCIF structure.")] = None,
-    config_json: Annotated[str, typer.Option("--config", help="Optional JSON object with oracle parameters.")] = "{}",
+    oracle_id: Annotated[
+        str,
+        typer.Argument(
+            help="Oracle ID (any of the 14 keys in ORACLE_REGISTRY, e.g. backbone_kinematics, bindcraft_filters, orthogonal_selector, preregistered_comparison, virtual_cell_codesign)."
+        ),
+    ],
+    structure: Annotated[
+        Path | None, typer.Option("--structure", help="Optional PDB/mmCIF structure.")
+    ] = None,
+    config_json: Annotated[
+        str, typer.Option("--config", help="Optional JSON object with oracle parameters.")
+    ] = "{}",
     sealed_holdout: Annotated[bool, typer.Option("--sealed-holdout")] = False,
     seed: Annotated[int, typer.Option("--seed")] = 42,
     device: Annotated[str, typer.Option("--device")] = "cpu",
 ) -> None:
     """Execute a registered Demotic domain oracle and emit a SHA-256-sealed ARAH-compatible JSON evidence bundle."""
     if oracle_id not in dm.ORACLE_REGISTRY:
-        raise typer.BadParameter(f"Unknown oracle_id {oracle_id!r}; expected one of {sorted(dm.ORACLE_REGISTRY)}.")
+        raise typer.BadParameter(
+            f"Unknown oracle_id {oracle_id!r}; expected one of {sorted(dm.ORACLE_REGISTRY)}."
+        )
     cfg = json.loads(config_json)
     if not isinstance(cfg, dict):
         raise typer.BadParameter("--config must be a JSON object.")
@@ -1345,7 +1645,9 @@ def run_oracle_cmd(
 @app.command("counterfactuals")
 def counterfactuals_cmd(
     structure: Annotated[Path, typer.Argument(help="Complex PDB or mmCIF structure.")],
-    partners: Annotated[str, typer.Option("-i", "--interface", help="Interface split spec, e.g. 'E_I'.")],
+    partners: Annotated[
+        str, typer.Option("-i", "--interface", help="Interface split spec, e.g. 'E_I'.")
+    ],
     top_k: Annotated[int, typer.Option("--top-k")] = 8,
     device: Annotated[str, typer.Option("--device")] = "cpu",
     json_out: Annotated[bool, typer.Option("--json")] = False,
@@ -1362,9 +1664,18 @@ def counterfactuals_cmd(
 @app.command("refine-portfolio")
 def refine_portfolio_cmd(
     structure: Annotated[Path, typer.Argument(help="Input PDB/mmCIF/.cif.gz structure.")],
-    output: Annotated[Path | None, typer.Option("-o", "--output", help="Optional output structure path.")] = None,
-    include_openmm: Annotated[bool, typer.Option("--openmm", help="Include AMBER ff14SB/GBn2 heavy-atom restrained arm.")] = False,
-    allow_breaks: Annotated[bool, typer.Option("--allow-breaks", help="Allow loading severely distorted backbones prior to repair.")] = False,
+    output: Annotated[
+        Path | None, typer.Option("-o", "--output", help="Optional output structure path.")
+    ] = None,
+    include_openmm: Annotated[
+        bool, typer.Option("--openmm", help="Include AMBER ff14SB/GBn2 heavy-atom restrained arm.")
+    ] = False,
+    allow_breaks: Annotated[
+        bool,
+        typer.Option(
+            "--allow-breaks", help="Allow loading severely distorted backbones prior to repair."
+        ),
+    ] = False,
     device: Annotated[str, typer.Option("--device")] = "cpu",
     json_out: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
@@ -1381,9 +1692,17 @@ def refine_portfolio_cmd(
 
 @app.command("hla-screen")
 def hla_screen_cmd(
-    sequence_or_path: Annotated[str, typer.Argument(help="1-letter sequence OR path to PDB/mmCIF structure.")],
-    chain: Annotated[str | None, typer.Option("--chain", help="Optional chain ID when screening a structure file.")] = None,
-    protected: Annotated[str, typer.Option("--protected", help="Comma-separated 1-based protected hotspot positions.")] = "",
+    sequence_or_path: Annotated[
+        str, typer.Argument(help="1-letter sequence OR path to PDB/mmCIF structure.")
+    ],
+    chain: Annotated[
+        str | None,
+        typer.Option("--chain", help="Optional chain ID when screening a structure file."),
+    ] = None,
+    protected: Annotated[
+        str,
+        typer.Option("--protected", help="Comma-separated 1-based protected hotspot positions."),
+    ] = "",
     json_out: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
     """Screen a designed binder across 11 global MHC-I/II HLA supertypes with de-immunization proposals."""
@@ -1401,11 +1720,19 @@ def hla_screen_cmd(
 def pk_window_cmd(
     dose_mg: Annotated[float, typer.Option("--dose", help="Maintenance dose D (mg).")],
     volume_L: Annotated[float, typer.Option("--volume", help="Distribution volume V (L).")],
-    half_life_h: Annotated[float, typer.Option("--half-life", help="Elimination half-life t_1/2 (h).")],
+    half_life_h: Annotated[
+        float, typer.Option("--half-life", help="Elimination half-life t_1/2 (h).")
+    ],
     tau_h: Annotated[float, typer.Option("--tau", help="Dosing interval tau (h).")],
-    c_eff: Annotated[float, typer.Option("--c-eff", help="Minimum effective trough concentration (mg/L).")],
-    c_tox: Annotated[float, typer.Option("--c-tox", help="Maximum tolerated peak concentration (mg/L).")],
-    loading: Annotated[bool, typer.Option("--loading-dose", help="Apply exact day-1 loading dose.")] = False,
+    c_eff: Annotated[
+        float, typer.Option("--c-eff", help="Minimum effective trough concentration (mg/L).")
+    ],
+    c_tox: Annotated[
+        float, typer.Option("--c-tox", help="Maximum tolerated peak concentration (mg/L).")
+    ],
+    loading: Annotated[
+        bool, typer.Option("--loading-dose", help="Apply exact day-1 loading dose.")
+    ] = False,
     json_out: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
     """Simulate multi-dose 1-compartment clinical PK window & Lean-4 PKCompartment.lean tau_max wall."""
@@ -1427,8 +1754,16 @@ def pk_window_cmd(
 @app.command("bindcraft-eval")
 def bindcraft_eval_cmd(
     structure: Annotated[Path, typer.Argument(help="Complex PDB/mmCIF structure.")],
-    partners: Annotated[str, typer.Option("-i", "--interface", help="Interface split spec, e.g. 'E_I'.")],
-    preset: Annotated[str, typer.Option("--preset", help="Preset: miniprotein_default, peptide_strict, peptide_relaxed, challenging_glycoprotein, antibody_vhh.")] = "miniprotein_default",
+    partners: Annotated[
+        str, typer.Option("-i", "--interface", help="Interface split spec, e.g. 'E_I'.")
+    ],
+    preset: Annotated[
+        str,
+        typer.Option(
+            "--preset",
+            help="Preset: miniprotein_default, peptide_strict, peptide_relaxed, challenging_glycoprotein, antibody_vhh.",
+        ),
+    ] = "miniprotein_default",
     device: Annotated[str, typer.Option("--device")] = "cpu",
     json_out: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
@@ -1444,9 +1779,18 @@ def bindcraft_eval_cmd(
 @app.command("mint-figure")
 def mint_figure_cmd(
     data_json: Annotated[Path, typer.Argument(help="Input JSON artifact file to plot.")],
-    output_dir: Annotated[Path, typer.Option("-o", "--output-dir", help="Output directory for SVG, PNG, and .mint.json.")],
+    output_dir: Annotated[
+        Path,
+        typer.Option("-o", "--output-dir", help="Output directory for SVG, PNG, and .mint.json."),
+    ],
     figure_id: Annotated[str, typer.Option("--id", help="Figure stem ID.")],
-    kind: Annotated[str, typer.Option("--kind", help="Chart type: pareto_front, calibration_reliability, boltzmann_landscape, pk_dosing_window, benchmark_shootout, hla_immunogenicity_profile.")],
+    kind: Annotated[
+        str,
+        typer.Option(
+            "--kind",
+            help="Chart type: pareto_front, calibration_reliability, boltzmann_landscape, pk_dosing_window, benchmark_shootout, hla_immunogenicity_profile.",
+        ),
+    ],
     title: Annotated[str, typer.Option("--title", help="Figure title.")],
     style: Annotated[str, typer.Option("--style")] = "nature_single",
 ) -> None:
@@ -1477,15 +1821,25 @@ def verify_figure_cmd(
 
 @app.command("rerank")
 def rerank_cmd(
-    structures: Annotated[list[Path], typer.Argument(help="Two or more candidate PDB/mmCIF/.cif.gz structures to rerank.")],
-    interface: Annotated[str | None, typer.Option("-i", "--interface", help="Optional complex interface split, e.g. 'E_I'.")] = None,
-    openmm: Annotated[bool, typer.Option("--openmm", help="Include OpenMM AMBER/GBn2 per-residue energy.")] = False,
+    structures: Annotated[
+        list[Path],
+        typer.Argument(help="Two or more candidate PDB/mmCIF/.cif.gz structures to rerank."),
+    ],
+    interface: Annotated[
+        str | None,
+        typer.Option("-i", "--interface", help="Optional complex interface split, e.g. 'E_I'."),
+    ] = None,
+    openmm: Annotated[
+        bool, typer.Option("--openmm", help="Include OpenMM AMBER/GBn2 per-residue energy.")
+    ] = False,
     device: Annotated[str, typer.Option("--device")] = "cpu",
     json_out: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
     """Rerank multi-model structural candidates using Demotic's orthogonal all-atom physics stream."""
     cands = {p.stem: p for p in structures}
-    rep = dm.rerank_multimodel_candidates(cands, interface=interface, use_openmm=openmm, device=device)
+    rep = dm.rerank_multimodel_candidates(
+        cands, interface=interface, use_openmm=openmm, device=device
+    )
     if json_out:
         typer.echo(_dump_json(rep.to_dict()))
         return
@@ -1494,7 +1848,12 @@ def rerank_cmd(
 
 @app.command("preregister-eval")
 def preregister_eval_cmd(
-    spec_json: Annotated[Path, typer.Argument(help="JSON file with panel_name, case_ids, conditions, baseline_scores, and candidate_scores.")],
+    spec_json: Annotated[
+        Path,
+        typer.Argument(
+            help="JSON file with panel_name, case_ids, conditions, baseline_scores, and candidate_scores."
+        ),
+    ],
 ) -> None:
     """Run condition-parity, exposure-safe, CRN + Le Cam/Fano pre-registered benchmark evaluation."""
     raw = json.loads(spec_json.read_text(encoding="utf-8"))
@@ -1519,15 +1878,22 @@ def preregister_eval_cmd(
 @app.command("electrostatics")
 def electrostatics_cmd(
     structure: Annotated[Path, typer.Argument(help="Input PDB/mmCIF/.cif.gz structure.")],
-    interface: Annotated[str | None, typer.Option("-i", "--interface", help="Optional complex interface split, e.g. 'E_I'.")] = None,
+    interface: Annotated[
+        str | None,
+        typer.Option("-i", "--interface", help="Optional complex interface split, e.g. 'E_I'."),
+    ] = None,
     ph: Annotated[float, typer.Option("--ph")] = 7.4,
-    ionic_strength: Annotated[float, typer.Option("--ionic-strength", help="Ionic strength I (M).")] = 0.15,
+    ionic_strength: Annotated[
+        float, typer.Option("--ionic-strength", help="Ionic strength I (M).")
+    ] = 0.15,
     device: Annotated[str, typer.Option("--device")] = "cpu",
     json_out: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
     """Compute Debye-Huckel screened electrostatics and Thole-damped polarization energy."""
     pose = dm.Pose.from_file(structure, device=device)
-    rep = dm.analyze_electrostatics(pose, interface=interface, ph=ph, ionic_strength_M=ionic_strength)
+    rep = dm.analyze_electrostatics(
+        pose, interface=interface, ph=ph, ionic_strength_M=ionic_strength
+    )
     if json_out:
         typer.echo(_dump_json(rep.to_dict()))
         return
@@ -1536,7 +1902,10 @@ def electrostatics_cmd(
 
 @app.command("spatial-tme")
 def spatial_tme_cmd(
-    tme_json: Annotated[Path, typer.Argument(help="JSON file with cell_coords_um, cell_types, and optional modality.")],
+    tme_json: Annotated[
+        Path,
+        typer.Argument(help="JSON file with cell_coords_um, cell_types, and optional modality."),
+    ],
 ) -> None:
     """Analyze 2D/3D spatial TME cell graph, immune infiltration, and Krogh/Thiele drug penetration."""
     raw = json.loads(tme_json.read_text(encoding="utf-8"))
@@ -1551,8 +1920,15 @@ def spatial_tme_cmd(
 
 @app.command("audit-claims")
 def audit_claims_cmd(
-    report_path: Annotated[Path, typer.Argument(help="Markdown/text report containing key=value numeric claims.")],
-    artifacts: Annotated[list[Path], typer.Option("-a", "--artifact", help="Sealed JSON artifact file(s) to verify claims against.")],
+    report_path: Annotated[
+        Path, typer.Argument(help="Markdown/text report containing key=value numeric claims.")
+    ],
+    artifacts: Annotated[
+        list[Path],
+        typer.Option(
+            "-a", "--artifact", help="Sealed JSON artifact file(s) to verify claims against."
+        ),
+    ],
     rel_tol: Annotated[float, typer.Option("--rel-tol")] = 1e-2,
 ) -> None:
     """Audit numeric claims in a report or manuscript against sealed Demotic JSON artifacts."""
@@ -1569,7 +1945,10 @@ def audit_claims_cmd(
 @app.command("autopilot-brief")
 def autopilot_brief_cmd(
     structure: Annotated[Path, typer.Argument(help="Input PDB/mmCIF/.cif.gz structure.")],
-    interface: Annotated[str | None, typer.Option("-i", "--interface", help="Optional complex interface split, e.g. 'E_I'.")] = None,
+    interface: Annotated[
+        str | None,
+        typer.Option("-i", "--interface", help="Optional complex interface split, e.g. 'E_I'."),
+    ] = None,
     preset: Annotated[str, typer.Option("--preset")] = "miniprotein_default",
     device: Annotated[str, typer.Option("--device")] = "cpu",
 ) -> None:
@@ -1579,15 +1958,34 @@ def autopilot_brief_cmd(
     r_load = tb.call("load_pose", {"path": str(structure), "pose_id": "target"})
     if not r_load.ok:
         raise typer.BadParameter(str(r_load.error_message))
-    resp = tb.call("openbox_autopilot_brief", {"pose_id": "target", "interface": interface, "preset": preset})
+    resp = tb.call(
+        "openbox_autopilot_brief", {"pose_id": "target", "interface": interface, "preset": preset}
+    )
     typer.echo(_dump_json(resp.to_dict()))
 
 
 @app.command("virtual-cell")
 def virtual_cell_cmd(
-    spec_json: Annotated[Path, typer.Argument(help="JSON spec for CellGemma closed-loop co-design or Pearson-Delta benchmark.")],
-    structure: Annotated[Path | None, typer.Option("-s", "--structure", help="Optional PDB/mmCIF structure for 3D HLA & acidic-TME coupling.")] = None,
-    interface: Annotated[str | None, typer.Option("-i", "--interface", help="Optional interface split when --structure is given.")] = None,
+    spec_json: Annotated[
+        Path,
+        typer.Argument(
+            help="JSON spec for CellGemma closed-loop co-design or Pearson-Delta benchmark."
+        ),
+    ],
+    structure: Annotated[
+        Path | None,
+        typer.Option(
+            "-s",
+            "--structure",
+            help="Optional PDB/mmCIF structure for 3D HLA & acidic-TME coupling.",
+        ),
+    ] = None,
+    interface: Annotated[
+        str | None,
+        typer.Option(
+            "-i", "--interface", help="Optional interface split when --structure is given."
+        ),
+    ] = None,
     device: Annotated[str, typer.Option("--device")] = "cpu",
 ) -> None:
     """Run CellGemma virtual-cell-to-structure co-design or Pearson-Delta benchmark audit."""

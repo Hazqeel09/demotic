@@ -74,8 +74,12 @@ class MetricDraws:
                 raise ValueError(
                     f"MetricDraws({self.metric_name!r}) contains invalid/non-finite draw {v!r}."
                 )
-        if self.threshold is not None and (isinstance(self.threshold, bool) or not math.isfinite(float(self.threshold))):
-            raise ValueError(f"MetricDraws({self.metric_name!r}) threshold must be finite, got {self.threshold!r}.")
+        if self.threshold is not None and (
+            isinstance(self.threshold, bool) or not math.isfinite(float(self.threshold))
+        ):
+            raise ValueError(
+                f"MetricDraws({self.metric_name!r}) threshold must be finite, got {self.threshold!r}."
+            )
 
     @property
     def n_draws(self) -> int:
@@ -183,7 +187,11 @@ class DesignResult:
             default_bucket = (
                 "passes_all"
                 if self.verdict == "pass"
-                else ("under_measured" if self.verdict == "under_measured" else "low_confidence_or_weak_binding")
+                else (
+                    "under_measured"
+                    if self.verdict == "under_measured"
+                    else "low_confidence_or_weak_binding"
+                )
             )
             object.__setattr__(self, "failure_bucket", default_bucket)
         for k, md in self.draws.items():
@@ -193,10 +201,14 @@ class DesignResult:
                 )
         for k, v in self.descriptors.items():
             if isinstance(v, bool) or not math.isfinite(float(v)):
-                raise ValueError(f"DesignResult({self.uid!r}) descriptor {k!r} must be finite, got {v!r}.")
+                raise ValueError(
+                    f"DesignResult({self.uid!r}) descriptor {k!r} must be finite, got {v!r}."
+                )
         for gname, gout in self.gates.items():
             if gout not in ("passed", "failed", "warn", "missing"):
-                raise ValueError(f"DesignResult({self.uid!r}) gate {gname!r} has invalid status {gout!r}.")
+                raise ValueError(
+                    f"DesignResult({self.uid!r}) gate {gname!r} has invalid status {gout!r}."
+                )
         if self.estimated_hit_prob is not None:
             if isinstance(self.estimated_hit_prob, bool):
                 raise ValueError(f"DesignResult({self.uid!r}) estimated_hit_prob must not be bool.")
@@ -248,7 +260,9 @@ class DesignResult:
             "verdict": self.verdict,
             "failure_bucket": self.failure_bucket,
             "predictor_families": list(self.predictor_families),
-            "estimated_hit_prob": None if self.estimated_hit_prob is None else round(float(self.estimated_hit_prob), 4),
+            "estimated_hit_prob": None
+            if self.estimated_hit_prob is None
+            else round(float(self.estimated_hit_prob), 4),
             "notes": self.notes,
             "metadata": dict(self.metadata),
             "provenance": self.provenance.to_dict() if self.provenance else None,
@@ -257,19 +271,29 @@ class DesignResult:
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> DesignResult:
         draws_raw = d.get("draws", {})
-        draws = {str(k): MetricDraws.from_dict(v) for k, v in draws_raw.items()} if isinstance(draws_raw, Mapping) else {}
+        draws = (
+            {str(k): MetricDraws.from_dict(v) for k, v in draws_raw.items()}
+            if isinstance(draws_raw, Mapping)
+            else {}
+        )
         desc_raw = d.get("descriptors", {})
         descriptors: dict[str, float] = {}
         if isinstance(desc_raw, Mapping):
             for k, v in desc_raw.items():
                 if isinstance(v, bool):
-                    raise ValueError(f"DesignResult.from_dict rejects boolean descriptor {k!r}={v!r}.")
+                    raise ValueError(
+                        f"DesignResult.from_dict rejects boolean descriptor {k!r}={v!r}."
+                    )
                 descriptors[str(k)] = float(v)
         gates_raw = d.get("gates", {})
-        gates: dict[str, GateOutcome] = {str(k): v for k, v in gates_raw.items()} if isinstance(gates_raw, Mapping) else {}
+        gates: dict[str, GateOutcome] = (
+            {str(k): v for k, v in gates_raw.items()} if isinstance(gates_raw, Mapping) else {}
+        )
         raw_ehp = d.get("estimated_hit_prob")
         if isinstance(raw_ehp, bool):
-            raise ValueError(f"DesignResult.from_dict rejects boolean estimated_hit_prob {raw_ehp!r}.")
+            raise ValueError(
+                f"DesignResult.from_dict rejects boolean estimated_hit_prob {raw_ehp!r}."
+            )
         return cls(
             cohort_id=str(d["cohort_id"]),
             design_id=str(d["design_id"]),
@@ -429,12 +453,19 @@ class CanonicalCampaignArtifact:
         repairable: list[DesignResult] = []
 
         for d in self.designs:
-            has_enough_draws = bool(d.draws) and d.min_draws_across_metrics >= self.min_confirm_draws
+            has_enough_draws = (
+                bool(d.draws) and d.min_draws_across_metrics >= self.min_confirm_draws
+            )
             if d.is_confirmed_pass(self.min_confirm_draws):
                 confirmed.append(d)
-            elif d.verdict == "under_measured" or (d.verdict in ("pass", "near_miss") and not has_enough_draws):
+            elif d.verdict == "under_measured" or (
+                d.verdict in ("pass", "near_miss") and not has_enough_draws
+            ):
                 under_measured.append(d)
-            elif d.failure_bucket in ("docks_but_packs_badly", "developability_or_specificity_veto"):
+            elif d.failure_bucket in (
+                "docks_but_packs_badly",
+                "developability_or_specificity_veto",
+            ):
                 repairable.append(d)
 
         n_xfamily = sum(1 for d in confirmed if d.n_distinct_predictor_families >= 2)
@@ -564,7 +595,9 @@ class CanonicalCampaignArtifact:
             designs=tuple(DesignResult.from_dict(x) for x in raw.get("designs", ())),
             min_confirm_draws=int(raw.get("min_confirm_draws", 5)),
             schema_version=str(raw.get("schema_version", "demotic.campaign.v1")),
-            score_definitions={str(k): str(v) for k, v in dict(raw.get("score_definitions", {})).items()},
+            score_definitions={
+                str(k): str(v) for k, v in dict(raw.get("score_definitions", {})).items()
+            },
             metadata=dict(raw.get("metadata", {})),
         )
 
@@ -574,7 +607,9 @@ def merge_campaign_artifacts(
 ) -> CanonicalCampaignArtifact:
     """Merge multiple canonical campaign artifacts with strict UID & score-definition consistency."""
     if not artifacts:
-        raise ValueError("merge_campaign_artifacts requires at least one CanonicalCampaignArtifact.")
+        raise ValueError(
+            "merge_campaign_artifacts requires at least one CanonicalCampaignArtifact."
+        )
     acc = artifacts[0]
     for nxt in artifacts[1:]:
         acc = acc.merge(nxt)

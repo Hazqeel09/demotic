@@ -1,13 +1,13 @@
 """Comprehensive verification suite for Demotic v0.13.0:
-  1. All 6 new Lean-4 structural-biology & ML barrier theorem families (29 total)
-  2. Zero-parameter differentiable SE(3) BackboneKinematicsProjector & Pose projection
-  3. ARAH (commit dc5a2b5) Recipe export, 100% provenance-coverage audit, checkpoint
-     import/zero-drift verification, and Theorem -> Circuit -> Recipe compiler
-  4. Stable Domain Oracle Contract Protocol (7 oracles) & ARAH artifact-claim bridge
-  5. Non-written DonorProvenanceRecord, CachedFeatureDonor, FeatureLeakageReport,
-     honest ProteinArchSpec parameter accounting, and tamper-evident Proven-Claim Bundle
-  6. Causal Interface Counterfactual Probe Engine with matched non-interface controls
-  7. 75-tool MCP AgentToolbox + Capability Manifest + CLI subcommands
+1. All 6 new Lean-4 structural-biology & ML barrier theorem families (29 total)
+2. Zero-parameter differentiable SE(3) BackboneKinematicsProjector & Pose projection
+3. ARAH (commit dc5a2b5) Recipe export, 100% provenance-coverage audit, checkpoint
+   import/zero-drift verification, and Theorem -> Circuit -> Recipe compiler
+4. Stable Domain Oracle Contract Protocol (7 oracles) & ARAH artifact-claim bridge
+5. Non-written DonorProvenanceRecord, CachedFeatureDonor, FeatureLeakageReport,
+   honest ProteinArchSpec parameter accounting, and tamper-evident Proven-Claim Bundle
+6. Causal Interface Counterfactual Probe Engine with matched non-interface controls
+7. 75-tool MCP AgentToolbox + Capability Manifest + CLI subcommands
 """
 
 from __future__ import annotations
@@ -58,7 +58,10 @@ class TestV013LeanTheorems:
             dihedral_step_rad=0.1,
         )
         assert ok.verdict == "certified"
-        assert ok.metrics["torsion_exact_chord_disp_A"] <= ok.metrics["torsion_linear_upper_bound_A"] + 1e-12
+        assert (
+            ok.metrics["torsion_exact_chord_disp_A"]
+            <= ok.metrics["torsion_linear_upper_bound_A"] + 1e-12
+        )
 
         # Impossible target span exceeding perimeter
         bad_span = dm.certify_backbone_kinematics([3.8, 3.8], target_end_to_end_A=9.0)
@@ -262,7 +265,9 @@ class TestBackboneKinematicsCircuit:
         for idx in range(pose.n_residues):
             shift = torch.tensor(rng.normal(0.0, 0.25, size=(3,)), dtype=coords.dtype)
             start = int(block_offset[idx].item())
-            end = int(block_offset[idx + 1].item()) if idx + 1 < pose.n_residues else coords.shape[0]
+            end = (
+                int(block_offset[idx + 1].item()) if idx + 1 < pose.n_residues else coords.shape[0]
+            )
             coords[start:end] += shift
         assert len(arr) > 0
         perturbed = pose.with_coords(coords)
@@ -388,7 +393,10 @@ class TestArahRecipeInterop:
         for r in bundle["recipes"]:
             assert set(r["recipe_json"].keys()) == expected_keys
             assert r["recipe_json"]["format"] == "arah-recipe-v1"
-        assert by_name["offset"]["recipe_json"]["base"] == {"kind": "zeros", "params": {"shape": None}}
+        assert by_name["offset"]["recipe_json"]["base"] == {
+            "kind": "zeros",
+            "params": {"shape": None},
+        }
         assert by_name["bond_target"]["recipe_json"]["base"]["kind"] == "full"
         assert by_name["kernel"]["recipe_json"]["base"]["kind"] == "literal"
         # Claim status must never self-promote beyond heuristic
@@ -434,7 +442,14 @@ class TestArahRecipeInterop:
             dtype="float32",
             units="angstrom",
         )
-        assert set(comp.recipe_json.keys()) == {"format", "spec", "base", "why", "author", "overlays"}
+        assert set(comp.recipe_json.keys()) == {
+            "format",
+            "spec",
+            "base",
+            "why",
+            "author",
+            "overlays",
+        }
         assert comp.real_layer["status"] == "heuristic"
         assert comp.float_layer["dtype"] == "float32"
         assert comp.float_layer["max_cast_gap_from_float64"] < 1e-6
@@ -487,7 +502,11 @@ class TestOraclesDonorsArchAndBundles:
 
         ob_gs = dm.run_domain_oracle(
             "generator_vs_selector",
-            config={"mean_oracle_quality": 0.90, "mean_selected_quality": 0.86, "mean_random_quality": 0.30},
+            config={
+                "mean_oracle_quality": 0.90,
+                "mean_selected_quality": 0.86,
+                "mean_random_quality": 0.30,
+            },
         )
         assert dm.verify_oracle_bundle_digest(ob_gs) is True
 
@@ -553,21 +572,27 @@ class TestOraclesDonorsArchAndBundles:
         assert leaked.passed is False
         assert len(leaked.violations) == 1
 
-    def test_protein_arch_spec_honest_accounting_and_proven_claim_bundle(self, tmp_path: Path) -> None:
+    def test_protein_arch_spec_honest_accounting_and_proven_claim_bundle(
+        self, tmp_path: Path
+    ) -> None:
         standalone = dm.ProteinArchSpec(
             arch_name="aegis_v10_standalone",
             version="10.0.0",
             blocks=(
                 dm.ProteinArchBlock("trunk", "pairformer", "trained", 10_000_000),
                 dm.ProteinArchBlock("kin", "kinematics_circuit", "written", 0),
-                dm.ProteinArchBlock("aux_head", "contact_head", "trained", 2_000_000, train_only=True),
+                dm.ProteinArchBlock(
+                    "aux_head", "contact_head", "trained", 2_000_000, train_only=True
+                ),
             ),
         )
         hybrid = dm.ProteinArchSpec(
             arch_name="aegis_v9_hybrid",
             version="9.0.0",
             blocks=(
-                dm.ProteinArchBlock("esm2", "plm_adapter", "imported", 651_000_000, external_teacher=True),
+                dm.ProteinArchBlock(
+                    "esm2", "plm_adapter", "imported", 651_000_000, external_teacher=True
+                ),
                 dm.ProteinArchBlock("trunk", "pairformer", "trained", 10_000_000),
             ),
         )
@@ -585,7 +610,9 @@ class TestOraclesDonorsArchAndBundles:
         ubq = dm.Pose.from_file(UBQ_PDB, device="cpu")
         ob = dm.run_domain_oracle("backbone_kinematics", pose=ubq)
         cert = dm.certify_backbone_kinematics([3.804, 3.804], target_end_to_end_A=6.0)
-        comp = dm.compile_theorem_to_arah_recipe(cert, tensor_name="bond", values=[3.804], why="bond")
+        comp = dm.compile_theorem_to_arah_recipe(
+            cert, tensor_name="bond", values=[3.804], why="bond"
+        )
 
         bdir = tmp_path / "claim_bundle"
         rep = dm.export_proven_claim_bundle(
@@ -681,7 +708,9 @@ class TestV013MCPAndCLI:
         assert kin_resp.pose_id == "ubq_proj"
         assert kin_resp.data["se3_equivariance_error_A"] < 1e-4
 
-        ora_resp = tb.call("run_domain_oracle", {"oracle_id": "backbone_kinematics", "pose_id": "ubq_proj"})
+        ora_resp = tb.call(
+            "run_domain_oracle", {"oracle_id": "backbone_kinematics", "pose_id": "ubq_proj"}
+        )
         assert ora_resp.ok is True
         assert ora_resp.data["passed"] is True
         assert len(ora_resp.data["artifact_digest"]) == 64
@@ -701,8 +730,14 @@ class TestV013MCPAndCLI:
             },
         )
         assert gs_resp.ok is True
-        assert gs_resp.data["generator_selector_certificate"]["theorem_id"] == "generator_selector_barriers"
-        assert gs_resp.data["precision_drift_certificate"]["theorem_id"] == "precision_diffusion_barriers"
+        assert (
+            gs_resp.data["generator_selector_certificate"]["theorem_id"]
+            == "generator_selector_barriers"
+        )
+        assert (
+            gs_resp.data["precision_drift_certificate"]["theorem_id"]
+            == "precision_diffusion_barriers"
+        )
 
     def test_v013_cli_commands(self, tmp_path: Path) -> None:
         runner = CliRunner()
@@ -714,12 +749,16 @@ class TestV013MCPAndCLI:
         assert cap["n_lean4_theorems"] >= 29
 
         out_pdb = tmp_path / "ubq_proj.pdb"
-        r_kin = runner.invoke(app, ["project-kinematics", str(UBQ_PDB), "-o", str(out_pdb), "--iters", "6", "--json"])
+        r_kin = runner.invoke(
+            app, ["project-kinematics", str(UBQ_PDB), "-o", str(out_pdb), "--iters", "6", "--json"]
+        )
         assert r_kin.exit_code == 0, r_kin.output
         assert out_pdb.is_file()
         assert json.loads(r_kin.output)["se3_equivariance_error_A"] < 1e-4
 
-        r_ora = runner.invoke(app, ["run-oracle", "backbone_kinematics", "--structure", str(UBQ_PDB)])
+        r_ora = runner.invoke(
+            app, ["run-oracle", "backbone_kinematics", "--structure", str(UBQ_PDB)]
+        )
         assert r_ora.exit_code == 0, r_ora.output
         assert json.loads(r_ora.output)["passed"] is True
 

@@ -84,7 +84,9 @@ class SpecificityMarginReport:
         if self.z_margin is not None:
             lines.append(f"- **Noise-Normalized Margin (`Z_spec`):** `{self.z_margin:+.2f}`")
         if self.selectivity_certificate is not None:
-            lines.append(f"- **Hopfield Selectivity Certificate:** {self.selectivity_certificate.to_markdown()}")
+            lines.append(
+                f"- **Hopfield Selectivity Certificate:** {self.selectivity_certificate.to_markdown()}"
+            )
         if self.provenance is not None:
             lines.extend(["", f"*Provenance: `{self.provenance.short_line()}`*"])
         return "\n".join(lines)
@@ -131,8 +133,7 @@ def compute_specificity_margin(
         off_map = {str(k): v for k, v in off_targets.items()}
     else:
         off_map = {
-            getattr(v, "name", None) or f"off_target_{i + 1}": v
-            for i, v in enumerate(off_targets)
+            getattr(v, "name", None) or f"off_target_{i + 1}": v for i, v in enumerate(off_targets)
         }
     if not off_map:
         raise ValueError("compute_specificity_margin requires at least one off-target.")

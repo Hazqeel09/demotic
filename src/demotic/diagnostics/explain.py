@@ -159,7 +159,9 @@ def explain_diff(
             if t != "ref":
                 term_diffs[t] = dv
         if abs(total_de) > 0.1:
-            main_drv = max(term_diffs.items(), key=lambda kv: abs(kv[1]))[0] if term_diffs else "total"
+            main_drv = (
+                max(term_diffs.items(), key=lambda kv: abs(kv[1]))[0] if term_diffs else "total"
+            )
             res_deltas.append((lbl, total_de, main_drv))
 
     improved = sorted((x for x in res_deltas if x[1] < -0.1), key=lambda x: x[1])[:8]

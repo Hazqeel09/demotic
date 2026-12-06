@@ -91,9 +91,10 @@ class TestInterfaceAnalyzer:
         assert rep.per_residue_dG["I:15"] < -2.0  # BPTI P1 Lys15 is the canonical anchor!
 
         # Negative control: translate chain I 40 A away -> zero binding, zero dSASA, zero SC
-        far = TranslateMover([40.0, 0.0, 0.0], selector=ResidueIndexSelector(
-            [r.index for r in ptc.residues if r.chain_id == "I"]
-        )).apply(ptc)
+        far = TranslateMover(
+            [40.0, 0.0, 0.0],
+            selector=ResidueIndexSelector([r.index for r in ptc.residues if r.chain_id == "I"]),
+        ).apply(ptc)
         rep_far = InterfaceAnalyzer("E_I", pack_separated=False, compute_sc=True).analyze(far)
         assert rep_far.dSASA_int < 1e-3
         assert rep_far.sc_value == 0.0

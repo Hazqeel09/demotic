@@ -127,7 +127,9 @@ class DiscoveredEpitope:
             "spec_verdict": self.spec_verdict,
             "reachability_verdict": self.reachability_verdict,
             "spherical_certificate": (
-                self.spherical_certificate.to_dict() if self.spherical_certificate is not None else None
+                self.spherical_certificate.to_dict()
+                if self.spherical_certificate is not None
+                else None
             ),
         }
 
@@ -176,7 +178,9 @@ def discover_designable_epitopes(
     if int(top_k) < 1:
         raise ValueError(f"top_k must be >= 1, got {top_k}.")
     if not math.isfinite(float(max_paratope_span_A)) or float(max_paratope_span_A) <= 5.0:
-        raise ValueError(f"max_paratope_span_A must be finite and > 5.0, got {max_paratope_span_A}.")
+        raise ValueError(
+            f"max_paratope_span_A must be finite and > 5.0, got {max_paratope_span_A}."
+        )
     if not math.isfinite(float(min_rsa)) or not (0.0 <= float(min_rsa) <= 1.0):
         raise ValueError(f"min_rsa must be in [0, 1], got {min_rsa}.")
 
@@ -193,7 +197,9 @@ def discover_designable_epitopes(
 
     hard_list = [hard_forbidden] if isinstance(hard_forbidden, str) else list(hard_forbidden)
     hard_idx = (
-        set(np.flatnonzero(parse_epitope_spec(target_pose, hard_list)).tolist()) if hard_list else set()
+        set(np.flatnonzero(parse_epitope_spec(target_pose, hard_list)).tolist())
+        if hard_list
+        else set()
     )
 
     heavy_by_idx = _residue_heavy_coords(target_pose)
@@ -282,7 +288,10 @@ def discover_designable_epitopes(
             continue
         patch_ris = [candidates[p] for p in patch_pos]
         # Avoid near-duplicate patches (>50% overlap with an already selected seed patch)
-        if any(len(set(patch_ris) & set(prev)) / max(len(patch_ris), 1) > 0.50 for _, prev in raw_patches):
+        if any(
+            len(set(patch_ris) & set(prev)) / max(len(patch_ris), 1) > 0.50
+            for _, prev in raw_patches
+        ):
             continue
         used_anchors.add(seed_ri)
         mean_sc = float(np.mean([res_scores[ri] for ri in patch_ris]))
@@ -349,7 +358,12 @@ def discover_designable_epitopes(
         )
 
     verified.sort(
-        key=lambda e: (not e.satisfiable, -(e.reachability_verdict == "feasible"), -e.reachable_fraction, -e.patch_score)
+        key=lambda e: (
+            not e.satisfiable,
+            -(e.reachability_verdict == "feasible"),
+            -e.reachable_fraction,
+            -e.patch_score,
+        )
     )
     top_eps = tuple(
         DiscoveredEpitope(
@@ -446,7 +460,9 @@ class TargetDesignabilityReport:
             "mean_rsa": round(self.mean_rsa, 4),
             "epitope_span_A": round(self.epitope_span_A, 3),
             "spec_verdict": self.spec_audit.verdict if self.spec_audit else "not_audited",
-            "reachability_verdict": self.reachability.verdict if self.reachability else "not_checked",
+            "reachability_verdict": self.reachability.verdict
+            if self.reachability
+            else "not_checked",
             "fallback_epitopes": [e.to_dict() for e in self.fallback_epitopes],
             "summary": self.summary,
             "provenance": self.provenance.to_dict() if self.provenance else None,
@@ -472,17 +488,23 @@ def assess_target_designability(
     allow_subset_rescue: bool = False,
 ) -> TargetDesignabilityReport:
     """Audit target designability BEFORE spending GPU hours (satisfiability + reachability + hotspots)."""
-    if not math.isfinite(float(min_epitope_coverage)) or not (0.0 < float(min_epitope_coverage) <= 1.0):
+    if not math.isfinite(float(min_epitope_coverage)) or not (
+        0.0 < float(min_epitope_coverage) <= 1.0
+    ):
         raise ValueError(f"min_epitope_coverage must lie in (0, 1], got {min_epitope_coverage!r}.")
     tid = str(target_id or target_pose.name)
     req_list = [required_epitope] if isinstance(required_epitope, str) else list(required_epitope)
-    forb_list = [forbidden_patches] if isinstance(forbidden_patches, str) else list(forbidden_patches)
+    forb_list = (
+        [forbidden_patches] if isinstance(forbidden_patches, str) else list(forbidden_patches)
+    )
     hard_list = [hard_forbidden] if isinstance(hard_forbidden, str) else list(hard_forbidden)
 
     shield = compute_glycan_cone_mask(
         target_pose, target_chains=target_chains, explicit_sites=explicit_glycan_sites
     )
-    ep_source: Literal["provided", "rescued_from_blanket_mask", "auto_discovered", "none"] = "provided"
+    ep_source: Literal["provided", "rescued_from_blanket_mask", "auto_discovered", "none"] = (
+        "provided"
+    )
     fallback_eps: tuple[DiscoveredEpitope, ...] = ()
 
     if not req_list:
@@ -589,11 +611,17 @@ def assess_target_designability(
     # unless the caller explicitly opts into allow_subset_rescue=True.
     n_orig_req = max(len(spec.required_resolved), 1)
     epitope_coverage = len(eval_lbls) / n_orig_req
-    coverage_ok = bool(allow_subset_rescue or epitope_coverage + 1e-9 >= float(min_epitope_coverage))
-    is_eligible = bool(spec.satisfiable and reach.verdict == "feasible" and reach_frac >= 0.99 and coverage_ok)
+    coverage_ok = bool(
+        allow_subset_rescue or epitope_coverage + 1e-9 >= float(min_epitope_coverage)
+    )
+    is_eligible = bool(
+        spec.satisfiable and reach.verdict == "feasible" and reach_frac >= 0.99 and coverage_ok
+    )
     if is_eligible:
         verdict: DesignabilityVerdict = "eligible"
-    elif spec.satisfiable and (reach.n_reachable >= 3 or (not coverage_ok and reach.n_reachable >= 1)):
+    elif spec.satisfiable and (
+        reach.n_reachable >= 3 or (not coverage_ok and reach.n_reachable >= 1)
+    ):
         verdict = "rescuable"
     else:
         verdict = "blocked"
@@ -609,7 +637,9 @@ def assess_target_designability(
             n_directions=min(32, n_directions),
         )
         fallback_eps = disc.epitopes
-        if verdict == "blocked" and any(e.satisfiable and e.reachability_verdict == "feasible" for e in fallback_eps):
+        if verdict == "blocked" and any(
+            e.satisfiable and e.reachability_verdict == "feasible" for e in fallback_eps
+        ):
             verdict = "rescuable"
 
     glycan_burden = min(1.0, len(shield.masked_target_residues) / max(target_pose.n_residues, 1))
@@ -617,12 +647,21 @@ def assess_target_designability(
         0.0,
         min(
             1.0,
-            (0.45 * reach_frac + 0.25 * min(1.0, mean_rsa * 2.0) + 0.20 * min(1.0, hp_frac * 2.0) + 0.10 * (1.0 - glycan_burden))
+            (
+                0.45 * reach_frac
+                + 0.25 * min(1.0, mean_rsa * 2.0)
+                + 0.20 * min(1.0, hp_frac * 2.0)
+                + 0.10 * (1.0 - glycan_burden)
+            )
             * (1.0 if spec.satisfiable else 0.35),
         ),
     )
 
-    rescue_note = " (rescued by separating volumetric glycan cone from contact prohibition)" if rescued_from_blanket else ""
+    rescue_note = (
+        " (rescued by separating volumetric glycan cone from contact prohibition)"
+        if rescued_from_blanket
+        else ""
+    )
     cov_note = (
         f" [COVERAGE WARNING: only {len(eval_lbls)}/{n_orig_req} ({epitope_coverage:.0%}) required epitope "
         f"residues survived reconciliation < min_epitope_coverage={float(min_epitope_coverage):.0%}]"
@@ -712,7 +751,9 @@ class EvaluatedDrawSchedule:
             "expected_recall": round(self.expected_recall, 4),
             "expected_fnr": round(self.expected_fnr, 4),
             "total_evaluations": self.total_evaluations,
-            "estimated_cost_usd": None if self.estimated_cost_usd is None else round(self.estimated_cost_usd, 2),
+            "estimated_cost_usd": None
+            if self.estimated_cost_usd is None
+            else round(self.estimated_cost_usd, 2),
             "meets_recall": self.meets_recall,
             "meets_reliability": self.meets_reliability,
             "meets_fwer": self.meets_fwer,
@@ -760,7 +801,9 @@ class DrawScheduleOptimizationReport:
             "candidates": [c.to_dict() for c in self.candidates],
             "fwer_certificate": self.fwer_certificate.to_dict(),
             "reliability_certificate": (
-                self.reliability_certificate.to_dict() if self.reliability_certificate is not None else None
+                self.reliability_certificate.to_dict()
+                if self.reliability_certificate is not None
+                else None
             ),
             "goodhart_certificate": self.goodhart_certificate.to_dict(),
             "summary": self.summary,
@@ -842,12 +885,20 @@ def optimize_draw_schedule(
         selection_fraction=float(selection_fraction),
     )
 
-    tp_mean = (float(threshold) + float(margin)) if higher_is_better else (float(threshold) - float(margin))
+    tp_mean = (
+        (float(threshold) + float(margin))
+        if higher_is_better
+        else (float(threshold) - float(margin))
+    )
     snr = float(margin) / float(sigma_w)
 
     # Build rich candidate set spanning uniform, standard halving, noise-aware halving, and FWER/ICC ceilings
-    uniform_ks = sorted({k for k in (4, 8, 12, 16, 24, 32, 48, 64, fwer_k, min_rel_k or 0) if k >= 1})
-    schedule_specs: list[tuple[str, ScheduleFamily, tuple[int, ...], tuple[AcceptanceMode, ...]]] = []
+    uniform_ks = sorted(
+        {k for k in (4, 8, 12, 16, 24, 32, 48, 64, fwer_k, min_rel_k or 0) if k >= 1}
+    )
+    schedule_specs: list[
+        tuple[str, ScheduleFamily, tuple[int, ...], tuple[AcceptanceMode, ...]]
+    ] = []
     for k in uniform_ks:
         schedule_specs.append((f"uniform-{k}", "uniform", (k,), ("mean",)))
 
@@ -875,7 +926,9 @@ def optimize_draw_schedule(
             continue
         seen_staged.add(draws)
         tag = "/".join(str(d) for d in draws)
-        schedule_specs.append((f"halving-mean-{tag}", "staged_mean", draws, tuple("mean" for _ in draws)))
+        schedule_specs.append(
+            (f"halving-mean-{tag}", "staged_mean", draws, tuple("mean" for _ in draws))
+        )
         acc_any: tuple[Literal["lcb", "median", "mean", "any_max"], ...] = (
             *(("any_max",) * (len(draws) - 1)),
             "mean",
@@ -938,11 +991,15 @@ def optimize_draw_schedule(
     # Determine binding constraint & regime
     if chosen is None:
         binding: Literal["recall", "reliability_icc", "fwer", "none_feasible"] = "none_feasible"
-        regime: Literal["staged_halving", "uniform_sampling", "increase_snr_or_budget"] = "increase_snr_or_budget"
+        regime: Literal["staged_halving", "uniform_sampling", "increase_snr_or_budget"] = (
+            "increase_snr_or_budget"
+        )
     else:
         recall_only = [c for c in evaluated if c.meets_recall]
         cheapest_rec = recall_only[0] if recall_only else chosen
-        rec_and_rel = [c for c in evaluated if c.meets_recall and c.meets_reliability in (None, True)]
+        rec_and_rel = [
+            c for c in evaluated if c.meets_recall and c.meets_reliability in (None, True)
+        ]
         cheapest_rec_rel = rec_and_rel[0] if rec_and_rel else chosen
         if enforce_fwer and chosen.total_evaluations > cheapest_rec_rel.total_evaluations:
             binding = "fwer"
@@ -987,7 +1044,12 @@ def optimize_draw_schedule(
         summary=summary,
         provenance=capture_provenance(
             input_sha256=hash_payload(
-                {"n_designs": n_designs, "sigma_w": sigma_w, "threshold": threshold, "margin": margin}
+                {
+                    "n_designs": n_designs,
+                    "sigma_w": sigma_w,
+                    "threshold": threshold,
+                    "margin": margin,
+                }
             ),
             parameters={"chosen": chosen.name if chosen else None, "binding": binding},
         ),
@@ -1140,7 +1202,9 @@ def compile_campaign_plan(
         vetoes.append(
             f"use aggressive 1-draw successive halving at SNR={sched.snr:.2f}; early rungs wipe out true positives."
         )
-    vetoes.append("fold natural target chains in single-sequence `msa: empty` mode or omit catalytic metal ions (ZN/CA).")
+    vetoes.append(
+        "fold natural target chains in single-sequence `msa: empty` mode or omit catalytic metal ions (ZN/CA)."
+    )
     vetoes.append("promote candidates on raw unrelaxed geometry or single-family consensus alone.")
 
     launch_ok = bool(des.eligible and sched.chosen is not None)
@@ -1149,7 +1213,9 @@ def compile_campaign_plan(
         "modality": modality,
         "binder_length_range": list(len_range),
         "required_epitope": list(des.reconciled_epitope or des.required_epitope),
-        "hard_forbidden": list([hard_forbidden] if isinstance(hard_forbidden, str) else hard_forbidden),
+        "hard_forbidden": list(
+            [hard_forbidden] if isinstance(hard_forbidden, str) else hard_forbidden
+        ),
         "glycan_enforcement": "volumetric_reachability_and_postfold_cone_clash",
         "schedule": sched.chosen.name if sched.chosen else None,
         "draws_per_rung": list(sched.chosen.draws_per_rung) if sched.chosen else [],
@@ -1159,8 +1225,9 @@ def compile_campaign_plan(
         f"{'APPROVED' if launch_ok else 'BLOCKED'} campaign plan for `{des.target_id}`: "
         f"designability={des.verdict} ({des.n_reachable}/{des.n_required} reachable, score={des.designability_score:.2f}), "
         f"schedule={sched.chosen.name if sched.chosen else 'NONE'} "
-        f"({sched.chosen.total_evaluations:,} evals)" if sched.chosen else
-        f"BLOCKED campaign plan for `{des.target_id}`: designability={des.verdict}, no feasible schedule."
+        f"({sched.chosen.total_evaluations:,} evals)"
+        if sched.chosen
+        else f"BLOCKED campaign plan for `{des.target_id}`: designability={des.verdict}, no feasible schedule."
     )
     return CompiledCampaignPlan(
         target_id=des.target_id,
@@ -1173,6 +1240,10 @@ def compile_campaign_plan(
         summary=summary,
         provenance=capture_provenance(
             input_sha256=hash_pose(target_pose),
-            parameters={"target_id": des.target_id, "launch_approved": launch_ok, "modality": modality},
+            parameters={
+                "target_id": des.target_id,
+                "launch_approved": launch_ok,
+                "modality": modality,
+            },
         ),
     )

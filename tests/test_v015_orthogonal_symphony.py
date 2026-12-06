@@ -1,13 +1,13 @@
 """Comprehensive verification suite for Demotic v0.15.0 Orthogonal Moonshot Symphony:
-  1. DEMOTIC-0004 (7B21_AAA disulfide-HG sanitization + hydrogen-only block recovery + loud heavy-atom errors)
-  2. All 16 new Lean-4 theorem families from ../solved 47d3a1e (56 total in THEOREM_REGISTRY)
-  3. OrthogonalPhysicsSelector & rerank_multimodel_candidates (overturns distorted neural top-1)
-  4. PreRegisteredComparisonReport (condition-parity block, minimax wall, exposure tainting, confirmed win)
-  5. Screened Debye-Huckel electrostatics, Thole polarization, and Manning condensation
-  6. Spatial TME cell-graph immune infiltration & Krogh/Thiele binding-site barrier penetration
-  7. Conformational ensemble Markov spectral gap, constraint adherence, and Sagawa-Ueda audit
-  8. Mintmatter-inspired automated manuscript claim-number drift & hallucination auditor
-  9. 13 Domain Oracles, 95 MCP Tools (incl. OpenBox Autopilot Brief), and 6 new CLI commands
+1. DEMOTIC-0004 (7B21_AAA disulfide-HG sanitization + hydrogen-only block recovery + loud heavy-atom errors)
+2. All 16 new Lean-4 theorem families from ../solved 47d3a1e (56 total in THEOREM_REGISTRY)
+3. OrthogonalPhysicsSelector & rerank_multimodel_candidates (overturns distorted neural top-1)
+4. PreRegisteredComparisonReport (condition-parity block, minimax wall, exposure tainting, confirmed win)
+5. Screened Debye-Huckel electrostatics, Thole polarization, and Manning condensation
+6. Spatial TME cell-graph immune infiltration & Krogh/Thiele binding-site barrier penetration
+7. Conformational ensemble Markov spectral gap, constraint adherence, and Sagawa-Ueda audit
+8. Mintmatter-inspired automated manuscript claim-number drift & hallucination auditor
+9. 13 Domain Oracles, 95 MCP Tools (incl. OpenBox Autopilot Brief), and 6 new CLI commands
 """
 
 from __future__ import annotations
@@ -128,46 +128,77 @@ class TestV015LeanTheorems:
 
         # 44. EnzymeBioavail.lean
         c_enz_ok = dm.certify_enzyme_bioavailability(
-            ki_nM=10, substrate_conc=20, km_conc=10, fa=Fraction(4, 5), fg=Fraction(9, 10), hepatic_extraction_eh=Fraction(1, 4)
+            ki_nM=10,
+            substrate_conc=20,
+            km_conc=10,
+            fa=Fraction(4, 5),
+            fg=Fraction(9, 10),
+            hepatic_extraction_eh=Fraction(1, 4),
         )
         assert c_enz_ok.verdict == "certified"
         assert c_enz_ok.metrics["cheng_prusoff_ic50_exact"] == "30"
-        c_enz_bad = dm.certify_enzyme_bioavailability(fa=Fraction(1, 4), fg=Fraction(1, 2), hepatic_extraction_eh=Fraction(4, 5))
+        c_enz_bad = dm.certify_enzyme_bioavailability(
+            fa=Fraction(1, 4), fg=Fraction(1, 2), hepatic_extraction_eh=Fraction(4, 5)
+        )
         assert c_enz_bad.verdict == "obstruction"
 
         # 45. MSACovariation.lean
-        c_msa_ok = dm.certify_msa_covariation(cluster_sizes=[1] * 40, true_contacts=50, bg_fp=10, trans_fp=40)
+        c_msa_ok = dm.certify_msa_covariation(
+            cluster_sizes=[1] * 40, true_contacts=50, bg_fp=10, trans_fp=40
+        )
         assert c_msa_ok.verdict == "certified"
         assert c_msa_ok.metrics["ppv_direct"] > c_msa_ok.metrics["ppv_full"]
         c_msa_bad = dm.certify_msa_covariation(cluster_sizes=[5, 5, 5], min_neff=32)
         assert c_msa_bad.verdict == "obstruction"
 
         # 46. LoopEntropy.lean
-        c_loop_ok = dm.certify_loop_entropy(loop_length_residues=6, ddg_kcal_mol=Fraction(2, 1), dsm_kcal_mol_K=Fraction(1, 10))
+        c_loop_ok = dm.certify_loop_entropy(
+            loop_length_residues=6, ddg_kcal_mol=Fraction(2, 1), dsm_kcal_mol_K=Fraction(1, 10)
+        )
         assert c_loop_ok.verdict == "certified"
         assert c_loop_ok.exact_rational == "20"
-        c_loop_bad = dm.certify_loop_entropy(loop_length_residues=10, temperature_K=350.0, dhm_kcal_mol=40.0, tm_K=330.0, dcp_kcal_mol_K=1.0)
+        c_loop_bad = dm.certify_loop_entropy(
+            loop_length_residues=10,
+            temperature_K=350.0,
+            dhm_kcal_mol=40.0,
+            tm_K=330.0,
+            dcp_kcal_mol_K=1.0,
+        )
         assert c_loop_bad.verdict == "obstruction"
 
         # 47. DebyeHuckel.lean
-        c_dh = dm.certify_debye_huckel(ionic_strength_M=0.15, cutoff_r_A=16.0, charge_spacing_A=Fraction(17, 10))
+        c_dh = dm.certify_debye_huckel(
+            ionic_strength_M=0.15, cutoff_r_A=16.0, charge_spacing_A=Fraction(17, 10)
+        )
         assert c_dh.verdict == "certified"
         assert c_dh.metrics["manning_effective_charge_fraction"] == pytest.approx(17.0 / 71.0)
 
         # 48. TuringFisher.lean
-        c_tf = dm.certify_turing_fisher(diffusion_D=65.0, growth_or_clearance_r=1e-4, min_penetration_speed=0.05)
+        c_tf = dm.certify_turing_fisher(
+            diffusion_D=65.0, growth_or_clearance_r=1e-4, min_penetration_speed=0.05
+        )
         assert c_tf.verdict == "certified"
-        c_tf_bad = dm.certify_turing_fisher(diffusion_D=1.0, growth_or_clearance_r=1e-6, min_penetration_speed=1.0)
+        c_tf_bad = dm.certify_turing_fisher(
+            diffusion_D=1.0, growth_or_clearance_r=1e-6, min_penetration_speed=1.0
+        )
         assert c_tf_bad.verdict == "obstruction"
 
     def test_8_new_metrology_certifiers(self) -> None:
         # 49. NoiseScaling.lean (reproduces medicine size_readout_41.md!)
         c_ns_bad = dm.certify_noise_scaling(
-            n_samples=41, noise_sigma_sq=Fraction(1, 100), df_small=771, df_large=2211, observed_gain=Fraction(1, 1000)
+            n_samples=41,
+            noise_sigma_sq=Fraction(1, 100),
+            df_small=771,
+            df_large=2211,
+            observed_gain=Fraction(1, 1000),
         )
         assert c_ns_bad.verdict == "obstruction"
         c_ns_ok = dm.certify_noise_scaling(
-            n_samples=200, noise_sigma_sq=Fraction(1, 100), df_small=10, df_large=20, observed_gain=Fraction(1, 10)
+            n_samples=200,
+            noise_sigma_sq=Fraction(1, 100),
+            df_small=10,
+            df_large=20,
+            observed_gain=Fraction(1, 10),
         )
         assert c_ns_ok.verdict == "certified"
 
@@ -177,32 +208,50 @@ class TestV015LeanTheorems:
         assert c_crn.exact_rational == "1/10"
 
         # 51. AnytimeLockstep.lean
-        c_at = dm.certify_anytime_lockstep(q_max=1.0, decay_lambda=0.5, delay_cost_L=0.05, elapsed_time=1.0, tick_delta=Fraction(1, 2))
+        c_at = dm.certify_anytime_lockstep(
+            q_max=1.0,
+            decay_lambda=0.5,
+            delay_cost_L=0.05,
+            elapsed_time=1.0,
+            tick_delta=Fraction(1, 2),
+        )
         assert c_at.verdict == "certified"
         c_at_stop = dm.certify_anytime_lockstep(q_max=0.01, decay_lambda=0.5, delay_cost_L=0.1)
         assert c_at_stop.verdict == "obstruction"
 
         # 52. LedoitWolf.lean
-        c_lw_sing = dm.certify_shrinkage_estimation(sample_var_b2=1, target_sq_dist_d2=3, n_features_p=256, n_samples_n=41)
+        c_lw_sing = dm.certify_shrinkage_estimation(
+            sample_var_b2=1, target_sq_dist_d2=3, n_features_p=256, n_samples_n=41
+        )
         assert c_lw_sing.verdict == "obstruction"
         assert c_lw_sing.exact_rational == "1/4"
 
         # 53. FanoLeCam.lean (reproduces medicine fresh59 +0.00103 indistinguishability wall!)
-        c_mm_bad = dm.certify_minimax_indistinguishability(effect_delta=Fraction(1, 1000), n_samples=59, per_sample_kl_kappa=Fraction(10, 1))
+        c_mm_bad = dm.certify_minimax_indistinguishability(
+            effect_delta=Fraction(1, 1000), n_samples=59, per_sample_kl_kappa=Fraction(10, 1)
+        )
         assert c_mm_bad.verdict == "obstruction"
-        c_mm_ok = dm.certify_minimax_indistinguishability(effect_delta=Fraction(1, 5), n_samples=200, per_sample_kl_kappa=Fraction(2, 1))
+        c_mm_ok = dm.certify_minimax_indistinguishability(
+            effect_delta=Fraction(1, 5), n_samples=200, per_sample_kl_kappa=Fraction(2, 1)
+        )
         assert c_mm_ok.verdict == "certified"
 
         # 54. MarkovMixing.lean
-        c_mk = dm.certify_markov_mixing(spectral_gap_gamma=0.25, pi_min=0.1, observed_steps=50, conductance_phi=Fraction(1, 2))
+        c_mk = dm.certify_markov_mixing(
+            spectral_gap_gamma=0.25, pi_min=0.1, observed_steps=50, conductance_phi=Fraction(1, 2)
+        )
         assert c_mk.verdict == "certified"
         c_mk_warn = dm.certify_markov_mixing(spectral_gap_gamma=0.01, pi_min=0.01, observed_steps=5)
         assert c_mk_warn.verdict == "warning"
 
         # 55. InfoThermo.lean
-        c_it_ok = dm.certify_info_thermo(delta_f_kcal_mol=-2, temperature_K=300.0, extracted_work_kcal_mol=1)
+        c_it_ok = dm.certify_info_thermo(
+            delta_f_kcal_mol=-2, temperature_K=300.0, extracted_work_kcal_mol=1
+        )
         assert c_it_ok.verdict == "certified"
-        c_it_bad = dm.certify_info_thermo(delta_f_kcal_mol=-2, temperature_K=300.0, mutual_info_nats=0, extracted_work_kcal_mol=5)
+        c_it_bad = dm.certify_info_thermo(
+            delta_f_kcal_mol=-2, temperature_K=300.0, mutual_info_nats=0, extracted_work_kcal_mol=5
+        )
         assert c_it_bad.verdict == "obstruction"
 
         # 56. ContrastiveInfo.lean & QuantumBounds.lean
@@ -216,7 +265,11 @@ class TestV015LeanTheorems:
             head_dim=64,
         )
         assert c_cq.verdict == "certified"
-        assert c_cq.metrics["fvg_tv_lower"] <= c_cq.metrics["tv_distance"] <= c_cq.metrics["fvg_tv_upper"]
+        assert (
+            c_cq.metrics["fvg_tv_lower"]
+            <= c_cq.metrics["tv_distance"]
+            <= c_cq.metrics["fvg_tv_upper"]
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -249,8 +302,16 @@ class TestOrthogonalPhysicsSelector:
         # Neural predictor mistakenly gives the distorted hallucination the highest pLDDT (0.96 vs 0.87)!
         rep = dm.rerank_multimodel_candidates(
             {"af3_hallucinated": bad_pose, "opendde_mid": mid_pose, "protenix_clean": ubq},
-            neural_confidences={"af3_hallucinated": 0.96, "opendde_mid": 0.90, "protenix_clean": 0.87},
-            source_models={"af3_hallucinated": "AF3", "opendde_mid": "OpenDDE", "protenix_clean": "Protenix"},
+            neural_confidences={
+                "af3_hallucinated": 0.96,
+                "opendde_mid": 0.90,
+                "protenix_clean": 0.87,
+            },
+            source_models={
+                "af3_hallucinated": "AF3",
+                "opendde_mid": "OpenDDE",
+                "protenix_clean": "Protenix",
+            },
         )
         assert rep.neural_top1_id == "af3_hallucinated"
         assert rep.winner_id == "protenix_clean"
@@ -270,7 +331,9 @@ class TestPreRegisteredBenchmarkGuard:
         cases = [f"case_{i:02d}" for i in range(59)]
         req = dm.BenchmarkRunCondition(msa_mode="official_msa", n_samples=5, n_recycles=10)
         ss_bad = dm.BenchmarkRunCondition(msa_mode="single_sequence", n_samples=5, n_recycles=10)
-        spec = dm.BenchmarkProtocolSpec(panel_name="fresh59", case_ids=tuple(cases), required_condition=req)
+        spec = dm.BenchmarkProtocolSpec(
+            panel_name="fresh59", case_ids=tuple(cases), required_condition=req
+        )
 
         # 1. Reproduces fresh59_baseline_correction.md: blocks BEFORE scoring!
         scores_b = {k: 0.31 for k in cases}
@@ -312,11 +375,16 @@ class TestPreRegisteredBenchmarkGuard:
         )
         assert r_win.verdict == "confirmed_win"
         assert r_win.can_claim_generalization is True
-        assert r_win.evalue_certificate is not None and r_win.evalue_certificate.verdict == "certified"
+        assert (
+            r_win.evalue_certificate is not None and r_win.evalue_certificate.verdict == "certified"
+        )
 
         # 4. Same strong win on a TAINTED panel (prior_exposures=1) -> exploratory_only_tainted!
         spec_tainted = dm.BenchmarkProtocolSpec(
-            panel_name="discovery59", case_ids=tuple(cases), required_condition=req, prior_exposures=1
+            panel_name="discovery59",
+            case_ids=tuple(cases),
+            required_condition=req,
+            prior_exposures=1,
         )
         r_taint = dm.evaluate_preregistered_comparison(
             spec_tainted,
@@ -338,7 +406,11 @@ class TestFrontierAnalysisAndClaimAudit:
     def test_electrostatics_polarization_and_manning(self) -> None:
         ptc = dm.Pose.from_file(PTC_PDB, device="cpu")
         rep = dm.analyze_electrostatics(
-            ptc, interface="E_I", ph=7.4, ionic_strength_M=0.15, polyelectrolyte_charge_spacing_A=1.7
+            ptc,
+            interface="E_I",
+            ph=7.4,
+            ionic_strength_M=0.15,
+            polyelectrolyte_charge_spacing_A=1.7,
         )
         assert rep.n_charged_sites > 20
         assert rep.thole_polarization_energy_kcal_mol < 0.0
@@ -348,12 +420,20 @@ class TestFrontierAnalysisAndClaimAudit:
     def test_spatial_tme_infiltration_and_binding_site_barrier(self) -> None:
         # Inflamed TME with nearby T-cells and vessels ~150 um away
         coords = [
-            [0.0, 0.0], [10.0, 5.0], [15.0, -5.0], [20.0, 8.0],  # tumor
-            [5.0, 8.0], [18.0, 2.0], [12.0, -8.0],               # t_cells infiltrating
-            [160.0, 0.0], [170.0, 10.0],                         # vessels
+            [0.0, 0.0],
+            [10.0, 5.0],
+            [15.0, -5.0],
+            [20.0, 8.0],  # tumor
+            [5.0, 8.0],
+            [18.0, 2.0],
+            [12.0, -8.0],  # t_cells infiltrating
+            [160.0, 0.0],
+            [170.0, 10.0],  # vessels
         ]
         types = ["tumor"] * 4 + ["t_cell"] * 3 + ["vessel"] * 2
-        rep_mini = dm.analyze_spatial_tme(coords, types, modality="miniprotein", oral_fa=0.8, oral_fg=0.9, hepatic_eh=0.2)
+        rep_mini = dm.analyze_spatial_tme(
+            coords, types, modality="miniprotein", oral_fa=0.8, oral_fg=0.9, hepatic_eh=0.2
+        )
         rep_igg = dm.analyze_spatial_tme(coords, types, modality="igg_antibody")
         assert rep_mini.phenotype == "immune_inflamed"
         assert rep_mini.thiele_penetration_depth_um > rep_igg.thiele_penetration_depth_um
@@ -420,7 +500,10 @@ class TestV015OraclesMCPAndCLI:
         ubq_o = dm.Pose.from_file(UBQ_PDB, device="cpu")
         ob_orth = dm.run_domain_oracle(
             "orthogonal_selector",
-            config={"candidates": {"clean": ubq_o, "copy": ubq_o}, "neural_confidences": {"clean": 0.9, "copy": 0.8}},
+            config={
+                "candidates": {"clean": ubq_o, "copy": ubq_o},
+                "neural_confidences": {"clean": 0.9, "copy": 0.8},
+            },
         )
         assert ob_orth.passed is True and dm.verify_oracle_bundle_digest(ob_orth) is True
 
@@ -438,7 +521,10 @@ class TestV015OraclesMCPAndCLI:
         assert tb.call("load_pose", {"path": str(PTC_PDB), "pose_id": "ptc"}).ok
         assert tb.call("load_pose", {"path": str(UBQ_PDB), "pose_id": "ubq"}).ok
 
-        r_brief = tb.call("openbox_autopilot_brief", {"pose_id": "ptc", "interface": "E_I", "preset": "peptide_relaxed"})
+        r_brief = tb.call(
+            "openbox_autopilot_brief",
+            {"pose_id": "ptc", "interface": "E_I", "preset": "peptide_relaxed"},
+        )
         assert r_brief.ok is True
         assert "recommended_next_tool_call" in r_brief.data
         assert len(r_brief.data["protected_disulfides"]) >= 1
@@ -448,17 +534,37 @@ class TestV015OraclesMCPAndCLI:
 
         r_scale = tb.call(
             "diagnose_scaling_and_msa",
-            {"n_samples": 41, "noise_sigma_sq": 0.01, "df_small": 771, "df_large": 2211, "observed_gain": 0.001, "msa_cluster_sizes": [5, 5, 5], "n_features_p": 256},
+            {
+                "n_samples": 41,
+                "noise_sigma_sq": 0.01,
+                "df_small": 771,
+                "df_large": 2211,
+                "observed_gain": 0.001,
+                "msa_cluster_sizes": [5, 5, 5],
+                "n_features_p": 256,
+            },
         )
         assert r_scale.ok is True
         assert r_scale.data["noise_scaling_certificate"]["verdict"] == "obstruction"
         assert r_scale.data["msa_covariation_certificate"]["verdict"] == "obstruction"
         assert r_scale.data["shrinkage_certificate"]["verdict"] == "obstruction"
 
-        r_bio = tb.call("certify_biophysics_barrier", {"family": "symplectic_md", "params": {"max_angular_freq_omega": 0.5, "timestep_h": 1.0}})
+        r_bio = tb.call(
+            "certify_biophysics_barrier",
+            {
+                "family": "symplectic_md",
+                "params": {"max_angular_freq_omega": 0.5, "timestep_h": 1.0},
+            },
+        )
         assert r_bio.ok is True and r_bio.data["verdict"] == "certified"
 
-        r_met = tb.call("certify_metrology_barrier", {"family": "crn_variance", "params": {"sigma_x": 1.0, "sigma_y": 1.0, "paired_corr_rho": 0.9}})
+        r_met = tb.call(
+            "certify_metrology_barrier",
+            {
+                "family": "crn_variance",
+                "params": {"sigma_x": 1.0, "sigma_y": 1.0, "paired_corr_rho": 0.9},
+            },
+        )
         assert r_met.ok is True and r_met.data["verdict"] == "certified"
 
     def test_v015_cli_commands(self, tmp_path: Path) -> None:
@@ -468,7 +574,9 @@ class TestV015OraclesMCPAndCLI:
         assert r_el.exit_code == 0, r_el.output
         assert json.loads(r_el.output)["thole_polarization_energy_kcal_mol"] < 0.0
 
-        r_ab = runner.invoke(app, ["autopilot-brief", str(PTC_PDB), "-i", "E_I", "--preset", "peptide_relaxed"])
+        r_ab = runner.invoke(
+            app, ["autopilot-brief", str(PTC_PDB), "-i", "E_I", "--preset", "peptide_relaxed"]
+        )
         assert r_ab.exit_code == 0, r_ab.output
         assert json.loads(r_ab.output)["ok"] is True
 
@@ -482,11 +590,13 @@ class TestV015OraclesMCPAndCLI:
 
         tme_p = tmp_path / "tme.json"
         tme_p.write_text(
-            json.dumps({
-                "cell_coords_um": [[0, 0], [10, 5], [15, -5], [5, 8], [18, 2], [120, 0]],
-                "cell_types": ["tumor", "tumor", "tumor", "t_cell", "t_cell", "vessel"],
-                "modality": "miniprotein",
-            }),
+            json.dumps(
+                {
+                    "cell_coords_um": [[0, 0], [10, 5], [15, -5], [5, 8], [18, 2], [120, 0]],
+                    "cell_types": ["tumor", "tumor", "tumor", "t_cell", "t_cell", "vessel"],
+                    "modality": "miniprotein",
+                }
+            ),
             encoding="utf-8",
         )
         r_tme = runner.invoke(app, ["spatial-tme", str(tme_p)])
@@ -495,17 +605,44 @@ class TestV015OraclesMCPAndCLI:
 
         vc_p = tmp_path / "vc.json"
         vc_p.write_text(
-            json.dumps({
-                "target_gene": "GPNMB",
-                "tumor_expression_tpm": {"GPNMB": 2.0, "BRAF": 40.0, "MAP2K1": 35.0, "MAPK1": 45.0, "MITF": 18.0, "TFEB": 15.0},
-                "healthy_vital_expression_tpm": {
-                    "heart": {"GPNMB": 0.5, "BRAF": 2.0, "MAP2K1": 4.0, "MAPK1": 5.0, "MITF": 0.0, "TFEB": 0.1},
-                    "liver": {"GPNMB": 0.6, "BRAF": 2.0, "MAP2K1": 4.0, "MAPK1": 5.0, "MITF": 0.0, "TFEB": 0.1},
-                },
-                "priming_perturbation": {"name": "trametinib", "perturbation_class": "small_molecule", "dose_uM": 1.0},
-                "preferred_modality": "igg_antibody",
-                "median_vessel_distance_um": 140.0,
-            }),
+            json.dumps(
+                {
+                    "target_gene": "GPNMB",
+                    "tumor_expression_tpm": {
+                        "GPNMB": 2.0,
+                        "BRAF": 40.0,
+                        "MAP2K1": 35.0,
+                        "MAPK1": 45.0,
+                        "MITF": 18.0,
+                        "TFEB": 15.0,
+                    },
+                    "healthy_vital_expression_tpm": {
+                        "heart": {
+                            "GPNMB": 0.5,
+                            "BRAF": 2.0,
+                            "MAP2K1": 4.0,
+                            "MAPK1": 5.0,
+                            "MITF": 0.0,
+                            "TFEB": 0.1,
+                        },
+                        "liver": {
+                            "GPNMB": 0.6,
+                            "BRAF": 2.0,
+                            "MAP2K1": 4.0,
+                            "MAPK1": 5.0,
+                            "MITF": 0.0,
+                            "TFEB": 0.1,
+                        },
+                    },
+                    "priming_perturbation": {
+                        "name": "trametinib",
+                        "perturbation_class": "small_molecule",
+                        "dose_uM": 1.0,
+                    },
+                    "preferred_modality": "igg_antibody",
+                    "median_vessel_distance_um": 140.0,
+                }
+            ),
             encoding="utf-8",
         )
         r_vc = runner.invoke(app, ["virtual-cell", str(vc_p), "-s", str(PTC_PDB), "-i", "E_I"])
@@ -563,7 +700,15 @@ class TestCellGemmaVirtualCellCoDesign:
     def test_antigen_sensitization_vs_bsb_paradox_gpnmb_thyroid(self) -> None:
         # Antigen-low thyroid tumor (GPNMB=2.5 TPM) vs healthy vital organs (zero MITF/TFEB!)
         tumor = dm.encode_cell_sentence(
-            {"GPNMB": 2.5, "BRAF": 45.0, "MAP2K1": 40.0, "MAPK1": 50.0, "MITF": 22.0, "TFEB": 18.0, "HLA-A": 15.0},
+            {
+                "GPNMB": 2.5,
+                "BRAF": 45.0,
+                "MAP2K1": 40.0,
+                "MAPK1": 50.0,
+                "MITF": 22.0,
+                "TFEB": 18.0,
+                "HLA-A": 15.0,
+            },
             cell_type="thyroid_tumor",
             tissue="thyroid",
         )
@@ -584,7 +729,9 @@ class TestCellGemmaVirtualCellCoDesign:
                 tissue="liver",
             ),
         }
-        tram = dm.PerturbationSpec(name="trametinib", perturbation_class="small_molecule", dose_uM=1.0)
+        tram = dm.PerturbationSpec(
+            name="trametinib", perturbation_class="small_molecule", dose_uM=1.0
+        )
         rep = dm.codesign_virtual_cell_to_structure(
             target_gene="GPNMB",
             tumor_cell=tumor,
@@ -608,15 +755,32 @@ class TestCellGemmaVirtualCellCoDesign:
     def test_preemptive_bispecific_escape_hla_amplification_and_trojan_horse(self) -> None:
         ptc = dm.Pose.from_file(PTC_PDB, device="cpu")
         tumor = dm.encode_cell_sentence(
-            {"EGFR": 60.0, "MET": 8.0, "AXL": 6.0, "ERBB3": 7.0, "STAT1": 25.0, "JAK1": 25.0, "JAK2": 20.0, "HLA-A": 20.0, "B2M": 25.0, "CD274": 4.0},
+            {
+                "EGFR": 60.0,
+                "MET": 8.0,
+                "AXL": 6.0,
+                "ERBB3": 7.0,
+                "STAT1": 25.0,
+                "JAK1": 25.0,
+                "JAK2": 20.0,
+                "HLA-A": 20.0,
+                "B2M": 25.0,
+                "CD274": 4.0,
+            },
             cell_type="nsclc_tumor",
             tissue="lung_tumor",
         )
         healthy = {
-            "heart": dm.encode_cell_sentence({"EGFR": 1.0, "STAT1": 5.0, "HLA-A": 10.0}, cell_type="heart", tissue="heart"),
-            "liver": dm.encode_cell_sentence({"EGFR": 2.0, "STAT1": 5.0, "HLA-A": 10.0}, cell_type="liver", tissue="liver"),
+            "heart": dm.encode_cell_sentence(
+                {"EGFR": 1.0, "STAT1": 5.0, "HLA-A": 10.0}, cell_type="heart", tissue="heart"
+            ),
+            "liver": dm.encode_cell_sentence(
+                {"EGFR": 2.0, "STAT1": 5.0, "HLA-A": 10.0}, cell_type="liver", tissue="liver"
+            ),
         }
-        ifng = dm.PerturbationSpec(name="IFNG", perturbation_class="cytokine", edit_mode="stimulation")
+        ifng = dm.PerturbationSpec(
+            name="IFNG", perturbation_class="cytokine", edit_mode="stimulation"
+        )
         rep = dm.codesign_virtual_cell_to_structure(
             target_gene="EGFR",
             tumor_cell=tumor,
@@ -630,7 +794,9 @@ class TestCellGemmaVirtualCellCoDesign:
         # Pre-emptive bispecific catches MET / AXL / ERBB3 / CD274 escape receptors!
         assert rep.strategy == "preemptive_bispecific_interception"
         assert len(rep.preemptive_bispecific_partners) >= 1
-        assert any(g in ("MET", "AXL", "ERBB3", "CD274") for g in rep.preemptive_bispecific_partners)
+        assert any(
+            g in ("MET", "AXL", "ERBB3", "CD274") for g in rep.preemptive_bispecific_partners
+        )
         # Priming-amplified immunogenicity coupling + real acidic-TME electrostatic shift on 2PTC
         assert rep.mhc1_presentation_lift_lfc > 0.5
         assert rep.immunogenicity_amplification_factor > 1.4
@@ -640,7 +806,9 @@ class TestCellGemmaVirtualCellCoDesign:
 
         # Trojan-horse rejection when healthy heart expresses high target (off-tumor toxicity!)
         toxic_healthy = {
-            "heart": dm.encode_cell_sentence({"EGFR": 35.0, "STAT1": 20.0}, cell_type="heart", tissue="heart"),
+            "heart": dm.encode_cell_sentence(
+                {"EGFR": 35.0, "STAT1": 20.0}, cell_type="heart", tissue="heart"
+            ),
         }
         rep_tox = dm.codesign_virtual_cell_to_structure(
             target_gene="EGFR",
@@ -654,8 +822,12 @@ class TestCellGemmaVirtualCellCoDesign:
         # Combinatorial screen ranks single + pairwise combinations
         cands = dm.screen_combinatorial_perturbations(
             target_gene="GPNMB",
-            tumor_cell=dm.encode_cell_sentence({"GPNMB": 2.0, "MAP2K1": 40.0, "MAPK1": 45.0, "MITF": 20.0, "HDAC1": 35.0}),
-            healthy_vital_cells={"heart": dm.encode_cell_sentence({"GPNMB": 0.4, "MITF": 0.0, "HDAC1": 5.0})},
+            tumor_cell=dm.encode_cell_sentence(
+                {"GPNMB": 2.0, "MAP2K1": 40.0, "MAPK1": 45.0, "MITF": 20.0, "HDAC1": 35.0}
+            ),
+            healthy_vital_cells={
+                "heart": dm.encode_cell_sentence({"GPNMB": 0.4, "MITF": 0.0, "HDAC1": 5.0})
+            },
             candidate_perturbations=[
                 dm.PerturbationSpec(name="trametinib", perturbation_class="small_molecule"),
                 dm.PerturbationSpec(name="vorinostat", perturbation_class="small_molecule"),
@@ -694,7 +866,9 @@ class TestCellGemmaVirtualCellCoDesign:
         assert b_good.split_leakage_certificate.verdict == "certified"
 
         # 2. Population-average-only model fails to beat baseline
-        b_pop = dm.evaluate_perturbation_benchmark(observed_deltas=obs, predicted_deltas=pred_pop_only)
+        b_pop = dm.evaluate_perturbation_benchmark(
+            observed_deltas=obs, predicted_deltas=pred_pop_only
+        )
         assert b_pop.beats_population_baseline is False
 
         # 3. Leaked donor/cell-line cluster sizes REFUSED by Lean-4 SplitLeakage.lean!
@@ -718,9 +892,20 @@ class TestCellGemmaVirtualCellCoDesign:
             "virtual_cell_codesign",
             config={
                 "target_gene": "GPNMB",
-                "tumor_expression_tpm": {"GPNMB": 4.5, "BRAF": 45.0, "MAP2K1": 40.0, "MAPK1": 50.0, "MITF": 22.0, "TFEB": 18.0},
+                "tumor_expression_tpm": {
+                    "GPNMB": 4.5,
+                    "BRAF": 45.0,
+                    "MAP2K1": 40.0,
+                    "MAPK1": 50.0,
+                    "MITF": 22.0,
+                    "TFEB": 18.0,
+                },
                 "healthy_vital_expression_tpm": {"heart": {"GPNMB": 0.4, "MITF": 0.0, "TFEB": 0.0}},
-                "priming_perturbation": {"name": "trametinib", "perturbation_class": "small_molecule", "dose_uM": 1.0},
+                "priming_perturbation": {
+                    "name": "trametinib",
+                    "perturbation_class": "small_molecule",
+                    "dose_uM": 1.0,
+                },
                 "preferred_modality": "igg_antibody",
                 "median_vessel_distance_um": 145.0,
                 "min_engageable_tpm": 15.0,
@@ -747,7 +932,13 @@ class TestCellGemmaVirtualCellCoDesign:
             "codesign_virtual_cell_to_structure",
             {
                 "target_gene": "GPNMB",
-                "tumor_expression_tpm": {"GPNMB": 2.5, "MAP2K1": 40.0, "MAPK1": 45.0, "MITF": 20.0, "TFEB": 15.0},
+                "tumor_expression_tpm": {
+                    "GPNMB": 2.5,
+                    "MAP2K1": 40.0,
+                    "MAPK1": 45.0,
+                    "MITF": 20.0,
+                    "TFEB": 15.0,
+                },
                 "healthy_vital_expression_tpm": {"heart": {"GPNMB": 0.4, "MITF": 0.0, "TFEB": 0.0}},
                 "priming_name": "trametinib",
                 "pose_id": "ptc",

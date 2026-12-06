@@ -75,7 +75,14 @@ class TestAdaptersAndPrep:
         np.savez(boltz_dir / "pae_pred_model_0.npz", pae=pae)
         np.savez(boltz_dir / "plddt_pred_model_0.npz", plddt=plddt_01)
         (boltz_dir / "confidence_pred_model_0.json").write_text(
-            json.dumps({"iptm": 0.82, "ptm": 0.87, "confidence_score": 0.84, "pair_chains_iptm": {"0": {"1": 0.82}}}),
+            json.dumps(
+                {
+                    "iptm": 0.82,
+                    "ptm": 0.87,
+                    "confidence_score": 0.84,
+                    "pair_chains_iptm": {"0": {"1": 0.82}},
+                }
+            ),
             encoding="utf-8",
         )
 
@@ -83,7 +90,9 @@ class TestAdaptersAndPrep:
         assert bc.source == "boltz"
         assert bc.pose.n_residues == n_res
         assert bc.pae is not None and bc.pae.shape == (n_res, n_res)
-        assert bc.plddt is not None and bc.mean_plddt == pytest.approx(88.0, abs=1e-4)  # auto-scaled to [0, 100]!
+        assert bc.plddt is not None and bc.mean_plddt == pytest.approx(
+            88.0, abs=1e-4
+        )  # auto-scaled to [0, 100]!
         assert bc.iptm == pytest.approx(0.82)
         conf = dm.compute_interface_confidence(bc.pose, bc.pae, bc.plddt, "E_I")
         assert conf.ipsae_max > 0.60
@@ -119,7 +128,11 @@ class TestAdaptersAndPrep:
         stripped_lines = [
             ln
             for ln in raw_lines
-            if not (ln.startswith("ATOM") and ln[22:26].strip() == "6" and ln[12:16].strip() in {"NZ", "CE", "CD"})
+            if not (
+                ln.startswith("ATOM")
+                and ln[22:26].strip() == "6"
+                and ln[12:16].strip() in {"NZ", "CE", "CD"}
+            )
         ]
         dirty_pdb = tmp_path / "dirty_1ubq.pdb"
         dirty_pdb.write_text("\n".join(stripped_lines) + "\n", encoding="utf-8")
@@ -158,7 +171,9 @@ class TestPosteriorCalibrationAndSpearmanBrown:
         t_50 = cal_platt.threshold_for_posterior(0.80)
         t_02 = cal_platt.threshold_for_posterior(0.80, prior_positive=0.02)
         assert t_02 > t_50
-        assert float(cal_platt.predict_proba(t_02, prior_positive=0.02)) == pytest.approx(0.80, abs=1e-4)
+        assert float(cal_platt.predict_proba(t_02, prior_positive=0.02)) == pytest.approx(
+            0.80, abs=1e-4
+        )
 
         # Attached directly on CertificationReport
         cert = dm.certify(None, pos, neg, higher_is_better=True)
@@ -182,7 +197,9 @@ class TestPosteriorCalibrationAndSpearmanBrown:
         vd = rep.variance_decomposition["ipsae"]
         assert 0.0 <= vd.between_fraction <= 1.0
         assert vd.between_fraction + vd.within_fraction == pytest.approx(1.0)
-        assert vd.recommended_draws_for_090_icc is not None and vd.recommended_draws_for_090_icc >= 2
+        assert (
+            vd.recommended_draws_for_090_icc is not None and vd.recommended_draws_for_090_icc >= 2
+        )
 
 
 class TestCertifiedRankingAndStagePipeline:
@@ -215,7 +232,9 @@ class TestCertifiedRankingAndStagePipeline:
             "d6_missing": {"ipsae": 0.65, "dg": None, "useless_metric": 0.2},
         }
         axes = [
-            dm.RankAxis("ipsae", direction="max", weight=1.0, certification=cert_good, noise_std=0.06),
+            dm.RankAxis(
+                "ipsae", direction="max", weight=1.0, certification=cert_good, noise_std=0.06
+            ),
             dm.RankAxis("dg", direction="min", weight=1.0, noise_std=2.0),
             dm.RankAxis("useless_metric", direction="max", weight=2.0, certification=cert_bad),
         ]
@@ -254,7 +273,7 @@ class TestCertifiedRankingAndStagePipeline:
         pipe = dm.StagePipeline(tmp_path / "runs", tag="round2_batchA")
         out1, rec1 = pipe.run_stage(
             "prefilter",
-            lambda: (calls.__setitem__("s1", calls["s1"] + 1) or {"kept": ["d1", "d2"]}),
+            lambda: calls.__setitem__("s1", calls["s1"] + 1) or {"kept": ["d1", "d2"]},
             inputs={"n": 100},
         )
         assert out1 == {"kept": ["d1", "d2"]} and rec1.from_cache is False and calls["s1"] == 1
@@ -262,7 +281,7 @@ class TestCertifiedRankingAndStagePipeline:
         # Re-running with identical inputs is idempotent (hits cache, does not re-execute)
         out1_b, rec1_b = pipe.run_stage(
             "prefilter",
-            lambda: (calls.__setitem__("s1", calls["s1"] + 1) or {"kept": ["SHOULD_NOT_RUN"]}),
+            lambda: calls.__setitem__("s1", calls["s1"] + 1) or {"kept": ["SHOULD_NOT_RUN"]},
             inputs={"n": 100},
         )
         assert out1_b == {"kept": ["d1", "d2"]} and rec1_b.from_cache is True and calls["s1"] == 1

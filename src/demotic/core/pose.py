@@ -90,7 +90,9 @@ def _sanitize_disulfide_thiol_hydrogens(
     thiol HG atoms on cysteines whose SG atoms lie within covalent disulfide range (<= 2.6 A),
     tmol resolves those residues as disulfide CYD (no HG) and fails block-type resolution.
     """
-    is_cys_sg = (~atom_array.hetero) & (atom_array.res_name == "CYS") & (atom_array.atom_name == "SG")
+    is_cys_sg = (
+        (~atom_array.hetero) & (atom_array.res_name == "CYS") & (atom_array.atom_name == "SG")
+    )
     sg_idx = np.flatnonzero(is_cys_sg)
     if sg_idx.size < 2:
         return atom_array
@@ -144,7 +146,10 @@ def _is_hydrogen_only_block_error(exc: Exception) -> bool:
     mismatched = re.findall(r"atom\s+([A-Za-z0-9_']+)\s+(?:provided|missing)", msg)
     if not mismatched:
         return False
-    return all(a.upper().startswith(("H", "D")) or bool(re.match(r"^[123]H", a.upper())) for a in mismatched)
+    return all(
+        a.upper().startswith(("H", "D")) or bool(re.match(r"^[123]H", a.upper()))
+        for a in mismatched
+    )
 
 
 class Pose:
@@ -220,7 +225,11 @@ class Pose:
                 read_path = file_path
                 if is_gzip_file(file_path):
                     inner_suffixes = [s for s in file_path.suffixes if s.lower() != ".gz"]
-                    inner_ext = inner_suffixes[-1] if inner_suffixes else (f".{format}" if format else ".cif")
+                    inner_ext = (
+                        inner_suffixes[-1]
+                        if inner_suffixes
+                        else (f".{format}" if format else ".cif")
+                    )
                     decompressed = read_gzip_bytes_bounded(file_path)
                     with tempfile.NamedTemporaryFile(suffix=inner_ext, delete=False) as tf:
                         tf.write(decompressed)
@@ -404,13 +413,19 @@ class Pose:
         ``tmol`` block-resolution failure, while still failing loud on any heavy-atom defect.
         """
         if strip_hydrogens not in ("auto", "never", "always"):
-            raise ValueError(f"strip_hydrogens must be 'auto', 'never', or 'always', got {strip_hydrogens!r}.")
+            raise ValueError(
+                f"strip_hydrogens must be 'auto', 'never', or 'always', got {strip_hydrogens!r}."
+            )
         dev = resolve_device(device)
         db = param_db if param_db is not None else ParameterDatabase.get_default()
         gap_thresh = (
             0.0
             if allow_chain_breaks
-            else (2.4 if missing_density_distance_threshold is None else float(missing_density_distance_threshold))
+            else (
+                2.4
+                if missing_density_distance_threshold is None
+                else float(missing_density_distance_threshold)
+            )
         )
 
         clean_arr = _sanitize_disulfide_thiol_hydrogens(atom_array)
@@ -507,7 +522,9 @@ class Pose:
                 raise ValueError(f"Too many chains ({len(chains)}); max {len(chain_letters)}.")
             arrays: list[struc.AtomArray] = []
             for idx, seq in enumerate(chains):
-                single_ps = tmol.extended_pose_stack_from_sequences([seq], device=torch.device("cpu"))
+                single_ps = tmol.extended_pose_stack_from_sequences(
+                    [seq], device=torch.device("cpu")
+                )
                 arr = tmol.atom_array_from_pose_stack(single_ps)
                 if isinstance(arr, struc.AtomArrayStack):
                     arr = arr[0]
@@ -549,7 +566,9 @@ class Pose:
 
     def coords_numpy(self) -> np.ndarray:
         """Return a safe CPU ``float64`` NumPy copy of all-atom coordinates ``(n_atoms, 3)`` (works on CUDA poses)."""
-        return np.asarray(self._pose_stack.coords[0].detach().cpu().numpy(), dtype=np.float64).copy()
+        return np.asarray(
+            self._pose_stack.coords[0].detach().cpu().numpy(), dtype=np.float64
+        ).copy()
 
     def heavy_atom_coords(
         self,
@@ -561,7 +580,9 @@ class Pose:
         arr = self._atom_array_readonly()
         heavy_mask = ~np.isin(arr.element, ["H", "D"])
         target_dev = self.device if device is None else resolve_device(device)
-        return torch.as_tensor(np.asarray(arr.coord[heavy_mask], dtype=np.float64), dtype=dtype, device=target_dev)
+        return torch.as_tensor(
+            np.asarray(arr.coord[heavy_mask], dtype=np.float64), dtype=dtype, device=target_dev
+        )
 
     @property
     def n_heavy_atoms(self) -> int:
@@ -633,9 +654,7 @@ class Pose:
         out: dict[str, str] = {}
         lmask = self.ligand_mask
         indices = (
-            [block_index]
-            if block_index is not None
-            else [int(i) for i in np.flatnonzero(lmask)]
+            [block_index] if block_index is not None else [int(i) for i in np.flatnonzero(lmask)]
         )
         for idx in indices:
             res = self.residues[idx]
@@ -712,9 +731,7 @@ class Pose:
         for r in self.residues:
             if r.chain_id == chain_id and r.res_id == res_id and r.ins_code == ic:
                 return r.index
-        raise KeyError(
-            f"Residue {chain_id}:{res_id}{ic} not found in Pose {self.name!r}."
-        )
+        raise KeyError(f"Residue {chain_id}:{res_id}{ic} not found in Pose {self.name!r}.")
 
     def chain_mask(self, chains: str | Sequence[str]) -> np.ndarray:
         """Return a boolean mask of shape ``(n_residues,)`` for the specified chain(s)."""

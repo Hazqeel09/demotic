@@ -61,7 +61,14 @@ class GateCheck:
 
     name: str
     category: Literal[
-        "geometry", "interface", "ligand", "confidence", "developability", "solvation", "antibody", "stability"
+        "geometry",
+        "interface",
+        "ligand",
+        "confidence",
+        "developability",
+        "solvation",
+        "antibody",
+        "stability",
     ]
     value: float | None
     threshold_desc: str
@@ -202,8 +209,12 @@ class DiagnosticReport(DemoticReport):
     def epistemic_label(self) -> EpistemicLabel:
         """Composed Denning-lattice meet across every biophysical diagnostic sub-report."""
         labels: list[EpistemicLabel] = [
-            evidence_from_method(float(self.score_breakdown.total), "rosetta_beta2016", unit="REU").label,
-            evidence_from_method(float(self.clash_report.clashscore), "molprobity_clashscore", unit="per_1000_atoms").label,
+            evidence_from_method(
+                float(self.score_breakdown.total), "rosetta_beta2016", unit="REU"
+            ).label,
+            evidence_from_method(
+                float(self.clash_report.clashscore), "molprobity_clashscore", unit="per_1000_atoms"
+            ).label,
             self.rama_report.favored_evidence.label,
             self.packstat_report.packstat_evidence.label,
         ]
@@ -298,7 +309,9 @@ class DiagnosticReport(DemoticReport):
 
         lines.extend(["", "## 4. Prioritized Engineering Actions", ""])
         if not self.recommendations:
-            lines.append("- Design passes primary biophysical gates; ready for wet-lab or MD validation.")
+            lines.append(
+                "- Design passes primary biophysical gates; ready for wet-lab or MD validation."
+            )
         else:
             for rec in self.recommendations:
                 aas = f" (try: `{','.join(rec.candidate_aas)}`)" if rec.candidate_aas else ""
@@ -311,9 +324,7 @@ class DiagnosticReport(DemoticReport):
         return "\n".join(lines)
 
 
-def _eval_gate_le(
-    val: float, pass_max: float, warn_max: float
-) -> GateStatus:
+def _eval_gate_le(val: float, pass_max: float, warn_max: float) -> GateStatus:
     if val <= pass_max:
         return "pass"
     if val <= warn_max:
@@ -321,9 +332,7 @@ def _eval_gate_le(
     return "fail"
 
 
-def _eval_gate_ge(
-    val: float, pass_min: float, warn_min: float
-) -> GateStatus:
+def _eval_gate_ge(val: float, pass_min: float, warn_min: float) -> GateStatus:
     if val >= pass_min:
         return "pass"
     if val >= warn_min:
@@ -339,7 +348,9 @@ def _dominant_positive_term(term_dict: dict[str, float]) -> tuple[str, float]:
 
 
 def _dominant_negative_terms(term_dict: dict[str, float], k: int = 3) -> dict[str, float]:
-    neg = sorted(((t, v) for t, v in term_dict.items() if v < -0.1 and t != "ref"), key=lambda x: x[1])
+    neg = sorted(
+        ((t, v) for t, v in term_dict.items() if v < -0.1 and t != "ref"), key=lambda x: x[1]
+    )
     return dict(neg[:k])
 
 
@@ -375,7 +386,9 @@ class DesignDoctor:
         self.check_antibody = bool(check_antibody)
         self.check_stability = bool(check_stability)
         if geometry_source not in ("raw", "relaxed"):
-            raise ValueError(f"geometry_source must be 'raw' or 'relaxed', got {geometry_source!r}.")
+            raise ValueError(
+                f"geometry_source must be 'raw' or 'relaxed', got {geometry_source!r}."
+            )
         self.geometry_source: GeometrySource = geometry_source
         self.relax_before_analysis = bool(relax_before_analysis)
 
@@ -390,7 +403,9 @@ class DesignDoctor:
     ) -> DiagnosticReport:
         """Execute full open-box diagnostic audit on a ``Pose`` or ``PredictedComplex``."""
         if geometry_source is not None and geometry_source not in ("raw", "relaxed"):
-            raise ValueError(f"geometry_source must be 'raw' or 'relaxed', got {geometry_source!r}.")
+            raise ValueError(
+                f"geometry_source must be 'raw' or 'relaxed', got {geometry_source!r}."
+            )
         if isinstance(pose, PredictedComplex):
             if pae is None:
                 pae = pose.pae
@@ -398,8 +413,14 @@ class DesignDoctor:
                 plddt = pose.plddt
             pose = pose.pose
         sfxn = self.scorefxn or ScoreFunction.beta2016(device=pose.device, param_db=pose.param_db)
-        eff_relax = self.relax_before_analysis if relax_before_analysis is None else bool(relax_before_analysis)
-        eff_geo: GeometrySource = geometry_source if geometry_source is not None else self.geometry_source
+        eff_relax = (
+            self.relax_before_analysis
+            if relax_before_analysis is None
+            else bool(relax_before_analysis)
+        )
+        eff_geo: GeometrySource = (
+            geometry_source if geometry_source is not None else self.geometry_source
+        )
         if eff_relax:
             from demotic.movers.relax import FastRelaxMover
 
@@ -972,7 +993,9 @@ class DesignDoctor:
                 r for r in d.residues if _is_designable_label(r) and r not in protected_set
             )
             if d.defect_type in {"steric_clash", "rotamer_strain"} and not editable_res:
-                action_t: Literal["mutate", "repack_or_relax", "backbone_redesign", "ligand_optimize"] = "repack_or_relax"
+                action_t: Literal[
+                    "mutate", "repack_or_relax", "backbone_redesign", "ligand_optimize"
+                ] = "repack_or_relax"
                 targets = d.residues
             elif d.defect_type == "backbone_strain":
                 action_t = "backbone_redesign"
@@ -1093,8 +1116,8 @@ class DesignDoctor:
                             driving_term="cdr_helical_collapse",
                             magnitude=float(ab_rep.cdr3_helix_fraction),
                             explanation=(
-                                f"CDR loop helical collapse detected (CDR={100*ab_rep.cdr_helix_fraction:.1f}%, "
-                                f"CDR3={100*ab_rep.cdr3_helix_fraction:.1f}%)."
+                                f"CDR loop helical collapse detected (CDR={100 * ab_rep.cdr_helix_fraction:.1f}%, "
+                                f"CDR3={100 * ab_rep.cdr3_helix_fraction:.1f}%)."
                             ),
                             suggested_fix="Resample CDR loop backbone to restore canonical loop geometry.",
                         )
@@ -1102,7 +1125,9 @@ class DesignDoctor:
 
         stab_rep: MonomerStabilityReport | None = None
         if self.check_stability:
-            stab_rep = analyze_monomer_stability(pose, plddt=plddt.tolist() if plddt is not None else None)
+            stab_rep = analyze_monomer_stability(
+                pose, plddt=plddt.tolist() if plddt is not None else None
+            )
             stab_status: GateStatus = (
                 "pass"
                 if stab_rep.verdict == "stable_folded"
@@ -1183,7 +1208,9 @@ class DesignDoctor:
                     unit="kcal/mol",
                     kind="thermodynamic_estimate",
                     validation_scope="unvalidated",
-                    status="supported" if solv_rep.n_frustrated_cavity_waters == 0 else "inconclusive",
+                    status="supported"
+                    if solv_rep.n_frustrated_cavity_waters == 0
+                    else "inconclusive",
                 )
             )
 
@@ -1196,7 +1223,9 @@ class DesignDoctor:
         if eff_geo == "raw" and (
             clash_rep.clashscore > 15.0 or (iface_rep is not None and iface_rep.dG_separated > 0.0)
         ):
-            dg_txt = f", dG_separated={iface_rep.dG_separated:+.2f} REU" if iface_rep is not None else ""
+            dg_txt = (
+                f", dG_separated={iface_rep.dG_separated:+.2f} REU" if iface_rep is not None else ""
+            )
             diag_warnings.append(
                 f"UNRELAXED COORDINATES GUARDRAIL: Pose evaluated with geometry_source='raw' "
                 f"(clashscore={clash_rep.clashscore:.1f}{dg_txt}). Raw co-fold coordinates frequently "
@@ -1209,7 +1238,11 @@ class DesignDoctor:
         if plddt is not None and len(plddt) == n_res:
             p_arr_chk = np.asarray(plddt, dtype=np.float64)
             if p_arr_chk.size > 0 and np.all(np.isfinite(p_arr_chk)):
-                scale = 100.0 if float(np.max(p_arr_chk)) <= 1.0 and float(np.min(p_arr_chk)) >= 0.0 else 1.0
+                scale = (
+                    100.0
+                    if float(np.max(p_arr_chk)) <= 1.0 and float(np.min(p_arr_chk)) >= 0.0
+                    else 1.0
+                )
                 p_100 = p_arr_chk * scale
                 chain_means: dict[str, float] = {}
                 for ch in pose.chains:

@@ -80,7 +80,9 @@ class VetoCertificationReport:
     decoy_reject_rate: float  # fraction of defective decoys caught by the veto
     n_controls: int
     n_decoys: int
-    verdict: Literal["certified_veto", "unsafe_high_false_veto", "uninformative_veto", "underpowered"]
+    verdict: Literal[
+        "certified_veto", "unsafe_high_false_veto", "uninformative_veto", "underpowered"
+    ]
     verdict_reason: str
     underlying_certification: CertificationReport
 
@@ -144,20 +146,188 @@ METRIC_REGISTRY = MetricRegistry()
 
 # Pre-register Demotic's core physical & ML metrics with their true physical tier, role, invariances & scope
 for _builtin in (
-    MetricSpec("ipsae_min", "binding", "rank", True, "score", None, "Dunbrack 2025/2026 ipSAE v4", "Minimum directional interface pSAE.", None, ("se3_rigid",), "declared_interface_only"),
-    MetricSpec("ipsae_max", "binding", "rank", True, "score", None, "Dunbrack 2025/2026 ipSAE v4", "Maximum directional interface pSAE.", None, ("se3_rigid",), "declared_interface_only"),
-    MetricSpec("pdockq2", "binding", "rank", True, "score", None, "Zhu et al. 2023 Bioinformatics", "Interface pDockQ2 combining pLDDT and contact pTM.", None, ("se3_rigid",), "declared_interface_only"),
-    MetricSpec("ilis", "binding", "rank", True, "score", None, "Kim et al. 2024", "Integrated Local Interaction Score.", None, ("se3_rigid",), "declared_interface_only"),
-    MetricSpec("dG_separated", "binding", "rank", False, "REU", None, "Rosetta beta2016", "Bound minus separated binding free energy.", None, ("se3_rigid", "spectator_chain_shift"), "declared_interface_only"),
-    MetricSpec("dG_cross", "binding", "rank", False, "REU", None, "Rosetta beta2016", "Cross-interface pairwise interaction energy.", None, ("se3_rigid", "spectator_chain_shift"), "declared_interface_only"),
-    MetricSpec("sc_value", "binding", "rank", True, "score", 0.55, "Lawrence & Colman 1993", "Exact Connolly interface Shape Complementarity.", None, ("se3_rigid", "spectator_chain_shift"), "declared_interface_only"),
-    MetricSpec("delta_unsat_hbonds", "binding", "veto", False, "count", 3.0, "Coventry & Baker 2021", "Newly buried unsatisfied polar atoms (veto gate, not rank axis).", None, ("se3_rigid", "spectator_chain_shift"), "declared_interface_only"),
-    MetricSpec("clashscore", "conformational", "veto", False, "clashes/1000atoms", 15.0, "Word 1999 / Williams 2018 MolProbity", "MolProbity all-atom steric clashscore (hard veto).", None, ("se3_rigid", "chain_permutation"), "whole_pose"),
-    MetricSpec("packstat", "conformational", "rank", True, "score", 0.55, "Sheffler & Baker 2009", "Multi-probe core/interface cavity packing quality.", None, ("se3_rigid",), "whole_pose"),
-    MetricSpec("rama_favored_pct", "conformational", "veto", True, "percent", 92.0, "Lovell 2003 / MolProbity", "Ramachandran favored backbone fraction.", None, ("se3_rigid",), "whole_pose"),
-    MetricSpec("sap_positive_sum_5a", "manufacturability", "veto", False, "SAP", 60.0, "Chennamsetty et al. 2009 PNAS", "3D Spatial Aggregation Propensity positive patch sum.", None, ("se3_rigid",), "whole_pose"),
-    MetricSpec("exposed_high_risk_liabilities", "manufacturability", "veto", False, "count", 1.0, "Raybould 2019 TAP", "3D-exposed high-risk chemical sequence liabilities.", None, ("se3_rigid",), "whole_pose"),
-    MetricSpec("specificity_margin", "specificity", "rank", True, "delta_score", 0.10, "Negative Design", "On-target minus worst off-target binding margin.", None, ("se3_rigid",), "declared_interface_only"),
+    MetricSpec(
+        "ipsae_min",
+        "binding",
+        "rank",
+        True,
+        "score",
+        None,
+        "Dunbrack 2025/2026 ipSAE v4",
+        "Minimum directional interface pSAE.",
+        None,
+        ("se3_rigid",),
+        "declared_interface_only",
+    ),
+    MetricSpec(
+        "ipsae_max",
+        "binding",
+        "rank",
+        True,
+        "score",
+        None,
+        "Dunbrack 2025/2026 ipSAE v4",
+        "Maximum directional interface pSAE.",
+        None,
+        ("se3_rigid",),
+        "declared_interface_only",
+    ),
+    MetricSpec(
+        "pdockq2",
+        "binding",
+        "rank",
+        True,
+        "score",
+        None,
+        "Zhu et al. 2023 Bioinformatics",
+        "Interface pDockQ2 combining pLDDT and contact pTM.",
+        None,
+        ("se3_rigid",),
+        "declared_interface_only",
+    ),
+    MetricSpec(
+        "ilis",
+        "binding",
+        "rank",
+        True,
+        "score",
+        None,
+        "Kim et al. 2024",
+        "Integrated Local Interaction Score.",
+        None,
+        ("se3_rigid",),
+        "declared_interface_only",
+    ),
+    MetricSpec(
+        "dG_separated",
+        "binding",
+        "rank",
+        False,
+        "REU",
+        None,
+        "Rosetta beta2016",
+        "Bound minus separated binding free energy.",
+        None,
+        ("se3_rigid", "spectator_chain_shift"),
+        "declared_interface_only",
+    ),
+    MetricSpec(
+        "dG_cross",
+        "binding",
+        "rank",
+        False,
+        "REU",
+        None,
+        "Rosetta beta2016",
+        "Cross-interface pairwise interaction energy.",
+        None,
+        ("se3_rigid", "spectator_chain_shift"),
+        "declared_interface_only",
+    ),
+    MetricSpec(
+        "sc_value",
+        "binding",
+        "rank",
+        True,
+        "score",
+        0.55,
+        "Lawrence & Colman 1993",
+        "Exact Connolly interface Shape Complementarity.",
+        None,
+        ("se3_rigid", "spectator_chain_shift"),
+        "declared_interface_only",
+    ),
+    MetricSpec(
+        "delta_unsat_hbonds",
+        "binding",
+        "veto",
+        False,
+        "count",
+        3.0,
+        "Coventry & Baker 2021",
+        "Newly buried unsatisfied polar atoms (veto gate, not rank axis).",
+        None,
+        ("se3_rigid", "spectator_chain_shift"),
+        "declared_interface_only",
+    ),
+    MetricSpec(
+        "clashscore",
+        "conformational",
+        "veto",
+        False,
+        "clashes/1000atoms",
+        15.0,
+        "Word 1999 / Williams 2018 MolProbity",
+        "MolProbity all-atom steric clashscore (hard veto).",
+        None,
+        ("se3_rigid", "chain_permutation"),
+        "whole_pose",
+    ),
+    MetricSpec(
+        "packstat",
+        "conformational",
+        "rank",
+        True,
+        "score",
+        0.55,
+        "Sheffler & Baker 2009",
+        "Multi-probe core/interface cavity packing quality.",
+        None,
+        ("se3_rigid",),
+        "whole_pose",
+    ),
+    MetricSpec(
+        "rama_favored_pct",
+        "conformational",
+        "veto",
+        True,
+        "percent",
+        92.0,
+        "Lovell 2003 / MolProbity",
+        "Ramachandran favored backbone fraction.",
+        None,
+        ("se3_rigid",),
+        "whole_pose",
+    ),
+    MetricSpec(
+        "sap_positive_sum_5a",
+        "manufacturability",
+        "veto",
+        False,
+        "SAP",
+        60.0,
+        "Chennamsetty et al. 2009 PNAS",
+        "3D Spatial Aggregation Propensity positive patch sum.",
+        None,
+        ("se3_rigid",),
+        "whole_pose",
+    ),
+    MetricSpec(
+        "exposed_high_risk_liabilities",
+        "manufacturability",
+        "veto",
+        False,
+        "count",
+        1.0,
+        "Raybould 2019 TAP",
+        "3D-exposed high-risk chemical sequence liabilities.",
+        None,
+        ("se3_rigid",),
+        "whole_pose",
+    ),
+    MetricSpec(
+        "specificity_margin",
+        "specificity",
+        "rank",
+        True,
+        "delta_score",
+        0.10,
+        "Negative Design",
+        "On-target minus worst off-target binding margin.",
+        None,
+        ("se3_rigid",),
+        "declared_interface_only",
+    ),
 ):
     METRIC_REGISTRY.register(_builtin)
 
@@ -261,8 +431,12 @@ def certify_metric(
         return base_cert
 
     # Veto-specific safety protocol
-    c_vals = np.array([float(fn(x)) if fn is not None else float(x) for x in controls], dtype=np.float64)
-    d_vals = np.array([float(fn(x)) if fn is not None else float(x) for x in decoys], dtype=np.float64)
+    c_vals = np.array(
+        [float(fn(x)) if fn is not None else float(x) for x in controls], dtype=np.float64
+    )
+    d_vals = np.array(
+        [float(fn(x)) if fn is not None else float(x) for x in decoys], dtype=np.float64
+    )
     thr = (
         veto_threshold
         if veto_threshold is not None
@@ -280,10 +454,10 @@ def certify_metric(
         dec_rej = float(np.mean(d_vals > thr))
 
     if len(c_vals) < min_samples_per_class or len(d_vals) < min_samples_per_class:
-        verdict: Literal["certified_veto", "unsafe_high_false_veto", "uninformative_veto", "underpowered"] = "underpowered"
-        reason = (
-            f"Underpowered veto audit ({len(c_vals)} controls, {len(d_vals)} decoys; need >= {min_samples_per_class})."
-        )
+        verdict: Literal[
+            "certified_veto", "unsafe_high_false_veto", "uninformative_veto", "underpowered"
+        ] = "underpowered"
+        reason = f"Underpowered veto audit ({len(c_vals)} controls, {len(d_vals)} decoys; need >= {min_samples_per_class})."
     elif ctrl_pass < min_control_pass_rate:
         verdict = "unsafe_high_false_veto"
         reason = (
@@ -344,7 +518,9 @@ class CompiledDesignObjective(DemoticReport):
         for gate in self.veto_gates:
             g_name = str(gate["metric"])
             if g_name not in metrics_by_name:
-                raise KeyError(f"Missing required veto metric {g_name!r} for objective {self.name!r}.")
+                raise KeyError(
+                    f"Missing required veto metric {g_name!r} for objective {self.name!r}."
+                )
             val = float(metrics_by_name[g_name])
             thr = float(cast(Any, gate["threshold"]))
             hib = bool(gate["higher_is_better"])
@@ -356,7 +532,9 @@ class CompiledDesignObjective(DemoticReport):
         contributions: dict[str, float] = {}
         for m_name in self.rank_metrics:
             if m_name not in metrics_by_name:
-                raise KeyError(f"Missing required rank metric {m_name!r} for objective {self.name!r}.")
+                raise KeyError(
+                    f"Missing required rank metric {m_name!r} for objective {self.name!r}."
+                )
             val = float(metrics_by_name[m_name])
             if not math.isfinite(val):
                 raise ValueError(f"Non-finite rank metric {m_name}={val!r}.")
@@ -432,7 +610,9 @@ def compile_design_objective(
             )
         w = float(w_raw)
         if not math.isfinite(w) or w <= 0.0:
-            raise ValueError(f"Weight for rank metric {spec.name!r} must be finite and > 0, got {w_raw!r}.")
+            raise ValueError(
+                f"Weight for rank metric {spec.name!r} must be finite and > 0, got {w_raw!r}."
+            )
         raw_weights[spec.name] = w
         rank_dirs[spec.name] = "max" if spec.higher_is_better else "min"
 
@@ -452,13 +632,15 @@ def compile_design_objective(
             raise ValueError(
                 f"Veto metric {spec.name!r} has no default_veto_threshold; pass an explicit finite threshold."
             )
-        veto_gates.append({
-            "metric": spec.name,
-            "threshold": float(thr),
-            "higher_is_better": bool(spec.higher_is_better),
-            "tier": spec.tier,
-            "role": spec.role,
-        })
+        veto_gates.append(
+            {
+                "metric": spec.name,
+                "threshold": float(thr),
+                "higher_is_better": bool(spec.higher_is_better),
+                "tier": spec.tier,
+                "role": spec.role,
+            }
+        )
 
     diag_names: list[str] = []
     for d_name in diagnostics:
@@ -564,7 +746,9 @@ def _transform_pose_coords(pose: Pose, new_coords_np: np.ndarray) -> Pose:
     """Create a new Pose with updated coordinates via Biotite AtomArray roundtrip."""
     arr = pose.to_atom_array()
     arr.coord = np.asarray(new_coords_np, dtype=np.float32)
-    return Pose.from_atom_array(arr, name=f"{pose.name}_perturbed", device=pose.device, strip_hydrogens="never")
+    return Pose.from_atom_array(
+        arr, name=f"{pose.name}_perturbed", device=pose.device, strip_hydrogens="never"
+    )
 
 
 def run_metamorphic_suite(
@@ -598,7 +782,9 @@ def run_metamorphic_suite(
             elif isinstance(item, MetricCallable):
                 specs.append(item.metric_spec)
             else:
-                raise TypeError(f"Expected metric name, MetricSpec, or MetricCallable; got {type(item).__name__}.")
+                raise TypeError(
+                    f"Expected metric name, MetricSpec, or MetricCallable; got {type(item).__name__}."
+                )
 
     rng = np.random.default_rng(int(seed))
     arr0 = pose.to_atom_array()
@@ -627,7 +813,9 @@ def run_metamorphic_suite(
                 perturbed_cache[kind] = None
                 return None
             c_shift = coords0.copy()
-            c_shift[spectator_mask] += np.array([float(spectator_shift_A), 0.0, 0.0], dtype=np.float64)
+            c_shift[spectator_mask] += np.array(
+                [float(spectator_shift_A), 0.0, 0.0], dtype=np.float64
+            )
             p_out = _transform_pose_coords(pose, c_shift)
             perturbed_cache[kind] = p_out
             return p_out
@@ -639,7 +827,12 @@ def run_metamorphic_suite(
             rev_order = list(reversed(chains))
             idx_blocks = [np.flatnonzero(arr0.chain_id == ch) for ch in rev_order]
             perm = np.concatenate(idx_blocks)
-            p_out = Pose.from_atom_array(arr0[perm], name=f"{pose.name}_chainperm", device=pose.device, strip_hydrogens="never")
+            p_out = Pose.from_atom_array(
+                arr0[perm],
+                name=f"{pose.name}_chainperm",
+                device=pose.device,
+                strip_hydrogens="never",
+            )
             perturbed_cache[kind] = p_out
             return p_out
         if kind == "atom_order_permutation":
@@ -654,7 +847,12 @@ def run_metamorphic_suite(
                 perm_blocks.append(np.arange(end - 1, start - 1, -1, dtype=np.int64))
                 start = end
             perm = np.concatenate(perm_blocks) if perm_blocks else np.arange(0, dtype=np.int64)
-            p_out = Pose.from_atom_array(arr0[perm], name=f"{pose.name}_atomperm", device=pose.device, strip_hydrogens="never")
+            p_out = Pose.from_atom_array(
+                arr0[perm],
+                name=f"{pose.name}_atomperm",
+                device=pose.device,
+                strip_hydrogens="never",
+            )
             perturbed_cache[kind] = p_out
             return p_out
         return None
@@ -673,7 +871,9 @@ def run_metamorphic_suite(
         for inv in spec.invariant_under:
             p_pert = _get_perturbed(inv)
             if p_pert is None:
-                skipped.append(f"{spec.name}/{inv}: pose/interface does not admit this perturbation")
+                skipped.append(
+                    f"{spec.name}/{inv}: pose/interface does not admit this perturbation"
+                )
                 continue
             pert_val = float(spec.fn(p_pert))
             diff = abs(pert_val - base_val)

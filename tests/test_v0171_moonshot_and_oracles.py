@@ -95,9 +95,15 @@ class TestExternalOracles:
         assert dm.ed25519_verify(b"\xaf\x82", sig3, pk3) is True
 
         # Cross-artifact DSSE domain separation prevents replay between artifact types
-        env = dm.sign_dsse_envelope(b'{"ok":true}', private_key=sk1, artifact_domain="demotic.mintfig.v1")
-        ok_same, _, _ = dm.verify_dsse_envelope(env, public_key=pk1, expected_artifact_domain="demotic.mintfig.v1")
-        ok_cross, _, _ = dm.verify_dsse_envelope(env, public_key=pk1, expected_artifact_domain="demotic.ro_crate.v1")
+        env = dm.sign_dsse_envelope(
+            b'{"ok":true}', private_key=sk1, artifact_domain="demotic.mintfig.v1"
+        )
+        ok_same, _, _ = dm.verify_dsse_envelope(
+            env, public_key=pk1, expected_artifact_domain="demotic.mintfig.v1"
+        )
+        ok_cross, _, _ = dm.verify_dsse_envelope(
+            env, public_key=pk1, expected_artifact_domain="demotic.ro_crate.v1"
+        )
         assert ok_same is True and ok_cross is False
 
     def test_freesasa_direct_oracle_and_scipy_nct_oracle(self) -> None:
@@ -110,7 +116,9 @@ class TestExternalOracles:
         raw_res = freesasa.calc(freesasa.Structure(str(UBQ)))
         raw_total = float(raw_res.totalArea())
         rel_diff = abs(dm_sasa.total - raw_total) / max(raw_total, 1.0)
-        assert rel_diff < 0.05, f"SASA mismatch vs direct FreeSASA: demotic={dm_sasa.total}, raw={raw_total}"
+        assert rel_diff < 0.05, (
+            f"SASA mismatch vs direct FreeSASA: demotic={dm_sasa.total}, raw={raw_total}"
+        )
 
         # Pure-NumPy noncentral-t power & Student-t critical value vs SciPy
         for df in (1, 2, 5, 29, 58):
@@ -125,7 +133,9 @@ class TestExternalOracles:
     def test_lawrence_colman_2ptc_tight_anchor_and_ms6_interval_containment(self) -> None:
         """2PTC Sc tight literature anchor [0.755, 0.775] + MS-6 outward-rounded interval enclosure."""
         ptc = dm.Pose.from_file(PTC, device="cpu")
-        sci = dm.certify_sc_interval(ptc, "E", "I", coord_precision_A=1e-3, n_perturbations=4, seed=42)
+        sci = dm.certify_sc_interval(
+            ptc, "E", "I", coord_precision_A=1e-3, n_perturbations=4, seed=42
+        )
         assert 0.755 <= sci.sc_point <= 0.775
         assert sci.sc_lower <= sci.sc_point <= sci.sc_upper
         assert sci.clears_threshold(0.65) == "certified_above"
@@ -164,8 +174,18 @@ class TestMetamorphicContractsMS7:
         assert dm.compute_tm_score(ptc, ptc_se3) > 0.9999
         lddt_val, _ = dm.compute_lddt(ptc, ptc_se3)
         assert lddt_val > 0.9999
-        assert abs(dm.compute_shape_complementarity(ptc, "E", "I").sc - dm.compute_shape_complementarity(ptc_se3, "E", "I").sc) < 2e-3
-        assert abs(dm.compute_sasa(ptc).total - dm.compute_sasa(ptc_se3).total) / dm.compute_sasa(ptc).total < 2e-3
+        assert (
+            abs(
+                dm.compute_shape_complementarity(ptc, "E", "I").sc
+                - dm.compute_shape_complementarity(ptc_se3, "E", "I").sc
+            )
+            < 2e-3
+        )
+        assert (
+            abs(dm.compute_sasa(ptc).total - dm.compute_sasa(ptc_se3).total)
+            / dm.compute_sasa(ptc).total
+            < 2e-3
+        )
         assert len(dm.find_hbonds(ptc)) == len(dm.find_hbonds(ptc_se3))
         el0 = dm.analyze_electrostatics(ptc, interface="E_I")
         el1 = dm.analyze_electrostatics(ptc_se3, interface="E_I")
@@ -176,15 +196,24 @@ class TestMetamorphicContractsMS7:
     def test_chain_order_symmetry_and_distant_chain_decoupling(self) -> None:
         """Swapping E_I <-> I_E is exact; shifting chain I by +100 A zeroes interface interactions."""
         ptc = dm.Pose.from_file(PTC, device="cpu")
-        assert abs(
-            dm.compute_shape_complementarity(ptc, "E", "I").sc
-            - dm.compute_shape_complementarity(ptc, "I", "E").sc
-        ) < 1e-9
+        assert (
+            abs(
+                dm.compute_shape_complementarity(ptc, "E", "I").sc
+                - dm.compute_shape_complementarity(ptc, "I", "E").sc
+            )
+            < 1e-9
+        )
         el_ei = dm.analyze_electrostatics(ptc, interface="E_I")
         el_ie = dm.analyze_electrostatics(ptc, interface="I_E")
         assert el_ei.interface_screened_coulomb_kcal_mol is not None
         assert el_ie.interface_screened_coulomb_kcal_mol is not None
-        assert abs(el_ei.interface_screened_coulomb_kcal_mol - el_ie.interface_screened_coulomb_kcal_mol) < 1e-9
+        assert (
+            abs(
+                el_ei.interface_screened_coulomb_kcal_mol
+                - el_ie.interface_screened_coulomb_kcal_mol
+            )
+            < 1e-9
+        )
 
         # Translate chain I by +100 A
         arr = ptc.to_atom_array()
@@ -198,7 +227,9 @@ class TestMetamorphicContractsMS7:
         """Unsorted CSR exclusions match sorted CSR identically; PDB -> mmCIF -> .pdb.gz round-trip preserves geometry."""
         from demotic.native import compute_native_clashscore
 
-        coords = np.array([[0.0, 0.0, 0.0], [1.4, 0.0, 0.0], [2.5, 0.0, 0.0], [10.0, 0.0, 0.0]], dtype=np.float64)
+        coords = np.array(
+            [[0.0, 0.0, 0.0], [1.4, 0.0, 0.0], [2.5, 0.0, 0.0], [10.0, 0.0, 0.0]], dtype=np.float64
+        )
         radii = np.array([1.7, 1.7, 1.7, 1.7], dtype=np.float64)
         is_ph = np.zeros(4, dtype=bool)
         is_pa = np.zeros(4, dtype=bool)
@@ -282,14 +313,18 @@ class TestSecurityAndHardening:
         with pytest.raises(ValueError, match="mol_ids"):
             compute_connolly_sc(coords, radii, np.array([0, 2], dtype=np.int32))
         with pytest.raises(ValueError, match="separation_cutoff"):
-            compute_connolly_sc(coords, radii, np.array([0, 1], dtype=np.int32), separation_cutoff=50.0)
+            compute_connolly_sc(
+                coords, radii, np.array([0, 1], dtype=np.int32), separation_cutoff=50.0
+            )
 
         ptc = dm.Pose.from_file(PTC, device="cpu")
         scanner = dm.AlanineScanner(interface="E_I", n_replicates=1)
         res = scanner.scan(ptc)
         assert len(res) >= 1 and len(scanner.last_skipped_disulfides) >= 1
 
-        proc = subprocess.run([sys.executable, "-m", "demotic", "info"], capture_output=True, text=True, timeout=30)
+        proc = subprocess.run(
+            [sys.executable, "-m", "demotic", "info"], capture_output=True, text=True, timeout=30
+        )
         assert proc.returncode == 0 and dm.__version__ in proc.stdout
 
 
@@ -358,8 +393,12 @@ class TestEpistemicAttestationAndCellGemma:
         assert c.verdict == "certified" and dm.verify_theorem_certificate_provenance(c) is True
         forged = replace(c, verdict="impossible", bound_value=-1.0)
         assert dm.verify_theorem_certificate_provenance(forged) is False
-        retagged = dm.tag_certificate_input_epistemics(c, input_fidelity="approximate", reason="proxy")
-        assert retagged.verdict == "warning" and retagged.epistemic_status == "heuristic_input_bound"
+        retagged = dm.tag_certificate_input_epistemics(
+            c, input_fidelity="approximate", reason="proxy"
+        )
+        assert (
+            retagged.verdict == "warning" and retagged.epistemic_status == "heuristic_input_bound"
+        )
         assert dm.verify_theorem_certificate_provenance(retagged) is True
 
     def test_ms9_cellgemma_ordinal_guard_mandatory_baselines_and_loto(self, tmp_path: Path) -> None:
@@ -385,7 +424,9 @@ class TestEpistemicAttestationAndCellGemma:
             rank_shift.require_continuous_lfc(context="codesign_virtual_cell_to_structure")
 
         class _RankOnlyVC:
-            def predict_shift(self, cell: CellSentence, pert: PerturbationSpec) -> DifferentialExpressionShift:
+            def predict_shift(
+                self, cell: CellSentence, pert: PerturbationSpec
+            ) -> DifferentialExpressionShift:
                 return rank_shift
 
         cell = CellSentence(
@@ -489,21 +530,30 @@ class TestLean68AndStatisticalMoonshots:
         # Scanner hardening: unterminated block comment & escape tokens rejected; string-literal "--" allowed
         with pytest.raises(ValueError, match="Unterminated"):
             _strip_lean_comments("theorem x : True := by /- never closed")
-        assert _lean_source_is_clean('def s := "-- not a comment" /- comment -/ \n theorem ok : True := trivial') is True
+        assert (
+            _lean_source_is_clean(
+                'def s := "-- not a comment" /- comment -/ \n theorem ok : True := trivial'
+            )
+            is True
+        )
         for bad in (
             "theorem t : True := by decide +native",
             "opaque bad : Nat",
             "import Lean\ntheorem t : True := trivial",
-            "@[extern \"c_fn\"] def f : Nat := 0",
+            '@[extern "c_fn"] def f : Nat := 0',
         ):
             assert _lean_source_is_clean(bad) is False, f"Scanner failed to catch: {bad}"
 
     def test_ms1_ms2_ms5_ms8_ms10_certifiers_and_merkle_ledger(self, tmp_path: Path) -> None:
         """End-to-end verification of MS-1, MS-2 (Merkle + Ed25519 STH), MS-5, MS-8, MS-10."""
         # MS-1: fresh-59 impossible at M=1.0, delta=0.05; Jurkat n=280 attainable
-        c59 = dm.certify_attainability(effect_size=0.05, sigma=0.05, n_samples=59, alpha="0.05", max_abs_delta=1.0)
+        c59 = dm.certify_attainability(
+            effect_size=0.05, sigma=0.05, n_samples=59, alpha="0.05", max_abs_delta=1.0
+        )
         assert c59.verdict == "impossible" and dm.verify_theorem_certificate_provenance(c59)
-        cj = dm.certify_attainability(effect_size=0.0699, sigma=0.18, n_samples=280, alpha="0.05", max_abs_delta=2.0)
+        cj = dm.certify_attainability(
+            effect_size=0.0699, sigma=0.18, n_samples=280, alpha="0.05", max_abs_delta=2.0
+        )
         assert cj.verdict == "certified" and dm.verify_theorem_certificate_provenance(cj)
 
         # MS-2: RFC 6962 Merkle inclusion & consistency proofs + Ed25519 STH + rewrite rejection
@@ -528,7 +578,9 @@ class TestLean68AndStatisticalMoonshots:
         sp_ok = dm.certify_surrogate_paradox_gate(0.8, 0.8)
         assert sp_ok.verdict == "certified" and sp_ok.bound_value > 0.27
         ebh = dm.e_bh_discoveries({"h1": 50.0, "h2": 42.0, "h3": 1.0, "h4": 0.5}, alpha="0.05")
-        assert ebh.discovered_ids == ("h1", "h2") and dm.verify_theorem_certificate_provenance(ebh.certificate)
+        assert ebh.discovered_ids == ("h1", "h2") and dm.verify_theorem_certificate_provenance(
+            ebh.certificate
+        )
 
         # MS-8: Information ceiling refutes impossible MSE
         ic = dm.certify_information_ceiling(
@@ -537,9 +589,17 @@ class TestLean68AndStatisticalMoonshots:
         assert ic.verdict == "impossible" and dm.verify_theorem_certificate_provenance(ic)
 
         # MS-10: AvidityHook, OnlineELOND, PottsGauge
-        assert dm.certify_bivalent_avidity_hook(kd1_m=1e-8, kd2_m=1e-6, c_eff_m=1e-4, ligand_conc_m=1e-7).verdict == "certified"
+        assert (
+            dm.certify_bivalent_avidity_hook(
+                kd1_m=1e-8, kd2_m=1e-6, c_eff_m=1e-4, ligand_conc_m=1e-7
+            ).verdict
+            == "certified"
+        )
         assert dm.certify_online_elond([50.0, 25.0, 1.0], alpha="0.05").verdict == "certified"
-        assert dm.certify_potts_gauge([[1.0, 2.0], [3.0, 4.0]]).metrics["zero_sum_frobenius_norm"] == 0.0
+        assert (
+            dm.certify_potts_gauge([[1.0, 2.0], [3.0, 4.0]]).metrics["zero_sum_frobenius_norm"]
+            == 0.0
+        )
 
     def test_evalue_guard_holm_screen_clone_continuity_dbtl_and_policy(self) -> None:
         """Critical #3 e-value guard, Holm-Bonferroni power, smooth clone kernel, DBTL FDR, and policy None JS."""
@@ -619,10 +679,23 @@ class TestPhysicsAndAnalysisFixes:
 
         bk = AnalyticalNonbondedBackend(device="cpu")
         zs = np.array([6, 7, 8, 6, 1, 1], dtype=np.int64)
-        xyz = np.array([[0, 0, 0], [3.0, 0, 0], [0, 3.2, 0], [3.1, 3.1, 0.5], [0.5, 3.8, 0.2], [3.5, -0.6, 0.3]], dtype=np.float64)
+        xyz = np.array(
+            [
+                [0, 0, 0],
+                [3.0, 0, 0],
+                [0, 3.2, 0],
+                [3.1, 3.1, 0.5],
+                [0.5, 3.8, 0.2],
+                [3.5, -0.6, 0.3],
+            ],
+            dtype=np.float64,
+        )
         cf = audit_conservative_forces(bk, zs, xyz, max_atoms_to_check=3)
         assert cf.passed and cf.fraction_components_checked == pytest.approx(0.5)
-        assert dm.MLIPScoreFunction(bk).score_binding(ptc, "E_I").energy_semantics == "classical_proxy_interaction_energy_estimate"
+        assert (
+            dm.MLIPScoreFunction(bk).score_binding(ptc, "E_I").energy_semantics
+            == "classical_proxy_interaction_energy_estimate"
+        )
 
         # Heterogen drop warning + Rama with ligand + ASP unknown element + no S H-bond acceptors
         with warnings.catch_warnings(record=True) as wlog:
@@ -637,7 +710,13 @@ class TestPhysicsAndAnalysisFixes:
 
         # Short MD probe verdict downgraded to inconclusive_short_probe
         md_rep = DynamicsRunner(
-            n_steps=20, equilibration_steps=10, report_interval=10, minimize_max_iter=20,
-            restraint_k_kcal_mol_a2=5.0, platform="CPU",
+            n_steps=20,
+            equilibration_steps=10,
+            report_interval=10,
+            minimize_max_iter=20,
+            restraint_k_kcal_mol_a2=5.0,
+            platform="CPU",
         ).run(ubq)
-        assert md_rep.is_short_probe is True and md_rep.stability_verdict == "inconclusive_short_probe"
+        assert (
+            md_rep.is_short_probe is True and md_rep.stability_verdict == "inconclusive_short_probe"
+        )

@@ -223,7 +223,9 @@ def certify_anytime_lockstep(
         exact_rational=exact_rat,
         summary=summary,
         actionable_fix=fix,
-        assumptions=("Concave exponential quality saturation Q_max*(1 - exp(-lambda*t)) minus linear compute delay L*t",),
+        assumptions=(
+            "Concave exponential quality saturation Q_max*(1 - exp(-lambda*t)) minus linear compute delay L*t",
+        ),
         metrics=metrics,
     )
 
@@ -297,7 +299,9 @@ def certify_shrinkage_estimation(
         exact_rational=str(alpha_star),
         summary=summary,
         actionable_fix=fix,
-        assumptions=("Frobenius-norm shrinkage toward isotropic target and Marchenko-Pastur bulk spectrum",),
+        assumptions=(
+            "Frobenius-norm shrinkage toward isotropic target and Marchenko-Pastur bulk spectrum",
+        ),
         metrics=metrics,
     )
 
@@ -424,7 +428,9 @@ def certify_markov_mixing(
         exact_rational=exact_rat,
         summary=summary,
         actionable_fix=fix,
-        assumptions=("Reversible finite-state Markov transition kernel with spectral gap gamma = 1 - lambda_2",),
+        assumptions=(
+            "Reversible finite-state Markov transition kernel with spectral gap gamma = 1 - lambda_2",
+        ),
         metrics=metrics,
     )
 
@@ -483,7 +489,9 @@ def certify_info_thermo(
             f"Sagawa-Ueda ceiling={float(w_su):.4f} kcal/mol (closed-cycle={float(w_closed):.4f}, "
             f"Landauer floor={landauer_kcal:.4f} kcal/mol for {bits} bit(s))."
         )
-        fix = "Use Sagawa-Ueda ceiling to audit steered MD / Boltzmann reweighting work dissipation."
+        fix = (
+            "Use Sagawa-Ueda ceiling to audit steered MD / Boltzmann reweighting work dissipation."
+        )
 
     ref = THEOREM_REGISTRY["info_thermo_barriers"]
     return TheoremCertificate(
@@ -495,7 +503,9 @@ def certify_info_thermo(
         exact_rational=str(w_su),
         summary=summary,
         actionable_fix=fix,
-        assumptions=("Isothermal heat bath at temperature T and finite feedback mutual information I",),
+        assumptions=(
+            "Isothermal heat bath at temperature T and finite feedback mutual information I",
+        ),
         metrics=metrics,
     )
 
@@ -535,10 +545,15 @@ def certify_contrastive_and_quantum(
 
     if dist_p is not None and dist_q is not None:
         if not dist_p or len(dist_p) != len(dist_q):
-            raise ValueError("dist_p and dist_q must be non-empty equal-length probability vectors.")
+            raise ValueError(
+                "dist_p and dist_q must be non-empty equal-length probability vectors."
+            )
         if abs(sum(dist_p) - 1.0) > 1e-6 or abs(sum(dist_q) - 1.0) > 1e-6:
             raise ValueError("dist_p and dist_q must sum to 1.")
-        root_f = sum(math.sqrt(max(0.0, float(px)) * max(0.0, float(qx))) for px, qx in zip(dist_p, dist_q, strict=True))
+        root_f = sum(
+            math.sqrt(max(0.0, float(px)) * max(0.0, float(qx)))
+            for px, qx in zip(dist_p, dist_q, strict=True)
+        )
         tv = 0.5 * sum(abs(float(px) - float(qx)) for px, qx in zip(dist_p, dist_q, strict=True))
         fvg_lo = 1.0 - root_f
         fvg_hi = math.sqrt(max(0.0, 1.0 - root_f * root_f))
@@ -565,7 +580,9 @@ def certify_contrastive_and_quantum(
             verdict = "warning"
 
     if not notes:
-        raise ValueError("Provide at least one of contrastive_logits, (dist_p, dist_q), or (query_norm, key_err, head_dim).")
+        raise ValueError(
+            "Provide at least one of contrastive_logits, (dist_p, dist_q), or (query_norm, key_err, head_dim)."
+        )
 
     summary = "Contrastive/Quantum bounds: " + "; ".join(notes) + "."
     fix = (

@@ -71,7 +71,9 @@ class PackStatResult(DemoticReport):
     @property
     def packstat_evidence(self) -> Evidence[float]:
         """Typed epistemic evidence for the multi-probe void packing score."""
-        return evidence_from_method(float(self.packstat), "void_packing_score", unit="dimensionless")
+        return evidence_from_method(
+            float(self.packstat), "void_packing_score", unit="dimensionless"
+        )
 
 
 def compute_sasa(pose: Pose, *, probe_radius: float = 1.4) -> SasaResult:
@@ -452,7 +454,9 @@ def packstat_batch(
         for i, (ch, rnum, ic) in enumerate(
             zip(heavy.chain_id, heavy.res_id, heavy.ins_code, strict=True)
         ):
-            atom_res_idx[i] = res_lookup.get((str(ch).strip() or "A", int(rnum), str(ic).strip()), -1)
+            atom_res_idx[i] = res_lookup.get(
+                (str(ch).strip() or "A", int(rnum), str(ic).strip()), -1
+            )
         coords_list.append(heavy.coord.astype(np.float64))
         radii_list.append(assign_connolly_sc_radii(heavy.res_name, heavy.atom_name, heavy.element))
         atom_res_list.append(atom_res_idx)
@@ -755,7 +759,10 @@ def certify_sc_interval(
         analytic_lipschitz_margin=analytic_margin,
         empirical_perturbation_span=emp_span,
         density_convergence_delta=density_delta,
-        sc_fraction_interval=(f"{f_lo.numerator}/{f_lo.denominator}", f"{f_hi.numerator}/{f_hi.denominator}"),
+        sc_fraction_interval=(
+            f"{f_lo.numerator}/{f_lo.denominator}",
+            f"{f_hi.numerator}/{f_hi.denominator}",
+        ),
         n_interface_dots=int(base.n_trimmed_a + base.n_trimmed_b),
         n_perturbations_evaluated=int(n_perturbations if eps_x > 0.0 else 0),
         precision_certificate=prec_cert,

@@ -38,23 +38,52 @@ from demotic.theorems import TheoremCertificate, certify_kabsch_rigidity, certif
 
 # Bondi (1964) van der Waals radii (A) and Cordero (2008) single-bond covalent radii (A)
 POSEBUSTERS_VDW_RADII_A: dict[str, float] = {
-    "H": 1.20, "C": 1.70, "N": 1.55, "O": 1.52, "F": 1.47, "P": 1.80,
-    "S": 1.80, "CL": 1.75, "BR": 1.85, "I": 1.98, "B": 1.92, "SI": 2.10, "SE": 1.90,
+    "H": 1.20,
+    "C": 1.70,
+    "N": 1.55,
+    "O": 1.52,
+    "F": 1.47,
+    "P": 1.80,
+    "S": 1.80,
+    "CL": 1.75,
+    "BR": 1.85,
+    "I": 1.98,
+    "B": 1.92,
+    "SI": 2.10,
+    "SE": 1.90,
 }
 POSEBUSTERS_COVALENT_RADII_A: dict[str, float] = {
-    "H": 0.31, "C": 0.76, "N": 0.71, "O": 0.66, "F": 0.57, "P": 1.07,
-    "S": 1.05, "CL": 1.02, "BR": 1.20, "I": 1.39, "B": 0.84, "SI": 1.11, "SE": 1.20,
+    "H": 0.31,
+    "C": 0.76,
+    "N": 0.71,
+    "O": 0.66,
+    "F": 0.57,
+    "P": 1.07,
+    "S": 1.05,
+    "CL": 1.02,
+    "BR": 1.20,
+    "I": 1.39,
+    "B": 0.84,
+    "SI": 1.11,
+    "SE": 1.20,
 }
 
 
-def _kabsch_rigid(mobile: np.ndarray, ref: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, int]:
+def _kabsch_rigid(
+    mobile: np.ndarray, ref: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, int]:
     """Return ``(R [3,3], t [3], singular_values [3], det_vu_sign)`` minimizing ``||mobile @ R.T + t - ref||``."""
     p = np.asarray(mobile, dtype=np.float64)
     q = np.asarray(ref, dtype=np.float64)
     if p.shape != q.shape or p.ndim != 2 or p.shape[1] != 3:
         raise ValueError(f"Expected matching (N, 3) arrays, got {p.shape} and {q.shape}.")
     if p.shape[0] == 0:
-        return np.eye(3, dtype=np.float64), np.zeros(3, dtype=np.float64), np.ones(3, dtype=np.float64), 1
+        return (
+            np.eye(3, dtype=np.float64),
+            np.zeros(3, dtype=np.float64),
+            np.ones(3, dtype=np.float64),
+            1,
+        )
     p_c = p.mean(axis=0)
     q_c = q.mean(axis=0)
     if p.shape[0] < 3:
@@ -89,7 +118,9 @@ def symmetry_corrected_ligand_rmsd(
     naive = float(np.sqrt(np.mean(np.sum((p - r) ** 2, axis=-1))))
     if mol.GetNumAtoms() != n:
         return naive, naive, 1
-    matches = mol.GetSubstructMatches(mol, uniquify=False, useChirality=False, maxMatches=max_matches)
+    matches = mol.GetSubstructMatches(
+        mol, uniquify=False, useChirality=False, maxMatches=max_matches
+    )
     if not matches:
         return naive, naive, 1
     best = naive
@@ -169,7 +200,9 @@ def evaluate_ligand_posebusters(
     ref_ca = np.asarray(ref_prot_ca, dtype=np.float64)
     n_ca = min(pred_ca.shape[0], ref_ca.shape[0])
     if n_ca < 3 or pred_lig.shape[0] == 0 or ref_lig.shape[0] == 0:
-        raise ValueError("Require >= 3 receptor CA atoms and non-empty predicted/reference ligand coordinates.")
+        raise ValueError(
+            "Require >= 3 receptor CA atoms and non-empty predicted/reference ligand coordinates."
+        )
     pred_ca, ref_ca = pred_ca[:n_ca], ref_ca[:n_ca]
 
     d_ref_ca_lig = cdist(ref_ca, ref_lig)
@@ -220,7 +253,9 @@ def evaluate_ligand_posebusters(
             d = float(np.linalg.norm(pred_lig[i] - pred_lig[j]))
             ei = mol_copy.GetAtomWithIdx(i).GetSymbol().upper()
             ej = mol_copy.GetAtomWithIdx(j).GetSymbol().upper()
-            r_cov = POSEBUSTERS_COVALENT_RADII_A.get(ei, 0.77) + POSEBUSTERS_COVALENT_RADII_A.get(ej, 0.77)
+            r_cov = POSEBUSTERS_COVALENT_RADII_A.get(ei, 0.77) + POSEBUSTERS_COVALENT_RADII_A.get(
+                ej, 0.77
+            )
             if not math.isfinite(d) or d < 0.75 * r_cov or d > 1.35 * r_cov:
                 bond_ok = False
                 break
@@ -261,7 +296,9 @@ def evaluate_ligand_posebusters(
     # Aromatic ring planarity <= 0.25 A
     ring_ok = True
     for ring in mol_copy.GetRingInfo().AtomRings():
-        if len(ring) >= 5 and all(idx < n_at and mol_copy.GetAtomWithIdx(idx).GetIsAromatic() for idx in ring):
+        if len(ring) >= 5 and all(
+            idx < n_at and mol_copy.GetAtomWithIdx(idx).GetIsAromatic() for idx in ring
+        ):
             pts = pred_lig[list(ring)]
             centered = pts - pts.mean(axis=0, keepdims=True)
             _, _, vh = np.linalg.svd(centered, full_matrices=False)
@@ -302,7 +339,10 @@ def evaluate_ligand_posebusters(
         min_pl_dist = float(np.min(d_pl))
         if pred_prot_elements is not None and len(pred_prot_elements) == p_heavy.shape[0]:
             p_vdw = np.array(
-                [POSEBUSTERS_VDW_RADII_A.get(str(el).strip().upper(), 1.70) for el in pred_prot_elements],
+                [
+                    POSEBUSTERS_VDW_RADII_A.get(str(el).strip().upper(), 1.70)
+                    for el in pred_prot_elements
+                ],
                 dtype=np.float64,
             )
             l_vdw = np.array(lig_vdw, dtype=np.float64)
@@ -336,7 +376,9 @@ def evaluate_ligand_posebusters(
         rigidity_certificate=rig_cert,
         summary=summary,
         provenance=capture_provenance(
-            input_sha256=hash_payload({"n_lig": int(n_at), "n_ca": int(n_ca), "pkt_sym": round(pkt_sym, 5)}),
+            input_sha256=hash_payload(
+                {"n_lig": int(n_at), "n_ca": int(n_ca), "pkt_sym": round(pkt_sym, 5)}
+            ),
             parameters={
                 "pocket_cutoff_A": pocket_cutoff_A,
                 "rmsd_threshold_A": rmsd_success_threshold_A,
@@ -399,7 +441,9 @@ def evaluate_nucleic_acid_structure(
         raise ValueError(f"Need at least 3 resolved C1' nucleotides, got {L}.")
 
     rot, trans, sv, det_sign = _kabsch_rigid(pv, rv)
-    rig_cert = certify_kabsch_rigidity([round(float(x), 5) for x in sv], det_vu_sign=det_sign, n_points=L)
+    rig_cert = certify_kabsch_rigidity(
+        [round(float(x), 5) for x in sv], det_vu_sign=det_sign, n_points=L
+    )
     p_al = pv @ rot.T + trans
     d2 = np.sum((p_al - rv) ** 2, axis=-1)
     rmsd = float(np.sqrt(np.mean(d2)))
@@ -439,7 +483,9 @@ def evaluate_nucleic_acid_structure(
             native_contacts = cdist(rv, rp[:m]) <= float(contact_cutoff_A)
             pred_contacts = cdist(pv, pp[:m]) <= float(contact_cutoff_A)
             n_nat = int(native_contacts.sum())
-            contact_recall = (float((native_contacts & pred_contacts).sum()) / n_nat) if n_nat > 0 else 1.0
+            contact_recall = (
+                (float((native_contacts & pred_contacts).sum()) / n_nat) if n_nat > 0 else 1.0
+            )
 
     summary = (
         f"{modality.upper()} eval (L={L}): C1' RMSD={rmsd:.3f} A, lDDT={lddt_mean:.4f}, TM={best_tm:.4f}"
@@ -509,7 +555,11 @@ def evaluate_ion_coordination(
     pred_mask = d_pred <= float(coordination_cutoff_A)
     n_nat = int(nat_mask.sum())
     n_pred = int(pred_mask.sum())
-    rec = (float((nat_mask & pred_mask).sum()) / n_nat) if n_nat > 0 else (1.0 if n_pred == 0 else 0.0)
+    rec = (
+        (float((nat_mask & pred_mask).sum()) / n_nat)
+        if n_nat > 0
+        else (1.0 if n_pred == 0 else 0.0)
+    )
     mean_err = float(np.mean(np.abs(d_pred[nat_mask] - d_ref[nat_mask]))) if n_nat > 0 else None
     summary = (
         f"Ion coordination (<={coordination_cutoff_A:.1f} A): native={n_nat}, pred={n_pred}, "
@@ -579,18 +629,19 @@ def summarize_clean_vs_contaminated(
             "n": len(rows),
             f"{metric_key}_mean": round(float(vals.mean()), 5),
             f"{metric_key}_median": round(float(np.median(vals)), 5),
-            f"{metric_key}_ci95": [round(float(np.percentile(means, 2.5)), 5), round(float(np.percentile(means, 97.5)), 5)],
-            "min_detectable_paired_delta_80pct": exact_paired_t_power_delta(vals.size, sigma=max(std_v, 1e-6)),
+            f"{metric_key}_ci95": [
+                round(float(np.percentile(means, 2.5)), 5),
+                round(float(np.percentile(means, 97.5)), 5),
+            ],
+            "min_detectable_paired_delta_80pct": exact_paired_t_power_delta(
+                vals.size, sigma=max(std_v, 1e-6)
+            ),
             "case_ids": [str(r["case_id"]) for r in rows],
         }
 
     clean_rows = [r for r in per_case_rows if str(r["case_id"]) not in contam_set]
     contam_rows = [r for r in per_case_rows if str(r["case_id"]) in contam_set]
-    leak_cert = (
-        certify_split_leakage(cluster_sizes).to_dict()
-        if cluster_sizes
-        else None
-    )
+    leak_cert = certify_split_leakage(cluster_sizes).to_dict() if cluster_sizes else None
     return {
         "metric_key": metric_key,
         "headline_clean_subset": {**_stats(clean_rows), "is_contaminated": False},

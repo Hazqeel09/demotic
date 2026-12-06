@@ -78,9 +78,15 @@ class MemorySnapshot:
     def to_dict(self) -> dict[str, object]:
         return {
             "process_rss_gb": round(self.process_rss_gb, 3),
-            "system_available_gb": None if self.system_available_gb is None else round(self.system_available_gb, 3),
-            "system_total_gb": None if self.system_total_gb is None else round(self.system_total_gb, 3),
-            "gpu_allocated_mb": None if self.gpu_allocated_mb is None else round(self.gpu_allocated_mb, 2),
+            "system_available_gb": None
+            if self.system_available_gb is None
+            else round(self.system_available_gb, 3),
+            "system_total_gb": None
+            if self.system_total_gb is None
+            else round(self.system_total_gb, 3),
+            "gpu_allocated_mb": None
+            if self.gpu_allocated_mb is None
+            else round(self.gpu_allocated_mb, 2),
         }
 
 
@@ -94,11 +100,13 @@ def get_memory_snapshot() -> MemorySnapshot:
                 if line.startswith("VmRSS:"):
                     parts = line.split()
                     if len(parts) >= 2:
-                        rss_gb = float(parts[1]) / (1024.0 ** 2)  # KiB -> GiB
+                        rss_gb = float(parts[1]) / (1024.0**2)  # KiB -> GiB
                         break
     if rss_gb is None:
         ru = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-        rss_gb = (float(ru) / (1024.0 ** 3)) if sys.platform == "darwin" else (float(ru) / (1024.0 ** 2))
+        rss_gb = (
+            (float(ru) / (1024.0**3)) if sys.platform == "darwin" else (float(ru) / (1024.0**2))
+        )
 
     avail_gb: float | None = None
     total_gb: float | None = None
@@ -109,7 +117,7 @@ def get_memory_snapshot() -> MemorySnapshot:
             for line in meminfo.read_text(encoding="utf-8").splitlines():
                 parts = line.split()
                 if len(parts) >= 2 and parts[0].endswith(":"):
-                    info[parts[0][:-1]] = float(parts[1]) / (1024.0 ** 2)  # KiB -> GiB
+                    info[parts[0][:-1]] = float(parts[1]) / (1024.0**2)  # KiB -> GiB
             if "MemAvailable" in info:
                 avail_gb = info["MemAvailable"]
             if "MemTotal" in info:
@@ -118,7 +126,7 @@ def get_memory_snapshot() -> MemorySnapshot:
     gpu_mb: float | None = None
     if torch.cuda.is_available():
         with contextlib.suppress(RuntimeError):
-            gpu_mb = float(torch.cuda.memory_allocated()) / (1024.0 ** 2)
+            gpu_mb = float(torch.cuda.memory_allocated()) / (1024.0**2)
 
     return MemorySnapshot(
         process_rss_gb=rss_gb,
@@ -143,14 +151,18 @@ class ResourceBudget(DemoticReport):
     max_workers: int = 2
     max_gpus: int = 1
     gpu_device_ids: tuple[str, ...] | None = None
-    max_ram_gb: float | None = field(default_factory=_default_max_ram_gb)  # finite RSS ceiling (GiB)
+    max_ram_gb: float | None = field(
+        default_factory=_default_max_ram_gb
+    )  # finite RSS ceiling (GiB)
     min_free_ram_gb: float = 1.5  # minimum host MemAvailable required before launching a stage
     device: str = "auto"
     max_gpu_mem_fraction: float | None = None
     omp_threads: int = 4
     item_timeout_s: float | None = None
     isolation: IsolationMode = "inprocess"
-    enforce_subprocess_rlimit_as: bool = False  # opt-in only: RLIMIT_AS can break CUDA virtual-address reservations
+    enforce_subprocess_rlimit_as: bool = (
+        False  # opt-in only: RLIMIT_AS can break CUDA virtual-address reservations
+    )
 
     def __post_init__(self) -> None:
         import math
@@ -162,13 +174,23 @@ class ResourceBudget(DemoticReport):
         if isinstance(self.omp_threads, bool) or self.omp_threads < 1:
             raise ValueError(f"omp_threads must be an int >= 1, got {self.omp_threads!r}.")
         if self.max_ram_gb is not None and (
-            isinstance(self.max_ram_gb, bool) or not math.isfinite(self.max_ram_gb) or self.max_ram_gb <= 0.0
+            isinstance(self.max_ram_gb, bool)
+            or not math.isfinite(self.max_ram_gb)
+            or self.max_ram_gb <= 0.0
         ):
             raise ValueError(f"max_ram_gb must be finite and > 0, got {self.max_ram_gb!r}.")
-        if isinstance(self.min_free_ram_gb, bool) or not math.isfinite(self.min_free_ram_gb) or self.min_free_ram_gb < 0.0:
-            raise ValueError(f"min_free_ram_gb must be finite and >= 0, got {self.min_free_ram_gb!r}.")
+        if (
+            isinstance(self.min_free_ram_gb, bool)
+            or not math.isfinite(self.min_free_ram_gb)
+            or self.min_free_ram_gb < 0.0
+        ):
+            raise ValueError(
+                f"min_free_ram_gb must be finite and >= 0, got {self.min_free_ram_gb!r}."
+            )
         if self.item_timeout_s is not None and (
-            isinstance(self.item_timeout_s, bool) or not math.isfinite(self.item_timeout_s) or self.item_timeout_s <= 0.0
+            isinstance(self.item_timeout_s, bool)
+            or not math.isfinite(self.item_timeout_s)
+            or self.item_timeout_s <= 0.0
         ):
             raise ValueError(f"item_timeout_s must be finite and > 0, got {self.item_timeout_s!r}.")
         if self.max_gpu_mem_fraction is not None and (
@@ -185,7 +207,9 @@ class ResourceBudget(DemoticReport):
         if self.max_gpus <= 0:
             return ()
         if self.gpu_device_ids is not None:
-            return tuple(str(x).strip() for x in self.gpu_device_ids if str(x).strip())[: self.max_gpus]
+            return tuple(str(x).strip() for x in self.gpu_device_ids if str(x).strip())[
+                : self.max_gpus
+            ]
         env_devs = os.environ.get("CUDA_VISIBLE_DEVICES", "").strip()
         if env_devs:
             parsed = [x.strip() for x in env_devs.split(",") if x.strip()]
@@ -196,7 +220,12 @@ class ResourceBudget(DemoticReport):
     def apply_runtime_limits(self) -> None:
         """Apply conservative thread limits and optional CUDA memory fraction cap."""
         n_t = str(int(self.omp_threads))
-        for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "TORCH_NUM_THREADS"):
+        for var in (
+            "OMP_NUM_THREADS",
+            "OPENBLAS_NUM_THREADS",
+            "MKL_NUM_THREADS",
+            "TORCH_NUM_THREADS",
+        ):
             os.environ[var] = n_t
         with contextlib.suppress(RuntimeError):
             torch.set_num_threads(int(self.omp_threads))
@@ -212,7 +241,9 @@ class ResourceBudget(DemoticReport):
                 f"Stage {stage_name!r} blocked: process RSS ({snap.process_rss_gb:.2f} GiB) exceeds "
                 f"ResourceBudget.max_ram_gb ({self.max_ram_gb:.2f} GiB). Reduce max_workers or batch size."
             )
-        if snap.system_available_gb is not None and snap.system_available_gb < float(self.min_free_ram_gb):
+        if snap.system_available_gb is not None and snap.system_available_gb < float(
+            self.min_free_ram_gb
+        ):
             raise ResourceLimitExceededError(
                 f"Stage {stage_name!r} blocked: host available RAM ({snap.system_available_gb:.2f} GiB) "
                 f"is below ResourceBudget.min_free_ram_gb ({self.min_free_ram_gb:.2f} GiB). "
@@ -335,13 +366,25 @@ def _run_external_command(
             "GEMINI_API_KEY",
             "WANDB_API_KEY",
         }
-        _SECRET_SUBSTRINGS = ("_API_KEY", "_SECRET", "_TOKEN", "_PASSWORD", "_PRIVATE_KEY", "SIGNING_KEY")
+        _SECRET_SUBSTRINGS = (
+            "_API_KEY",
+            "_SECRET",
+            "_TOKEN",
+            "_PASSWORD",
+            "_PRIVATE_KEY",
+            "SIGNING_KEY",
+        )
         for env_k in list(child_env.keys()):
             up = env_k.upper()
             if up in _SECRET_EXACT or any(sub in up for sub in _SECRET_SUBSTRINGS):
                 child_env.pop(env_k, None)
         n_t = str(int(budget.omp_threads))
-        for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "TORCH_NUM_THREADS"):
+        for var in (
+            "OMP_NUM_THREADS",
+            "OPENBLAS_NUM_THREADS",
+            "MKL_NUM_THREADS",
+            "TORCH_NUM_THREADS",
+        ):
             child_env[var] = n_t
         # Strictly isolate GPUs: CPU stages (gpu_slots == 0) NEVER inherit ambient GPUs!
         if gpu_slots > 0:
@@ -353,7 +396,11 @@ def _run_external_command(
                 child_env[str(k)] = str(v)
 
         preexec: Callable[[], None] | None = None
-        if budget.enforce_subprocess_rlimit_as and budget.max_ram_gb is not None and os.name == "posix":
+        if (
+            budget.enforce_subprocess_rlimit_as
+            and budget.max_ram_gb is not None
+            and os.name == "posix"
+        ):
             limit_bytes = max(64 * 1024 * 1024, int(float(budget.max_ram_gb) * (1024**3)))
 
             def _apply_child_rlimit(_lim: int = limit_bytes) -> None:
@@ -367,7 +414,10 @@ def _run_external_command(
             preexec = _apply_child_rlimit
 
         t0 = time.perf_counter()
-        with stdout_log.open("w", encoding="utf-8") as f_out, stderr_log.open("w", encoding="utf-8") as f_err:
+        with (
+            stdout_log.open("w", encoding="utf-8") as f_out,
+            stderr_log.open("w", encoding="utf-8") as f_err,
+        ):
             proc = subprocess.Popen(
                 cmd_list,
                 stdout=f_out,
@@ -591,7 +641,9 @@ class CampaignRunner:
                     f"CampaignStage {s.name!r} mode must be 'stage', 'map', 'command', or 'command_map', got {s.mode!r}."
                 )
             if s.mode in ("stage", "map") and s.fn is None:
-                raise ValueError(f"CampaignStage {s.name!r} (mode={s.mode!r}) requires a callable `fn`.")
+                raise ValueError(
+                    f"CampaignStage {s.name!r} (mode={s.mode!r}) requires a callable `fn`."
+                )
             if s.mode in ("command", "command_map"):
                 if s.command is None:
                     raise ValueError(
@@ -602,11 +654,17 @@ class CampaignRunner:
                         f"CampaignStage {s.name!r} command must be a Sequence[str] or callable, not a raw string."
                     )
             if isinstance(s.gpu_slots, bool) or s.gpu_slots < 0:
-                raise ValueError(f"CampaignStage {s.name!r} gpu_slots must be an int >= 0, got {s.gpu_slots!r}.")
+                raise ValueError(
+                    f"CampaignStage {s.name!r} gpu_slots must be an int >= 0, got {s.gpu_slots!r}."
+                )
             if s.timeout_s is not None and (
-                isinstance(s.timeout_s, bool) or not _math.isfinite(float(s.timeout_s)) or float(s.timeout_s) <= 0.0
+                isinstance(s.timeout_s, bool)
+                or not _math.isfinite(float(s.timeout_s))
+                or float(s.timeout_s) <= 0.0
             ):
-                raise ValueError(f"CampaignStage {s.name!r} timeout_s must be finite and > 0, got {s.timeout_s!r}.")
+                raise ValueError(
+                    f"CampaignStage {s.name!r} timeout_s must be finite and > 0, got {s.timeout_s!r}."
+                )
             if s.depends_on is not None and s.depends_on not in seen_prev:
                 raise ValueError(
                     f"CampaignStage {s.name!r} depends_on {s.depends_on!r} which is not an earlier stage ({sorted(seen_prev)})."
@@ -615,14 +673,23 @@ class CampaignRunner:
 
         eff_budget = budget or ResourceBudget()
         if caps is not None:
-            unknown_caps = set(caps.keys()) - {"gpu", "gpus", "workers", "omp_threads", "max_ram_gb", "min_free_ram_gb"}
+            unknown_caps = set(caps.keys()) - {
+                "gpu",
+                "gpus",
+                "workers",
+                "omp_threads",
+                "max_ram_gb",
+                "min_free_ram_gb",
+            }
             if unknown_caps:
                 raise ValueError(
                     f"Unknown keys in caps={dict(caps)!r}: {sorted(unknown_caps)}. "
                     "Supported: gpu/gpus, workers, omp_threads, max_ram_gb, min_free_ram_gb."
                 )
             if "gpu" in caps and "gpus" in caps and caps["gpu"] != caps["gpus"]:
-                raise ValueError(f"Conflicting caps keys 'gpu'={caps['gpu']} and 'gpus'={caps['gpus']}.")
+                raise ValueError(
+                    f"Conflicting caps keys 'gpu'={caps['gpu']} and 'gpus'={caps['gpus']}."
+                )
             updates: dict[str, Any] = {}
             for k, v in caps.items():
                 if isinstance(v, bool):
@@ -718,7 +785,9 @@ class CampaignRunner:
 
             if st.mode == "stage":
                 if st.fn is None:
-                    raise RuntimeError(f"CampaignStage {st.name!r} (mode='stage') requires a callable `fn`.")
+                    raise RuntimeError(
+                        f"CampaignStage {st.name!r} (mode='stage') requires a callable `fn`."
+                    )
                 if not self.resume and (pipeline.tag_dir / f"stage_{st.name}.json").is_file():
                     (pipeline.tag_dir / f"stage_{st.name}.json").unlink()
                 res, rec = pipeline.run_stage(
@@ -735,7 +804,9 @@ class CampaignRunner:
                 art_path = rec.output_path
             elif st.mode == "command":
                 if st.command is None:
-                    raise RuntimeError(f"CampaignStage {st.name!r} (mode='command') requires `command`.")
+                    raise RuntimeError(
+                        f"CampaignStage {st.name!r} (mode='command') requires `command`."
+                    )
                 if not self.resume and (pipeline.tag_dir / f"stage_{st.name}.json").is_file():
                     (pipeline.tag_dir / f"stage_{st.name}.json").unlink()
                 stage_work_dir = pipeline.tag_dir / f"cmd_{st.name}"
@@ -800,7 +871,9 @@ class CampaignRunner:
 
                 if st.mode == "map":
                     if st.fn is None:
-                        raise RuntimeError(f"CampaignStage {st.name!r} (mode='map') requires a callable `fn`.")
+                        raise RuntimeError(
+                            f"CampaignStage {st.name!r} (mode='map') requires a callable `fn`."
+                        )
                     worker_fn: Callable[[Any], Any] = st.fn
                     dispatch_map: Mapping[str, Any] = item_map
                     eff_workers = self.budget.max_workers
@@ -811,7 +884,9 @@ class CampaignRunner:
                         return hash_payload({"item": base, "params": _mp}) if _mp else base
                 else:
                     if st.command is None:
-                        raise RuntimeError(f"CampaignStage {st.name!r} (mode='command_map') requires `command`.")
+                        raise RuntimeError(
+                            f"CampaignStage {st.name!r} (mode='command_map') requires `command`."
+                        )
                     cmd_root = pipeline.tag_dir / f"cmd_{st.name}"
                     map_params["gpu_slots"] = st.gpu_slots
                     map_params["env"] = sorted((str(k), str(v)) for k, v in (st.env or {}).items())
@@ -822,7 +897,9 @@ class CampaignRunner:
                     # distinct keys with equal values NEVER collide and CLI flag changes invalidate cache!
                     resolved_entries: dict[str, tuple[str, Path, list[str]]] = {}
                     for k_id, v_val in item_map.items():
-                        safe_id = "".join(c if (c.isalnum() or c in "-_") else "_" for c in k_id)[:40]
+                        safe_id = "".join(c if (c.isalnum() or c in "-_") else "_" for c in k_id)[
+                            :40
+                        ]
                         uniq_key = f"{safe_id}_{hash_payload([k_id, v_val], length=10)}"
                         item_wd = cmd_root / uniq_key
                         if not pipeline.is_committed:
@@ -839,7 +916,9 @@ class CampaignRunner:
                     ) -> str:
                         k_id, v_val = pair
                         argv_k = _res_map[k_id][2]
-                        return hash_payload({"id": k_id, "item": v_val, "argv": argv_k, "params": _mp})
+                        return hash_payload(
+                            {"id": k_id, "item": v_val, "argv": argv_k, "params": _mp}
+                        )
 
                     def _cmd_worker(
                         pair: Any,
@@ -866,7 +945,10 @@ class CampaignRunner:
 
                     worker_fn = _cmd_worker
                     eff_workers = (
-                        min(self.budget.max_workers, max(1, len(self.budget.resolved_gpu_pool()) // st.gpu_slots))
+                        min(
+                            self.budget.max_workers,
+                            max(1, len(self.budget.resolved_gpu_pool()) // st.gpu_slots),
+                        )
                         if st.gpu_slots > 0 and self.budget.resolved_gpu_pool()
                         else self.budget.max_workers
                     )
@@ -889,7 +971,11 @@ class CampaignRunner:
                     existing_ckpt = runner._load_checkpoint()
                     for k_id, item_obj in dispatch_map.items():
                         rec_prev = existing_ckpt.get(k_id)
-                        if rec_prev is None or rec_prev.status != "succeeded" or rec_prev.input_sha256 != _item_hash(item_obj):
+                        if (
+                            rec_prev is None
+                            or rec_prev.status != "succeeded"
+                            or rec_prev.input_sha256 != _item_hash(item_obj)
+                        ):
                             raise ImmutableStageError(
                                 f"Cannot execute new or modified item {k_id!r} in map stage {st.name!r} "
                                 f"of committed tag {self.tag!r}."
@@ -937,8 +1023,14 @@ class CampaignRunner:
         total_elapsed = time.perf_counter() - t_start
         manifest_path = pipeline.tag_dir / "campaign_manifest.json"
         prov = capture_provenance(
-            input_sha256=hash_payload([self.campaign_name, self.tag, [s.name for s in self.stages]]),
-            parameters={"campaign_name": self.campaign_name, "tag": self.tag, "n_stages": len(self.stages)},
+            input_sha256=hash_payload(
+                [self.campaign_name, self.tag, [s.name for s in self.stages]]
+            ),
+            parameters={
+                "campaign_name": self.campaign_name,
+                "tag": self.tag,
+                "n_stages": len(self.stages),
+            },
         )
         rep = CampaignRunReport(
             campaign_name=self.campaign_name,

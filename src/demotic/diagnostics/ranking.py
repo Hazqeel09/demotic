@@ -38,7 +38,9 @@ class RankAxis:
     direction: AxisDirection
     weight: float = 1.0
     certification: CertificationReport | None = None
-    noise_std: float = 0.0  # within-design scorer noise sigma (from check_reproducibility / ensemble)
+    noise_std: float = (
+        0.0  # within-design scorer noise sigma (from check_reproducibility / ensemble)
+    )
 
     def __post_init__(self) -> None:
         if self.direction not in ("max", "min"):
@@ -47,9 +49,13 @@ class RankAxis:
                 "Refusing to fall back silently to avoid inverting rankings."
             )
         if not math.isfinite(float(self.weight)) or float(self.weight) < 0.0:
-            raise ValueError(f"RankAxis({self.name!r}) weight must be finite and >= 0, got {self.weight!r}.")
+            raise ValueError(
+                f"RankAxis({self.name!r}) weight must be finite and >= 0, got {self.weight!r}."
+            )
         if not math.isfinite(float(self.noise_std)) or float(self.noise_std) < 0.0:
-            raise ValueError(f"RankAxis({self.name!r}) noise_std must be finite and >= 0, got {self.noise_std!r}.")
+            raise ValueError(
+                f"RankAxis({self.name!r}) noise_std must be finite and >= 0, got {self.noise_std!r}."
+            )
 
     @classmethod
     def from_registry(
@@ -163,24 +169,28 @@ class CertifiedRankReport:
             lines.append(f"- **Excluded Uncertified Axes:** {excl}")
         if self.most_influential_axis:
             lines.append(f"- **Most Influential Axis (LOAO):** `{self.most_influential_axis}`")
-        lines.extend([
-            "",
-            f"| Rank | Design | Score | 95% Rank CI | P(Top-1) | P(Top-{self.top_k}) |",
-            "| ---: | :--- | ---: | :--- | ---: | ---: |",
-        ])
+        lines.extend(
+            [
+                "",
+                f"| Rank | Design | Score | 95% Rank CI | P(Top-1) | P(Top-{self.top_k}) |",
+                "| ---: | :--- | ---: | :--- | ---: | ---: |",
+            ]
+        )
         for r in self.rankings[:15]:
             lines.append(
                 f"| {r.point_rank} | `{r.name}` | {r.composite_score:.4f} | "
                 f"[{r.rank_ci95_low}, {r.rank_ci95_high}] | {r.prob_top_1:.1%} | {r.prob_top_k:.1%} |"
             )
         if self.loao_stability:
-            lines.extend([
-                "",
-                "## Leave-One-Axis-Out (LOAO) Stability",
-                "",
-                "| Dropped Axis | Spearman rho | Kendall tau | Top-K Overlap | Top-1 Kept? |",
-                "| :--- | ---: | ---: | ---: | :--- |",
-            ])
+            lines.extend(
+                [
+                    "",
+                    "## Leave-One-Axis-Out (LOAO) Stability",
+                    "",
+                    "| Dropped Axis | Spearman rho | Kendall tau | Top-K Overlap | Top-1 Kept? |",
+                    "| :--- | ---: | ---: | ---: | :--- |",
+                ]
+            )
             for s in self.loao_stability:
                 lines.append(
                     f"| `{s.dropped_axis}` | {s.spearman_rho:.3f} | {s.kendall_tau:.3f} | "

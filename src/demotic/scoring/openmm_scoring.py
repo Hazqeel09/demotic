@@ -71,8 +71,7 @@ def _probe_openmm_platform(name: str) -> openmm.Platform | None:
 def _select_platform(preferred: OpenMMPlatformName = "auto") -> openmm.Platform:
     global _VALIDATED_AUTO_PLATFORM
     available = [
-        openmm.Platform.getPlatform(i).getName()
-        for i in range(openmm.Platform.getNumPlatforms())
+        openmm.Platform.getPlatform(i).getName() for i in range(openmm.Platform.getNumPlatforms())
     ]
     if preferred != "auto":
         if preferred not in available:
@@ -125,7 +124,13 @@ def _assign_force_groups(system: openmm.System) -> dict[str, set[int]]:
         cls_name = type(force).__name__
         if any(
             k in cls_name
-            for k in ("HarmonicBond", "HarmonicAngle", "PeriodicTorsion", "CMAPTorsion", "RBTorsion")
+            for k in (
+                "HarmonicBond",
+                "HarmonicAngle",
+                "PeriodicTorsion",
+                "CMAPTorsion",
+                "RBTorsion",
+            )
         ):
             force.setForceGroup(1)
             groups["bonded"].add(1)

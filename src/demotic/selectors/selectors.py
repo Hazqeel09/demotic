@@ -237,9 +237,11 @@ class ResidueNameSelector(ResidueSelector):
     """Selects residues by 1-letter or 3-letter amino acid code(s)."""
 
     def __init__(self, names: str | Sequence[str]) -> None:
-        tokens = [t.strip().upper() for t in names.split(",")] if isinstance(names, str) else [
-            str(t).strip().upper() for t in names
-        ]
+        tokens = (
+            [t.strip().upper() for t in names.split(",")]
+            if isinstance(names, str)
+            else [str(t).strip().upper() for t in names]
+        )
         resolved: set[str] = set()
         for tok in tokens:
             if not tok:
@@ -375,9 +377,11 @@ class SecondaryStructureSelector(ResidueSelector):
     """Selects residues by secondary structure class: ``'H'`` (helix), ``'E'`` (sheet), ``'C'`` (coil)."""
 
     def __init__(self, ss_types: str | Sequence[str]) -> None:
-        chars = set(ss_types.upper()) if isinstance(ss_types, str) else {
-            str(s).upper() for s in ss_types
-        }
+        chars = (
+            set(ss_types.upper())
+            if isinstance(ss_types, str)
+            else {str(s).upper() for s in ss_types}
+        )
         # Map Biotite P-SEA codes ('a', 'b', 'c') <-> DSSP-like ('H', 'E', 'C')
         valid = {"H", "E", "C"}
         bad = chars - valid

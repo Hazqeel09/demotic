@@ -27,17 +27,13 @@ class PoseBatch:
         param_db: ParameterDatabase | None = None,
     ) -> None:
         self._pose_stack = pose_stack
-        self._param_db = (
-            param_db if param_db is not None else ParameterDatabase.get_default()
-        )
+        self._param_db = param_db if param_db is not None else ParameterDatabase.get_default()
         n = pose_stack.n_poses
         if names is None:
             self.names: list[str] = [f"pose_{i}" for i in range(n)]
         else:
             if len(names) != n:
-                raise ValueError(
-                    f"Expected {n} names for PoseBatch, got {len(names)}."
-                )
+                raise ValueError(f"Expected {n} names for PoseBatch, got {len(names)}.")
             self.names = list(names)
 
     @classmethod
@@ -52,9 +48,7 @@ class PoseBatch:
             raise ValueError("Cannot build PoseBatch from an empty sequence of poses.")
 
         dev = resolve_device(device) if device is not None else poses[0].device
-        stacks = [
-            p.pose_stack if p.device == dev else p.to(dev).pose_stack for p in poses
-        ]
+        stacks = [p.pose_stack if p.device == dev else p.to(dev).pose_stack for p in poses]
         batched_ps = PoseStackBuilder.from_poses(stacks, dev)
         return cls(
             batched_ps,

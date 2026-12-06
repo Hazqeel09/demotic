@@ -56,7 +56,9 @@ class BackboneKinematicsMetrics:
             "n_two_link_violations": self.n_two_link_violations,
             "n_ca_clashes": self.n_ca_clashes,
             "min_nonadj_ca_dist_A": (
-                round(self.min_nonadj_ca_dist_A, 4) if math.isfinite(self.min_nonadj_ca_dist_A) else None
+                round(self.min_nonadj_ca_dist_A, 4)
+                if math.isfinite(self.min_nonadj_ca_dist_A)
+                else None
             ),
             "rg_A": round(self.rg_A, 4),
             "l_chirality_fraction": (
@@ -162,7 +164,9 @@ class BackboneKinematicsProjector(nn.Module):
             coords = coords.unsqueeze(0)
             squeezed = True
         if coords.ndim != 3 or coords.shape[-1] != 3:
-            raise ValueError(f"coords must have shape [B, L, 3] or [L, 3]; got {tuple(coords.shape)}.")
+            raise ValueError(
+                f"coords must have shape [B, L, 3] or [L, 3]; got {tuple(coords.shape)}."
+            )
 
         B, L, _ = coords.shape
         iters = self.n_iters if n_iters is None else int(n_iters)
@@ -203,10 +207,14 @@ class BackboneKinematicsProjector(nn.Module):
                 same_2 = None
             if target_bond_lengths is not None:
                 tb = (
-                    target_bond_lengths.unsqueeze(0)
-                    if target_bond_lengths.ndim == 1
-                    else target_bond_lengths
-                ).to(device=coords.device, dtype=self.internal_dtype).unsqueeze(-1)
+                    (
+                        target_bond_lengths.unsqueeze(0)
+                        if target_bond_lengths.ndim == 1
+                        else target_bond_lengths
+                    )
+                    .to(device=coords.device, dtype=self.internal_dtype)
+                    .unsqueeze(-1)
+                )
             else:
                 tb = None
             pair_m = (m.unsqueeze(2) & m.unsqueeze(1)).to(self.internal_dtype)
@@ -278,7 +286,12 @@ class BackboneKinematicsProjector(nn.Module):
         if float(torch.linalg.det(q)) < 0.0:
             q[:, 0] = -q[:, 0]
         r_mat = q.to(device=coords.device, dtype=coords.dtype)
-        t_vec = torch.randn((3,), generator=gen, dtype=torch.float64).to(device=coords.device, dtype=coords.dtype) * 10.0
+        t_vec = (
+            torch.randn((3,), generator=gen, dtype=torch.float64).to(
+                device=coords.device, dtype=coords.dtype
+            )
+            * 10.0
+        )
 
         y_orig = self.forward(coords, chain_ids, mask)
         y_rot_expected = y_orig @ r_mat.T + t_vec
@@ -394,9 +407,8 @@ def _compute_kinematics_metrics(
     # Two-link intra-chain spans (requiring both constituent bonds intact)
     n_two_viol = 0
     for i in range(m - 2):
-        both_bonded = (
-            ch_ids[i] == ch_ids[i + 2]
-            and (bond_mask is None or (bool(bond_mask[i]) and bool(bond_mask[i + 1])))
+        both_bonded = ch_ids[i] == ch_ids[i + 2] and (
+            bond_mask is None or (bool(bond_mask[i]) and bool(bond_mask[i + 1]))
         )
         if both_bonded:
             d2 = float(np.linalg.norm(ca[i + 2] - ca[i]))
@@ -463,7 +475,9 @@ def check_backbone_kinematics(
     steric_min_A: float = 3.70,
 ) -> BackboneKinematicsMetrics:
     """Audit CA bond RMSD, two-link closure, CA steric clashes, Rg, L-chirality, and Lean-4 barriers on a ``Pose``."""
-    ca, ch_ids, _res_idx, l_frac, n_chiral, bond_mask, target_bonds = _extract_ca_and_chirality(pose)
+    ca, ch_ids, _res_idx, l_frac, n_chiral, bond_mask, target_bonds = _extract_ca_and_chirality(
+        pose
+    )
     # Scale trans target bond lengths if caller passed a non-default ca_bond_A (preserving cis-Pro 2.95 A)
     adj_targets = np.where(target_bonds < 3.25, target_bonds, ca_bond_A)
     return _compute_kinematics_metrics(
@@ -500,7 +514,9 @@ def project_pose_backbone(
     rigidly on CA displacements, follow with ``FastRelax`` or ``OpenMMRelax`` when exact
     inter-residue ``C(i)-N(i+1)`` peptide-bond refinement is required.
     """
-    ca, ch_ids, res_indices, l_frac, n_chiral, bond_mask, target_bonds = _extract_ca_and_chirality(pose)
+    ca, ch_ids, res_indices, l_frac, n_chiral, bond_mask, target_bonds = _extract_ca_and_chirality(
+        pose
+    )
     adj_targets = np.where(target_bonds < 3.25, target_bonds, ca_bond_A)
     before = _compute_kinematics_metrics(
         ca,
@@ -536,7 +552,7 @@ def project_pose_backbone(
 
     disps = ca_proj - ca
     disp_norms = np.linalg.norm(disps, axis=-1)
-    disp_rmsd = float(np.sqrt(np.mean(disp_norms ** 2)))
+    disp_rmsd = float(np.sqrt(np.mean(disp_norms**2)))
     max_disp = float(np.max(disp_norms))
 
     # Apply per-residue rigid translation directly onto Pose.coords (sub-ms, preserves topology,
@@ -589,7 +605,11 @@ def project_pose_backbone(
         summary=summary,
         provenance=capture_provenance(
             input_sha256=hash_pose(pose),
-            parameters={"n_iters": int(n_iters), "ca_bond_A": ca_bond_A, "steric_min_A": steric_min_A},
+            parameters={
+                "n_iters": int(n_iters),
+                "ca_bond_A": ca_bond_A,
+                "steric_min_A": steric_min_A,
+            },
         ),
     )
 
@@ -649,13 +669,17 @@ def project_atom_array_backbone(
         ch_ids.append(chain_to_int[key[0]])
         ca_keys.append(key)
         if {"N", "CA", "C", "CB"}.issubset(ad.keys()):
-            vol = float(np.dot(np.cross(ad["N"] - ad["CA"], ad["C"] - ad["CA"]), ad["CB"] - ad["CA"]))
+            vol = float(
+                np.dot(np.cross(ad["N"] - ad["CA"], ad["C"] - ad["CA"]), ad["CB"] - ad["CA"])
+            )
             n_chiral += 1
             if vol > 0.0:
                 n_l += 1
 
     if not ca_pts:
-        raise ValueError("Input AtomArray contains zero CA atoms for backbone kinematics projection.")
+        raise ValueError(
+            "Input AtomArray contains zero CA atoms for backbone kinematics projection."
+        )
 
     ca_np = np.asarray(ca_pts, dtype=np.float64)
     ch_np = np.asarray(ch_ids, dtype=np.int64)
@@ -697,12 +721,16 @@ def project_atom_array_backbone(
         internal_dtype=torch.float64,
     )
     with torch.no_grad():
-        ca_proj = projector(
-            torch.from_numpy(ca_np).to(torch.float64),
-            torch.from_numpy(ch_np).to(torch.long),
-            bond_mask=torch.from_numpy(bond_mask).to(torch.bool),
-            target_bond_lengths=torch.from_numpy(target_bonds).to(torch.float64),
-        ).cpu().numpy()
+        ca_proj = (
+            projector(
+                torch.from_numpy(ca_np).to(torch.float64),
+                torch.from_numpy(ch_np).to(torch.long),
+                bond_mask=torch.from_numpy(bond_mask).to(torch.bool),
+                target_bond_lengths=torch.from_numpy(target_bonds).to(torch.float64),
+            )
+            .cpu()
+            .numpy()
+        )
 
     disp_by_key = {k: ca_proj[i] - ca_np[i] for i, k in enumerate(ca_keys)}
     coords_new = arr.coord.astype(np.float64).copy()

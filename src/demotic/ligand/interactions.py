@@ -284,9 +284,7 @@ def profile_ligand_interactions(
     # 1. Explicit geometric hydrogen bonds involving the ligand
     all_hb = find_hbonds(pose)
     lig_hb = [
-        hb
-        for hb in all_hb
-        if (hb.donor_res == ligand_index) != (hb.acceptor_res == ligand_index)
+        hb for hb in all_hb if (hb.donor_res == ligand_index) != (hb.acceptor_res == ligand_index)
     ]
 
     # 2. Aromatic rings -> pi-pi stacking & cation-pi

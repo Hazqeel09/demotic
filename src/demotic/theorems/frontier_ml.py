@@ -210,7 +210,9 @@ def certify_pk_compartment(
                 else f"Optional day-1 loading dose D_L = {loading_dose_mg:.2f} mg reaches exact steady state immediately."
             )
         ),
-        assumptions=("One-compartment linear first-order elimination (IV bolus / rapid absorption)",),
+        assumptions=(
+            "One-compartment linear first-order elimination (IV bolus / rapid absorption)",
+        ),
         metrics={
             "elimination_rate_k_per_h": round(k, 6),
             "clearance_L_per_h": round(cl_L_h, 6),
@@ -247,12 +249,16 @@ def certify_kabsch_rigidity(
     """
     ref = THEOREM_REGISTRY["kabsch_chiral_rigidity"]
     if len(singular_values) != 3:
-        raise ValueError(f"Expected exactly 3 singular values (sigma_1 >= sigma_2 >= sigma_3), got {len(singular_values)}.")
+        raise ValueError(
+            f"Expected exactly 3 singular values (sigma_1 >= sigma_2 >= sigma_3), got {len(singular_values)}."
+        )
     n_pts = check_int("n_points", n_points, low=1)
     if det_vu_sign not in (-1, 1):
         raise ValueError(f"det_vu_sign must be +1 or -1, got {det_vu_sign}.")
 
-    svs = sorted((to_fraction(f"sigma[{i}]", s) for i, s in enumerate(singular_values)), reverse=True)
+    svs = sorted(
+        (to_fraction(f"sigma[{i}]", s) for i, s in enumerate(singular_values)), reverse=True
+    )
     if svs[2] < 0:
         raise ValueError("Singular values must be >= 0.")
     s1, s2, s3 = svs
@@ -261,7 +267,9 @@ def certify_kabsch_rigidity(
     chiral_sse_gap = Fraction(0) if det_vu_sign == 1 else (Fraction(4) * s3)
     chiral_rmsd_sq_gap = chiral_sse_gap / Fraction(n_pts)
 
-    verdict: TheoremVerdict = "certified" if det_vu_sign == 1 else ("warning" if s3 > 0 else "certified")
+    verdict: TheoremVerdict = (
+        "certified" if det_vu_sign == 1 else ("warning" if s3 > 0 else "certified")
+    )
     return TheoremCertificate(
         theorem_id=ref.theorem_id,
         lean_module=ref.lean_module,
@@ -433,7 +441,9 @@ def certify_proper_calibration(
     """
     ref = THEOREM_REGISTRY["proper_scoring_calibration"]
     if not bin_weights or not (len(bin_weights) == len(bin_mean_probs) == len(bin_empirical_rates)):
-        raise ValueError("bin_weights, bin_mean_probs, and bin_empirical_rates must be non-empty and equal length.")
+        raise ValueError(
+            "bin_weights, bin_mean_probs, and bin_empirical_rates must be non-empty and equal length."
+        )
 
     ws = [to_fraction(f"w[{i}]", w) for i, w in enumerate(bin_weights)]
     ps = [check_unit_closed(f"p[{i}]", p) for i, p in enumerate(bin_mean_probs)]
@@ -450,7 +460,11 @@ def certify_proper_calibration(
     max_e = check_unit_closed("max_ece", max_ece)
 
     sandwich_ok = (ece * ece <= cal2) and (cal2 <= ece)
-    verdict: TheoremVerdict = "certified" if (sandwich_ok and ece <= max_e) else ("impossible" if not sandwich_ok else "warning")
+    verdict: TheoremVerdict = (
+        "certified"
+        if (sandwich_ok and ece <= max_e)
+        else ("impossible" if not sandwich_ok else "warning")
+    )
     return TheoremCertificate(
         theorem_id=ref.theorem_id,
         lean_module=ref.lean_module,
@@ -558,7 +572,9 @@ def certify_ensemble_diversity(
             )
     elif ambiguity == 0 and m > 1:
         verdict = "warning"
-        reasons.append("Zero ensemble ambiguity: all ensemble members agree identically (no diversity gain).")
+        reasons.append(
+            "Zero ensemble ambiguity: all ensemble members agree identically (no diversity gain)."
+        )
 
     return TheoremCertificate(
         theorem_id=ref.theorem_id,
@@ -611,7 +627,9 @@ def certify_split_leakage(
     m_bar = Fraction(n_total, g_count)
     # Exact rational random-split cluster collision probability
     one_minus_f = Fraction(1) - f
-    coll_num = sum((Fraction(m) * (Fraction(1) - (one_minus_f ** (m - 1))) for m in ms), Fraction(0))
+    coll_num = sum(
+        (Fraction(m) * (Fraction(1) - (one_minus_f ** (m - 1))) for m in ms), Fraction(0)
+    )
     p_coll = coll_num / Fraction(n_total)
     deff = Fraction(1) + (m_bar - Fraction(1)) * rho
     n_eff = Fraction(n_total) / deff
@@ -786,7 +804,9 @@ def certify_diffusion_snr(
     snr_hi = max(float(a) / (1.0 - float(a)) for a in alphas)
     mmse_min = float(v) / (1.0 + float(v) * snr_hi)
 
-    verdict: TheoremVerdict = "impossible" if not monotone else ("warning" if inefficiency > 1.5 else "certified")
+    verdict: TheoremVerdict = (
+        "impossible" if not monotone else ("warning" if inefficiency > 1.5 else "certified")
+    )
     return TheoremCertificate(
         theorem_id=ref.theorem_id,
         lean_module=ref.lean_module,
@@ -809,7 +829,9 @@ def certify_diffusion_snr(
             if verdict != "certified"
             else "Schedule is monotone and near-optimal in log-SNR."
         ),
-        assumptions=("Gaussian linear forward channel x_t = sqrt(alpha_bar) x_0 + sqrt(1 - alpha_bar) eps",),
+        assumptions=(
+            "Gaussian linear forward channel x_t = sqrt(alpha_bar) x_0 + sqrt(1 - alpha_bar) eps",
+        ),
         metrics={
             "n_steps": k,
             "monotone_log_snr": monotone,
@@ -868,7 +890,9 @@ def certify_hessian_quantization(
         avg_grp_sq = sum((v * v for v in gm), Fraction(0)) / Fraction(len(gm))
         group_drop_ratio = float(avg_grp_sq / (m_glob * m_glob)) if m_glob > 0 else 1.0
 
-    verdict: TheoremVerdict = "warning" if (blowup > max_blow and group_max_abs is None) else "certified"
+    verdict: TheoremVerdict = (
+        "warning" if (blowup > max_blow and group_max_abs is None) else "certified"
+    )
     return TheoremCertificate(
         theorem_id=ref.theorem_id,
         lean_module=ref.lean_module,
@@ -877,12 +901,16 @@ def certify_hessian_quantization(
         bound_value=float(blowup),
         exact_rational=str(blowup),
         summary=(
-            f"WARNING (HessianQuant.lean Thm 4): outlier ratio M/sigma={float(m_glob/sig):.2f} inflates "
+            f"WARNING (HessianQuant.lean Thm 4): outlier ratio M/sigma={float(m_glob / sig):.2f} inflates "
             f"global {b}-bit MSE by exact factor (M/sigma)^2 = {float(blowup):.1f}x (> {float(max_blow):.1f}x)."
             if verdict == "warning"
             else (
                 f"CERTIFIED (HessianQuant.lean): {b}-bit quantization (outlier blowup={float(blowup):.2f}x"
-                + (f", group-quant reduces MSE ceiling to {100.0*group_drop_ratio:.1f}% of global" if group_drop_ratio is not None else "")
+                + (
+                    f", group-quant reduces MSE ceiling to {100.0 * group_drop_ratio:.1f}% of global"
+                    if group_drop_ratio is not None
+                    else ""
+                )
                 + ")."
             )
         ),
@@ -899,7 +927,9 @@ def certify_hessian_quantization(
             "global_step_size": round(float(step_glob), 6),
             "global_mse_ceiling": round(float(mse_ceil_glob), 8),
             "one_extra_bit_factor": 0.25,
-            "group_quant_mse_ratio": None if group_drop_ratio is None else round(group_drop_ratio, 6),
+            "group_quant_mse_ratio": None
+            if group_drop_ratio is None
+            else round(group_drop_ratio, 6),
         },
     )
 

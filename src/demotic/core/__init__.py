@@ -5,18 +5,20 @@ from __future__ import annotations
 import importlib
 from typing import Any
 
-_LAZY_SUBMODULES: frozenset[str] = frozenset({
-    "adapters",
-    "batch",
-    "crypto",
-    "evidence",
-    "io",
-    "pose",
-    "prep",
-    "provenance",
-    "system",
-    "utils",
-})
+_LAZY_SUBMODULES: frozenset[str] = frozenset(
+    {
+        "adapters",
+        "batch",
+        "crypto",
+        "evidence",
+        "io",
+        "pose",
+        "prep",
+        "provenance",
+        "system",
+        "utils",
+    }
+)
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "AssayCondition": ("demotic.core.system", "AssayCondition"),

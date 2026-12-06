@@ -55,9 +55,7 @@ class SymmetrySpec:
         """Build a ``SymmetrySpec`` pairing polymer residues by relative position across chains."""
         target_chains = tuple(chains) if chains is not None else tuple(pose.chains)
         if len(target_chains) < 2:
-            raise ValueError(
-                f"Symmetry requires at least 2 chains; got {target_chains}."
-            )
+            raise ValueError(f"Symmetry requires at least 2 chains; got {target_chains}.")
 
         by_chain: list[list[int]] = []
         seqs: list[str] = []
@@ -82,8 +80,7 @@ class SymmetrySpec:
 
         n_pos = len(by_chain[0])
         groups = tuple(
-            tuple(by_chain[c][pos] for c in range(len(target_chains)))
-            for pos in range(n_pos)
+            tuple(by_chain[c][pos] for c in range(len(target_chains))) for pos in range(n_pos)
         )
         return cls(chains=target_chains, groups=groups)
 
