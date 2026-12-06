@@ -1,7 +1,7 @@
 """Extended Biophysics & Physics Lean-4 Certifiers (`demotic.theorems.biophysics_v15`, Layer 1).
 
 Exact rational (`fractions.Fraction`) and verified numerical oracles mirroring the 8 new
-biophysics/physics Lean 4.34.1 / Mathlib formalizations from ``../solved`` (commit ``47d3a1e``):
+biophysics/physics Lean 4 (v4.8.0) / Mathlib formalizations from ``../solved`` (commit ``47d3a1e``):
 1. ``certify_pocs_projection`` (`Formal/Geometry/POCSProject.lean`)
 2. ``certify_symplectic_md`` (`Formal/Physics/SymplecticMD.lean`)
 3. ``certify_glycan_shield_lean`` (`Formal/Biophysics/GlycanShield.lean`)

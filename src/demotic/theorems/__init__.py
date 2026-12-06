@@ -1,6 +1,6 @@
 """Proof-Carrying Obstruction & Certificate Engine (`demotic.theorems`, Layer 1).
 
-Native, zero-dependency implementation of ALL 56 Lean 4.34.1 / Mathlib kernel-verified theorem
+Native, zero-dependency implementation of ALL 56 Lean 4 (v4.8.0) / Mathlib kernel-verified theorem
 families covering statistical certification, cohort FWER screening, TV ranking ceilings,
 correlated portfolio saturation, variational Goodhart bounds, Kiefer-Wolfowitz D-optimal
 design, distribution-shift & active anchoring, spherical epitope separation, Hopfield
@@ -24,6 +24,9 @@ info-thermodynamics, and InfoNCE / Fuchs-van de Graaf bounds.
 """
 
 from .base import (
+    LEAN_MANIFEST,
+    LEAN_PROVENANCE_COMMIT,
+    LEAN_TOOLCHAIN,
     THEOREM_REGISTRY,
     LeanTheoremRef,
     RationalLike,
@@ -31,6 +34,8 @@ from .base import (
     TheoremVerdict,
     exact_clopper_pearson_upper,
     to_fraction,
+    verify_all_vendored_lean_proofs,
+    verify_theorem_certificate_provenance,
 )
 from .biophysics import (
     certify_fep_bar_overlap,
@@ -104,6 +109,9 @@ from .statistics_extended import (
 )
 
 __all__ = [
+    "LEAN_MANIFEST",
+    "LEAN_PROVENANCE_COMMIT",
+    "LEAN_TOOLCHAIN",
     "THEOREM_REGISTRY",
     "LeanTheoremRef",
     "RationalLike",
@@ -165,4 +173,6 @@ __all__ = [
     "certify_wyman_ph_switch",
     "exact_clopper_pearson_upper",
     "to_fraction",
+    "verify_all_vendored_lean_proofs",
+    "verify_theorem_certificate_provenance",
 ]

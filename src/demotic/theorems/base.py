@@ -1,23 +1,40 @@
-"""Core types, exact rational arithmetic, and Lean 4.34.1 / Mathlib provenance registry for ``demotic.theorems``.
+"""Core types, exact rational arithmetic, and Lean 4 (v4.8.0) / Mathlib cryptographic provenance registry for ``demotic.theorems``.
 
 Every certificate produced by ``demotic.theorems`` is **self-contained** (zero external runtime
-dependency beyond Python stdlib + NumPy) and maps 1-to-1 to a complete, kernel-checked Lean 4 /
-Mathlib theorem family (zero non-standard axioms). Where exact rational boundaries matter
-(e.g., ``(1 - alpha)^n <= delta``, spherical dispersion, Pearson chi-squared, Kish ESS,
-exchangeable portfolio bounds, Hopfield valency), exact ``fractions.Fraction`` arithmetic is
-used so floating-point rounding can never flip a boundary verdict.
+dependency beyond Python stdlib + NumPy) and maps 1-to-1 to a vendored, SHA-256 hash-pinned,
+kernel-checked Lean 4 (``leanprover/lean4:v4.8.0``) / Mathlib proof file (zero ``sorry``,
+zero ``admit``). Where exact rational boundaries matter (e.g., ``(1 - alpha)^n <= delta``,
+spherical dispersion, Pearson chi-squared, Kish ESS, exchangeable portfolio bounds, Hopfield
+valency), exact ``fractions.Fraction`` arithmetic is used so floating-point rounding can never
+flip a boundary verdict.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
+import re
 from dataclasses import dataclass, field
 from fractions import Fraction
-from typing import Literal
+from pathlib import Path
+from typing import Any, Literal
 
 import numpy as np
 
-TheoremVerdict = Literal["certified", "warning", "refused", "impossible"]
+TheoremVerdict = Literal["certified", "warning", "refused", "impossible", "obstruction"]
+
+_THEOREMS_DIR = Path(__file__).resolve().parent
+_LEAN_PROOFS_DIR = _THEOREMS_DIR / "lean_proofs"
+_LEAN_MANIFEST_PATH = _THEOREMS_DIR / "lean_manifest.json"
+_MANIFEST_RAW: dict[str, Any] = (
+    json.loads(_LEAN_MANIFEST_PATH.read_text(encoding="utf-8"))
+    if _LEAN_MANIFEST_PATH.is_file()
+    else {"lean_commit": "", "lean_toolchain": "leanprover/lean4:v4.8.0", "families": {}}
+)
+LEAN_PROVENANCE_COMMIT: str = str(_MANIFEST_RAW.get("lean_commit", ""))
+LEAN_TOOLCHAIN: str = str(_MANIFEST_RAW.get("lean_toolchain", "leanprover/lean4:v4.8.0"))
+LEAN_MANIFEST: dict[str, dict[str, Any]] = dict(_MANIFEST_RAW.get("families", {}))
 
 RationalLike = Fraction | int | float | str | np.integer | np.floating
 
@@ -132,19 +149,38 @@ def exact_clopper_pearson_upper(k: int, n: int, delta: float = 0.05) -> float:
 
 @dataclass(frozen=True)
 class LeanTheoremRef:
-    """Provenance pointer to the kernel-checked Lean 4 / Mathlib theorem backing a Demotic bound."""
+    """Cryptographically hash-pinned provenance pointer to the vendored Lean 4 (v4.8.0) proof file."""
 
     theorem_id: str
     lean_module: str
     title: str
     domain: Literal["statistics", "geometry", "biophysics", "physics"]
+    lean_commit: str = ""
+    lean_toolchain: str = ""
+    lean_sha256: str = ""
+    lean_theorem_names: tuple[str, ...] = ()
 
-    def to_dict(self) -> dict[str, str]:
+    def __post_init__(self) -> None:
+        entry = LEAN_MANIFEST.get(self.theorem_id, {})
+        if not self.lean_commit:
+            object.__setattr__(self, "lean_commit", LEAN_PROVENANCE_COMMIT)
+        if not self.lean_toolchain:
+            object.__setattr__(self, "lean_toolchain", LEAN_TOOLCHAIN)
+        if not self.lean_sha256 and "lean_sha256" in entry:
+            object.__setattr__(self, "lean_sha256", str(entry["lean_sha256"]))
+        if not self.lean_theorem_names and "theorem_names" in entry:
+            object.__setattr__(self, "lean_theorem_names", tuple(entry["theorem_names"]))
+
+    def to_dict(self) -> dict[str, object]:
         return {
             "theorem_id": self.theorem_id,
             "lean_module": self.lean_module,
             "title": self.title,
             "domain": self.domain,
+            "lean_commit": self.lean_commit,
+            "lean_toolchain": self.lean_toolchain,
+            "lean_sha256": self.lean_sha256,
+            "lean_theorem_names": list(self.lean_theorem_names),
         }
 
 
@@ -490,7 +526,7 @@ THEOREM_REGISTRY: dict[str, LeanTheoremRef] = {
 
 @dataclass(frozen=True)
 class TheoremCertificate:
-    """Machine-checkable proof-carrying certificate attached to Demotic reports and decisions."""
+    """Cryptographically hash-pinned proof-carrying certificate attached to Demotic reports and decisions."""
 
     theorem_id: str
     lean_module: str
@@ -502,11 +538,30 @@ class TheoremCertificate:
     actionable_fix: str
     assumptions: tuple[str, ...] = ()
     metrics: dict[str, object] = field(default_factory=dict)
+    lean_commit: str = ""
+    lean_toolchain: str = ""
+    lean_sha256: str = ""
+    lean_theorem_names: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        entry = LEAN_MANIFEST.get(self.theorem_id, {})
+        if not self.lean_commit:
+            object.__setattr__(self, "lean_commit", LEAN_PROVENANCE_COMMIT)
+        if not self.lean_toolchain:
+            object.__setattr__(self, "lean_toolchain", LEAN_TOOLCHAIN)
+        if not self.lean_sha256 and "lean_sha256" in entry:
+            object.__setattr__(self, "lean_sha256", str(entry["lean_sha256"]))
+        if not self.lean_theorem_names and "theorem_names" in entry:
+            object.__setattr__(self, "lean_theorem_names", tuple(entry["theorem_names"]))
 
     def to_dict(self) -> dict[str, object]:
         return {
             "theorem_id": self.theorem_id,
             "lean_module": self.lean_module,
+            "lean_commit": self.lean_commit,
+            "lean_toolchain": self.lean_toolchain,
+            "lean_sha256": self.lean_sha256,
+            "lean_theorem_names": list(self.lean_theorem_names),
             "verdict": self.verdict,
             "headline_metric": self.headline_metric,
             "bound_value": round(float(self.bound_value), 6) if math.isfinite(float(self.bound_value)) else None,
@@ -519,6 +574,73 @@ class TheoremCertificate:
 
     def to_markdown(self) -> str:
         return (
-            f"**[{self.verdict.upper()}] `{self.theorem_id}`** (`{self.lean_module}`): "
-            f"{self.summary} — *Action:* {self.actionable_fix}"
+            f"**[{self.verdict.upper()}] `{self.theorem_id}`** (`{self.lean_module}`, "
+            f"`sha256:{self.lean_sha256[:12]}`): {self.summary} — *Action:* {self.actionable_fix}"
         )
+
+
+def verify_theorem_certificate_provenance(cert: TheoremCertificate) -> bool:
+    """Verify that ``cert`` matches the live SHA-256 of its vendored Lean 4 (v4.8.0) proof file (zero sorry/admit)."""
+    if cert.theorem_id not in THEOREM_REGISTRY or cert.theorem_id not in LEAN_MANIFEST:
+        return False
+    entry = LEAN_MANIFEST[cert.theorem_id]
+    expected_sha = str(entry.get("lean_sha256", ""))
+    if not expected_sha or cert.lean_sha256 != expected_sha:
+        return False
+    if cert.lean_commit != LEAN_PROVENANCE_COMMIT or cert.lean_toolchain != LEAN_TOOLCHAIN:
+        return False
+    rel_files = entry.get("vendored_files", [])
+    if not rel_files:
+        return False
+    live_hashes: list[str] = []
+    for rel in rel_files:
+        p = _LEAN_PROOFS_DIR / rel
+        if not p.is_file():
+            return False
+        raw = p.read_bytes()
+        live_hashes.append(hashlib.sha256(raw).hexdigest())
+        code = "\n".join(ln.split("--", 1)[0] for ln in raw.decode("utf-8").splitlines())
+        if re.search(r"\b(sorry|admit)\b", code):
+            return False
+    live_combined = (
+        live_hashes[0]
+        if len(live_hashes) == 1
+        else hashlib.sha256("|".join(live_hashes).encode("utf-8")).hexdigest()
+    )
+    return live_combined == cert.lean_sha256
+
+
+def verify_all_vendored_lean_proofs() -> dict[str, object]:
+    """Audit all 56 vendored Lean 4 (v4.8.0) proof files against ``lean_manifest.json`` (SHA-256 + zero sorry/admit)."""
+    checked = 0
+    failed: list[str] = []
+    total_theorems = 0
+    for tid, ref in sorted(THEOREM_REGISTRY.items()):
+        entry = LEAN_MANIFEST.get(tid)
+        if not entry:
+            failed.append(f"{tid}: missing from lean_manifest.json")
+            continue
+        dummy = TheoremCertificate(
+            theorem_id=tid,
+            lean_module=ref.lean_module,
+            verdict="certified",
+            headline_metric="provenance_check",
+            bound_value=0.0,
+            exact_rational=None,
+            summary="provenance check",
+            actionable_fix="none",
+        )
+        if not verify_theorem_certificate_provenance(dummy):
+            failed.append(f"{tid}: SHA-256 or sorry/admit verification failed")
+        else:
+            checked += 1
+            total_theorems += int(entry.get("n_theorems", 0))
+    return {
+        "all_verified": len(failed) == 0 and checked == len(THEOREM_REGISTRY),
+        "n_families_verified": checked,
+        "n_families_total": len(THEOREM_REGISTRY),
+        "total_theorems_verified": total_theorems,
+        "lean_commit": LEAN_PROVENANCE_COMMIT,
+        "lean_toolchain": LEAN_TOOLCHAIN,
+        "failed": failed,
+    }

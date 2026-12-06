@@ -1,4 +1,4 @@
-"""Six additional Lean 4.34.1 / Mathlib structural-biology & ML barrier certifiers (`demotic.theorems.geometry_ml`).
+"""Six additional Lean 4 (v4.8.0) / Mathlib structural-biology & ML barrier certifiers (`demotic.theorems.geometry_ml`).
 
 Implements exact rational ``fractions.Fraction`` boundary checks corresponding 1-to-1 to:
 1. ``certify_backbone_kinematics``   -> ``Formal/Geometry/BackboneKin.lean``
