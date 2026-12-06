@@ -231,7 +231,8 @@ class InterfaceAnalyzer:
                     best_bound_e = eb
                     bound_pose_for_analysis = packed_bound
             complex_score = float(np.mean(bound_energies))
-            assert bound_pose_for_analysis is not None
+            if bound_pose_for_analysis is None:
+                raise RuntimeError("InterfaceAnalyzer failed to produce a packed bound pose.")
             scored_pose = bound_pose_for_analysis
         else:
             scored_pose = work_pose
@@ -312,8 +313,8 @@ class InterfaceAnalyzer:
             dG_separated = complex_score - separated_score
             dG_separated_std = 0.0
 
-        # 4. FreeSASA dSASA (total, polar, hydrophobic)
-        sasa_ab = compute_sasa(work_pose)
+        # 4. FreeSASA dSASA (total, polar, hydrophobic) — evaluated consistently on `scored_pose`
+        sasa_ab = compute_sasa(scored_pose)
         sasa_a = compute_sasa(pose_a)
         sasa_b = compute_sasa(pose_b)
         dSASA_int = max(0.0, (sasa_a.total + sasa_b.total) - sasa_ab.total)
@@ -321,26 +322,26 @@ class InterfaceAnalyzer:
         dSASA_hydrophobic = max(0.0, (sasa_a.apolar + sasa_b.apolar) - sasa_ab.apolar)
         dG_per_dSASA = (100.0 * dG_separated / dSASA_int) if dSASA_int > 1.0 else 0.0
 
-        # 5. Exact C++17+OpenMP Connolly Shape Complementarity (Sc)
+        # 5. Exact C++17+OpenMP Connolly Shape Complementarity (Sc) on `scored_pose`
         if self.compute_sc:
-            sc_res = compute_shape_complementarity(work_pose, pa, pb)
+            sc_res = compute_shape_complementarity(scored_pose, pa, pb)
             sc_val = sc_res.sc
             sc_med_d = sc_res.median_distance
             sc_area = sc_res.trimmed_area
         else:
             sc_val, sc_med_d, sc_area = 0.0, float("inf"), 0.0
 
-        # 6. Exact C++17+OpenMP Multi-Probe PackStat (whole & interface)
+        # 6. Exact C++17+OpenMP Multi-Probe PackStat (whole & interface) on `scored_pose`
         if self.compute_packstat_metric:
-            ps_full = compute_packstat(work_pose)
-            ps_iface = compute_packstat(work_pose, residue_mask=iface_mask)
+            ps_full = compute_packstat(scored_pose)
+            ps_iface = compute_packstat(scored_pose, residue_mask=iface_mask)
             packstat_val = ps_full.packstat
             iface_packstat_val = ps_iface.packstat
         else:
             packstat_val, iface_packstat_val = 0.0, 0.0
 
         # 7. Interface H-bonds, Salt Bridges, and exact Delta Buried Unsatisfied Polar Atoms (dBUNS)
-        all_hb = find_hbonds(work_pose)
+        all_hb = find_hbonds(scored_pose)
         iface_hb = [
             hb
             for hb in all_hb
@@ -349,7 +350,7 @@ class InterfaceAnalyzer:
         ]
         iface_hb_energy = float(dG_terms.get("hbond", 0.0))
 
-        all_sb = find_salt_bridges(work_pose)
+        all_sb = find_salt_bridges(scored_pose)
         iface_sb = [
             sb
             for sb in all_sb
@@ -357,7 +358,7 @@ class InterfaceAnalyzer:
             or (mask_b[sb.res_pos] and mask_a[sb.res_neg])
         ]
 
-        buns_ab = find_buried_unsatisfied_hbonds(work_pose)
+        buns_ab = find_buried_unsatisfied_hbonds(scored_pose)
         buns_a = find_buried_unsatisfied_hbonds(pose_a)
         buns_b = find_buried_unsatisfied_hbonds(pose_b)
         unbound_set = {(lbl, aname) for _, lbl, aname, _ in buns_a.unsat_atoms} | {
@@ -374,7 +375,7 @@ class InterfaceAnalyzer:
         omm_dg: float | None = None
         if self.compute_openmm_mmgbsa:
             omm = OpenMMScoreFunction(solvent="gbn2", platform=self.openmm_platform)  # type: ignore[arg-type]
-            e_ab = omm.score(work_pose)
+            e_ab = omm.score(scored_pose)
             e_a_omm = omm.score(pose_a)
             e_b_omm = omm.score(pose_b)
             omm_dg = e_ab - (e_a_omm + e_b_omm)

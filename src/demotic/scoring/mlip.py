@@ -351,19 +351,19 @@ class AnalyticalNonbondedBackend:
 
         r_vdw = torch.tensor(
             [_VDW_R_BY_Z.get(int(z), 1.70) for z in atomic_numbers],
-            dtype=torch.float32,
+            dtype=torch.float64,
             device=self.device,
         )
         eps = torch.tensor(
             [_LJ_EPS_BY_Z.get(int(z), 0.10) for z in atomic_numbers],
-            dtype=torch.float32,
+            dtype=torch.float64,
             device=self.device,
         )
         q_raw = np.array([_PARTIAL_Q_BY_Z.get(int(z), 0.0) for z in atomic_numbers], dtype=np.float64)
         # Shift partial charges uniformly to conserve declared total_charge exactly
         q_shift = (float(total_charge) - float(np.sum(q_raw))) / max(n, 1)
-        q = torch.tensor(q_raw + q_shift, dtype=torch.float32, device=self.device)
-        x = torch.tensor(coords_np, dtype=torch.float32, device=self.device, requires_grad=True)
+        q = torch.tensor(q_raw + q_shift, dtype=torch.float64, device=self.device)
+        x = torch.tensor(coords_np, dtype=torch.float64, device=self.device, requires_grad=True)
 
         pair_arr = np.asarray(active_pairs, dtype=np.int64)
         ii = torch.as_tensor(pair_arr[:, 0], dtype=torch.long, device=self.device)
@@ -408,6 +408,7 @@ class MLIPScoreReport:
     forces_kcal_mol_A: np.ndarray
     fmax_kcal_mol_A: float
     rms_force_kcal_mol_A: float
+    is_classical_proxy: bool = False
     provenance: ProvenanceStamp | None = None
 
     def to_dict(self) -> dict[str, object]:
@@ -418,13 +419,19 @@ class MLIPScoreReport:
             "energy": self.energy.to_dict(),
             "fmax_kcal_mol_A": round(self.fmax_kcal_mol_A, 4),
             "rms_force_kcal_mol_A": round(self.rms_force_kcal_mol_A, 4),
+            "is_classical_proxy": self.is_classical_proxy,
             "provenance": self.provenance.to_dict() if self.provenance else None,
         }
 
 
 @dataclass(frozen=True)
 class MLIPBindingReport:
-    """Bound-minus-separated rigid/relaxed interface binding energy from an MLIP backend."""
+    """Bound-minus-separated rigid/relaxed interface interaction energy from an MLIP or proxy backend.
+
+    When ``is_classical_proxy=True`` (built-in ``AnalyticalNonbondedBackend``), ``dG_bind`` is an
+    uncalibrated soft-core LJ + distance-dependent Coulomb proxy, NOT a solvated or quantum-grade
+    experimental binding free energy.
+    """
 
     pose_name: str
     interface: str
@@ -433,6 +440,7 @@ class MLIPBindingReport:
     complex_energy: EnergyValue
     partner_a_energy: EnergyValue
     partner_b_energy: EnergyValue
+    is_classical_proxy: bool = False
     provenance: ProvenanceStamp | None = None
 
     def to_dict(self) -> dict[str, object]:
@@ -444,12 +452,21 @@ class MLIPBindingReport:
             "complex_energy": self.complex_energy.to_dict(),
             "partner_a_energy": self.partner_a_energy.to_dict(),
             "partner_b_energy": self.partner_b_energy.to_dict(),
+            "is_classical_proxy": self.is_classical_proxy,
             "provenance": self.provenance.to_dict() if self.provenance else None,
         }
 
 
+def _infer_pose_formal_charge(pose: Pose, ph: float = 7.4) -> int:
+    """Estimate integer net formal charge of ``pose`` at physiological pH from canonical residue pKa."""
+    from demotic.core.utils import residue_charge_at_ph
+
+    q_sum = sum(residue_charge_at_ph(r.res_name, ph) for r in pose.residues if r.is_polymer)
+    return int(round(q_sum))
+
+
 class MLIPScoreFunction:
-    """Unified Demotic scoring wrapper over any pluggable quantum-grade ``MLIPBackend``."""
+    """Unified Demotic scoring wrapper over pluggable MLIP backends (or built-in classical proxy)."""
 
     def __init__(
         self,
@@ -461,22 +478,24 @@ class MLIPScoreFunction:
             backend if backend is not None else AnalyticalNonbondedBackend(device=device)
         )
 
-    def score_pose(self, pose: Pose, *, total_charge: int = 0) -> MLIPScoreReport:
+    def score_pose(self, pose: Pose, *, total_charge: int | None = None) -> MLIPScoreReport:
         """Evaluate units-typed energy (kcal/mol) and exact atomic forces on ``pose``."""
         zs, coords = _pose_to_atomic_arrays(pose)
-        if isinstance(self.backend, AnalyticalNonbondedBackend):
+        eff_charge = _infer_pose_formal_charge(pose) if total_charge is None else int(total_charge)
+        is_proxy = isinstance(self.backend, AnalyticalNonbondedBackend)
+        if is_proxy:
             excl = _pose_exclusion_pairs(pose)
-            raw = self.backend.evaluate(zs, coords, total_charge=total_charge, exclusion_pairs=excl)
+            raw = self.backend.evaluate(zs, coords, total_charge=eff_charge, exclusion_pairs=excl)
         else:
-            raw = self.backend.evaluate(zs, coords, total_charge=total_charge)
+            raw = self.backend.evaluate(zs, coords, total_charge=eff_charge)
         fnorms = np.linalg.norm(raw.forces_kcal_mol_A, axis=1) if len(zs) > 0 else np.zeros(1)
         prov = capture_provenance(
             input_sha256=hash_pose(pose),
             parameters={
                 "backend": self.backend.name,
                 "n_atoms": len(zs),
-                "total_charge": int(total_charge),
-                "is_classical_proxy": isinstance(self.backend, AnalyticalNonbondedBackend),
+                "total_charge": eff_charge,
+                "is_classical_proxy": is_proxy,
             },
         )
         return MLIPScoreReport(
@@ -487,6 +506,7 @@ class MLIPScoreFunction:
             forces_kcal_mol_A=raw.forces_kcal_mol_A,
             fmax_kcal_mol_A=float(np.max(fnorms)),
             rms_force_kcal_mol_A=float(np.sqrt(np.mean(fnorms ** 2))),
+            is_classical_proxy=is_proxy,
             provenance=prov,
         )
 
@@ -499,8 +519,8 @@ class MLIPScoreFunction:
         pose: Pose,
         interface: str | tuple[Sequence[str], Sequence[str]],
         *,
-        charge_a: int = 0,
-        charge_b: int = 0,
+        charge_a: int | None = None,
+        charge_b: int | None = None,
     ) -> MLIPBindingReport:
         """Compute ``dG_bind = E(complex_AB) - E(partner_A) - E(partner_B)`` in strict kcal/mol.
 
@@ -518,17 +538,21 @@ class MLIPScoreFunction:
         pose_a = pose.extract_chains(list(chains_a), no_opt_h=True)
         pose_b = pose.extract_chains(list(chains_b), no_opt_h=True)
 
-        rep_ab = self.score_pose(pose_ab, total_charge=int(charge_a) + int(charge_b))
-        rep_a = self.score_pose(pose_a, total_charge=int(charge_a))
-        rep_b = self.score_pose(pose_b, total_charge=int(charge_b))
+        qa = _infer_pose_formal_charge(pose_a) if charge_a is None else int(charge_a)
+        qb = _infer_pose_formal_charge(pose_b) if charge_b is None else int(charge_b)
+        is_proxy = isinstance(self.backend, AnalyticalNonbondedBackend)
+        rep_ab = self.score_pose(pose_ab, total_charge=qa + qb)
+        rep_a = self.score_pose(pose_a, total_charge=qa)
+        rep_b = self.score_pose(pose_b, total_charge=qb)
         dg = rep_ab.energy - rep_a.energy - rep_b.energy
         prov = capture_provenance(
             input_sha256=hash_pose(pose),
             parameters={
                 "backend": self.backend.name,
                 "interface": iface_label,
-                "charge_a": int(charge_a),
-                "charge_b": int(charge_b),
+                "charge_a": qa,
+                "charge_b": qb,
+                "is_classical_proxy": is_proxy,
             },
         )
         return MLIPBindingReport(
@@ -539,6 +563,7 @@ class MLIPScoreFunction:
             complex_energy=rep_ab.energy,
             partner_a_energy=rep_a.energy,
             partner_b_energy=rep_b.energy,
+            is_classical_proxy=is_proxy,
             provenance=prov,
         )
 
@@ -651,11 +676,12 @@ def audit_conservative_forces(
     step_A: float = 1e-4,
     tolerance_kcal_mol_A: float = 1e-2,
     max_atoms_to_check: int = 6,
+    seed: int = 42,
 ) -> ConservativeForceAuditReport:
     """Verify via central finite differences that MLIP forces satisfy ``F == -grad E(x)``.
 
-    Catches non-conservative direct-force neural force fields that drift in NVE/NVT MD
-    (first-principles consistency gate inspired by arXiv:2611.41399 & HyFF).
+    Samples atoms uniformly across the full molecule (not only N-terminal atoms 0..k) so
+    localized non-conservative force heads cannot hide past residue 1.
     """
     zs = np.asarray(atomic_numbers, dtype=np.int64)
     xyz = np.asarray(coords_A, dtype=np.float64)
@@ -666,9 +692,16 @@ def audit_conservative_forces(
 
     base = backend.evaluate(zs, xyz, total_charge=total_charge)
     f_analytic = np.asarray(base.forces_kcal_mol_A, dtype=np.float64)
-    n_check = min(len(zs), max(1, int(max_atoms_to_check)))
+    n_atoms = len(zs)
+    n_check = min(n_atoms, max(1, int(max_atoms_to_check)))
+    if n_check == n_atoms:
+        check_indices = list(range(n_atoms))
+    else:
+        rng = np.random.default_rng(int(seed))
+        check_indices = sorted(int(i) for i in rng.choice(n_atoms, size=n_check, replace=False))
+
     errs: list[float] = []
-    for i in range(n_check):
+    for i in check_indices:
         for axis in range(3):
             xp = xyz.copy()
             xm = xyz.copy()

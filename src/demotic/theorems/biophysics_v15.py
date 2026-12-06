@@ -541,27 +541,37 @@ def certify_debye_huckel(
     debye_const_A_sqrtM: float = 3.04,
     cutoff_r_A: float = 12.0,
     max_abs_charge_prod: float = 1.0,
+    dielectric_eff: float = 16.0,
+    coulomb_const_kcal_A: float = 332.0637,
     bjerrum_length_A: RationalLike = Fraction(71, 10),
     charge_spacing_A: RationalLike | None = None,
-    max_cutoff_tail: float = 0.05,
+    max_cutoff_tail: float = 0.25,
 ) -> TheoremCertificate:
-    """Certify Debye screening length, Yukawa cutoff truncation ceiling, and Manning counterion condensation."""
+    """Certify Debye screening length, physical Yukawa cutoff energy tail (kcal/mol), and Manning condensation."""
     ion = check_finite_float("ionic_strength_M", ionic_strength_M, low=1e-6)
     c_deb = check_finite_float("debye_const_A_sqrtM", debye_const_A_sqrtM, low=1e-6)
     r_cut = check_finite_float("cutoff_r_A", cutoff_r_A, low=1e-3)
     q_abs = check_finite_float("max_abs_charge_prod", max_abs_charge_prod, low=0.0)
+    eps_eff = check_finite_float("dielectric_eff", dielectric_eff, low=1e-6)
+    k_coul = check_finite_float("coulomb_const_kcal_A", coulomb_const_kcal_A, low=1e-6)
     tail_lim = check_finite_float("max_cutoff_tail", max_cutoff_tail, low=1e-9)
 
     lambda_d = c_deb / math.sqrt(ion)
-    kappa = 1.0 / lambda_d
-    tail = q_abs * math.exp(-kappa * r_cut) / r_cut
+    kappa = 1.0 / lambda_d  # inverse Debye screening length (A^-1)
+    tail_inv_A = q_abs * math.exp(-kappa * r_cut) / r_cut
+    prefactor_kcal_A = k_coul / eps_eff
+    tail_kcal_mol = prefactor_kcal_A * tail_inv_A
 
     metrics: dict[str, object] = {
         "ionic_strength_M": ion,
+        "dielectric_eff": eps_eff,
+        "coulomb_prefactor_kcal_A": round(prefactor_kcal_A, 4),
         "debye_length_A": round(lambda_d, 4),
         "kappa_inv_A": round(kappa, 5),
         "cutoff_r_A": r_cut,
-        "cutoff_tail_ceiling": round(tail, 6),
+        "cutoff_tail_inv_A": round(tail_inv_A, 6),
+        "cutoff_tail_kcal_mol": round(tail_kcal_mol, 6),
+        "cutoff_tail_ceiling": round(tail_kcal_mol, 6),
     }
 
     exact_rat: str | None = None
@@ -582,20 +592,20 @@ def certify_debye_huckel(
         metrics["manning_effective_charge_fraction"] = float(eff_frac)
         exact_rat = str(eff_frac)
 
-    if tail > tail_lim:
+    if tail_kcal_mol > tail_lim:
         verdict: TheoremVerdict = "warning"
         summary = (
-            f"Electrostatic cutoff truncation tail={tail:.4g} > {tail_lim:.4g} at r_c={r_cut:.1f} A "
-            f"(lambda_D={lambda_d:.2f} A at I={ion:.3f} M)."
+            f"Electrostatic cutoff truncation tail={tail_kcal_mol:.4g} kcal/mol > {tail_lim:.4g} kcal/mol "
+            f"at r_c={r_cut:.1f} A (eps_eff={eps_eff:.1f}, lambda_D={lambda_d:.2f} A at I={ion:.3f} M)."
         )
         fix = f"Increase electrostatic cutoff beyond {max(r_cut + 4.0, 3.0 * lambda_d):.1f} A or use PME long-range electrostatics."
     else:
         verdict = "certified"
         summary = (
             f"Debye-Huckel screening certified: lambda_D={lambda_d:.2f} A (I={ion:.3f} M), "
-            f"cutoff tail={tail:.4g} <= {tail_lim:.4g}."
+            f"cutoff energy tail={tail_kcal_mol:.4g} kcal/mol <= {tail_lim:.4g} kcal/mol."
         )
-        fix = "Screened electrostatic truncation error lies within tolerance."
+        fix = "Screened electrostatic truncation error lies within energy tolerance."
 
     ref = THEOREM_REGISTRY["debye_huckel_electrostatics"]
     return TheoremCertificate(

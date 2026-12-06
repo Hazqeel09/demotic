@@ -20,9 +20,9 @@ from typing import Literal
 from demotic.analysis.metrics import (
     compute_clashscore,
     compute_lddt,
+    compute_per_residue_secondary_structure,
     compute_ramachandran,
     compute_rmsd,
-    compute_secondary_structure,
     compute_tm_score,
 )
 from demotic.analysis.surface import compute_packstat
@@ -140,9 +140,10 @@ def analyze_monomer_stability(
     e_per_res = e_total / max(pose.n_residues, 1)
 
     clash = compute_clashscore(pose)
+    heavy_clash = compute_clashscore(pose, heavy_atoms_only=True)
     rama = compute_ramachandran(pose)
     ps = compute_packstat(pose)
-    ss = compute_secondary_structure(pose)
+    ss = compute_per_residue_secondary_structure(pose)
     n_ss = max(len(ss), 1)
     h_pct = 100.0 * sum(1 for c in ss if c == "H") / n_ss
     e_pct = 100.0 * sum(1 for c in ss if c == "E") / n_ss
@@ -157,10 +158,13 @@ def analyze_monomer_stability(
     if mean_plddt is not None and mean_plddt <= 1.0:
         mean_plddt *= 100.0
 
-    # Verdict classification
+    # Verdict classification: use heavy_atom_clashscore for hard misfolding rejection so native
+    # high-resolution crystals with built-H placement contacts (e.g. 1UBQ) are not falsely flagged!
     issues: list[str] = []
-    if clash.clashscore > 15.0:
-        issues.append(f"high clashscore ({clash.clashscore:.1f})")
+    if heavy_clash.clashscore > 15.0:
+        issues.append(f"high heavy-atom clashscore ({heavy_clash.clashscore:.1f}; all-atom={clash.clashscore:.1f})")
+    elif clash.clashscore > 30.0:
+        issues.append(f"elevated all-atom clashscore ({clash.clashscore:.1f}; heavy-atom={heavy_clash.clashscore:.1f})")
     if rama.favored_pct < 90.0:
         issues.append(f"low Ramachandran favored ({rama.favored_pct:.1f}%)")
     if ps.packstat < 0.50:
@@ -170,7 +174,7 @@ def analyze_monomer_stability(
     if e_per_res > 0.5:
         issues.append(f"unfavorable energy/res ({e_per_res:+.2f} REU)")
 
-    if len(issues) >= 2 or (mean_plddt is not None and mean_plddt < 65.0) or clash.clashscore > 25.0:
+    if len(issues) >= 2 or (mean_plddt is not None and mean_plddt < 65.0) or heavy_clash.clashscore > 25.0:
         verdict: MonomerVerdict = "unstable_or_misfolded"
         expl = f"Monomer shows folding/stability liabilities: {'; '.join(issues)}."
     elif issues:
@@ -180,7 +184,8 @@ def analyze_monomer_stability(
         verdict = "stable_folded"
         expl = (
             f"Well-folded monomer (E/res={e_per_res:.2f} REU, packstat={ps.packstat:.2f}, "
-            f"Rama favored={rama.favored_pct:.1f}%, clashscore={clash.clashscore:.1f})."
+            f"Rama favored={rama.favored_pct:.1f}%, heavy-clash={heavy_clash.clashscore:.1f}, "
+            f"all-atom-clash={clash.clashscore:.1f})."
         )
 
     return MonomerStabilityReport(
@@ -246,8 +251,8 @@ def analyze_bound_vs_unbound(
     lddt_global, _ = compute_lddt(bound_binder, monomer_pose)
     lddt = float(lddt_global)
 
-    ss_b = compute_secondary_structure(bound_binder)
-    ss_u = compute_secondary_structure(monomer_pose)
+    ss_b = compute_per_residue_secondary_structure(bound_binder)
+    ss_u = compute_per_residue_secondary_structure(monomer_pose)
     ss_ret = (
         100.0 * sum(1 for a, b in zip(ss_b, ss_u, strict=True) if a == b) / max(len(ss_u), 1)
     )
@@ -268,7 +273,9 @@ def analyze_bound_vs_unbound(
             f"lDDT={lddt:.3f}, dE_reorg={reorg_reu.value:+.2f} REU, SS retention={ss_ret:.1f}%)."
         )
 
-    # 2-state Boltzmann pre-organization certificate (unbound vs bound conformation strain in kBT units, ~1.74 REU/kBT)
+    # 2-state Boltzmann pre-organization certificate in k_B T units:
+    # Alford et al. (2017, JCTC) / Park et al. (2016) empirical Rosetta scaling:
+    # 1 kcal/mol ~= 2.94 REU => at 298 K (k_B T = 0.592 kcal/mol), 1 k_B T ~= 1.74 REU.
     strain_kbt = max(0.0, float(reorg_reu.value) / 1.74)
     preorg_cert = certify_preorganization(
         unbound_energies=[0.0, strain_kbt],

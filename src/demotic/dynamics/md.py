@@ -64,6 +64,9 @@ class DynamicsReport:
     solvent_model: str = "gbn2"
     interface_hbond_retention: float | None = None
     stability_verdict: MDStabilityVerdict = "stable"
+    equilibration_time_ps: float = 0.0
+    is_short_probe: bool = False
+    sampling_note: str = ""
     provenance: ProvenanceStamp | None = None
 
     @property
@@ -77,6 +80,9 @@ class DynamicsReport:
         return {
             "n_frames": self.n_frames,
             "total_time_ps": round(self.total_time_ps, 3),
+            "equilibration_time_ps": round(self.equilibration_time_ps, 3),
+            "is_short_probe": self.is_short_probe,
+            "sampling_note": self.sampling_note,
             "temperature_k": self.temperature_k,
             "platform": self.platform,
             "solvent_model": self.solvent_model,
@@ -149,6 +155,7 @@ class DynamicsRunner:
         friction_per_ps: float = 1.0,
         timestep_fs: float = 2.0,
         n_steps: int = 2000,
+        equilibration_steps: int = 0,
         report_interval: int = 200,
         minimize_max_iter: int = 250,
         restraint_k_kcal_mol_a2: float = 0.0,
@@ -162,12 +169,15 @@ class DynamicsRunner:
     ) -> None:
         if n_steps < 1 or report_interval < 1:
             raise ValueError("n_steps and report_interval must be >= 1.")
+        if equilibration_steps < 0:
+            raise ValueError("equilibration_steps must be >= 0.")
         self.forcefield_name = forcefield
         self.solvent: MDSolventModel = solvent
         self.temperature_k = float(temperature_k)
         self.friction_per_ps = float(friction_per_ps)
         self.timestep_fs = float(timestep_fs)
         self.n_steps = int(n_steps)
+        self.equilibration_steps = int(equilibration_steps)
         self.report_interval = int(report_interval)
         self.minimize_max_iter = int(minimize_max_iter)
         self.restraint_k_kcal_mol_a2 = float(restraint_k_kcal_mol_a2)
@@ -290,7 +300,8 @@ class DynamicsRunner:
 
         # Interface heavy-atom contacts, native interface H-bonds, & optional MM-GBSA contexts
         native_contact_pairs: list[tuple[int, int]] = []
-        native_hbond_pairs: list[tuple[int, int]] = []
+        native_hbond_pairs: list[tuple[int, int]] = []  # directional (donor_idx, acceptor_idx)
+        bonded_h_by_heavy: dict[int, list[int]] = {}
         ctx_ab: openmm.Context | None = None
         ctx_a: openmm.Context | None = None
         ctx_b: openmm.Context | None = None
@@ -315,21 +326,60 @@ class DynamicsRunner:
                 and a.element is not None
                 and a.element.symbol != "H"
             ]
-            polar_a = [
+            # Chemically valid H-bond donor/acceptor sets (prevents N-N donor-donor or O-O acceptor-acceptor counts!)
+            _non_acc_n = {"N", "NZ", "NE", "NH1", "NH2", "NE1"}
+            for bond in topology.bonds():
+                a0, a1 = bond[0], bond[1]
+                if a0.element is not None and a1.element is not None:
+                    if a0.element.symbol == "H" and a1.element.symbol in {"N", "O", "S"}:
+                        bonded_h_by_heavy.setdefault(a1.index, []).append(a0.index)
+                    elif a1.element.symbol == "H" and a0.element.symbol in {"N", "O", "S"}:
+                        bonded_h_by_heavy.setdefault(a0.index, []).append(a1.index)
+
+            def _is_hb_donor(atom: app.Atom) -> bool:
+                return atom.index in bonded_h_by_heavy
+
+            def _is_hb_acceptor(atom: app.Atom) -> bool:
+                sym = atom.element.symbol if atom.element is not None else ""
+                if sym in {"O", "S"}:
+                    return True
+                if sym == "N":
+                    aname_u = atom.name.strip().upper()
+                    rname_u = atom.residue.name.strip().upper()
+                    return not (
+                        aname_u in _non_acc_n
+                        or (rname_u in {"ASN", "GLN"} and aname_u in {"ND2", "NE2"})
+                        or (rname_u in {"HIS", "HID", "HIE", "HIP"} and atom.index in bonded_h_by_heavy)
+                    )
+                return False
+
+            donor_a = [
                 a.index
                 for a in topology.atoms()
                 if a.residue.chain.id in pa_chains
                 and a.residue.name.strip().upper() not in solvent_resnames
-                and a.element is not None
-                and a.element.symbol in {"N", "O"}
+                and _is_hb_donor(a)
             ]
-            polar_b = [
+            acc_a = [
+                a.index
+                for a in topology.atoms()
+                if a.residue.chain.id in pa_chains
+                and a.residue.name.strip().upper() not in solvent_resnames
+                and _is_hb_acceptor(a)
+            ]
+            donor_b = [
                 a.index
                 for a in topology.atoms()
                 if a.residue.chain.id in pb_chains
                 and a.residue.name.strip().upper() not in solvent_resnames
-                and a.element is not None
-                and a.element.symbol in {"N", "O"}
+                and _is_hb_donor(a)
+            ]
+            acc_b = [
+                a.index
+                for a in topology.atoms()
+                if a.residue.chain.id in pb_chains
+                and a.residue.name.strip().upper() not in solvent_resnames
+                and _is_hb_acceptor(a)
             ]
             if heavy_a and heavy_b:
                 da = ref_pos_A[heavy_a]
@@ -340,15 +390,21 @@ class DynamicsRunner:
                     (heavy_a[int(i)], heavy_b[int(j)])
                     for i, j in zip(pa_hits, pb_hits, strict=True)
                 ]
-            if polar_a and polar_b:
-                dpa = ref_pos_A[polar_a]
-                dpb = ref_pos_A[polar_b]
-                dpmat = np.linalg.norm(dpa[:, None, :] - dpb[None, :, :], axis=-1)
-                hpa, hpb = np.where(dpmat <= 3.5)
-                native_hbond_pairs = [
-                    (polar_a[int(i)], polar_b[int(j)])
-                    for i, j in zip(hpa, hpb, strict=True)
-                ]
+            hb_pair_set: set[tuple[int, int]] = set()
+            for d_list, a_list in ((donor_a, acc_b), (donor_b, acc_a)):
+                if d_list and a_list:
+                    dd = ref_pos_A[d_list]
+                    aa = ref_pos_A[a_list]
+                    dmat_hb = np.linalg.norm(dd[:, None, :] - aa[None, :, :], axis=-1)
+                    hdi, hai = np.where(dmat_hb <= 3.5)
+                    for i, j in zip(hdi, hai, strict=True):
+                        d_idx = d_list[int(i)]
+                        a_idx = a_list[int(j)]
+                        # Require at least one donor H within 2.5 A of acceptor
+                        h_idxs = bonded_h_by_heavy.get(d_idx, ())
+                        if any(float(np.linalg.norm(ref_pos_A[hi] - ref_pos_A[a_idx])) <= 2.5 for hi in h_idxs):
+                            hb_pair_set.add((d_idx, a_idx))
+            native_hbond_pairs = sorted(hb_pair_set)
             if self.compute_ensemble_mmgbsa and mmgbsa_ff is not None:
                 prot_pos_nm = ref_pos_nm[protein_atom_indices]
                 if is_explicit:
@@ -365,11 +421,18 @@ class DynamicsRunner:
                     idx_a_omm = [protein_atom_indices[i] for i in idx_a_local]
                     idx_b_omm = [protein_atom_indices[i] for i in idx_b_local]
                 else:
+                    # Always isolate pa_chains | pb_chains in an unrestrained sub-context so spectator
+                    # chains and positional restraints NEVER contaminate implicit-solvent MM-GBSA dG!
+                    ctx_ab, idx_ab_omm = _build_sub_context(
+                        topology, ref_pos_nm, pa_chains | pb_chains, mmgbsa_ff, platform
+                    )
                     ctx_a, idx_a_omm = _build_sub_context(topology, ref_pos_nm, pa_chains, mmgbsa_ff, platform)
                     ctx_b, idx_b_omm = _build_sub_context(topology, ref_pos_nm, pb_chains, mmgbsa_ff, platform)
 
-        # Initialize velocities & run MD collecting frames
+        # Initialize velocities, run optional thermal equilibration, then collect production frames
         sim.context.setVelocitiesToTemperature(self.temperature_k * unit.kelvin, self.seed)
+        if self.equilibration_steps > 0:
+            sim.step(self.equilibration_steps)
 
         n_frames = max(1, self.n_steps // self.report_interval)
         ca_frames = np.zeros((n_frames, len(ca_indices), 3), dtype=np.float64)
@@ -412,11 +475,12 @@ class DynamicsRunner:
                 contact_fracs.append(kept / len(native_contact_pairs))
 
             if native_hbond_pairs:
-                hb_kept = sum(
-                    1
-                    for ai, aj in native_hbond_pairs
-                    if float(np.linalg.norm(pos_A[ai] - pos_A[aj])) <= 3.7
-                )
+                hb_kept = 0
+                for d_idx, a_idx in native_hbond_pairs:
+                    if float(np.linalg.norm(pos_A[d_idx] - pos_A[a_idx])) <= 3.7:
+                        h_idxs = bonded_h_by_heavy.get(d_idx, ())
+                        if any(float(np.linalg.norm(pos_A[hi] - pos_A[a_idx])) <= 2.7 for hi in h_idxs):
+                            hb_kept += 1
                 hbond_fracs.append(hb_kept / len(native_hbond_pairs))
 
             if ctx_a is not None and ctx_b is not None:
@@ -473,6 +537,15 @@ class DynamicsRunner:
         del integrator
 
         total_ps = (n_frames * self.report_interval * self.timestep_fs) / 1000.0
+        equil_ps = (self.equilibration_steps * self.timestep_fs) / 1000.0
+        is_short_probe = total_ps < 100.0
+        sampling_note = (
+            f"Short {total_ps:.2f} ps MD probe (< 100 ps): diagnoses local steric relaxation and immediate "
+            "unfolding/dissociation only; run >= 1000 ps (1+ ns) with explicit equilibration to assess "
+            "converged thermal stability or equilibrium binding free energy."
+            if is_short_probe
+            else f"Production MD trajectory ({total_ps:.1f} ps after {equil_ps:.1f} ps equilibration)."
+        )
         mean_rmsd = float(rmsd_traj.mean())
         contact_pers = float(np.mean(contact_fracs)) if contact_fracs else None
         hbond_ret = float(np.mean(hbond_fracs)) if hbond_fracs else None
@@ -498,6 +571,9 @@ class DynamicsRunner:
         return DynamicsReport(
             n_frames=n_frames,
             total_time_ps=total_ps,
+            equilibration_time_ps=equil_ps,
+            is_short_probe=is_short_probe,
+            sampling_note=sampling_note,
             temperature_k=self.temperature_k,
             platform=platform.getName(),
             solvent_model=self.solvent,
@@ -531,6 +607,7 @@ def md_stability(
     pose: Pose,
     *,
     duration_ns: float = 0.004,
+    equilibration_ns: float = 0.0,
     interface: str | tuple[Sequence[str], Sequence[str]] | None = None,
     solvent: MDSolventModel = "gbn2",
     temperature_k: float = 300.0,
@@ -542,13 +619,17 @@ def md_stability(
     """High-level MD stability & interface persistence test (supports implicit GBn2 and explicit TIP3P + NaCl)."""
     if duration_ns <= 0.0:
         raise ValueError(f"duration_ns must be > 0, got {duration_ns}.")
+    if equilibration_ns < 0.0:
+        raise ValueError(f"equilibration_ns must be >= 0, got {equilibration_ns}.")
     total_steps = max(10, int(round((float(duration_ns) * 1e6) / float(timestep_fs))))
+    equil_steps = int(round((float(equilibration_ns) * 1e6) / float(timestep_fs)))
     interval = max(1, total_steps // max(1, int(n_frames)))
     return DynamicsRunner(
         solvent=solvent,
         temperature_k=temperature_k,
         timestep_fs=timestep_fs,
         n_steps=total_steps,
+        equilibration_steps=equil_steps,
         report_interval=interval,
         interface=interface,
         platform=platform,

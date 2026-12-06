@@ -138,55 +138,71 @@ def differentiable_buns_loss(
     donor_mask: torch.Tensor | None = None,
     acceptor_mask: torch.Tensor | None = None,
     burial_cutoff: float = 6.5,
-    burial_n0: float = 22.0,
+    burial_n0: float = 42.0,
     hbond_cutoff: float = 3.4,
+    partner_a_mask: torch.Tensor | None = None,
+    partner_b_mask: torch.Tensor | None = None,
 ) -> torch.Tensor:
-    """Smooth differentiable buried-unsatisfied-polar (dBUNS) penalty ``(B,)``.
+    """Smooth differentiable buried-unsatisfied-polar (BUNS / dBUNS) penalty ``(B,)``.
 
-    For every polar heavy atom ``i`` (N/O):
-    - ``burial(i) = sigmoid((n_heavy_neighbors(i) - burial_n0) / 4.0)``
-    - ``hbond_sat(i) = 1 - prod_{j in compatible polar, non-excluded} (1 - sigmoid((hbond_cutoff - d_ij) / 0.35))``
-    - ``dBUNS_loss = sum_i burial(i) * (1 - hbond_sat(i))``
+    Calibrated on experimental crystal structures (``2PTC`` median heavy-atom neighbor count
+    ~50 in buried core vs ~20-32 on exposed surfaces -> ``burial_n0 = 42.0``) so exposed surface
+    polar atoms are NOT falsely penalized as buried.
 
-    When ``donor_mask`` and ``acceptor_mask`` are supplied, enforces donor–acceptor pairing so
-    pure acceptors (e.g. ``O...O``) cannot satisfy each other; passing ``same_residue_mask``
-    inclusive of adjacent peptide-bonded residues prevents ``O(i)...N(i+1)`` self-satisfaction.
+    When both ``partner_a_mask`` and ``partner_b_mask`` are supplied, computes a genuine smooth
+    bound-minus-unbound **delta** BUNS loss ``relu(buns_bound - buns_unbound_A - buns_unbound_B)``;
+    otherwise returns total smooth buried-unsatisfied polar count.
     """
     x, _ = _ensure_batched(coords)
-    n = x.shape[1]
     p_mask = polar_mask.to(device=x.device)
     if not torch.any(p_mask):
         return (x * 0.0).sum(dim=(1, 2))
 
-    dists = _pairwise_distances(x)  # (B, N, N)
-    eye = torch.eye(n, dtype=torch.bool, device=x.device).unsqueeze(0)
+    def _single_buns(sub_x: torch.Tensor, sub_p: torch.Tensor, sub_same: torch.Tensor | None, sub_d: torch.Tensor | None, sub_a: torch.Tensor | None) -> torch.Tensor:
+        if not torch.any(sub_p):
+            return (sub_x * 0.0).sum(dim=(1, 2))
+        ns = sub_x.shape[1]
+        dists = _pairwise_distances(sub_x)  # (B, Ns, Ns)
+        eye = torch.eye(ns, dtype=torch.bool, device=sub_x.device).unsqueeze(0)
 
-    # Smooth neighbor count (burial proxy) for polar atoms
-    p_dists = dists[:, p_mask, :]  # (B, Np, N)
-    p_eye = eye[:, p_mask, :]
-    nbr_w = torch.sigmoid((float(burial_cutoff) - p_dists) / 0.8)
-    nbr_w = torch.where(p_eye, torch.zeros_like(nbr_w), nbr_w)
-    n_nbrs = torch.sum(nbr_w, dim=-1)  # (B, Np)
-    burial = torch.sigmoid((n_nbrs - float(burial_n0)) / 4.0)
+        p_dists = dists[:, sub_p, :]
+        p_eye = eye[:, sub_p, :]
+        nbr_w = torch.sigmoid((float(burial_cutoff) - p_dists) / 0.8)
+        nbr_w = torch.where(p_eye, torch.zeros_like(nbr_w), nbr_w)
+        n_nbrs = torch.sum(nbr_w, dim=-1)
+        burial = torch.sigmoid((n_nbrs - float(burial_n0)) / 4.0)
 
-    # Polar-polar H-bond satisfaction probability (excluding same/peptide-linked & non-complementary pairs)
-    pp_dists = dists[:, p_mask, :][:, :, p_mask]  # (B, Np, Np)
-    np_count = pp_dists.shape[1]
-    pp_excl = torch.eye(np_count, dtype=torch.bool, device=x.device).unsqueeze(0)
-    if same_residue_mask is not None:
-        pp_same = same_residue_mask.to(device=x.device)[p_mask][:, p_mask].unsqueeze(0)
-        pp_excl = pp_excl | pp_same
-    if donor_mask is not None and acceptor_mask is not None:
-        d_sub = donor_mask.to(device=x.device)[p_mask]
-        a_sub = acceptor_mask.to(device=x.device)[p_mask]
-        compatible = (d_sub.unsqueeze(1) & a_sub.unsqueeze(0)) | (a_sub.unsqueeze(1) & d_sub.unsqueeze(0))
-        pp_excl = pp_excl | (~compatible).unsqueeze(0)
+        pp_dists = dists[:, sub_p, :][:, :, sub_p]
+        np_count = pp_dists.shape[1]
+        pp_excl = torch.eye(np_count, dtype=torch.bool, device=sub_x.device).unsqueeze(0)
+        if sub_same is not None:
+            pp_same = sub_same.to(device=sub_x.device)[sub_p][:, sub_p].unsqueeze(0)
+            pp_excl = pp_excl | pp_same
+        if sub_d is not None and sub_a is not None:
+            d_sub = sub_d.to(device=sub_x.device)[sub_p]
+            a_sub = sub_a.to(device=sub_x.device)[sub_p]
+            compatible = (d_sub.unsqueeze(1) & a_sub.unsqueeze(0)) | (a_sub.unsqueeze(1) & d_sub.unsqueeze(0))
+            pp_excl = pp_excl | (~compatible).unsqueeze(0)
 
-    hb_prob = torch.sigmoid((float(hbond_cutoff) - pp_dists) / 0.35)
-    hb_prob = torch.where(pp_excl, torch.zeros_like(hb_prob), hb_prob)
-    # Stable log-space product for unsaturation probability: prod_j (1 - hb_prob_ij)
-    unsat = torch.exp(torch.sum(torch.log(torch.clamp(1.0 - hb_prob, min=1e-6)), dim=-1))
-    return torch.sum(burial * unsat, dim=1)
+        hb_prob = torch.sigmoid((float(hbond_cutoff) - pp_dists) / 0.35)
+        hb_prob = torch.where(pp_excl, torch.zeros_like(hb_prob), hb_prob)
+        unsat = torch.exp(torch.sum(torch.log(torch.clamp(1.0 - hb_prob, min=1e-6)), dim=-1))
+        return torch.sum(burial * unsat, dim=1)
+
+    buns_bound = _single_buns(x, p_mask, same_residue_mask, donor_mask, acceptor_mask)
+    if partner_a_mask is not None and partner_b_mask is not None:
+        ma = partner_a_mask.to(device=x.device)
+        mb = partner_b_mask.to(device=x.device)
+        same_a = same_residue_mask[ma][:, ma] if same_residue_mask is not None else None
+        same_b = same_residue_mask[mb][:, mb] if same_residue_mask is not None else None
+        da = donor_mask[ma] if donor_mask is not None else None
+        aa = acceptor_mask[ma] if acceptor_mask is not None else None
+        db = donor_mask[mb] if donor_mask is not None else None
+        ab = acceptor_mask[mb] if acceptor_mask is not None else None
+        buns_a = _single_buns(x[:, ma, :], p_mask[ma], same_a, da, aa)
+        buns_b = _single_buns(x[:, mb, :], p_mask[mb], same_b, db, ab)
+        return F.relu(buns_bound - (buns_a + buns_b))
+    return buns_bound
 
 
 def differentiable_sap_loss(

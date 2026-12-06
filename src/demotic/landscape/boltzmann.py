@@ -22,6 +22,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Literal
 
 import numpy as np
 
@@ -70,7 +71,7 @@ class BoltzmannEnsembleReport:
     free_energy_F_kcal_mol: float
     mean_energy_kcal_mol: float
     energy_std_kcal_mol: float
-    conformational_entropy_kcal_mol_K: float
+    conformational_entropy_kcal_mol_K: float  # Discrete sample-weight Shannon entropy (-k_B sum w ln w <= k_B ln N)
     heat_capacity_Cv_kcal_mol_K: float
     kish_ess: float
     ess_fraction: float
@@ -81,6 +82,8 @@ class BoltzmannEnsembleReport:
     smc_ess_certificate: TheoremCertificate
     diversity_certificate: TheoremCertificate
     summary: str
+    sampling_mode: Literal["unweighted_energies", "boltzmann_at_temperature", "importance_with_proposal"] = "unweighted_energies"
+    weight_shannon_entropy_nats: float = 0.0
     provenance: ProvenanceStamp | None = None
 
     def to_dict(self) -> dict[str, object]:
@@ -88,10 +91,12 @@ class BoltzmannEnsembleReport:
             "n_states": self.n_states,
             "temperature_K": self.temperature_K,
             "kT_kcal_mol": round(self.kT_kcal_mol, 6),
+            "sampling_mode": self.sampling_mode,
             "free_energy_F_kcal_mol": round(self.free_energy_F_kcal_mol, 5),
             "mean_energy_kcal_mol": round(self.mean_energy_kcal_mol, 5),
             "energy_std_kcal_mol": round(self.energy_std_kcal_mol, 5),
             "conformational_entropy_kcal_mol_K": round(self.conformational_entropy_kcal_mol_K, 6),
+            "weight_shannon_entropy_nats": round(self.weight_shannon_entropy_nats, 6),
             "heat_capacity_Cv_kcal_mol_K": round(self.heat_capacity_Cv_kcal_mol_K, 6),
             "kish_ess": round(self.kish_ess, 4),
             "ess_fraction": round(self.ess_fraction, 5),
@@ -112,20 +117,37 @@ def reweight_boltzmann_ensemble(
     poses: Sequence[Pose] | None = None,
     state_ids: Sequence[str] | None = None,
     log_proposal_densities: Sequence[float] | None = None,
+    sampling_mode: Literal["unweighted_energies", "boltzmann_at_temperature", "importance_with_proposal"] = "unweighted_energies",
+    proposal_temperature_K: float | None = None,
     observables: Mapping[str, Sequence[float]] | None = None,
     temperature_K: float = 300.0,
     min_ess_fraction: float = 0.10,
     scorefxn: ScoreFunction | None = None,
 ) -> BoltzmannEnsembleReport:
-    """Importance-reweight a conformational ensemble (Gibbs/PBG/Boltz/MD) onto the Boltzmann distribution.
+    """Importance-reweight a conformational ensemble onto the Boltzmann distribution at ``temperature_K``.
 
-    Accepts either pre-computed target energies ``energies_kcal_mol`` (e.g. from OpenMM GBn2, HyFF/MLIP,
-    or beta2016) or a sequence of ``Pose`` objects (scored via ``scorefxn`` / ``beta2016``).
-    When ``log_proposal_densities`` (``log q(x_i)`` from a Boltzmann Generator / flow model) is provided,
-    computes exact unbiased importance weights ``log w_i = -E_i/(k_B T) - log q(x_i)``.
+    Sampling-mode contract (prevents accidental double-counting of the Boltzmann factor):
+      - ``log_proposal_densities`` supplied (or ``sampling_mode="importance_with_proposal"``):
+        computes consistent self-normalized importance weights ``log w_i = -E_i/(k_B T) - log q(x_i)``
+        (note: self-normalized IS is consistent with ``O(1/N)`` finite-sample bias).
+      - ``sampling_mode="boltzmann_at_temperature"`` or ``proposal_temperature_K`` supplied:
+        assumes samples were ALREADY drawn from the Boltzmann distribution at ``T_0 = proposal_temperature_K``
+        (defaulting to ``temperature_K``). At ``T == T_0`` weights are strictly uniform ``1/N`` (never
+        double-counting ``exp(-E/kT)``!); for ``T != T_0`` applies exact Ferrenberg-Swendsen temperature
+        reweighting ``log w_i = -(1/(k_B T) - 1/(k_B T_0)) * E_i``.
+      - ``sampling_mode="unweighted_energies"`` (default for discrete state tables / uniform grids):
+        applies ``log w_i = -E_i/(k_B T)``. Do NOT use this mode on MD/MCMC frames already sampled at ``T``.
+
+    Note: ``weight_shannon_entropy_nats`` (and ``conformational_entropy_kcal_mol_K = k_B * H(w)``)
+    is the discrete sample-weight Shannon entropy bounded by ``ln N``, NOT an absolute thermodynamic
+    conformational entropy.
     """
     if temperature_K <= 0.0 or not math.isfinite(temperature_K):
         raise ValueError(f"temperature_K must be > 0 and finite, got {temperature_K}.")
+    if proposal_temperature_K is not None and (
+        proposal_temperature_K <= 0.0 or not math.isfinite(proposal_temperature_K)
+    ):
+        raise ValueError(f"proposal_temperature_K must be > 0 and finite, got {proposal_temperature_K}.")
     if not (0.0 < float(min_ess_fraction) <= 1.0):
         raise ValueError(f"min_ess_fraction must lie in (0, 1], got {min_ess_fraction}.")
 
@@ -153,15 +175,34 @@ def reweight_boltzmann_ensemble(
     if not np.all(np.isfinite(e_arr)):
         raise ValueError("energies_kcal_mol contains non-finite values.")
 
-    if log_proposal_densities is None:
-        log_q = np.zeros(n, dtype=np.float64)
-    else:
+    kT = KB_KCAL_MOL_K * float(temperature_K)
+    if log_proposal_densities is not None:
+        eff_mode: Literal["unweighted_energies", "boltzmann_at_temperature", "importance_with_proposal"] = (
+            "importance_with_proposal"
+        )
         log_q = np.asarray(log_proposal_densities, dtype=np.float64)
         if log_q.shape != (n,) or not np.all(np.isfinite(log_q)):
             raise ValueError(f"log_proposal_densities must be finite of shape ({n},).")
+        log_w_raw = -(e_arr / kT) - log_q
+    elif sampling_mode == "importance_with_proposal":
+        raise ValueError("sampling_mode='importance_with_proposal' requires `log_proposal_densities`.")
+    elif sampling_mode == "boltzmann_at_temperature" or proposal_temperature_K is not None:
+        eff_mode = "boltzmann_at_temperature"
+        t0 = float(proposal_temperature_K) if proposal_temperature_K is not None else float(temperature_K)
+        kT0 = KB_KCAL_MOL_K * t0
+        log_q = -(e_arr / kT0)
+        if abs(t0 - float(temperature_K)) <= 1e-12:
+            # Already Boltzmann-distributed at target temperature -> exact uniform weights (NO double counting!)
+            log_w_raw = np.zeros(n, dtype=np.float64)
+        else:
+            log_w_raw = -((1.0 / kT) - (1.0 / kT0)) * e_arr
+    elif sampling_mode == "unweighted_energies":
+        eff_mode = "unweighted_energies"
+        log_q = np.zeros(n, dtype=np.float64)
+        log_w_raw = -(e_arr / kT)
+    else:
+        raise ValueError(f"Unknown sampling_mode {sampling_mode!r}.")
 
-    kT = KB_KCAL_MOL_K * float(temperature_K)
-    log_w_raw = -(e_arr / kT) - log_q
     shift = float(np.max(log_w_raw))
     w_unnorm = np.exp(log_w_raw - shift)
     z_shifted = float(np.sum(w_unnorm))
@@ -173,9 +214,10 @@ def reweight_boltzmann_ensemble(
     mean_e = float(np.sum(w * e_arr))
     var_e = float(np.sum(w * (e_arr - mean_e) ** 2))
     std_e = math.sqrt(max(0.0, var_e))
-    # Conformational Shannon entropy S = -k_B sum w_i ln w_i
+    # Discrete sample-weight Shannon entropy H(w) = -sum w_i ln w_i (bounded by ln N)
     w_pos = w[w > 0.0]
-    entropy = float(-KB_KCAL_MOL_K * np.sum(w_pos * np.log(w_pos)))
+    h_nats = float(-np.sum(w_pos * np.log(w_pos)))
+    entropy = float(KB_KCAL_MOL_K * h_nats)
     heat_cap = var_e / (KB_KCAL_MOL_K * (float(temperature_K) ** 2))
 
     # Kish Effective Sample Size & collapse detection (also catches total single-state collapse ess ~= 1)
@@ -245,6 +287,8 @@ def reweight_boltzmann_ensemble(
         smc_ess_certificate=smc_cert,
         diversity_certificate=div_cert,
         summary=summary,
+        sampling_mode=eff_mode,
+        weight_shannon_entropy_nats=h_nats,
         provenance=capture_provenance(
             input_sha256=hash_payload({"n": n, "T": temperature_K, "F": round(free_energy_F, 5)}),
             parameters={"n_states": n, "temperature_K": temperature_K, "min_ess_fraction": min_ess_fraction},

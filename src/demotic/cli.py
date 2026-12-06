@@ -341,17 +341,15 @@ def confidence(
     """Compute exact Dunbrack ipSAE v4, pDockQ, pDockQ2, and LIS from PAE/pLDDT outputs."""
     pose = dm.Pose.from_file(structure, device="cpu")
     pae, plddt = dm.load_confidence_arrays(pae_file, plddt_path=plddt_file)
-    if plddt is None:
-        import numpy as np
-
-        plddt = np.full(pose.n_residues, 90.0, dtype=np.float64)
     rep = dm.compute_interface_confidence(pose, pae, plddt, partners, pae_cutoff=pae_cutoff)
     if json_out:
         typer.echo(_dump_json(rep.to_dict()))
         return
+    pd1_s = f"{rep.pdockq:.3f}" if rep.pdockq is not None else "N/A(no pLDDT)"
+    pd2_s = f"{rep.pdockq2:.3f}" if rep.pdockq2 is not None else "N/A(no pLDDT)"
     console.print(
         f"[bold green]ipSAE_min={rep.ipsae_min:.4f} | ipSAE_max={rep.ipsae_max:.4f}[/bold green] | "
-        f"pDockQ={rep.pdockq:.3f} | pDockQ2={rep.pdockq2:.3f} | iLIS={rep.ilis:.3f} | "
+        f"pDockQ={pd1_s} | pDockQ2={pd2_s} | iLIS={rep.ilis:.3f} | "
         f"mean iPAE={rep.mean_interface_pae:.2f} A"
     )
 

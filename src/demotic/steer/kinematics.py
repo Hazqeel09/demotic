@@ -159,8 +159,15 @@ class BackboneKinematicsProjector(nn.Module):
         mask: torch.Tensor | None = None,
         *,
         n_iters: int | None = None,
+        bond_mask: torch.Tensor | None = None,
+        target_bond_lengths: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        """Project batched CA coordinates ``[B, L, 3]`` (or ``[L, 3]``) toward kinematic & steric feasibility."""
+        """Project batched CA coordinates ``[B, L, 3]`` (or ``[L, 3]``) toward kinematic & steric feasibility.
+
+        Optional ``bond_mask`` (``[B, L-1]`` or ``[L-1]`` bool) disables covalent CA-CA and two-link
+        projection across genuine missing-density chain breaks. Optional ``target_bond_lengths``
+        (``[B, L-1]`` or ``[L-1]`` float) overrides ``ca_bond_A`` per bond (e.g., ``2.95 A`` for cis-Pro).
+        """
         squeezed = False
         if coords.ndim == 2:
             coords = coords.unsqueeze(0)
@@ -187,17 +194,43 @@ class BackboneKinematicsProjector(nn.Module):
         with torch.amp.autocast(dev_type, enabled=False):
             x = coords.to(self.internal_dtype)
             m_f = m.to(self.internal_dtype)
-            same_adj = ((ch[:, 1:] == ch[:, :-1]) & m[:, 1:] & m[:, :-1]).to(self.internal_dtype)
-            same_2 = (
-                ((ch[:, 2:] == ch[:, :-2]) & m[:, 2:] & m[:, :-2]).to(self.internal_dtype)
-                if L >= 3
-                else None
-            )
+            adj_bool = (ch[:, 1:] == ch[:, :-1]) & m[:, 1:] & m[:, :-1]
+            if bond_mask is not None:
+                bm = (bond_mask.unsqueeze(0) if bond_mask.ndim == 1 else bond_mask).to(
+                    device=coords.device, dtype=torch.bool
+                )
+                adj_bool = adj_bool & bm
+            same_adj = adj_bool.to(self.internal_dtype)
+            if L >= 3:
+                two_bool = (
+                    (ch[:, 2:] == ch[:, :-2])
+                    & m[:, 2:]
+                    & m[:, :-2]
+                    & adj_bool[:, :-1]
+                    & adj_bool[:, 1:]
+                )
+                same_2: torch.Tensor | None = two_bool.to(self.internal_dtype)
+            else:
+                same_2 = None
+            if target_bond_lengths is not None:
+                tb = (
+                    target_bond_lengths.unsqueeze(0)
+                    if target_bond_lengths.ndim == 1
+                    else target_bond_lengths
+                ).to(device=coords.device, dtype=self.internal_dtype).unsqueeze(-1)
+            else:
+                tb = None
             pair_m = (m.unsqueeze(2) & m.unsqueeze(1)).to(self.internal_dtype)
             idx = torch.arange(L, device=x.device)
             sep = torch.abs(idx.unsqueeze(0) - idx.unsqueeze(1)).unsqueeze(0)
             same_c = ch.unsqueeze(2) == ch.unsqueeze(1)
-            non_adj = ((sep >= 2) | (~same_c)).to(self.internal_dtype) * pair_m
+            # Treat broken adjacent pairs (missing loop) as non-adjacent for steric clash checking
+            adj_pair = torch.zeros((B, L, L), dtype=torch.bool, device=x.device)
+            ar = torch.arange(L - 1, device=x.device)
+            adj_pair[:, ar, ar + 1] = adj_bool
+            adj_pair[:, ar + 1, ar] = adj_bool
+            diag_pair = sep == 0
+            non_adj = ((~adj_pair) & (~diag_pair) | (~same_c)).to(self.internal_dtype) * pair_m
 
             for _ in range(iters):
                 # Sub-step A: Steric separation + two-link cosine closure (Thm 2 & StericPack Thm 4)
@@ -228,7 +261,8 @@ class BackboneKinematicsProjector(nn.Module):
                     vb = x[:, 1:] - x[:, :-1]
                     db = torch.sqrt(torch.sum(vb * vb, dim=-1, keepdim=True) + 1e-10)
                     ub = vb / db
-                    err_b = (self.ca_bond_A - db) * same_adj.unsqueeze(-1)
+                    target_b = self.ca_bond_A if tb is None else tb
+                    err_b = (target_b - db) * same_adj.unsqueeze(-1)
                     corr_b = (0.5 * self.step_bond) * err_b * ub
                     d_bond = torch.zeros_like(x)
                     d_bond[:, :-1] = d_bond[:, :-1] - corr_b
@@ -266,8 +300,8 @@ class BackboneKinematicsProjector(nn.Module):
 
 def _extract_ca_and_chirality(
     pose: Pose,
-) -> tuple[np.ndarray, np.ndarray, list[int], float | None, int]:
-    """Return (ca_coords [M, 3], chain_int_ids [M], res_indices [M], l_chirality_frac, n_chiral)."""
+) -> tuple[np.ndarray, np.ndarray, list[int], float | None, int, np.ndarray, np.ndarray]:
+    """Return (ca_coords [M, 3], chain_int_ids [M], res_indices [M], l_chirality_frac, n_chiral, bond_mask [M-1], target_bonds [M-1])."""
     arr = pose.to_atom_array()
     res_lookup = {(r.chain_id, r.res_id, r.ins_code): r.index for r in pose.residues}
     chain_to_int = {c: i for i, c in enumerate(pose.chains)}
@@ -286,6 +320,7 @@ def _extract_ca_and_chirality(
     ca_pts: list[np.ndarray] = []
     ch_ids: list[int] = []
     res_indices: list[int] = []
+    ca_res_objs = []
     n_l = 0
     n_chiral = 0
     for r in pose.residues:
@@ -295,9 +330,9 @@ def _extract_ca_and_chirality(
         ca_pts.append(ad["CA"])
         ch_ids.append(chain_to_int[r.chain_id])
         res_indices.append(r.index)
+        ca_res_objs.append(r)
         if r.res_name != "GLY" and {"N", "CA", "C", "CB"}.issubset(ad.keys()):
             # Standard L-amino-acid improper volume: dot(cross(N - CA, C - CA), CB - CA) > 0
-            # (with right-handed Cahn-Ingold-Prelog orientation: N->C->CB viewed from H is clockwise -> det > 0)
             v_n = ad["N"] - ad["CA"]
             v_c = ad["C"] - ad["CA"]
             v_cb = ad["CB"] - ad["CA"]
@@ -309,6 +344,23 @@ def _extract_ca_and_chirality(
     if not ca_pts:
         raise ValueError(f"Pose {pose.name!r} has zero CA atoms for backbone kinematics analysis.")
 
+    m = len(ca_pts)
+    bond_mask = np.zeros(max(0, m - 1), dtype=bool)
+    target_bonds = np.full(max(0, m - 1), 3.804, dtype=np.float64)
+    for i in range(m - 1):
+        r0, r1 = ca_res_objs[i], ca_res_objs[i + 1]
+        if r0.chain_id != r1.chain_id:
+            continue
+        # Respect genuine missing-density sequence gaps (non-consecutive res_id with empty ins_code)
+        if r0.ins_code == "" and r1.ins_code == "" and (r1.res_id - r0.res_id) > 1:
+            continue
+        bond_mask[i] = True
+        # Preserve native cis-Proline CA-CA geometry (~2.95 A instead of trans 3.804 A)
+        if r1.res_name == "PRO":
+            d_ca = float(np.linalg.norm(ca_pts[i + 1] - ca_pts[i]))
+            if d_ca < 3.25:
+                target_bonds[i] = 2.95
+
     l_frac = (n_l / n_chiral) if n_chiral > 0 else None
     return (
         np.asarray(ca_pts, dtype=np.float64),
@@ -316,6 +368,8 @@ def _extract_ca_and_chirality(
         res_indices,
         l_frac,
         n_chiral,
+        bond_mask,
+        target_bonds,
     )
 
 
@@ -329,25 +383,33 @@ def _compute_kinematics_metrics(
     steric_min_A: float = 3.70,
     l_chirality_fraction: float | None = None,
     n_chiral_checked: int = 0,
+    bond_mask: np.ndarray | None = None,
+    target_bond_lengths: np.ndarray | None = None,
 ) -> BackboneKinematicsMetrics:
     m = len(ca)
     n_chains = int(len(np.unique(ch_ids)))
 
-    # Sequential intra-chain bonds
+    # Sequential intra-chain bonds (skipping genuine missing-density chain breaks)
     bond_lens: list[float] = []
     bond_errs: list[float] = []
     for i in range(m - 1):
-        if ch_ids[i] == ch_ids[i + 1]:
+        is_bonded = (ch_ids[i] == ch_ids[i + 1]) and (bond_mask is None or bool(bond_mask[i]))
+        if is_bonded:
             d = float(np.linalg.norm(ca[i + 1] - ca[i]))
+            tgt = float(target_bond_lengths[i]) if target_bond_lengths is not None else ca_bond_A
             bond_lens.append(d)
-            bond_errs.append(d - ca_bond_A)
+            bond_errs.append(d - tgt)
     bond_rmsd = float(np.sqrt(np.mean(np.square(bond_errs)))) if bond_errs else 0.0
     max_bond_err = float(np.max(np.abs(bond_errs))) if bond_errs else 0.0
 
-    # Two-link intra-chain spans
+    # Two-link intra-chain spans (requiring both constituent bonds intact)
     n_two_viol = 0
     for i in range(m - 2):
-        if ch_ids[i] == ch_ids[i + 2]:
+        both_bonded = (
+            ch_ids[i] == ch_ids[i + 2]
+            and (bond_mask is None or (bool(bond_mask[i]) and bool(bond_mask[i + 1])))
+        )
+        if both_bonded:
             d2 = float(np.linalg.norm(ca[i + 2] - ca[i]))
             if d2 < two_link_min_A or d2 > two_link_max_A:
                 n_two_viol += 1
@@ -412,7 +474,9 @@ def check_backbone_kinematics(
     steric_min_A: float = 3.70,
 ) -> BackboneKinematicsMetrics:
     """Audit CA bond RMSD, two-link closure, CA steric clashes, Rg, L-chirality, and Lean-4 barriers on a ``Pose``."""
-    ca, ch_ids, _res_idx, l_frac, n_chiral = _extract_ca_and_chirality(pose)
+    ca, ch_ids, _res_idx, l_frac, n_chiral, bond_mask, target_bonds = _extract_ca_and_chirality(pose)
+    # Scale trans target bond lengths if caller passed a non-default ca_bond_A (preserving cis-Pro 2.95 A)
+    adj_targets = np.where(target_bonds < 3.25, target_bonds, ca_bond_A)
     return _compute_kinematics_metrics(
         ca,
         ch_ids,
@@ -422,6 +486,8 @@ def check_backbone_kinematics(
         steric_min_A=steric_min_A,
         l_chirality_fraction=l_frac,
         n_chiral_checked=n_chiral,
+        bond_mask=bond_mask,
+        target_bond_lengths=adj_targets,
     )
 
 
@@ -436,12 +502,17 @@ def project_pose_backbone(
     step_bond: float = 0.75,
     step_clash: float = 0.65,
 ) -> KinematicsProjectionReport:
-    """Project a ``Pose`` through Demotic's zero-parameter SE(3) POCS/SHAKE-RATTLE circuit.
+    """Project a ``Pose`` through Demotic's zero-parameter SE(3) POCS/SHAKE-RATTLE CA circuit.
 
-    Shifts each residue's atomic coordinates rigidly by its projected CA displacement so internal
-    residue geometry and L-chirality remain intact while eliminating CA clashes and bond distortion.
+    Shifts each residue rigidly by its projected CA displacement so internal intra-residue
+    bond geometry and L-chirality remain exact while repairing CA-CA bond lengths and CA steric
+    clashes. Automatically skips missing-density chain breaks (non-consecutive residue numbering)
+    and preserves native cis-Proline CA-CA distances (~2.95 A). Because residues translate
+    rigidly on CA displacements, follow with ``FastRelax`` or ``OpenMMRelax`` when exact
+    inter-residue ``C(i)-N(i+1)`` peptide-bond refinement is required.
     """
-    ca, ch_ids, res_indices, l_frac, n_chiral = _extract_ca_and_chirality(pose)
+    ca, ch_ids, res_indices, l_frac, n_chiral, bond_mask, target_bonds = _extract_ca_and_chirality(pose)
+    adj_targets = np.where(target_bonds < 3.25, target_bonds, ca_bond_A)
     before = _compute_kinematics_metrics(
         ca,
         ch_ids,
@@ -451,6 +522,8 @@ def project_pose_backbone(
         steric_min_A=steric_min_A,
         l_chirality_fraction=l_frac,
         n_chiral_checked=n_chiral,
+        bond_mask=bond_mask,
+        target_bond_lengths=adj_targets,
     )
 
     projector = BackboneKinematicsProjector(
@@ -465,8 +538,10 @@ def project_pose_backbone(
     )
     ca_t = torch.from_numpy(ca).to(dtype=torch.float64)
     ch_t = torch.from_numpy(ch_ids).to(dtype=torch.long)
+    bm_t = torch.from_numpy(bond_mask).to(dtype=torch.bool)
+    tb_t = torch.from_numpy(adj_targets).to(dtype=torch.float64)
     with torch.no_grad():
-        ca_proj_t = projector(ca_t, ch_t)
+        ca_proj_t = projector(ca_t, ch_t, bond_mask=bm_t, target_bond_lengths=tb_t)
         equiv_err = projector.measure_se3_equivariance_error(ca_t, ch_t)
     ca_proj = ca_proj_t.cpu().numpy()
 
@@ -493,7 +568,7 @@ def project_pose_backbone(
     projected_pose = pose.with_coords(new_coords)
     projected_pose.name = f"{pose.name}_kinproj"
 
-    after_ca, after_ch, _, after_l, after_nc = _extract_ca_and_chirality(projected_pose)
+    after_ca, after_ch, _, after_l, after_nc, _, _ = _extract_ca_and_chirality(projected_pose)
     after = _compute_kinematics_metrics(
         after_ca,
         after_ch,
@@ -503,6 +578,8 @@ def project_pose_backbone(
         steric_min_A=steric_min_A,
         l_chirality_fraction=after_l,
         n_chiral_checked=after_nc,
+        bond_mask=bond_mask,
+        target_bond_lengths=adj_targets,
     )
     summary = (
         f"SE(3) POCS kinematics projection ({n_iters} iters, 0 learned params): "
@@ -551,10 +628,11 @@ def project_atom_array_backbone(
 
     res_order: list[tuple[str, int, str]] = []
     res_to_atoms: dict[tuple[str, int, str], dict[str, np.ndarray]] = {}
+    res_to_name: dict[tuple[str, int, str], str] = {}
     chain_to_int: dict[str, int] = {}
     atom_keys: list[tuple[str, int, str]] = []
-    for ch, rnum, ic, aname, xyz in zip(
-        arr.chain_id, arr.res_id, arr.ins_code, arr.atom_name, arr.coord, strict=True
+    for ch, rnum, ic, rname, aname, xyz in zip(
+        arr.chain_id, arr.res_id, arr.ins_code, arr.res_name, arr.atom_name, arr.coord, strict=True
     ):
         ch_s = str(ch).strip() or "A"
         key = (ch_s, int(rnum), str(ic).strip())
@@ -562,6 +640,7 @@ def project_atom_array_backbone(
         if key not in res_to_atoms:
             res_order.append(key)
             res_to_atoms[key] = {}
+            res_to_name[key] = str(rname).strip().upper()
         if ch_s not in chain_to_int:
             chain_to_int[ch_s] = len(chain_to_int)
         an = str(aname).strip().upper()
@@ -591,6 +670,19 @@ def project_atom_array_backbone(
 
     ca_np = np.asarray(ca_pts, dtype=np.float64)
     ch_np = np.asarray(ch_ids, dtype=np.int64)
+    m = len(ca_np)
+    bond_mask = np.zeros(max(0, m - 1), dtype=bool)
+    target_bonds = np.full(max(0, m - 1), ca_bond_A, dtype=np.float64)
+    for i in range(m - 1):
+        k0, k1 = ca_keys[i], ca_keys[i + 1]
+        if k0[0] != k1[0]:
+            continue
+        if k0[2] == "" and k1[2] == "" and (k1[1] - k0[1]) > 1:
+            continue
+        bond_mask[i] = True
+        if res_to_name.get(k1) == "PRO" and float(np.linalg.norm(ca_np[i + 1] - ca_np[i])) < 3.25:
+            target_bonds[i] = 2.95
+
     l_frac = (n_l / n_chiral) if n_chiral > 0 else None
     before = _compute_kinematics_metrics(
         ca_np,
@@ -601,6 +693,8 @@ def project_atom_array_backbone(
         steric_min_A=steric_min_A,
         l_chirality_fraction=l_frac,
         n_chiral_checked=n_chiral,
+        bond_mask=bond_mask,
+        target_bond_lengths=target_bonds,
     )
 
     projector = BackboneKinematicsProjector(
@@ -617,6 +711,8 @@ def project_atom_array_backbone(
         ca_proj = projector(
             torch.from_numpy(ca_np).to(torch.float64),
             torch.from_numpy(ch_np).to(torch.long),
+            bond_mask=torch.from_numpy(bond_mask).to(torch.bool),
+            target_bond_lengths=torch.from_numpy(target_bonds).to(torch.float64),
         ).cpu().numpy()
 
     disp_by_key = {k: ca_proj[i] - ca_np[i] for i, k in enumerate(ca_keys)}
@@ -636,5 +732,7 @@ def project_atom_array_backbone(
         steric_min_A=steric_min_A,
         l_chirality_fraction=l_frac,
         n_chiral_checked=n_chiral,
+        bond_mask=bond_mask,
+        target_bond_lengths=target_bonds,
     )
     return arr, before, after

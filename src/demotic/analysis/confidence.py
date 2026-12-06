@@ -99,9 +99,10 @@ def _calc_d0(length: float, *, nucleic_acid: bool = False) -> float:
 
 
 def _calc_d0_array(lengths: np.ndarray, *, nucleic_acid: bool = False) -> np.ndarray:
-    arr = np.maximum(26.0, np.asarray(lengths, dtype=np.float64))
+    arr = np.asarray(lengths, dtype=np.float64)
     min_val = 2.0 if nucleic_acid else 1.0
-    d0 = 1.24 * np.cbrt(arr - 15.0) - 1.8
+    safe = np.maximum(arr, 27.0)
+    d0 = np.where(arr > 27.0, 1.24 * np.cbrt(safe - 15.0) - 1.8, 1.0)
     return np.maximum(min_val, d0)
 
 
@@ -162,9 +163,9 @@ class ConfidenceReport:
     ipsae_d0chn_min: float
     iptm_pae_max: float
     iptm_pae_min: float
-    # Bryant 2022 pDockQ & Zhu 2023 pDockQ2
-    pdockq: float
-    pdockq2: float
+    # Bryant 2022 pDockQ & Zhu 2023 pDockQ2 (None when pLDDT is not provided — never fabricated!)
+    pdockq: float | None
+    pdockq2: float | None
     # Kim 2024 Local Interaction Score (LIS, contact-filtered cLIS, geometric mean iLIS)
     lis: float
     clis: float
@@ -172,10 +173,11 @@ class ConfidenceReport:
     # Summary interface confidence statistics
     mean_interface_pae: float
     min_interface_pae: float
-    mean_interface_plddt: float
+    mean_interface_plddt: float | None
     n_interface_contacts: int
     pae_cutoff: float
     contact_cutoff: float
+    plddt_provided: bool = True
     # Length-aware ipSAE regime diagnostics (exposes d0 floor & partner-length bias)
     n_interface_residues_a: int = 0
     n_interface_residues_b: int = 0
@@ -213,6 +215,7 @@ class ConfidenceReport:
             "mean_interface_pae": self.mean_interface_pae,
             "min_interface_pae": self.min_interface_pae,
             "mean_interface_plddt": self.mean_interface_plddt,
+            "plddt_provided": self.plddt_provided,
             "n_interface_contacts": self.n_interface_contacts,
             "n_interface_residues_a": self.n_interface_residues_a,
             "n_interface_residues_b": self.n_interface_residues_b,
@@ -260,23 +263,25 @@ def compute_interface_confidence(
         raise ValueError("interface must be provided (e.g. 'E_I' or (['E'], ['I'])).")
     if pae is None:
         raise ValueError("PAE matrix is required (pass `pae` or a PredictedComplex containing PAE).")
-    if plddt is None:
-        plddt = np.full(actual_pose.n_residues, 90.0, dtype=np.float64)
 
     n_res = actual_pose.n_residues
     pae_mat = np.asarray(pae, dtype=np.float64)
-    plddt_arr = np.asarray(plddt, dtype=np.float64)
-
     if pae_mat.shape != (n_res, n_res):
         raise ValueError(f"PAE matrix shape {pae_mat.shape} does not match Pose n_residues={n_res}.")
-    if plddt_arr.shape != (n_res,):
-        raise ValueError(f"pLDDT shape {plddt_arr.shape} does not match Pose n_residues={n_res}.")
-    if not np.all(np.isfinite(pae_mat)) or not np.all(np.isfinite(plddt_arr)):
-        raise ValueError("PAE and pLDDT arrays must contain only finite values.")
+    if not np.all(np.isfinite(pae_mat)):
+        raise ValueError("PAE array must contain only finite values.")
 
-    # Auto-normalize [0, 1] pLDDT (Boltz-2) -> [0, 100]
-    if plddt_arr.size > 0 and float(np.max(plddt_arr)) <= 1.0:
-        plddt_arr = plddt_arr * 100.0
+    plddt_provided = plddt is not None
+    plddt_arr: np.ndarray | None = None
+    if plddt is not None:
+        plddt_arr = np.asarray(plddt, dtype=np.float64)
+        if plddt_arr.shape != (n_res,):
+            raise ValueError(f"pLDDT shape {plddt_arr.shape} does not match Pose n_residues={n_res}.")
+        if not np.all(np.isfinite(plddt_arr)):
+            raise ValueError("pLDDT array must contain only finite values.")
+        # Auto-normalize [0, 1] pLDDT (Boltz-2) -> [0, 100]
+        if plddt_arr.size > 0 and float(np.max(plddt_arr)) <= 1.0:
+            plddt_arr = plddt_arr * 100.0
 
     pa, pb = _parse_interface_spec(actual_pose, interface)
     mask_a = ChainSelector(pa).apply(actual_pose)
@@ -342,30 +347,39 @@ def compute_interface_confidence(
         n_if_a, n_if_b, d0_ab, d0_ba, res_ab, res_ba, nucleic_acid=nucleic_acid
     )
 
+    mean_if_plddt: float | None
+    pdockq: float | None
+    pdockq2: float | None
     if n_contacts > 0:
         a_if = idx_a[np.any(contact_mask, axis=1)]
         b_if = idx_b[np.any(contact_mask, axis=0)]
         iface_res_indices = np.concatenate([a_if, b_if])
-        mean_if_plddt = float(plddt_arr[iface_res_indices].mean())
+        if plddt_arr is not None:
+            mean_if_plddt = float(plddt_arr[iface_res_indices].mean())
 
-        # pDockQ (Bryant et al. 2022, Nature Communications correction)
-        x_pdockq = mean_if_plddt * math.log10(n_contacts)
-        pdockq = float(0.724 / (1.0 + math.exp(-0.052 * (x_pdockq - 152.611))) + 0.018)
+            # pDockQ (Bryant et al. 2022, Nature Communications correction)
+            x_pdockq = mean_if_plddt * math.log10(n_contacts)
+            pdockq = float(0.724 / (1.0 + math.exp(-0.052 * (x_pdockq - 152.611))) + 0.018)
 
-        # pDockQ2 (Zhu et al. 2023): symmetric average of A->B and B->A contact pTM
-        ptm_contact_ab = float(_ptm_kernel(pae_ab[contact_mask], 10.0).mean())
-        ptm_contact_ba = float(_ptm_kernel(pae_ba[contact_mask.T], 10.0).mean())
-        mean_contact_ptm = 0.5 * (ptm_contact_ab + ptm_contact_ba)
-        x_pdockq2 = mean_if_plddt * mean_contact_ptm
-        pdockq2 = float(1.31 / (1.0 + math.exp(-0.075 * (x_pdockq2 - 84.733))) + 0.005)
+            # pDockQ2 (Zhu et al. 2023): symmetric average of A->B and B->A contact pTM
+            ptm_contact_ab = float(_ptm_kernel(pae_ab[contact_mask], 10.0).mean())
+            ptm_contact_ba = float(_ptm_kernel(pae_ba[contact_mask.T], 10.0).mean())
+            mean_contact_ptm = 0.5 * (ptm_contact_ab + ptm_contact_ba)
+            x_pdockq2 = mean_if_plddt * mean_contact_ptm
+            pdockq2 = float(1.31 / (1.0 + math.exp(-0.075 * (x_pdockq2 - 84.733))) + 0.005)
+        else:
+            # Never fabricate synthetic pLDDT=90.0; pDockQ/pDockQ2 require observed pLDDT
+            mean_if_plddt = None
+            pdockq = None
+            pdockq2 = None
 
         if_pae_vals = np.concatenate([pae_ab[contact_mask], pae_ba[contact_mask.T]])
         mean_if_pae = float(if_pae_vals.mean())
         min_if_pae = float(if_pae_vals.min())
     else:
-        mean_if_plddt = 0.0
-        pdockq = 0.0
-        pdockq2 = 0.0
+        mean_if_plddt = 0.0 if plddt_arr is not None else None
+        pdockq = 0.0 if plddt_arr is not None else None
+        pdockq2 = 0.0 if plddt_arr is not None else None
         mean_if_pae = float(np.mean([pae_ab.mean(), pae_ba.mean()]))
         min_if_pae = float(min(pae_ab.min(), pae_ba.min()))
 
@@ -405,6 +419,7 @@ def compute_interface_confidence(
         mean_interface_pae=mean_if_pae,
         min_interface_pae=min_if_pae,
         mean_interface_plddt=mean_if_plddt,
+        plddt_provided=plddt_provided,
         n_interface_contacts=n_contacts,
         pae_cutoff=float(pae_cutoff),
         contact_cutoff=float(contact_cutoff),

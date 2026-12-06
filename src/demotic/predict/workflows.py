@@ -388,7 +388,7 @@ def predict_complex_ensemble(
             conf = compute_interface_confidence(pc.pose, pc.pae, pc.plddt, interface)
             if np.isfinite(conf.ipsae_min):
                 ipsae_indexed.append((idx_s, float(conf.ipsae_min)))
-            if np.isfinite(conf.pdockq2):
+            if conf.pdockq2 is not None and np.isfinite(conf.pdockq2):
                 pdq2_vals.append(float(conf.pdockq2))
         if pc.iptm is not None and np.isfinite(float(pc.iptm)):
             iptm_indexed.append((idx_s, float(pc.iptm)))
@@ -524,7 +524,7 @@ def cross_family_verify(
         if pc.pae is not None and pc.plddt is not None:
             conf = compute_interface_confidence(pc.pose, pc.pae, pc.plddt, interface)
             ipsae_v_s: float | None = float(conf.ipsae_min)
-            pdq2_v_s: float | None = float(conf.pdockq2)
+            pdq2_v_s: float | None = None if conf.pdockq2 is None else float(conf.pdockq2)
             regime: str | None = conf.regime
             passes_s = ipsae_v_s >= float(ipsae_threshold)
             probs_by_pred[pname] = float(np.clip(ipsae_v_s, 0.01, 0.99))
@@ -1090,6 +1090,8 @@ def _extract_conf_metric(conf: ConfidenceReport, metric: ConfirmationScoreMetric
     if metric == "ipsae_max":
         return float(conf.ipsae_max)
     if metric == "pdockq2":
+        if conf.pdockq2 is None:
+            raise ValueError("Cannot extract pdockq2 confirmation score when pLDDT is unavailable.")
         return float(conf.pdockq2)
     if metric == "ilis":
         return float(conf.ilis)

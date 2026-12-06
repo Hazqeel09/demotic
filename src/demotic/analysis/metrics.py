@@ -231,14 +231,20 @@ def compute_clashscore(
     clash_cutoff: float = 0.40,
     hbond_allowance: float = 0.60,
     max_report_pairs: int = 50,
+    heavy_atoms_only: bool = False,
 ) -> ClashReport:
-    """Compute MolProbity-style all-atom clashscore via our C++17+OpenMP kernel.
+    """Compute MolProbity-style clashscore via our C++17+OpenMP kernel.
 
     Counts non-bonded steric overlaps >= 0.40 A per 1,000 atoms (excluding 1-2,
     1-3, and 1-4 covalently bonded pairs, and applying MolProbity's 0.60 A
-    hydrogen-bond overlap allowance for polar H...N/O/S pairs).
+    hydrogen-bond overlap allowance for polar H...N/O/S pairs). Set
+    ``heavy_atoms_only=True`` to evaluate backbone/sidechain heavy-atom geometry
+    without sensitivity to unrelaxed/built hydrogen placement.
     """
     arr = pose.to_atom_array()
+    if heavy_atoms_only:
+        el_upper = np.array([str(e).strip().upper() for e in arr.element])
+        arr = arr[~np.isin(el_upper, ["H", "D"])]
     indptr, indices, is_polar_h = _build_covalent_exclusion_csr(arr, max_hops=3)
     vdw = assign_molprobity_radii(arr.res_name, arr.atom_name, arr.element, is_polar_h=is_polar_h)
     elems = np.array([str(e).strip().upper() for e in arr.element])
@@ -336,7 +342,14 @@ def compute_ramachandran(pose: Pose) -> RamachandranReport:
         w = float(omega_deg[i])
         if np.isfinite(w) and abs(w) < 30.0:
             n_cis += 1
-            if res.res_name != "PRO":
+            # Biotite's omega[i] is the peptide bond between residue i and residue i+1 (CA_i-C_i-N_{i+1}-CA_{i+1});
+            # a cis X-Pro peptide bond is therefore indexed by residues[i + 1].res_name == "PRO"!
+            next_is_pro = (
+                (i + 1) < len(residues)
+                and residues[i + 1].chain_id == res.chain_id
+                and residues[i + 1].res_name == "PRO"
+            )
+            if not next_is_pro:
                 n_cis_nonpro += 1
 
         ph = float(phi_deg[i])

@@ -276,13 +276,14 @@ def analyze_electrostatics(
                 valid = (r >= 2.2) & (r <= cutoff_A)
                 if not np.any(valid):
                     continue
-                # True two-body Thole (1981) mutual reduced distance u_ij = r_ij / (alpha_i * alpha_j)^(1/6)
-                # and AMOEBA/Thole field damping f_e(v) = 1 - (1 + v) * exp(-v), v = a * u_ij^3
+                # True two-body Thole (1981) / AMOEBA (Ponder et al. 2010) reduced distance
+                # u_ij = r_ij / (alpha_i * alpha_j)^(1/6) and point-charge field damping
+                # lambda_3(u) = 1 - exp(-a * u_ij^3), v = a * u_ij^3
                 a_i = h_alphas[start : start + chunk, None]  # [M, 1]
                 a_j = q_alphas[None, :]                      # [1, S]
                 alpha_geom = np.sqrt(np.maximum(a_i * a_j, 1e-12))  # (alpha_i * alpha_j)^(1/2)
                 v_thole = float(thole_damping_a) * (r**3) / alpha_geom
-                damp = 1.0 - (1.0 + v_thole) * np.exp(-np.minimum(v_thole, 50.0))
+                damp = 1.0 - np.exp(-np.minimum(v_thole, 50.0))
                 # Screened Yukawa field magnitude: q * exp(-kappa*r) * (1 + kappa*r) / r^3 * damp
                 mag = np.where(
                     valid,
@@ -323,6 +324,8 @@ def analyze_electrostatics(
         debye_const_A_sqrtM=round(debye_const, 5),
         cutoff_r_A=cutoff_A,
         max_abs_charge_prod=1.0,
+        dielectric_eff=float(dielectric_eff),
+        bjerrum_length_A=round(7.1 * (78.5 / float(solvent_dielectric)), 4),
         charge_spacing_A=polyelectrolyte_charge_spacing_A,
     )
 

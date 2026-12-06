@@ -594,9 +594,17 @@ class DesignDoctor:
                         category="confidence",
                         value=conf_rep.pdockq2,
                         threshold_desc=">= 0.23 (warn >= 0.15)",
-                        status=_eval_gate_ge(conf_rep.pdockq2, 0.23, 0.15),
+                        status=(
+                            _eval_gate_ge(conf_rep.pdockq2, 0.23, 0.15)
+                            if conf_rep.pdockq2 is not None
+                            else "warn"
+                        ),
                         citation="Zhu et al. 2023 (Bioinformatics)",
-                        explanation="Predicted multimeric DockQ quality from interface pLDDT and PAE.",
+                        explanation=(
+                            "Predicted multimeric DockQ quality from interface pLDDT and PAE."
+                            if conf_rep.pdockq2 is not None
+                            else "pDockQ2 unavailable because per-residue pLDDT was not provided."
+                        ),
                     ),
                 ]
             )

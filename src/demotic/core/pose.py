@@ -420,18 +420,30 @@ class Pose:
             clean_arr = _strip_protein_hydrogens(clean_arr)
 
         def _build(arr_in: struc.AtomArray) -> Any:
-            with _quiet_atomworks():
-                return tmol.pose_stack_from_atom_array(
-                    arr_in,
-                    dev,
-                    param_db=db,
-                    missing_density_distance_threshold=gap_thresh,
-                    no_optH=no_opt_h,
-                    prepare_ligands=prepare_ligands,
-                    ligand_ph=ligand_ph,
-                    packer_seed=seed,
-                    return_context=True,
-                )
+            # Pin CPU torch thread count to 1 during tmol PoseStack construction so
+            # multithreaded FP reduction order in tmol H-optimization / histidine tautomer
+            # selection cannot cause thread-count-dependent coordinates (e.g. 1BRS His E:17).
+            prev_threads: int | None = None
+            if dev.type == "cpu":
+                prev_threads = torch.get_num_threads()
+                if prev_threads != 1:
+                    torch.set_num_threads(1)
+            try:
+                with _quiet_atomworks():
+                    return tmol.pose_stack_from_atom_array(
+                        arr_in,
+                        dev,
+                        param_db=db,
+                        missing_density_distance_threshold=gap_thresh,
+                        no_optH=no_opt_h,
+                        prepare_ligands=prepare_ligands,
+                        ligand_ph=ligand_ph,
+                        packer_seed=seed,
+                        return_context=True,
+                    )
+            finally:
+                if prev_threads is not None and prev_threads != 1:
+                    torch.set_num_threads(prev_threads)
 
         try:
             res = _build(clean_arr)

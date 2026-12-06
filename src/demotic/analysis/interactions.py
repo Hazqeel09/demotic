@@ -14,17 +14,24 @@ from demotic.analysis.surface import compute_sasa
 from demotic.core.pose import Pose
 from demotic.selectors.selectors import ChainSelector, InterfaceSelector
 
-# Charged side-chain heavy atoms for ionic salt-bridge detection (Barlow & Thornton 1983)
+# Charged side-chain heavy atoms for ionic salt-bridge detection (Barlow & Thornton 1983).
+# Note: neutral His (pKa ~ 6.0) is excluded by default at physiological pH 7.4 unless explicitly
+# doubly protonated (HIP/HSP or both ND1-HD1 & NE2-HE2 present) or ``include_his=True``.
 _POSITIVE_ATOMS: dict[str, set[str]] = {
     "ARG": {"NE", "NH1", "NH2"},
     "LYS": {"NZ"},
-    "HIS": {"ND1", "NE2"},
+    "HIP": {"ND1", "NE2"},
+    "HSP": {"ND1", "NE2"},
 }
+_HIS_POSITIVE_ATOMS: set[str] = {"ND1", "NE2"}
 _NEGATIVE_ATOMS: dict[str, set[str]] = {
     "ASP": {"OD1", "OD2"},
     "GLU": {"OE1", "OE2"},
 }
 _POLAR_ELEMENTS = {"N", "O", "S"}
+# Chemically non-acceptor protein nitrogen atoms:
+# - Backbone amide N (delocalized lone pair), Lys NZ (NH3+), Arg guanidinium (NE/NH1/NH2), Trp indole NE1
+_NON_ACCEPTOR_NITROGENS = {"N", "NZ", "NE", "NH1", "NH2", "NE1"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +105,7 @@ def find_hbonds(
     coords = arr.coord.astype(np.float64)
     elems = np.array([str(e).strip().upper() for e in arr.element])
     anames = np.array([str(a).strip().upper() for a in arr.atom_name])
+    rnames = np.array([str(r).strip().upper() for r in arr.res_name])
 
     is_h = np.isin(elems, ["H", "D"])
     is_polar = np.isin(elems, list(_POLAR_ELEMENTS))
@@ -111,6 +119,7 @@ def find_hbonds(
     polar_tree = cKDTree(coords[polar_indices])
 
     donors: list[tuple[int, int]] = []  # (donor_atom_idx, h_atom_idx)
+    n_bonded_h = np.zeros(len(arr), dtype=np.int32)
     d_dists, d_pos = polar_tree.query(coords[h_indices], k=1, distance_upper_bound=1.25)
     for hi_local, (dist, p_local) in enumerate(zip(d_dists, d_pos, strict=True)):
         if not np.isfinite(dist) or p_local >= len(polar_indices):
@@ -119,13 +128,32 @@ def find_hbonds(
         d_idx = int(polar_indices[p_local])
         if atom_res[h_idx] == atom_res[d_idx] and atom_res[d_idx] >= 0:
             donors.append((d_idx, h_idx))
+            n_bonded_h[d_idx] += 1
 
     if not donors:
         return []
 
+    # Chemically valid H-bond acceptor mask: excludes non-acceptor protein nitrogens
+    # (backbone N, Lys NZ, Arg NE/NH1/NH2, Trp NE1, Asn ND2, Gln NE2, and protonated His ND1/NE2).
+    is_acc_polar = np.ones(len(polar_indices), dtype=bool)
+    for p_local, a_idx in enumerate(polar_indices):
+        if elems[a_idx] == "N":
+            an = str(anames[a_idx])
+            rn = str(rnames[a_idx])
+            if (
+                an in _NON_ACCEPTOR_NITROGENS
+                or (rn in {"ASN", "GLN"} and an in {"ND2", "NE2"})
+                or (rn in {"HIS", "HID", "HIE", "HIP", "HSP"} and an in {"ND1", "NE2"} and n_bonded_h[a_idx] > 0)
+            ):
+                is_acc_polar[p_local] = False
+    acc_indices = polar_indices[is_acc_polar]
+    if len(acc_indices) == 0:
+        return []
+
     donor_h_coords = np.array([coords[h_idx] for _, h_idx in donors], dtype=np.float64)
     dh_tree = cKDTree(donor_h_coords)
-    cand_lists = dh_tree.query_ball_tree(polar_tree, r=max_ha_distance)
+    acc_tree = cKDTree(coords[acc_indices])
+    cand_lists = dh_tree.query_ball_tree(acc_tree, r=max_ha_distance)
 
     hbonds: list[HydrogenBond] = []
     cos_min = np.cos(np.deg2rad(min_dha_angle_deg))
@@ -143,7 +171,7 @@ def find_hbonds(
             continue
 
         for p_local in acc_locals:
-            a_idx = int(polar_indices[p_local])
+            a_idx = int(acc_indices[p_local])
             if a_idx == d_idx:
                 continue
             a_res = int(atom_res[a_idx])
@@ -181,19 +209,45 @@ def find_hbonds(
     return hbonds
 
 
-def find_salt_bridges(pose: Pose, *, cutoff: float = 4.0) -> list[SaltBridge]:
-    """Detect oppositely charged side-chain salt bridges within ``cutoff`` A."""
+def find_salt_bridges(
+    pose: Pose,
+    *,
+    cutoff: float = 4.0,
+    include_his: bool = False,
+) -> list[SaltBridge]:
+    """Detect oppositely charged side-chain salt bridges within ``cutoff`` A.
+
+    Always includes Arg/Lys/Asp/Glu and explicitly doubly-protonated His (HIP/HSP or HIS
+    residues with both ``HD1`` and ``HE2`` protons). Neutral histidine (pKa ~ 6.0) is excluded
+    at physiological pH unless ``include_his=True``.
+    """
     arr = pose.to_atom_array()
     atom_res, _ = _atom_to_res_index(pose)
 
-    pos_idx: list[int] = []
-    neg_idx: list[int] = []
+    # Detect HIS residues that explicitly carry both HD1 and HE2 protons (positively charged)
+    his_protons_by_res: dict[int, set[str]] = {}
     for i, (rname, aname) in enumerate(zip(arr.res_name, arr.atom_name, strict=True)):
         if atom_res[i] < 0:
             continue
         rn = str(rname).strip().upper()
         an = str(aname).strip().upper()
-        if an in _POSITIVE_ATOMS.get(rn, ()):
+        if rn == "HIS" and an in {"HD1", "HE2"}:
+            his_protons_by_res.setdefault(int(atom_res[i]), set()).add(an)
+    protonated_his_res = {r for r, hs in his_protons_by_res.items() if len(hs) == 2}
+
+    pos_idx: list[int] = []
+    neg_idx: list[int] = []
+    for i, (rname, aname) in enumerate(zip(arr.res_name, arr.atom_name, strict=True)):
+        r_idx = int(atom_res[i])
+        if r_idx < 0:
+            continue
+        rn = str(rname).strip().upper()
+        an = str(aname).strip().upper()
+        if an in _POSITIVE_ATOMS.get(rn, ()) or (
+            rn == "HIS"
+            and an in _HIS_POSITIVE_ATOMS
+            and (include_his or r_idx in protonated_his_res)
+        ):
             pos_idx.append(i)
         elif an in _NEGATIVE_ATOMS.get(rn, ()):
             neg_idx.append(i)
@@ -283,11 +337,13 @@ def find_buried_unsatisfied_hbonds(
         satisfied_atoms.add(hb.donor_atom_idx)
         satisfied_atoms.add(hb.acceptor_atom_idx)
 
-    # Also treat salt-bridged charged residue side-chain polar atoms as satisfied
+    # Treat only tight ionic salt-bridge contacts (<= 3.5 A) as satisfying buried polar atoms;
+    # loose 3.5-4.0 A charge proximity without a geometric H-bond does not satisfy desolvation penalty.
     salt_res_atoms: set[tuple[int, str]] = set()
     for sb in salt_bridges:
-        salt_res_atoms.add((sb.res_pos, sb.atom_pos))
-        salt_res_atoms.add((sb.res_neg, sb.atom_neg))
+        if sb.distance <= 3.5:
+            salt_res_atoms.add((sb.res_pos, sb.atom_pos))
+            salt_res_atoms.add((sb.res_neg, sb.atom_neg))
 
     n_buried_polar = 0
     unsat: list[tuple[int, str, str, float]] = []
