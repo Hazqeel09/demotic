@@ -280,7 +280,7 @@ def certify_reliability_and_evalue(
     observed_replicates: int | None = None,
     observed_model_r2: float | None = None,
     e_values: Sequence[float] | None = None,
-    e_values_are_conditional_increments: bool = True,
+    e_values_are_conditional_increments: bool = False,
     alpha: RationalLike = "0.05",
     n_peeks: int | None = None,
 ) -> TheoremCertificate:

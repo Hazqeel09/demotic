@@ -33,6 +33,46 @@ FloorDirection = Literal[">=", "<="]
 KooLiTier = Literal["poor", "moderate", "good", "excellent"]
 VarianceOwner = Literal["sampling_dominated", "mixed", "seed_dominated", "insufficient_groups"]
 SamplingRecommendation = Literal["add_samples_per_seed", "add_seeds", "add_both", "insufficient_data"]
+BettingStrategy = Literal["grapa", "empirical_kelly", "fixed"]
+
+
+def _solve_grapa_lambda(
+    hist: np.ndarray,
+    *,
+    max_bet: float = 0.75,
+    prior_weight: float = 0.5,
+) -> float:
+    """Exact Waudby-Smith & Ramdas (2024) regularized GRAPA betting fraction in ``[0, max_bet]``.
+
+    Strictly ``F_{t-1}``-measurable maximizer of the strictly concave regularized empirical
+    log-wealth objective ``sum_{s<t} ln(1 + lam * y_s) + w0 * ln(1 + 0.5*lam) + w0 * ln(1 - 0.5*lam)``.
+    """
+    c = float(max_bet)
+    if hist.size == 0 or c <= 0.0:
+        return 0.0
+
+    # Derivative f'(lam) = sum(y / (1 + lam * y)) - 0.5 * w0 * lam / (1 - 0.25 * lam^2)
+    def _deriv(lam: float) -> float:
+        denom = np.maximum(1.0 + lam * hist, 1e-12)
+        val = float(np.sum(hist / denom))
+        if prior_weight > 0.0:
+            val -= (0.5 * prior_weight * lam) / max(1.0 - 0.25 * lam * lam, 1e-12)
+        return val
+
+    if _deriv(0.0) <= 0.0:
+        return 0.0
+    if _deriv(c) >= 0.0:
+        return c
+    lo, hi = 0.0, c
+    for _ in range(48):
+        mid = 0.5 * (lo + hi)
+        if _deriv(mid) > 0.0:
+            lo = mid
+        else:
+            hi = mid
+        if hi - lo <= 1e-12:
+            break
+    return 0.5 * (lo + hi)
 
 
 def _flatten_numeric_output(out: Any, prefix: str = "") -> dict[str, float]:
@@ -651,7 +691,7 @@ def score_ensemble(
 
 
 @dataclass(frozen=True)
-class AnytimeSequentialStatus:
+class AnytimeSequentialStatus(DemoticReport):
     """Snapshot of an anytime-valid e-process safe under arbitrary sequential peeking."""
 
     monitor_name: str
@@ -665,37 +705,43 @@ class AnytimeSequentialStatus:
     step_e_values: tuple[float, ...]
     certificate: TheoremCertificate
     summary: str
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "monitor_name": self.monitor_name,
-            "alpha": self.alpha,
-            "ville_threshold": round(self.ville_threshold, 4),
-            "n_steps": self.n_steps,
-            "current_e_process": round(self.current_e_process, 6),
-            "max_e_process": round(self.max_e_process, 6),
-            "anytime_p_value": round(self.anytime_p_value, 6),
-            "rejected_null": self.rejected_null,
-            "step_e_values": [round(e, 6) for e in self.step_e_values],
-            "certificate": self.certificate.to_dict(),
-            "summary": self.summary,
-        }
+    e_power: float = 0.0  # empirical mean log-wealth growth rate (nats / step)
+    projected_steps_to_reject: int | None = None
+    betting_strategy: BettingStrategy = "grapa"
 
 
 class AnytimeSequentialMonitor:
     """Stateful anytime-valid e-process for sequential campaign monitoring without peeking inflation.
 
-    Backed by ``Formal/Stats/Reliability.lean`` (Ville's maximal inequality):
+    Backed by ``Formal/Stats/Reliability.lean`` & ``Formal/Stats/AnytimeEValue.lean`` (Ville's
+    maximal inequality) and Waudby-Smith & Ramdas (2024) GRAPA adaptive betting:
     for any sequence of conditional e-values ``E_t >= 0`` with ``E_{H0}[E_t | F_{t-1}] <= 1``,
     the multiplicative wealth process ``M_t = prod_{s<=t} E_s`` satisfies
     ``P_{H0}(exists t >= 1: M_t >= 1 / alpha) <= alpha`` for **arbitrary data-dependent stopping**.
     """
 
-    def __init__(self, *, name: str = "sequential_monitor", alpha: float = 0.05) -> None:
+    def __init__(
+        self,
+        *,
+        name: str = "sequential_monitor",
+        alpha: float = 0.05,
+        betting_strategy: BettingStrategy = "grapa",
+        max_bet: float = 0.75,
+        fixed_bet: float = 0.25,
+    ) -> None:
         if not math.isfinite(float(alpha)) or not (0.0 < float(alpha) < 1.0):
             raise ValueError(f"alpha must lie in (0, 1), got {alpha!r}.")
+        if betting_strategy not in ("grapa", "empirical_kelly", "fixed"):
+            raise ValueError(f"Unknown betting_strategy {betting_strategy!r}.")
+        if not math.isfinite(float(max_bet)) or not (0.0 < float(max_bet) < 1.0):
+            raise ValueError(f"max_bet must lie in (0, 1), got {max_bet!r}.")
+        if not math.isfinite(float(fixed_bet)) or not (0.0 <= float(fixed_bet) <= float(max_bet)):
+            raise ValueError(f"fixed_bet must lie in [0, max_bet={max_bet}], got {fixed_bet!r}.")
         self.name = str(name)
         self.alpha = float(alpha)
+        self.betting_strategy: BettingStrategy = betting_strategy
+        self.max_bet = float(max_bet)
+        self.fixed_bet = float(fixed_bet)
         self._e_values: list[float] = []
         self._m_values: list[float] = []
         self._current_m: float = 1.0
@@ -765,14 +811,19 @@ class AnytimeSequentialMonitor:
             downside = hi - mu0
             y = 0.0 if downside <= 1e-12 else max(-1.0, (mu0 - x) / downside)
 
-        # Strictly F_{t-1}-predictable empirical-Kelly bet lambda_t in [0, 0.75]
-        if not self._bounded_history:
-            lam_t = 0.25
+        # Strictly F_{t-1}-predictable bet lambda_t in [0, self.max_bet]
+        if self.betting_strategy == "fixed":
+            lam_t = self.fixed_bet
+        elif not self._bounded_history:
+            lam_t = min(0.15, self.max_bet)
+        elif self.betting_strategy == "grapa":
+            hist = np.asarray(self._bounded_history, dtype=np.float64)
+            lam_t = _solve_grapa_lambda(hist, max_bet=self.max_bet, prior_weight=0.5)
         else:
             hist = np.asarray(self._bounded_history, dtype=np.float64)
             mean_prev = float(np.mean(hist))
             sec_mom_prev = float(np.mean(hist * hist)) + 0.05
-            lam_t = float(np.clip(mean_prev / sec_mom_prev, 0.0, 0.75))
+            lam_t = float(np.clip(mean_prev / sec_mom_prev, 0.0, self.max_bet))
 
         e_inc = max(0.0, 1.0 + lam_t * y)
         self._bounded_history.append(y)
@@ -834,6 +885,7 @@ class AnytimeSequentialMonitor:
         evs = self._e_values if self._e_values else [1.0]
         cert = certify_reliability_and_evalue(
             e_values=evs,
+            e_values_are_conditional_increments=True,
             alpha=self.alpha,
             n_peeks=max(1, len(self._e_values)),
         )
@@ -841,15 +893,31 @@ class AnytimeSequentialMonitor:
         ville_thr = 1.0 / self.alpha
         rejected = max_m >= ville_thr
         p_any = min(1.0, 1.0 / max(max_m, 1e-12))
+        if self._e_values:
+            log_w = sum(math.log(max(e, 1e-300)) for e in self._e_values)
+            e_power = log_w / float(len(self._e_values))
+        else:
+            log_w = 0.0
+            e_power = 0.0
         if rejected:
+            proj_steps: int | None = 0
             summary = (
-                f"ANYTIME-VALID REJECTION at step {len(self._e_values)}: max M_t={max_m:.3f} >= "
-                f"1/alpha={ville_thr:.1f} (anytime p={p_any:.4g} <= {self.alpha}; safe under unlimited peeking)."
+                f"ANYTIME-VALID REJECTION ({self.betting_strategy}) at step {len(self._e_values)}: "
+                f"max M_t={max_m:.3f} >= 1/alpha={ville_thr:.1f} (anytime p={p_any:.4g} <= {self.alpha}, "
+                f"e_power={e_power:+.4f} nats/step; safe under unlimited peeking)."
             )
         else:
+            rem_log = max(0.0, math.log(ville_thr) - log_w)
+            proj_steps = int(math.ceil(rem_log / e_power)) if e_power > 1e-9 else None
+            proj_note = (
+                f", projected_steps~{proj_steps}"
+                if proj_steps is not None
+                else ", projected_steps=unbounded (e_power<=0)"
+            )
             summary = (
-                f"Continue collecting evidence ({len(self._e_values)} step(s)): max M_t={max_m:.3f} < "
-                f"1/alpha={ville_thr:.1f} (anytime p={p_any:.4g})."
+                f"Continue collecting evidence ({self.betting_strategy}, {len(self._e_values)} step(s)): "
+                f"max M_t={max_m:.3f} < 1/alpha={ville_thr:.1f} (anytime p={p_any:.4g}, "
+                f"e_power={e_power:+.4f} nats/step{proj_note})."
             )
         return AnytimeSequentialStatus(
             monitor_name=self.name,
@@ -863,6 +931,9 @@ class AnytimeSequentialMonitor:
             step_e_values=tuple(self._e_values),
             certificate=cert,
             summary=summary,
+            e_power=round(e_power, 6),
+            projected_steps_to_reject=proj_steps,
+            betting_strategy=self.betting_strategy,
         )
 
 

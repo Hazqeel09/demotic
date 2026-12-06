@@ -22,7 +22,7 @@ import importlib.util
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, runtime_checkable
 
 import numpy as np
 import torch
@@ -667,7 +667,7 @@ class HyFFBackend:
 
 
 @dataclass(frozen=True)
-class ConservativeForceAuditReport:
+class ConservativeForceAuditReport(DemoticReport):
     """Finite-difference verification of exact force conservativeness ``F == -dE/dx``."""
 
     backend_name: str
@@ -680,20 +680,7 @@ class ConservativeForceAuditReport:
     summary: str
     n_components_total: int = 0
     fraction_components_checked: float = 1.0
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "backend_name": self.backend_name,
-            "passed": self.passed,
-            "step_A": self.step_A,
-            "n_components_checked": self.n_components_checked,
-            "n_components_total": self.n_components_total,
-            "fraction_components_checked": round(self.fraction_components_checked, 6),
-            "max_abs_error_kcal_mol_A": round(self.max_abs_error_kcal_mol_A, 6),
-            "rms_error_kcal_mol_A": round(self.rms_error_kcal_mol_A, 6),
-            "tolerance_kcal_mol_A": self.tolerance_kcal_mol_A,
-            "summary": self.summary,
-        }
+    verdict: Literal["passed", "failed", "underpowered_audit"] = "passed"
 
 
 def audit_conservative_forces(
@@ -705,6 +692,7 @@ def audit_conservative_forces(
     step_A: float = 1e-4,
     tolerance_kcal_mol_A: float = 1e-2,
     max_atoms_to_check: int = 6,
+    min_fraction_checked: float = 0.05,
     seed: int = 42,
 ) -> ConservativeForceAuditReport:
     """Verify via central finite differences that MLIP forces satisfy ``F == -grad E(x)``.
@@ -773,12 +761,33 @@ def audit_conservative_forces(
     max_err = max(errs)
     rms_err = float(np.sqrt(np.mean(np.square(errs))))
     frac_checked = float(len(errs)) / float(max(n_comp_total, 1))
-    passed = max_err <= float(tolerance_kcal_mol_A)
-    summary = (
-        f"Conservative-force audit ({backend.name}): {'PASSED' if passed else 'FAILED'} — "
-        f"max|F + grad E| = {max_err:.5f} kcal/(mol*A) (tol={tolerance_kcal_mol_A:.4g}, "
-        f"checked {len(errs)}/{n_comp_total} components = {100.0 * frac_checked:.1f}%)."
-    )
+    coverage_ok = (n_check == n_atoms) or (frac_checked >= float(min_fraction_checked))
+    if max_err > float(tolerance_kcal_mol_A):
+        verdict: Literal["passed", "failed", "underpowered_audit"] = "failed"
+        passed = False
+        summary = (
+            f"Conservative-force audit ({backend.name}): FAILED — "
+            f"max|F + grad E| = {max_err:.5f} > tol={tolerance_kcal_mol_A:.4g} kcal/(mol*A) "
+            f"(checked {len(errs)}/{n_comp_total} components = {100.0 * frac_checked:.1f}%)."
+        )
+    elif not coverage_ok:
+        verdict = "underpowered_audit"
+        passed = False
+        summary = (
+            f"Conservative-force audit ({backend.name}): UNDERPOWERED_AUDIT — "
+            f"max|F + grad E| = {max_err:.5f} <= tol={tolerance_kcal_mol_A:.4g} on sampled atoms, "
+            f"but coverage {len(errs)}/{n_comp_total} ({100.0 * frac_checked:.2f}%) is below floor "
+            f"({100.0 * float(min_fraction_checked):.1f}%). "
+            f"Increase max_atoms_to_check >= {math.ceil(float(min_fraction_checked) * n_atoms)}."
+        )
+    else:
+        verdict = "passed"
+        passed = True
+        summary = (
+            f"Conservative-force audit ({backend.name}): PASSED — "
+            f"max|F + grad E| = {max_err:.5f} kcal/(mol*A) (tol={tolerance_kcal_mol_A:.4g}, "
+            f"checked {len(errs)}/{n_comp_total} components = {100.0 * frac_checked:.1f}%)."
+        )
     return ConservativeForceAuditReport(
         backend_name=backend.name,
         passed=passed,
@@ -790,6 +799,7 @@ def audit_conservative_forces(
         rms_error_kcal_mol_A=rms_err,
         tolerance_kcal_mol_A=float(tolerance_kcal_mol_A),
         summary=summary,
+        verdict=verdict,
     )
 
 

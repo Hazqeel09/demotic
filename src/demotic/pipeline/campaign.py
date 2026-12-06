@@ -35,7 +35,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable, Generator, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, ClassVar, Literal
 
@@ -128,20 +128,29 @@ def get_memory_snapshot() -> MemorySnapshot:
     )
 
 
+def _default_max_ram_gb() -> float:
+    """Derive a finite default process RSS ceiling (80% of host RAM, >= 2.0 GiB, fallback 16.0 GiB)."""
+    snap = get_memory_snapshot()
+    if snap.system_total_gb is not None and snap.system_total_gb > 0.0:
+        return round(max(2.0, 0.80 * float(snap.system_total_gb)), 2)
+    return 16.0
+
+
 @dataclass(frozen=True)
-class ResourceBudget:
+class ResourceBudget(DemoticReport):
     """Explicit compute, memory, GPU-slot, thread, and timeout ceilings for a campaign run."""
 
     max_workers: int = 2
     max_gpus: int = 1
     gpu_device_ids: tuple[str, ...] | None = None
-    max_ram_gb: float | None = None  # max allowed process RSS (GiB)
+    max_ram_gb: float | None = field(default_factory=_default_max_ram_gb)  # finite RSS ceiling (GiB)
     min_free_ram_gb: float = 1.5  # minimum host MemAvailable required before launching a stage
     device: str = "auto"
     max_gpu_mem_fraction: float | None = None
     omp_threads: int = 4
     item_timeout_s: float | None = None
     isolation: IsolationMode = "inprocess"
+    enforce_subprocess_rlimit_as: bool = False  # opt-in only: RLIMIT_AS can break CUDA virtual-address reservations
 
     def __post_init__(self) -> None:
         import math
@@ -210,20 +219,6 @@ class ResourceBudget:
                 "Free system memory or lower max_workers before resuming."
             )
         return snap
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "max_workers": self.max_workers,
-            "max_gpus": self.max_gpus,
-            "gpu_device_ids": list(self.gpu_device_ids) if self.gpu_device_ids is not None else None,
-            "max_ram_gb": self.max_ram_gb,
-            "min_free_ram_gb": self.min_free_ram_gb,
-            "device": self.device,
-            "max_gpu_mem_fraction": self.max_gpu_mem_fraction,
-            "omp_threads": self.omp_threads,
-            "item_timeout_s": self.item_timeout_s,
-            "isolation": self.isolation,
-        }
 
 
 class _GPUSlotPool:
@@ -358,7 +353,7 @@ def _run_external_command(
                 child_env[str(k)] = str(v)
 
         preexec: Callable[[], None] | None = None
-        if budget.max_ram_gb is not None and os.name == "posix":
+        if budget.enforce_subprocess_rlimit_as and budget.max_ram_gb is not None and os.name == "posix":
             limit_bytes = max(64 * 1024 * 1024, int(float(budget.max_ram_gb) * (1024**3)))
 
             def _apply_child_rlimit(_lim: int = limit_bytes) -> None:

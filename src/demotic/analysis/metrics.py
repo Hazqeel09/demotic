@@ -39,26 +39,27 @@ BONDI_VDW_RADII_A: dict[str, float] = {
 
 
 @dataclass(frozen=True)
-class ClashReport:
-    """MolProbity-style all-atom steric clash report (Word et al. 1999; Williams et al. 2018)."""
+class ClashReport(DemoticReport):
+    """MolProbity-style non-bonded steric clash report (Word et al. 1999; Williams et al. 2018)."""
 
     n_clashes: int
     clashscore: float
     max_overlap: float
     n_atoms: int
     worst_clashes: list[tuple[str, str, float]]  # (atom_i_desc, atom_j_desc, overlap_A)
+    heavy_atoms_only: bool = False
+    n_heavy_heavy_clashes: int = 0
+    n_hydrogen_involved_clashes: int = 0
 
     def to_dict(self) -> dict[str, object]:
-        return {
-            "n_clashes": self.n_clashes,
-            "clashscore": round(self.clashscore, 3),
-            "max_overlap": round(self.max_overlap, 4),
-            "n_atoms": self.n_atoms,
-            "worst_clashes": [
-                {"atom_i": a, "atom_j": b, "overlap_A": round(ov, 4)}
-                for a, b, ov in self.worst_clashes[:20]
-            ],
-        }
+        d = super().to_dict()
+        d["clashscore"] = round(self.clashscore, 3)
+        d["max_overlap"] = round(self.max_overlap, 4)
+        d["worst_clashes"] = [
+            {"atom_i": a, "atom_j": b, "overlap_A": round(ov, 4)}
+            for a, b, ov in self.worst_clashes[:20]
+        ]
+        return d
 
 
 @dataclass(frozen=True)
@@ -174,7 +175,8 @@ def _build_covalent_exclusion_csr(
     is_h = np.fromiter((e in {"H", "D"} for e in elems_list), dtype=bool, count=n)
     is_nos = np.fromiter((e in {"N", "O", "S"} for e in elems_list), dtype=bool, count=n)
 
-    pairs = cKDTree(coords).query_pairs(r=2.30, output_type="ndarray")
+    search_r = max(2.60, float(np.max(radii) * 2.0 + 0.45))
+    pairs = cKDTree(coords).query_pairs(r=search_r, output_type="ndarray")
     is_polar_h = np.zeros(n, dtype=bool)
     if len(pairs) == 0:
         return np.zeros(n + 1, dtype=np.int32), np.zeros(0, dtype=np.int32), is_polar_h
@@ -263,6 +265,36 @@ def compute_clashscore(
         ic = str(arr.ins_code[idx]).strip()
         return f"{ch}:{int(arr.res_id[idx])}{ic}:{str(arr.res_name[idx]).strip()}:{str(arr.atom_name[idx]).strip()}"
 
+    el_upper = np.array([str(e).strip().upper() for e in arr.element])
+    is_h_atom = np.isin(el_upper, ["H", "D"])
+    # Report heavy-vs-hydrogen clash breakdown across reported pairs (or full exact count via second pass when truncated)
+    if heavy_atoms_only:
+        n_hh = int(res.n_clashes)
+        n_hi = 0
+    elif len(res.clashing_pairs) >= res.n_clashes:
+        n_hi = sum(1 for i, j, _ov in res.clashing_pairs if bool(is_h_atom[i] or is_h_atom[j]))
+        n_hh = int(res.n_clashes) - n_hi
+    else:
+        # Exact heavy-heavy clash count on heavy-atom slice so breakdown is exact even when > max_report_pairs
+        hvy_mask = ~is_h_atom
+        hvy_arr = arr[hvy_mask]
+        h_indptr, h_indices, h_pol = _build_covalent_exclusion_csr(hvy_arr, max_hops=3)
+        h_vdw = assign_molprobity_radii(hvy_arr.res_name, hvy_arr.atom_name, hvy_arr.element, is_polar_h=h_pol)
+        h_acc = np.isin(hvy_arr.element, ["N", "O", "S", "n", "o", "s"]).astype(np.uint8)
+        h_res = compute_native_clashscore(
+            hvy_arr.coord,
+            h_vdw,
+            h_pol.astype(np.uint8),
+            h_acc,
+            h_indptr,
+            h_indices,
+            clash_cutoff=clash_cutoff,
+            hbond_allowance=hbond_allowance,
+            max_report_pairs=1,
+        )
+        n_hh = int(h_res.n_clashes)
+        n_hi = max(0, int(res.n_clashes) - n_hh)
+
     worst = [(_desc(i), _desc(j), ov) for i, j, ov in res.clashing_pairs]
     return ClashReport(
         n_clashes=res.n_clashes,
@@ -270,6 +302,9 @@ def compute_clashscore(
         max_overlap=res.max_overlap,
         n_atoms=len(arr),
         worst_clashes=worst,
+        heavy_atoms_only=bool(heavy_atoms_only),
+        n_heavy_heavy_clashes=n_hh,
+        n_hydrogen_involved_clashes=n_hi,
     )
 
 

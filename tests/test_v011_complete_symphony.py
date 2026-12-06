@@ -193,8 +193,18 @@ class TestComplete23LeanTheorems:
         assert c_under.verdict == "refused"
         assert c_under.metrics["min_replicates_k"] == 91
 
-        # Anytime-valid e-process crossing 1/0.05 = 20
-        c_ev = dm.certify_reliability_and_evalue(e_values=[2.0, 3.0, 4.0], alpha=Fraction(1, 20), n_peeks=3)
+        # Default (arbitrary dependence) averages dependent e-values safely rather than multiplying
+        c_ev_safe = dm.certify_reliability_and_evalue(e_values=[2.0, 3.0, 4.0], alpha=Fraction(1, 20), n_peeks=3)
+        assert c_ev_safe.metrics["anytime_valid_reject"] is False
+        assert c_ev_safe.metrics["max_e_process"] == pytest.approx(3.0)
+
+        # Conditional martingale increments crossing 1/0.05 = 20 when explicitly attested
+        c_ev = dm.certify_reliability_and_evalue(
+            e_values=[2.0, 3.0, 4.0],
+            e_values_are_conditional_increments=True,
+            alpha=Fraction(1, 20),
+            n_peeks=3,
+        )
         assert c_ev.verdict == "certified"
         assert c_ev.metrics["anytime_valid_reject"] is True
         assert c_ev.metrics["max_e_process"] == pytest.approx(24.0)

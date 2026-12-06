@@ -50,6 +50,7 @@ from demotic.core.crypto import (
     sign_dsse_envelope,
     verify_sealed_bytes,
 )
+from demotic.core.evidence import DemoticReport
 from demotic.core.provenance import ProvenanceStamp, capture_provenance
 from demotic.core.utils import atomic_write_bytes, atomic_write_json, atomic_write_text
 from demotic.theorems import TheoremCertificate, verify_theorem_certificate_provenance
@@ -412,10 +413,11 @@ def _compute_pareto_frontier_indices(
 def _collect_artifact_facts(
     obj: Any,
     prefix: str = "",
-) -> tuple[dict[str, float], dict[str, list[tuple[str, float]]]]:
-    """Collect canonical dotted paths AND bare-leaf source lists without silent overwrite."""
+) -> tuple[dict[str, float], dict[str, list[tuple[str, float]]], set[str]]:
+    """Collect canonical dotted paths, bare-leaf source lists, and exact-integer paths without silent overwrite."""
     full_facts: dict[str, float] = {}
     leaf_entries: dict[str, list[tuple[str, float]]] = {}
+    int_paths: set[str] = set()
 
     def _walk(node: Any, cur_prefix: str) -> None:
         if isinstance(node, Mapping):
@@ -426,6 +428,8 @@ def _collect_artifact_facts(
                     fv = float(v)
                     full_facts[key] = fv
                     leaf_entries.setdefault(ks, []).append((key, fv))
+                    if isinstance(v, int):
+                        int_paths.add(key)
                 elif isinstance(v, (Mapping, list, tuple)):
                     _walk(v, key)
         elif isinstance(node, (list, tuple)):
@@ -434,7 +438,7 @@ def _collect_artifact_facts(
                     _walk(v, f"{cur_prefix}[{i}]")
 
     _walk(obj, prefix)
-    return full_facts, leaf_entries
+    return full_facts, leaf_entries, int_paths
 
 
 def _audit_claims_against_data(
@@ -456,7 +460,7 @@ def _audit_claims_against_data(
             "y_max": max(ys),
             "y_mean": sum(ys) / len(ys),
         }
-    full_facts, leaf_entries = _collect_artifact_facts(data)
+    full_facts, leaf_entries, _int_paths = _collect_artifact_facts(data)
     eff_abs_tol = float(min(float(tol), 1e-6)) if abs_tol is None else float(abs_tol)
 
     failures: list[str] = []
@@ -1256,29 +1260,25 @@ def verify_minted_figure(
 
 
 @dataclass(frozen=True)
-class ClaimCheckItem:
+class ClaimCheckItem(DemoticReport):
     """Verification outcome for a single numeric claim extracted from prose or explicit claim dict."""
 
     claim_key: str
     claimed_value: float
     matched_artifact_path: str | None
     actual_value: float | None
-    status: Literal["verified", "claim_number_drifted", "claim_number_unverified", "claim_number_ambiguous"]
+    status: Literal[
+        "verified",
+        "claim_number_drifted",
+        "claim_integer_mismatch",
+        "claim_number_unverified",
+        "claim_number_ambiguous",
+    ]
     detail: str
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "claim_key": self.claim_key,
-            "claimed_value": self.claimed_value,
-            "matched_artifact_path": self.matched_artifact_path,
-            "actual_value": self.actual_value,
-            "status": self.status,
-            "detail": self.detail,
-        }
 
 
 @dataclass(frozen=True)
-class ManuscriptClaimAuditReport:
+class ManuscriptClaimAuditReport(DemoticReport):
     """Zero-hallucination reviewer-grade audit of numeric claims in prose against sealed JSON artifacts."""
 
     all_verified: bool
@@ -1289,20 +1289,8 @@ class ManuscriptClaimAuditReport:
     items: tuple[ClaimCheckItem, ...]
     summary: str
     n_ambiguous: int = 0
+    n_integer_mismatches: int = 0
     provenance: ProvenanceStamp | None = None
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "all_verified": self.all_verified,
-            "n_claims_checked": self.n_claims_checked,
-            "n_verified": self.n_verified,
-            "n_drifted": self.n_drifted,
-            "n_unverified": self.n_unverified,
-            "n_ambiguous": self.n_ambiguous,
-            "items": [it.to_dict() for it in self.items],
-            "summary": self.summary,
-            "provenance": self.provenance.to_dict() if self.provenance else None,
-        }
 
 
 # Same-line whitespace only ([ \t]*), supports equality (= / :) AND inequalities (<, <=, >, >=),
@@ -1353,28 +1341,39 @@ _NON_CLAIM_KEY_RE = re.compile(r"^(?:v\d+(?:\.\d+)*|l\d+)$", re.IGNORECASE)
 def audit_manuscript_claims(
     *,
     report_text: str | None = None,
+    report_path: str | Path | None = None,
     explicit_claims: Mapping[str, float] | None = None,
     artifacts: Mapping[str, Any] | Sequence[str | Path] = (),
     rel_tol: float = 1e-2,
     abs_tol: float | None = None,
+    strict_integers: bool = True,
 ) -> ManuscriptClaimAuditReport:
     """Audit numeric claims in a scientific report or caption against sealed Demotic/mintfig JSON artifacts.
 
-    - Tolerance is strictly relative ``rel_tol * abs(actual)`` (plus ``1e-9`` only at exact zero)
+    - Exact-integer artifact counts (``int`` in JSON, e.g. ``n_genes=500``) require **exact equality**
+      under ``=``/``:`` when ``strict_integers=True`` (default), flagging off-by-one/rounded counts as
+      ``claim_integer_mismatch`` instead of passing under ``rel_tol=1%``.
+    - Float tolerance is strictly relative ``rel_tol * abs(actual)`` (plus ``1e-9`` only at exact zero)
       when ``abs_tol is None``, or ``abs_tol + rel_tol * abs(actual)`` when explicitly supplied,
       so sub-unit values (e.g. ``p=0.0001`` vs ``0.0009``) never silently pass an absolute floor.
-    - Parses both equality (``=``, ``:``) AND inequality (``<``, ``<=``, ``>``, ``>=``) claims,
-      as well as percentage notation (``62%`` matched cleanly against ``0.62`` or ``62.0``),
-      thousands commas (``6,083``), and scientific notation (``8.77e-16``).
-    - Colliding bare leaf keys across artifacts are flagged as ``claim_number_ambiguous`` rather
-      than silently overwritten last-writer-wins; use dotted paths (e.g. ``study_results.metric``).
+    - Accepts prose directly via ``report_text`` OR from disk via ``report_path``.
     """
+    if report_text is not None and report_path is not None:
+        raise ValueError("Pass either `report_text` or `report_path`, not both.")
+    if report_path is not None:
+        rp = Path(report_path)
+        if not rp.is_file():
+            raise FileNotFoundError(f"Manuscript/report file not found: {rp}")
+        report_text = rp.read_text(encoding="utf-8")
+
     full_facts: dict[str, float] = {}
     leaf_entries: dict[str, list[tuple[str, float]]] = {}
+    int_paths: set[str] = set()
 
     if isinstance(artifacts, Mapping):
-        ff, le = _collect_artifact_facts(artifacts)
+        ff, le, ip = _collect_artifact_facts(artifacts)
         full_facts.update(ff)
+        int_paths.update(ip)
         for lk, pairs in le.items():
             leaf_entries.setdefault(lk, []).extend(pairs)
     else:
@@ -1386,8 +1385,9 @@ def audit_manuscript_claims(
             payload = json.loads(p.read_text(encoding="utf-8"))
             stem = p.stem if p.stem not in seen_stems else f"{p.parent.name}.{p.stem}"
             seen_stems.add(stem)
-            ff, le = _collect_artifact_facts(payload, stem)
+            ff, le, ip = _collect_artifact_facts(payload, stem)
             full_facts.update(ff)
+            int_paths.update(ip)
             for lk, pairs in le.items():
                 leaf_entries.setdefault(lk, []).extend(pairs)
 
@@ -1491,8 +1491,11 @@ def audit_manuscript_claims(
         # Handle percentage claims cleanly: "62%" matches 0.62 (fractional artifact) or 62.0 (percent artifact)
         cval = cval_raw / 100.0 if (is_pct and abs(aval) <= 1.0 + 1e-9 and abs(cval_raw) > 1.0) else cval_raw
         tol = _tol_for(aval)
+        is_exact_int_claim = strict_integers and (mpath in int_paths) and (not is_pct) and (op_raw in ("=", ":"))
 
-        if op_raw in ("=", ":"):
+        if is_exact_int_claim:
+            passed = abs(cval - aval) <= 1e-12
+        elif op_raw in ("=", ":"):
             passed = abs(cval - aval) <= tol
         elif op_raw == "<":
             passed = aval < cval + 1e-15
@@ -1513,7 +1516,25 @@ def audit_manuscript_claims(
                     matched_artifact_path=mpath,
                     actual_value=aval,
                     status="verified",
-                    detail=f"{key} {op_raw} {cval} matches sealed `{mpath}`={aval:.6g} (tol={tol:.4g}).",
+                    detail=(
+                        f"{key} {op_raw} {int(round(cval))} exactly matches sealed integer `{mpath}`={int(round(aval))}."
+                        if is_exact_int_claim
+                        else f"{key} {op_raw} {cval} matches sealed `{mpath}`={aval:.6g} (tol={tol:.4g})."
+                    ),
+                )
+            )
+        elif is_exact_int_claim:
+            checked.append(
+                ClaimCheckItem(
+                    claim_key=key,
+                    claimed_value=cval,
+                    matched_artifact_path=mpath,
+                    actual_value=aval,
+                    status="claim_integer_mismatch",
+                    detail=(
+                        f"INTEGER MISMATCH: claimed {key} {op_raw} {cval:g} vs exact integer "
+                        f"`{mpath}`={int(round(aval))} (exact match required for integer counts)."
+                    ),
                 )
             )
         else:
@@ -1530,12 +1551,14 @@ def audit_manuscript_claims(
 
     n_ver = sum(1 for x in checked if x.status == "verified")
     n_drift = sum(1 for x in checked if x.status == "claim_number_drifted")
+    n_int_mm = sum(1 for x in checked if x.status == "claim_integer_mismatch")
     n_unver = sum(1 for x in checked if x.status == "claim_number_unverified")
     n_ambig = sum(1 for x in checked if x.status == "claim_number_ambiguous")
-    ok = (n_drift == 0) and (n_unver == 0) and (n_ambig == 0)
+    ok = (n_drift == 0) and (n_int_mm == 0) and (n_unver == 0) and (n_ambig == 0)
     summary = (
         f"Manuscript claim audit {'PASSED' if ok else 'FAILED'}: "
-        f"{n_ver}/{len(checked)} verified, {n_drift} drifted, {n_unver} unverified, {n_ambig} ambiguous."
+        f"{n_ver}/{len(checked)} verified, {n_drift} drifted, {n_int_mm} integer_mismatch, "
+        f"{n_unver} unverified, {n_ambig} ambiguous."
     )
     return ManuscriptClaimAuditReport(
         all_verified=ok,
@@ -1544,6 +1567,7 @@ def audit_manuscript_claims(
         n_drifted=n_drift,
         n_unverified=n_unver,
         n_ambiguous=n_ambig,
+        n_integer_mismatches=n_int_mm,
         items=tuple(checked),
         summary=summary,
         provenance=capture_provenance(

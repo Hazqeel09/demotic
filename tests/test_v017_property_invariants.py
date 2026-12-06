@@ -152,7 +152,14 @@ class TestScientificValidityProperties:
         arr_u = ubq_pose.to_atom_array()
         zs = np.array([ELEMENT_TO_Z.get(str(el).strip().upper(), 6) for el in arr_u.element], dtype=np.int64)
         xyz = np.asarray(arr_u.coord, dtype=np.float64)
-        audit = audit_conservative_forces(backend, zs, xyz, max_atoms_to_check=8, seed=42)
+        # Low coverage (8/1231 = 0.65% < 5% floor) refuses to claim full-protein certification
+        audit_low = audit_conservative_forces(backend, zs, xyz, max_atoms_to_check=8, seed=42)
+        assert audit_low.verdict == "underpowered_audit"
+        assert audit_low.passed is False
+        assert audit_low.max_abs_error_kcal_mol_A < 1e-5
+        # Adequately covered sub-structure (>= 5% coverage) passes cleanly
+        audit = audit_conservative_forces(backend, zs[:120], xyz[:120], max_atoms_to_check=8, seed=42)
+        assert audit.verdict == "passed"
         assert audit.passed is True
         assert audit.max_abs_error_kcal_mol_A < 1e-5
 
