@@ -18,6 +18,7 @@ from demotic.core.provenance import _package_version
 from demotic.core.utils import sanitize_json_value
 
 MCP_PROTOCOL_VERSION = "2025-03-26"
+MAX_MCP_MESSAGE_BYTES = 16 * 1024 * 1024  # 16 MiB stdin line cap (anti-DoS)
 
 
 def _sanitize_json(obj: Any) -> Any:
@@ -79,7 +80,7 @@ class DemoticMCPServer:
                     },
                     "serverInfo": {
                         "name": "demotic",
-                        "version": _package_version("demotic", "0.16.0"),
+                        "version": _package_version("demotic", "0.17.0"),
                     },
                 }
             elif method == "ping":
@@ -170,17 +171,40 @@ class DemoticMCPServer:
         self,
         in_stream: TextIO | None = None,
         out_stream: TextIO | None = None,
+        *,
+        max_message_bytes: int = MAX_MCP_MESSAGE_BYTES,
     ) -> None:
         """Serve newline-delimited JSON-RPC 2.0 MCP requests over stdio until EOF.
 
-        Redirects any stray ``sys.stdout`` prints from third-party libraries to
-        ``sys.stderr`` so the MCP JSON-RPC transport stream is never corrupted.
+        Enforces ``max_message_bytes`` per JSON-RPC message line (preventing unbounded
+        memory buffering DoS) and redirects stray third-party stdout to stderr.
         """
         reader = in_stream if in_stream is not None else sys.stdin
         writer = out_stream if out_stream is not None else sys.stdout
+        limit = max(1024, int(max_message_bytes))
 
         with contextlib.redirect_stdout(sys.stderr):
-            for raw_line in reader:
+            while True:
+                raw_line = reader.readline(limit + 1)
+                if not raw_line:
+                    break
+                if len(raw_line) > limit and not raw_line.endswith("\n"):
+                    # Drain the remainder of the oversized line without buffering it in memory
+                    while True:
+                        chunk = reader.readline(limit)
+                        if not chunk or chunk.endswith("\n"):
+                            break
+                    err = {
+                        "jsonrpc": "2.0",
+                        "id": None,
+                        "error": {
+                            "code": -32600,
+                            "message": f"Invalid Request: message exceeds max_message_bytes ({limit}).",
+                        },
+                    }
+                    writer.write(_dumps_strict(err) + "\n")
+                    writer.flush()
+                    continue
                 line = raw_line.strip()
                 if not line:
                     continue

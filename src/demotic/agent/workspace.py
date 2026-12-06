@@ -7,7 +7,11 @@ experiment provenance DAG with SHA-256 coordinate checksums.
 
 from __future__ import annotations
 
+import io
 import json
+import os
+import shutil
+import tempfile
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -49,14 +53,35 @@ class LedgerEntry:
 
 
 class AgentWorkspace:
-    """In-memory handle registry + provenance ledger enabling safe multi-turn agentic workflows."""
+    """In-memory handle registry + provenance ledger enabling safe, optionally sandboxed agentic workflows."""
 
-    def __init__(self, *, default_device: str = "auto") -> None:
+    def __init__(
+        self,
+        *,
+        default_device: str = "auto",
+        sandbox_root: str | Path | None = None,
+    ) -> None:
         self.default_device = default_device
+        env_sandbox = os.environ.get("DEMOTIC_SANDBOX_ROOT", "").strip()
+        raw_root = sandbox_root if sandbox_root is not None else (env_sandbox or None)
+        self.sandbox_root: Path | None = Path(raw_root).resolve() if raw_root is not None else None
         self._poses: dict[str, Pose] = {}
         self._predictions: dict[str, PredictedComplex] = {}
         self._ledger: list[LedgerEntry] = []
         self._counter = 0
+
+    def resolve_path(self, path: str | Path, *, label: str = "path") -> Path:
+        """Resolve ``path`` and enforce strict ``sandbox_root`` containment when configured."""
+        raw = Path(path)
+        if self.sandbox_root is None:
+            return raw
+        candidate = (self.sandbox_root / raw) if not raw.is_absolute() else raw
+        resolved = candidate.resolve()
+        if not resolved.is_relative_to(self.sandbox_root):
+            raise PermissionError(
+                f"Sandbox containment blocked {label}={str(path)!r}: resolves outside sandbox_root={self.sandbox_root}."
+            )
+        return resolved
 
     def _allocate_id(self, preferred: str | None = None) -> str:
         if preferred:
@@ -165,65 +190,97 @@ class AgentWorkspace:
     def export_ledger(self, path: str | Path) -> Path:
         from demotic.core.utils import atomic_write_json
 
-        return atomic_write_json(path, self.ledger())
+        target = self.resolve_path(path, label="ledger_path")
+        return atomic_write_json(target, self.ledger())
 
     def save_snapshot(self, directory: str | Path) -> Path:
-        """Persist the entire workspace (all Poses, ligands, PredictedComplex arrays, and SHA-256 ledger) atomically."""
+        """Persist the entire workspace (Poses, ligands, confidence arrays, ledger) atomically as a directory unit."""
         import numpy as np
 
-        from demotic.core.utils import atomic_write_json
+        from demotic.core.utils import atomic_write_bytes, atomic_write_json
 
-        snap_dir = Path(directory)
-        poses_dir = snap_dir / "poses"
-        preds_dir = snap_dir / "predictions"
-        poses_dir.mkdir(parents=True, exist_ok=True)
-        preds_dir.mkdir(parents=True, exist_ok=True)
+        snap_dir = self.resolve_path(directory, label="snapshot_directory")
+        snap_dir.parent.mkdir(parents=True, exist_ok=True)
 
-        pose_manifest: list[dict[str, object]] = []
-        for pid, pose in self._poses.items():
-            has_ligs = len(pose.ligand_residues) > 0
-            # Use mmCIF for ligand-bearing poses so chemical bond orders/CCD codes survive round-trip!
-            ext = "cif" if has_ligs else "pdb"
-            struct_path = poses_dir / f"{pid}.{ext}"
-            pose.save(struct_path)
-            entry_meta: dict[str, object] = {
-                "pose_id": pid,
-                "structure_file": f"poses/{pid}.{ext}",
-                "has_ligands": has_ligs,
-                "sha256": hash_pose(pose),
-                "has_prediction": pid in self._predictions,
-            }
-            if pid in self._predictions:
-                pred = self._predictions[pid]
-                npz_path = preds_dir / f"{pid}.npz"
-                arrays: dict[str, Any] = {}
-                if pred.pae is not None:
-                    arrays["pae"] = pred.pae
-                if pred.plddt is not None:
-                    arrays["plddt"] = pred.plddt
-                if arrays:
-                    np.savez_compressed(npz_path, **arrays)
-                pred_meta = {
-                    "source": pred.source,
-                    "iptm": pred.iptm,
-                    "ptm": pred.ptm,
-                    "confidence_score": pred.confidence_score,
-                    "chain_pair_iptm": pred.chain_pair_iptm,
-                    "metadata": pred.metadata,
-                    "has_arrays": bool(arrays),
+        # Stage entire snapshot in a sibling temp directory so crashes never leave half-written
+        # pose files under a stale manifest and dropped poses never leave orphaned files behind!
+        stage_dir = Path(tempfile.mkdtemp(prefix=f".{snap_dir.name}.stage.", dir=str(snap_dir.parent)))
+        try:
+            poses_dir = stage_dir / "poses"
+            preds_dir = stage_dir / "predictions"
+            poses_dir.mkdir(parents=True, exist_ok=True)
+            preds_dir.mkdir(parents=True, exist_ok=True)
+
+            pose_manifest: list[dict[str, object]] = []
+            for pid, pose in self._poses.items():
+                has_ligs = len(pose.ligand_residues) > 0
+                # Use mmCIF for ligand-bearing poses so chemical bond orders/CCD codes survive round-trip!
+                ext = "cif" if has_ligs else "pdb"
+                struct_path = poses_dir / f"{pid}.{ext}"
+                pose.save(struct_path)
+                # Hash the persisted file directly so load_snapshot can verify exact round-trip integrity
+                from demotic.core.provenance import hash_file
+
+                entry_meta: dict[str, object] = {
+                    "pose_id": pid,
+                    "structure_file": f"poses/{pid}.{ext}",
+                    "has_ligands": has_ligs,
+                    "sha256": hash_pose(pose),
+                    "file_sha256": hash_file(struct_path, length=None),
+                    "has_prediction": pid in self._predictions,
                 }
-                atomic_write_json(preds_dir / f"{pid}.json", pred_meta)
-            pose_manifest.append(entry_meta)
+                if pid in self._predictions:
+                    pred = self._predictions[pid]
+                    npz_path = preds_dir / f"{pid}.npz"
+                    arrays: dict[str, Any] = {}
+                    if pred.pae is not None:
+                        arrays["pae"] = pred.pae
+                    if pred.plddt is not None:
+                        arrays["plddt"] = pred.plddt
+                    if arrays:
+                        buf = io.BytesIO()
+                        np.savez_compressed(buf, **arrays)
+                        atomic_write_bytes(npz_path, buf.getvalue())
+                    pred_meta = {
+                        "source": pred.source,
+                        "iptm": pred.iptm,
+                        "ptm": pred.ptm,
+                        "confidence_score": pred.confidence_score,
+                        "chain_pair_iptm": pred.chain_pair_iptm,
+                        "metadata": pred.metadata,
+                        "has_arrays": bool(arrays),
+                    }
+                    atomic_write_json(preds_dir / f"{pid}.json", pred_meta)
+                pose_manifest.append(entry_meta)
 
-        manifest = {
-            "schema_version": 2,
-            "default_device": str(self.default_device),
-            "counter": self._counter,
-            "poses": pose_manifest,
-            "ledger": self.ledger(),
-        }
-        atomic_write_json(snap_dir / "workspace.json", manifest)
-        return snap_dir
+            manifest = {
+                "schema_version": 2,
+                "default_device": str(self.default_device),
+                "counter": self._counter,
+                "poses": pose_manifest,
+                "ledger": self.ledger(),
+            }
+            atomic_write_json(stage_dir / "workspace.json", manifest)
+
+            # Atomic directory swap (safe backup swap if snap_dir already exists)
+            if snap_dir.exists():
+                backup_dir = Path(
+                    tempfile.mkdtemp(prefix=f".{snap_dir.name}.old.", dir=str(snap_dir.parent))
+                )
+                backup_dir.rmdir()
+                os.replace(snap_dir, backup_dir)
+                try:
+                    os.replace(stage_dir, snap_dir)
+                except Exception:
+                    os.replace(backup_dir, snap_dir)
+                    raise
+                shutil.rmtree(backup_dir, ignore_errors=True)
+            else:
+                os.replace(stage_dir, snap_dir)
+            return snap_dir
+        except Exception:
+            shutil.rmtree(stage_dir, ignore_errors=True)
+            raise
 
     @classmethod
     def load_snapshot(
@@ -231,38 +288,76 @@ class AgentWorkspace:
         directory: str | Path,
         *,
         device: str | None = None,
+        sandbox_root: str | Path | None = None,
+        verify_hashes: bool = True,
     ) -> AgentWorkspace:
-        """Restore a durable ``AgentWorkspace`` snapshot (poses, ligands, confidence arrays & provenance DAG)."""
+        """Restore a durable ``AgentWorkspace`` snapshot with strict path containment and SHA-256 verification."""
         import numpy as np
 
-        snap_dir = Path(directory)
+        from demotic.core.provenance import hash_file
+
+        ws_probe = cls(default_device=device or "auto", sandbox_root=sandbox_root)
+        snap_dir = ws_probe.resolve_path(directory, label="snapshot_directory").resolve()
         manifest_path = snap_dir / "workspace.json"
         if not manifest_path.is_file():
             raise FileNotFoundError(f"Workspace snapshot manifest not found: {manifest_path}")
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         dev = device if device is not None else manifest.get("default_device", "auto")
-        ws = cls(default_device=dev)
+        ws = cls(default_device=dev, sandbox_root=sandbox_root)
         ws._counter = int(manifest.get("counter", 0))
+
+        def _contained_snap_path(rel_str: str, label: str) -> Path:
+            p = Path(rel_str)
+            if p.is_absolute():
+                raise ValueError(f"Absolute path blocked in snapshot {label}: {rel_str!r}")
+            resolved = (snap_dir / p).resolve()
+            if not resolved.is_relative_to(snap_dir):
+                raise ValueError(
+                    f"Path traversal blocked in snapshot {label}: {rel_str!r} escapes {snap_dir}."
+                )
+            return resolved
 
         for row in manifest.get("poses", []):
             pid = str(row["pose_id"])
-            struct_path = snap_dir / str(row["structure_file"])
+            if "/" in pid or "\\" in pid or ".." in pid:
+                raise ValueError(f"Unsafe pose_id in snapshot manifest: {pid!r}")
+            struct_path = _contained_snap_path(str(row["structure_file"]), "structure_file")
+            if not struct_path.is_file():
+                raise FileNotFoundError(f"Snapshot structure file missing: {struct_path}")
+            if verify_hashes:
+                exp_file_sha = row.get("file_sha256")
+                if isinstance(exp_file_sha, str) and len(exp_file_sha) == 64:
+                    act_file_sha = hash_file(struct_path, length=None)
+                    if act_file_sha != exp_file_sha:
+                        raise ValueError(
+                            f"Snapshot tamper detected for pose {pid!r}: file_sha256 mismatch "
+                            f"(expected {exp_file_sha[:12]}, got {act_file_sha[:12]})."
+                        )
             has_ligs = bool(row.get("has_ligands", False))
             pose = Pose.from_file(
                 struct_path,
                 device=dev,
                 prepare_ligands=has_ligs,
+                no_opt_h=not has_ligs,
                 name=pid,
             )
+            if verify_hashes and not row.get("file_sha256") and row.get("sha256"):
+                exp_pose_sha = str(row["sha256"])
+                act_pose_sha = hash_pose(pose)
+                if act_pose_sha != exp_pose_sha:
+                    raise ValueError(
+                        f"Snapshot tamper detected for pose {pid!r}: pose sha256 mismatch "
+                        f"(expected {exp_pose_sha}, got {act_pose_sha})."
+                    )
             ws._poses[pid] = pose
             if row.get("has_prediction"):
-                pmeta_path = snap_dir / "predictions" / f"{pid}.json"
+                pmeta_path = _contained_snap_path(f"predictions/{pid}.json", "prediction_meta")
                 pmeta = json.loads(pmeta_path.read_text(encoding="utf-8"))
                 pae = None
                 plddt = None
-                npz_path = snap_dir / "predictions" / f"{pid}.npz"
+                npz_path = _contained_snap_path(f"predictions/{pid}.npz", "prediction_npz")
                 if pmeta.get("has_arrays") and npz_path.is_file():
-                    data = np.load(npz_path)
+                    data = np.load(npz_path, allow_pickle=False)
                     if "pae" in data:
                         pae = data["pae"]
                     if "plddt" in data:

@@ -236,23 +236,45 @@ def sanitize_json_value(obj: Any) -> Any:
     return obj
 
 
-def atomic_write_text(path: str | Path, content: str, *, encoding: str = "utf-8") -> Path:
-    """Crash-safe atomic text file write via temporary sibling + ``fsync`` + ``os.replace``."""
+def _fsync_parent_dir(parent: Path) -> None:
+    """Best-effort POSIX directory fsync so atomic os.replace survives power loss."""
+    if not hasattr(os, "O_DIRECTORY"):
+        return
+    try:
+        dir_fd = os.open(str(parent), os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        return
+    try:
+        os.fsync(dir_fd)
+    except OSError:
+        pass
+    finally:
+        os.close(dir_fd)
+
+
+def atomic_write_bytes(path: str | Path, data: bytes) -> Path:
+    """Crash-safe atomic binary file write via temporary sibling + ``fsync`` + ``os.replace`` + dir fsync."""
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent))
     tmp_path = Path(tmp_name)
     try:
-        with os.fdopen(fd, "w", encoding=encoding) as fh:
-            fh.write(content)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp_path, target)
+        _fsync_parent_dir(target.parent)
     except Exception:
         if tmp_path.exists():
             tmp_path.unlink(missing_ok=True)
         raise
     return target
+
+
+def atomic_write_text(path: str | Path, content: str, *, encoding: str = "utf-8") -> Path:
+    """Crash-safe atomic text file write via temporary sibling + ``fsync`` + ``os.replace`` + dir fsync."""
+    return atomic_write_bytes(path, content.encode(encoding))
 
 
 def atomic_write_json(path: str | Path, payload: Any, *, indent: int = 2) -> Path:

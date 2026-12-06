@@ -458,7 +458,7 @@ def load_confidence_arrays(
     plddt: np.ndarray | None = None
 
     if p.suffix.lower() == ".npz":
-        data = np.load(p)
+        data = np.load(p, allow_pickle=False)
         if "pae" in data:
             pae = np.asarray(data["pae"], dtype=np.float64)
         elif "predicted_aligned_error" in data:
@@ -486,7 +486,7 @@ def load_confidence_arrays(
         if not pp.is_file():
             raise FileNotFoundError(f"pLDDT file not found: {pp}")
         if pp.suffix.lower() == ".npz":
-            pdata = np.load(pp)
+            pdata = np.load(pp, allow_pickle=False)
             plddt = np.asarray(pdata["plddt"], dtype=np.float64)
         else:
             with pp.open("r", encoding="utf-8") as fh:

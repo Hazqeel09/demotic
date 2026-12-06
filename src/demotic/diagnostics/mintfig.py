@@ -29,6 +29,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import html
+import io
 import json
 import math
 import re
@@ -39,8 +40,29 @@ from typing import Any, Literal
 
 from PIL import Image, ImageDraw, ImageFont
 
+from demotic.core.crypto import (
+    IntegrityMode,
+    canonical_json_bytes,
+    seal_bytes,
+    verify_sealed_bytes,
+)
 from demotic.core.provenance import ProvenanceStamp, capture_provenance
-from demotic.core.utils import atomic_write_json, atomic_write_text
+from demotic.core.utils import atomic_write_bytes, atomic_write_json, atomic_write_text
+
+_SAFE_FIGURE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+
+
+def _validate_figure_id(figure_id: str) -> str:
+    """Reject path traversal, slashes, or invalid characters in figure_id."""
+    if not isinstance(figure_id, str) or not figure_id.strip():
+        raise ValueError("figure_id must be non-empty.")
+    fid = figure_id.strip()
+    if ".." in fid or "/" in fid or "\\" in fid or _SAFE_FIGURE_ID_RE.match(fid) is None:
+        raise ValueError(
+            f"Unsafe figure_id {figure_id!r}: must match ^[A-Za-z0-9][A-Za-z0-9_.-]{{0,127}}$ "
+            "and must not contain '/', '\\', or '..'."
+        )
+    return fid
 
 FigureKind = Literal[
     "pareto_front",
@@ -176,6 +198,8 @@ class MintedFigureReport:
     n_points_plotted: int
     n_claims_verified: int
     summary: str
+    integrity_mode: IntegrityMode = "integrity_only_unkeyed_sha256"
+    sidecar_hmac_sha256: str | None = None
     provenance: ProvenanceStamp | None = None
 
     def to_dict(self) -> dict[str, object]:
@@ -191,6 +215,8 @@ class MintedFigureReport:
             "png_sha256": self.png_sha256,
             "source_data_sha256": self.source_data_sha256,
             "sidecar_sha256": self.sidecar_sha256,
+            "integrity_mode": self.integrity_mode,
+            "sidecar_hmac_sha256": self.sidecar_hmac_sha256,
             "n_points_plotted": self.n_points_plotted,
             "n_claims_verified": self.n_claims_verified,
             "summary": self.summary,
@@ -200,7 +226,7 @@ class MintedFigureReport:
 
 @dataclass(frozen=True)
 class FigureVerificationReport:
-    """Independent cryptographic & claim-vs-data audit of a minted publication figure."""
+    """Independent integrity & claim-vs-data audit of a minted publication figure."""
 
     sidecar_path: str
     verified: bool
@@ -210,11 +236,13 @@ class FigureVerificationReport:
     claims_ok: bool
     failed_checks: tuple[str, ...]
     summary: str
+    integrity_mode: IntegrityMode = "integrity_only_unkeyed_sha256"
 
     def to_dict(self) -> dict[str, object]:
         return {
             "sidecar_path": self.sidecar_path,
             "verified": self.verified,
+            "integrity_mode": self.integrity_mode,
             "svg_hash_ok": self.svg_hash_ok,
             "png_hash_ok": self.png_hash_ok,
             "source_hash_ok": self.source_hash_ok,
@@ -754,10 +782,10 @@ def mint_publication_figure(
     caption_claims: Mapping[str, float] | None = None,
     claim_tolerance: float = 1e-3,
     source_artifact_path: str | Path | None = None,
+    signing_key: str | bytes | None = None,
 ) -> MintedFigureReport:
-    """Mint a journal-grade SVG + PNG figure cryptographically bound to source data & verified claims."""
-    if not figure_id or not figure_id.strip():
-        raise ValueError("figure_id must be non-empty.")
+    """Mint a journal-grade SVG + PNG figure bound to source data & verified claims (optional HMAC-SHA256)."""
+    figure_id = _validate_figure_id(figure_id)
     if journal_style not in JOURNAL_DIMENSIONS_PX:
         raise ValueError(f"Unknown journal_style {journal_style!r}; valid: {sorted(JOURNAL_DIMENSIONS_PX)}.")
 
@@ -794,11 +822,16 @@ def mint_publication_figure(
         pareto_directions=pareto_dirs,
     )
 
-    svg_path = out / f"{figure_id}.svg"
-    png_path = out / f"{figure_id}.png"
-    sidecar_path = out / f"{figure_id}.mint.json"
+    out_root = out.resolve()
+    svg_path = (out / f"{figure_id}.svg").resolve()
+    png_path = (out / f"{figure_id}.png").resolve()
+    sidecar_path = (out / f"{figure_id}.mint.json").resolve()
+    if not (svg_path.is_relative_to(out_root) and png_path.is_relative_to(out_root) and sidecar_path.is_relative_to(out_root)):
+        raise ValueError(f"Path traversal blocked for figure_id={figure_id!r}.")
     atomic_write_text(svg_path, svg_text)
-    img.save(png_path, format="PNG")
+    png_buf = io.BytesIO()
+    img.save(png_buf, format="PNG")
+    atomic_write_bytes(png_path, png_buf.getvalue())
 
     svg_sha = _sha256_bytes(svg_path.read_bytes())
     png_sha = _sha256_bytes(png_path.read_bytes())
@@ -820,13 +853,17 @@ def mint_publication_figure(
         "caption_claims": claims_map,
         "claim_tolerance": float(claim_tolerance),
     }
-    sidecar_sha = _sha256_json(sidecar_core)
+    sidecar_bytes = canonical_json_bytes(sidecar_core)
+    sidecar_sha, sidecar_hmac, integrity_mode = seal_bytes(sidecar_bytes, signing_key=signing_key)
     sidecar_full = dict(sidecar_core)
     sidecar_full["sidecar_sha256"] = sidecar_sha
+    sidecar_full["integrity_mode"] = integrity_mode
+    if sidecar_hmac is not None:
+        sidecar_full["sidecar_hmac_sha256"] = sidecar_hmac
     atomic_write_json(sidecar_path, sidecar_full)
 
     summary = (
-        f"Minted proof-carrying figure `{figure_id}` ({kind}, {journal_style}): "
+        f"Minted figure `{figure_id}` ({kind}, {journal_style}, {integrity_mode}): "
         f"{len(xs)} points, {len(claims_map)} caption claim(s) verified, "
         f"source_sha256={source_sha[:12]}, svg_sha256={svg_sha[:12]}."
     )
@@ -844,6 +881,8 @@ def mint_publication_figure(
         n_points_plotted=len(xs),
         n_claims_verified=len(claims_map),
         summary=summary,
+        integrity_mode=integrity_mode,
+        sidecar_hmac_sha256=sidecar_hmac,
         provenance=capture_provenance(
             input_sha256=source_sha[:16],
             parameters={"figure_id": figure_id, "kind": kind, "journal_style": journal_style},
@@ -865,14 +904,10 @@ def seal_publication_figure(
     caption_claims: Mapping[str, float] | None = None,
     claim_tolerance: float = 1e-3,
     source_artifact_path: str | Path | None = None,
+    signing_key: str | bytes | None = None,
 ) -> MintedFigureReport:
-    """Cryptographically seal an externally rendered figure (e.g. matplotlib SVG/PNG) into a ``*.mint.json`` sidecar.
-
-    Enables multi-panel custom figures to receive the exact same 4-hash ``demotic.mintfig.v1``
-    provenance binding and caption-claim audit verified by ``verify_minted_figure``.
-    """
-    if not figure_id or not figure_id.strip():
-        raise ValueError("figure_id must be non-empty.")
+    """Seal an externally rendered figure (e.g. matplotlib SVG/PNG) into a ``*.mint.json`` sidecar."""
+    figure_id = _validate_figure_id(figure_id)
     if svg_path is None and png_path is None:
         raise ValueError("seal_publication_figure requires at least one of svg_path or png_path.")
 
@@ -895,13 +930,16 @@ def seal_publication_figure(
     png_sha = _sha256_bytes(png_p.read_bytes()) if png_p is not None else ""
     source_sha = _sha256_json(dict(data))
 
-    def _rel_or_str(p: Path | None) -> str | None:
+    def _rel_inside(p: Path | None) -> str | None:
         if p is None:
             return None
         try:
             return str(p.resolve().relative_to(sidecar_p.parent.resolve()))
-        except ValueError:
-            return str(p.resolve())
+        except ValueError as exc:
+            raise ValueError(
+                f"Sealed figure file {p} must reside inside sidecar directory {sidecar_p.parent} "
+                "to prevent arbitrary path references."
+            ) from exc
 
     sidecar_core: dict[str, Any] = {
         "schema_version": MINTFIG_SCHEMA_VERSION,
@@ -910,8 +948,8 @@ def seal_publication_figure(
         "journal_style": journal_style,
         "title": title or figure_id,
         "subtitle": subtitle,
-        "svg_filename": _rel_or_str(svg_p),
-        "png_filename": _rel_or_str(png_p),
+        "svg_filename": _rel_inside(svg_p),
+        "png_filename": _rel_inside(png_p),
         "svg_sha256": svg_sha,
         "png_sha256": png_sha,
         "source_data_sha256": source_sha,
@@ -921,13 +959,17 @@ def seal_publication_figure(
         "caption_claims": claims_map,
         "claim_tolerance": float(claim_tolerance),
     }
-    sidecar_sha = _sha256_json(sidecar_core)
+    sidecar_bytes = canonical_json_bytes(sidecar_core)
+    sidecar_sha, sidecar_hmac, integrity_mode = seal_bytes(sidecar_bytes, signing_key=signing_key)
     sidecar_full = dict(sidecar_core)
     sidecar_full["sidecar_sha256"] = sidecar_sha
+    sidecar_full["integrity_mode"] = integrity_mode
+    if sidecar_hmac is not None:
+        sidecar_full["sidecar_hmac_sha256"] = sidecar_hmac
     atomic_write_json(sidecar_p, sidecar_full)
 
     summary = (
-        f"Sealed custom figure `{figure_id}` ({kind}): {len(claims_map)} caption claim(s) verified, "
+        f"Sealed custom figure `{figure_id}` ({kind}, {integrity_mode}): {len(claims_map)} caption claim(s) verified, "
         f"source_sha256={source_sha[:12]}, sidecar_sha256={sidecar_sha[:12]}."
     )
     return MintedFigureReport(
@@ -944,6 +986,8 @@ def seal_publication_figure(
         n_points_plotted=0,
         n_claims_verified=len(claims_map),
         summary=summary,
+        integrity_mode=integrity_mode,
+        sidecar_hmac_sha256=sidecar_hmac,
         provenance=capture_provenance(
             input_sha256=source_sha[:16],
             parameters={"figure_id": figure_id, "kind": kind, "sealed_external": True},
@@ -951,8 +995,13 @@ def seal_publication_figure(
     )
 
 
-def verify_minted_figure(sidecar_path: str | Path) -> FigureVerificationReport:
-    """Independently re-hash SVG/PNG/source data and re-audit every numeric claim in a minted/sealed figure."""
+def verify_minted_figure(
+    sidecar_path: str | Path,
+    *,
+    signing_key: str | bytes | None = None,
+    require_authenticated: bool = False,
+) -> FigureVerificationReport:
+    """Independently re-hash SVG/PNG/source data, verify optional/required HMAC-SHA256, and re-audit claims."""
     sp = Path(sidecar_path)
     if not sp.is_file():
         raise FileNotFoundError(f"Minted figure sidecar not found: {sp}")
@@ -960,32 +1009,62 @@ def verify_minted_figure(sidecar_path: str | Path) -> FigureVerificationReport:
     failures: list[str] = []
 
     expected_sidecar_sha = str(raw.get("sidecar_sha256", ""))
-    core = {k: v for k, v in raw.items() if k != "sidecar_sha256"}
-    if _sha256_json(core) != expected_sidecar_sha:
-        failures.append("sidecar_sha256 mismatch (sidecar JSON tampered).")
+    expected_hmac = raw.get("sidecar_hmac_sha256")
+    core = {
+        k: v
+        for k, v in raw.items()
+        if k not in ("sidecar_sha256", "sidecar_hmac_sha256", "integrity_mode")
+    }
+    seal_ok, integrity_mode, seal_err = verify_sealed_bytes(
+        canonical_json_bytes(core),
+        expected_sha256=expected_sidecar_sha,
+        expected_hmac=str(expected_hmac) if expected_hmac is not None else None,
+        signing_key=signing_key,
+        require_authenticated=require_authenticated,
+    )
+    if not seal_ok:
+        failures.append(f"Sidecar seal verification failed: {seal_err}")
 
-    def _resolve_art(fname: Any) -> Path | None:
+    base_dir = sp.parent.resolve()
+
+    def _resolve_art(fname: Any, label: str) -> Path | None:
         if not fname:
             return None
-        fp = Path(str(fname))
-        return fp if fp.is_absolute() else (sp.parent / fp)
+        s = str(fname)
+        fp = Path(s)
+        if fp.is_absolute():
+            failures.append(f"Absolute path blocked in sidecar {label}: {s!r}")
+            return None
+        resolved = (base_dir / fp).resolve()
+        if not resolved.is_relative_to(base_dir):
+            failures.append(f"Path traversal blocked in sidecar {label}: {s!r}")
+            return None
+        return resolved
 
-    svg_p = _resolve_art(raw.get("svg_filename"))
-    png_p = _resolve_art(raw.get("png_filename"))
-    if svg_p is None and png_p is None:
+    svg_p = _resolve_art(raw.get("svg_filename"), "svg_filename")
+    png_p = _resolve_art(raw.get("png_filename"), "png_filename")
+    if svg_p is None and png_p is None and not failures:
         failures.append("Sidecar specifies neither svg_filename nor png_filename.")
 
-    if svg_p is not None:
-        svg_ok = svg_p.is_file() and (_sha256_bytes(svg_p.read_bytes()) == str(raw.get("svg_sha256", "")))
+    if raw.get("svg_filename"):
+        svg_ok = (
+            svg_p is not None
+            and svg_p.is_file()
+            and (_sha256_bytes(svg_p.read_bytes()) == str(raw.get("svg_sha256", "")))
+        )
         if not svg_ok:
-            failures.append(f"SVG missing or SHA-256 mismatch: {svg_p.name}")
+            failures.append(f"SVG missing, blocked, or SHA-256 mismatch: {raw.get('svg_filename')}")
     else:
         svg_ok = True
 
-    if png_p is not None:
-        png_ok = png_p.is_file() and (_sha256_bytes(png_p.read_bytes()) == str(raw.get("png_sha256", "")))
+    if raw.get("png_filename"):
+        png_ok = (
+            png_p is not None
+            and png_p.is_file()
+            and (_sha256_bytes(png_p.read_bytes()) == str(raw.get("png_sha256", "")))
+        )
         if not png_ok:
-            failures.append(f"PNG missing or SHA-256 mismatch: {png_p.name}")
+            failures.append(f"PNG missing, blocked, or SHA-256 mismatch: {raw.get('png_filename')}")
     else:
         png_ok = True
 
@@ -1017,10 +1096,11 @@ def verify_minted_figure(sidecar_path: str | Path) -> FigureVerificationReport:
         source_hash_ok=source_ok,
         claims_ok=claims_ok,
         failed_checks=tuple(failures),
+        integrity_mode=integrity_mode,
         summary=(
-            f"Minted figure `{sp.name}` VERIFIED (SVG + PNG + source SHA-256 + {len(claims_map)} claims intact)."
+            f"Minted figure `{sp.name}` VERIFIED ({integrity_mode}; {len(claims_map)} claims intact)."
             if verified
-            else f"Minted figure `{sp.name}` VERIFICATION FAILED: {'; '.join(failures)}"
+            else f"Minted figure `{sp.name}` VERIFICATION FAILED ({integrity_mode}): {'; '.join(failures)}"
         ),
     )
 

@@ -27,6 +27,33 @@ from demotic.types import CANONICAL_AA3, WATER_RESNAMES
 StructureFormat = Literal["pdb", "cif"]
 
 _GZIP_MAGIC = b"\x1f\x8b"
+MAX_DECOMPRESSED_STRUCTURE_BYTES = 256 * 1024 * 1024  # 256 MiB guard against gzip bombs
+
+
+def read_gzip_bytes_bounded(
+    path: str | Path,
+    *,
+    max_bytes: int = MAX_DECOMPRESSED_STRUCTURE_BYTES,
+) -> bytes:
+    """Stream-decompress a gzip file with a hard byte limit to defend against decompression bombs."""
+    if max_bytes <= 0:
+        raise ValueError(f"max_bytes must be > 0, got {max_bytes}.")
+    chunks: list[bytes] = []
+    total = 0
+    chunk_size = 1024 * 1024
+    with gzip.open(path, "rb") as fh:
+        while True:
+            chunk = fh.read(min(chunk_size, max_bytes - total + 1))
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError(
+                    f"Decompressed gzip structure {str(path)!r} exceeds safety cap of "
+                    f"{max_bytes} bytes (potential decompression bomb)."
+                )
+            chunks.append(chunk)
+    return b"".join(chunks)
 
 
 def is_gzip_file(path: str | Path) -> bool:
@@ -102,8 +129,8 @@ def load_atom_array(
     resolved_fmt = _infer_format(path, format)
     gz = is_gzip_file(path)
     if gz:
-        with gzip.open(path, "rt", encoding="utf-8", errors="replace") as fh:
-            raw_text = fh.read()
+        raw_bytes = read_gzip_bytes_bounded(path)
+        raw_text = raw_bytes.decode("utf-8", errors="replace")
         source_handle: str | io.StringIO = io.StringIO(raw_text)
     else:
         source_handle = str(path)
@@ -253,35 +280,28 @@ def write_atom_array(
     *,
     format: StructureFormat | None = None,
 ) -> Path:
-    """Write an ``AtomArray`` to PDB, mmCIF, ``.pdb.gz``, or ``.cif.gz`` format."""
+    """Crash-safe atomic write of an ``AtomArray`` to PDB, mmCIF, ``.pdb.gz``, or ``.cif.gz``."""
+    from demotic.core.utils import atomic_write_bytes, atomic_write_text
+
     out_path = Path(path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     resolved_fmt = _infer_format(out_path, format)
     want_gz = out_path.suffix.lower() == ".gz"
 
-    if want_gz:
-        buf = io.StringIO()
-        if resolved_fmt == "pdb":
-            pdb_file = pdb_io.PDBFile()
-            pdb_file.set_structure(arr)
-            pdb_file.write(buf)
-        else:
-            cif_file = pdbx_io.CIFFile()
-            pdbx_io.set_structure(cif_file, arr)
-            cif_file.write(buf)
-        with gzip.open(out_path, "wt", encoding="utf-8") as fh:
-            fh.write(buf.getvalue())
-        return out_path
-
+    buf = io.StringIO()
     if resolved_fmt == "pdb":
         pdb_file = pdb_io.PDBFile()
         pdb_file.set_structure(arr)
-        pdb_file.write(str(out_path))
+        pdb_file.write(buf)
     else:
         cif_file = pdbx_io.CIFFile()
         pdbx_io.set_structure(cif_file, arr)
-        cif_file.write(str(out_path))
-    return out_path
+        cif_file.write(buf)
+
+    if want_gz:
+        gz_bytes = gzip.compress(buf.getvalue().encode("utf-8"))
+        return atomic_write_bytes(out_path, gz_bytes)
+    return atomic_write_text(out_path, buf.getvalue())
 
 
 def atom_array_to_pdb_string(arr: struc.AtomArray) -> str:

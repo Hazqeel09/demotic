@@ -27,3 +27,6 @@ htmlcov/
 *.swp
 .idea/
 .vscode/
+
+# Local prompt scratchpad
+my_promt.md

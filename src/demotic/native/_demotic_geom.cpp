@@ -9,10 +9,9 @@
 //    concave re-entrant spherical triangles, peripheral band trimming (1.5 A),
 //    and Gaussian-weighted normal dot-product median Sc.
 //
-// 2. Multi-Probe SASA & Local Packing Density (Sheffler & Baker 2009
-//    RosettaHoles / packstat-inspired): golden-spiral spherical quadrature
-//    across 12 probe radii [0.1 .. 3.0 A] measuring interstitial voids among
-//    buried atoms.
+// 2. Multi-Probe SASA & Local Packing Density (inspired by Sheffler & Baker 2009
+//    RosettaHoles): golden-spiral spherical quadrature across multiple probe radii
+//    measuring interstitial voids among buried atoms.
 //
 // 3. All-Atom MolProbity-Style Clashscore (Word et al. 1999; Williams et al.
 //    2018): non-bonded steric overlaps >= 0.40 A per 1,000 atoms, with exact
@@ -22,6 +21,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <new>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -73,6 +73,16 @@ struct Vec3 {
     }
 };
 
+inline bool is_finite_vec3(const Vec3& v) {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+
+constexpr double kMaxAtomRadius = 100.0;
+constexpr double kMaxProbeRadius = 50.0;
+constexpr double kMaxDotDensity = 500.0;
+constexpr int kMaxSpherePts = 100000;
+constexpr int kMaxGridSpan = 32;
+
 // Fast 3D spatial hash grid for O(1) expected radius queries.
 struct CellKey {
     int64_t x, y, z;
@@ -103,16 +113,39 @@ public:
     }
 
     CellKey key_of(const Vec3& p) const {
+        if (!is_finite_vec3(p)) {
+            return {0, 0, 0};
+        }
+        double fx = std::floor(p.x / cell_size_);
+        double fy = std::floor(p.y / cell_size_);
+        double fz = std::floor(p.z / cell_size_);
+        constexpr double kLim = 1.0e15;
+        fx = std::clamp(fx, -kLim, kLim);
+        fy = std::clamp(fy, -kLim, kLim);
+        fz = std::clamp(fz, -kLim, kLim);
         return {
-            static_cast<int64_t>(std::floor(p.x / cell_size_)),
-            static_cast<int64_t>(std::floor(p.y / cell_size_)),
-            static_cast<int64_t>(std::floor(p.z / cell_size_))
+            static_cast<int64_t>(fx),
+            static_cast<int64_t>(fy),
+            static_cast<int64_t>(fz)
         };
     }
 
     template <typename Fn>
     void query_radius(const Vec3& p, double radius, Fn&& callback) const {
-        int span = static_cast<int>(std::ceil(radius / cell_size_));
+        if (!is_finite_vec3(p) || !std::isfinite(radius) || radius < 0.0) {
+            return;
+        }
+        double raw_span = std::ceil(radius / cell_size_);
+        if (!std::isfinite(raw_span) || raw_span > static_cast<double>(kMaxGridSpan)) {
+            // Exact linear cell fallback prevents O(span^3) hangs on huge query radii
+            for (const auto& kv : cells_) {
+                for (int idx : kv.second) {
+                    if (!callback(idx)) return;
+                }
+            }
+            return;
+        }
+        int span = static_cast<int>(raw_span);
         CellKey c = key_of(p);
         for (int dx = -span; dx <= span; ++dx) {
             for (int dy = -span; dy <= span; ++dy) {
@@ -321,7 +354,7 @@ std::vector<Vec3> fibonacci_sphere(int n_pts) {
 extern "C" {
 
 struct ScResultC {
-    int status;  // 0=ok, 1=no atoms/partner, 2=coincident atoms, 3=no interface dots
+    int status;  // 0=ok, 1=no atoms/partner, 2=coincident atoms, 3=no interface dots, -1=invalid input, -2=oom, -3=error
     double sc;
     double sc_ab;
     double sc_ba;
@@ -347,28 +380,47 @@ ScResultC demotic_compute_sc(
 ) {
     ScResultC res{};
     res.status = 0;
+    try {
+        if (n_atoms <= 0) {
+            res.status = 1;
+            return res;
+        }
+        if (coords == nullptr || radii == nullptr || mol_ids == nullptr) {
+            res.status = -1;
+            return res;
+        }
+        if (!std::isfinite(rp) || rp <= 0.0 || rp > kMaxProbeRadius ||
+            !std::isfinite(dot_density) || dot_density <= 0.0 || dot_density > kMaxDotDensity ||
+            !std::isfinite(peripheral_band) || peripheral_band < 0.0 || peripheral_band > 100.0 ||
+            !std::isfinite(separation_cutoff) || separation_cutoff <= 0.0 || separation_cutoff > 500.0 ||
+            !std::isfinite(gaussian_w) || gaussian_w < 0.0) {
+            res.status = -1;
+            return res;
+        }
 
-    if (n_atoms <= 0) {
-        res.status = 1;
-        return res;
-    }
+        std::vector<ScAtom> atoms(static_cast<size_t>(n_atoms));
+        std::vector<Vec3> all_pts(static_cast<size_t>(n_atoms));
+        double max_rad[2] = {0.0, 0.0};
+        int count_mol[2] = {0, 0};
 
-    std::vector<ScAtom> atoms(n_atoms);
-    std::vector<Vec3> all_pts(n_atoms);
-    double max_rad[2] = {0.0, 0.0};
-    int count_mol[2] = {0, 0};
-
-    for (int i = 0; i < n_atoms; ++i) {
-        int m = (mol_ids[i] == 1) ? 1 : 0;
-        atoms[i].coor = Vec3(coords[3 * i], coords[3 * i + 1], coords[3 * i + 2]);
-        atoms[i].radius = radii[i];
-        atoms[i].density = dot_density;
-        atoms[i].mol = m;
-        atoms[i].natom = i + 1;
-        all_pts[i] = atoms[i].coor;
-        if (radii[i] > max_rad[m]) max_rad[m] = radii[i];
-        count_mol[m]++;
-    }
+        for (int i = 0; i < n_atoms; ++i) {
+            size_t base = static_cast<size_t>(i) * 3;
+            Vec3 c(coords[base], coords[base + 1], coords[base + 2]);
+            double rad = radii[i];
+            if (!is_finite_vec3(c) || !std::isfinite(rad) || rad <= 0.0 || rad > kMaxAtomRadius) {
+                res.status = -1;
+                return res;
+            }
+            int m = (mol_ids[i] == 1) ? 1 : 0;
+            atoms[i].coor = c;
+            atoms[i].radius = rad;
+            atoms[i].density = dot_density;
+            atoms[i].mol = m;
+            atoms[i].natom = i + 1;
+            all_pts[i] = c;
+            if (rad > max_rad[m]) max_rad[m] = rad;
+            count_mol[m]++;
+        }
 
     if (count_mol[0] == 0 || count_mol[1] == 0) {
         res.status = 1;
@@ -908,16 +960,26 @@ ScResultC demotic_compute_sc(
     res.median_distance = 0.5 * (d_med[0] + d_med[1]);
     res.mean_distance = 0.5 * (d_mean[0] + d_mean[1]);
     return res;
+    } catch (const std::bad_alloc&) {
+        res = ScResultC{};
+        res.status = -2;
+        return res;
+    } catch (...) {
+        res = ScResultC{};
+        res.status = -3;
+        return res;
+    }
 }
 
 // ---------------------------------------------------------------------------
-// Kernel 2: Multi-Probe SASA & Local Packing Quality (Sheffler & Baker 2009)
+// Kernel 2: Multi-Probe SASA & Local Packing Quality
 // ---------------------------------------------------------------------------
 // Computes per-atom SASA across an array of probe radii using golden-spiral
 // spherical quadrature accelerated with a 3D spatial hash grid and OpenMP.
 // Output matrix `out_sasa_frac` has shape [n_atoms * n_probes] storing the
 // accessible surface fraction in [0, 1] for atom i at probe radius p.
-void demotic_multiprobe_sasa_fraction(
+// Returns 0 on success, -1 on invalid inputs, -2 on bad_alloc, -3 on error.
+int demotic_multiprobe_sasa_fraction(
     int n_atoms,
     const double* coords,
     const double* radii,
@@ -926,95 +988,136 @@ void demotic_multiprobe_sasa_fraction(
     int n_sphere_pts,
     double* out_sasa_frac  // [n_atoms * n_probes]
 ) {
-    if (n_atoms <= 0 || n_probes <= 0 || n_sphere_pts <= 0) return;
+    try {
+        if (n_atoms < 0 || n_probes < 0 || n_sphere_pts <= 0 || n_sphere_pts > kMaxSpherePts) {
+            return -1;
+        }
+        if (n_atoms == 0 || n_probes == 0) {
+            return 0;
+        }
+        if (coords == nullptr || radii == nullptr || probe_radii == nullptr || out_sasa_frac == nullptr) {
+            return -1;
+        }
 
-    std::vector<Vec3> pts(n_atoms);
-    double max_rad = 0.0;
-    for (int i = 0; i < n_atoms; ++i) {
-        pts[i] = Vec3(coords[3 * i], coords[3 * i + 1], coords[3 * i + 2]);
-        if (radii[i] > max_rad) max_rad = radii[i];
-    }
-
-    double max_probe = 0.0;
-    for (int p = 0; p < n_probes; ++p) {
-        if (probe_radii[p] > max_probe) max_probe = probe_radii[p];
-    }
-
-    std::vector<Vec3> unit_sphere = fibonacci_sphere(n_sphere_pts);
-    SpatialGrid grid(std::max(2.0 * (max_rad + max_probe), 4.0));
-    grid.build(pts);
-
-    // Precompute neighbors for largest probe radius (monotone superset for smaller probes)
-    std::vector<std::vector<int>> max_nbrs(n_atoms);
-    #pragma omp parallel for schedule(dynamic, 32)
-    for (int i = 0; i < n_atoms; ++i) {
-        double search_r = radii[i] + max_rad + 2.0 * max_probe + 1e-6;
-        grid.query_radius(pts[i], search_r, [&](int j) {
-            if (j == i) return true;
-            double sum_r = radii[i] + radii[j] + 2.0 * max_probe;
-            if (pts[i].dist2(pts[j]) < sum_r * sum_r) {
-                max_nbrs[i].push_back(j);
+        std::vector<Vec3> pts(static_cast<size_t>(n_atoms));
+        double max_rad = 0.0;
+        for (int i = 0; i < n_atoms; ++i) {
+            size_t base = static_cast<size_t>(i) * 3;
+            Vec3 c(coords[base], coords[base + 1], coords[base + 2]);
+            double rad = radii[i];
+            if (!is_finite_vec3(c) || !std::isfinite(rad) || rad <= 0.0 || rad > kMaxAtomRadius) {
+                return -1;
             }
-            return true;
-        });
-    }
+            pts[i] = c;
+            if (rad > max_rad) max_rad = rad;
+        }
 
-    const double inv_n = 1.0 / static_cast<double>(n_sphere_pts);
-
-    #pragma omp parallel for schedule(dynamic, 16)
-    for (int i = 0; i < n_atoms; ++i) {
-        const Vec3 ci = pts[i];
-        const double ri = radii[i];
-        const auto& nbrs = max_nbrs[i];
-
+        double max_probe = 0.0;
         for (int p = 0; p < n_probes; ++p) {
-            const double rp = probe_radii[p];
-            const double eri = ri + rp;
-
-            // Filter relevant neighbors for this probe radius
-            std::vector<std::pair<int, double>> active;
-            active.reserve(nbrs.size());
-            for (int j : nbrs) {
-                double erj = radii[j] + rp;
-                double cut = eri + erj;
-                if (ci.dist2(pts[j]) < cut * cut) {
-                    active.emplace_back(j, erj * erj);
-                }
+            double pr = probe_radii[p];
+            if (!std::isfinite(pr) || pr < 0.0 || pr > kMaxProbeRadius) {
+                return -1;
             }
+            if (pr > max_probe) max_probe = pr;
+        }
 
-            if (active.empty()) {
-                out_sasa_frac[i * n_probes + p] = 1.0;
-                continue;
-            }
+        std::vector<Vec3> unit_sphere = fibonacci_sphere(n_sphere_pts);
+        SpatialGrid grid(std::max(2.0 * (max_rad + max_probe), 4.0));
+        grid.build(pts);
 
-            int exposed = 0;
-            int last_blocker = 0;  // cache last occluding neighbor for fast rejection
-            for (int s = 0; s < n_sphere_pts; ++s) {
-                Vec3 sp = ci + unit_sphere[s] * eri;
-                bool occluded = false;
-
-                // Check cached blocker first
-                if (last_blocker < static_cast<int>(active.size())) {
-                    const auto& lb = active[last_blocker];
-                    if (sp.dist2(pts[lb.first]) < lb.second) {
-                        occluded = true;
+        // Precompute neighbors for largest probe radius (monotone superset for smaller probes)
+        std::vector<std::vector<int>> max_nbrs(static_cast<size_t>(n_atoms));
+        int omp_err = 0;
+        #pragma omp parallel for schedule(dynamic, 32)
+        for (int i = 0; i < n_atoms; ++i) {
+            if (omp_err) continue;
+            try {
+                double search_r = radii[i] + max_rad + 2.0 * max_probe + 1e-6;
+                grid.query_radius(pts[i], search_r, [&](int j) {
+                    if (j == i) return true;
+                    double sum_r = radii[i] + radii[j] + 2.0 * max_probe;
+                    if (pts[i].dist2(pts[j]) < sum_r * sum_r) {
+                        max_nbrs[i].push_back(j);
                     }
-                }
-                if (!occluded) {
-                    for (int k = 0; k < static_cast<int>(active.size()); ++k) {
-                        if (k == last_blocker) continue;
-                        const auto& nb = active[k];
-                        if (sp.dist2(pts[nb.first]) < nb.second) {
-                            occluded = true;
-                            last_blocker = k;
-                            break;
+                    return true;
+                });
+            } catch (...) {
+                #pragma omp atomic write
+                omp_err = 1;
+            }
+        }
+        if (omp_err) return -2;
+
+        const double inv_n = 1.0 / static_cast<double>(n_sphere_pts);
+        const size_t n_probes_sz = static_cast<size_t>(n_probes);
+
+        #pragma omp parallel for schedule(dynamic, 16)
+        for (int i = 0; i < n_atoms; ++i) {
+            if (omp_err) continue;
+            try {
+                const Vec3 ci = pts[i];
+                const double ri = radii[i];
+                const auto& nbrs = max_nbrs[i];
+                const size_t row_off = static_cast<size_t>(i) * n_probes_sz;
+
+                for (int p = 0; p < n_probes; ++p) {
+                    const double rp = probe_radii[p];
+                    const double eri = ri + rp;
+
+                    // Filter relevant neighbors for this probe radius
+                    std::vector<std::pair<int, double>> active;
+                    active.reserve(nbrs.size());
+                    for (int j : nbrs) {
+                        double erj = radii[j] + rp;
+                        double cut = eri + erj;
+                        if (ci.dist2(pts[j]) < cut * cut) {
+                            active.emplace_back(j, erj * erj);
                         }
                     }
+
+                    if (active.empty()) {
+                        out_sasa_frac[row_off + static_cast<size_t>(p)] = 1.0;
+                        continue;
+                    }
+
+                    int exposed = 0;
+                    int last_blocker = 0;  // cache last occluding neighbor for fast rejection
+                    for (int s = 0; s < n_sphere_pts; ++s) {
+                        Vec3 sp = ci + unit_sphere[s] * eri;
+                        bool occluded = false;
+
+                        // Check cached blocker first
+                        if (last_blocker < static_cast<int>(active.size())) {
+                            const auto& lb = active[last_blocker];
+                            if (sp.dist2(pts[lb.first]) < lb.second) {
+                                occluded = true;
+                            }
+                        }
+                        if (!occluded) {
+                            for (int k = 0; k < static_cast<int>(active.size()); ++k) {
+                                if (k == last_blocker) continue;
+                                const auto& nb = active[k];
+                                if (sp.dist2(pts[nb.first]) < nb.second) {
+                                    occluded = true;
+                                    last_blocker = k;
+                                    break;
+                                }
+                            }
+                        }
+                        if (!occluded) exposed++;
+                    }
+                    out_sasa_frac[row_off + static_cast<size_t>(p)] = static_cast<double>(exposed) * inv_n;
                 }
-                if (!occluded) exposed++;
+            } catch (...) {
+                #pragma omp atomic write
+                omp_err = 1;
             }
-            out_sasa_frac[i * n_probes + p] = static_cast<double>(exposed) * inv_n;
         }
+        return omp_err ? -2 : 0;
+    } catch (const std::bad_alloc&) {
+        return -2;
+    } catch (...) {
+        return -3;
     }
 }
 
@@ -1027,6 +1130,7 @@ void demotic_multiprobe_sasa_fraction(
 // is an H-bond acceptor (N/O/S).
 
 struct ClashResultC {
+    int status;  // 0=ok, -1=invalid input, -2=oom, -3=error
     int64_t n_clashes;
     double clashscore;
     double max_overlap;
@@ -1039,6 +1143,7 @@ ClashResultC demotic_compute_clashscore(
     const uint8_t* is_polar_h,
     const uint8_t* is_acceptor,
     const int32_t* excl_indptr,   // [n_atoms + 1]
+    int64_t n_excl_indices,
     const int32_t* excl_indices,  // sorted excluded neighbor indices per atom
     double clash_cutoff,          // 0.40 A (MolProbity standard)
     double hbond_allowance,       // 0.60 A (MolProbity H-bond allowance)
@@ -1048,101 +1153,159 @@ ClashResultC demotic_compute_clashscore(
     double* out_overlap
 ) {
     ClashResultC res{};
-    if (n_atoms <= 1) return res;
-
-    std::vector<Vec3> pts(n_atoms);
-    double max_r = 0.0;
-    for (int i = 0; i < n_atoms; ++i) {
-        pts[i] = Vec3(coords[3 * i], coords[3 * i + 1], coords[3 * i + 2]);
-        if (vdw_radii[i] > max_r) max_r = vdw_radii[i];
-    }
-
-    double search_max = 2.0 * max_r - clash_cutoff + 0.05;
-    SpatialGrid grid(std::max(search_max, 2.5));
-    grid.build(pts);
-
-    struct PairClash {
-        int32_t i;
-        int32_t j;
-        double ov;
-    };
-
-    std::vector<std::vector<PairClash>> per_atom(n_atoms);
-
-    #pragma omp parallel for schedule(dynamic, 64)
-    for (int i = 0; i < n_atoms; ++i) {
-        double r_i = vdw_radii[i];
-        double r_query = r_i + max_r - clash_cutoff + 1e-6;
-        if (r_query <= 0.0) continue;
-
-        const int32_t ex_begin = excl_indptr[i];
-        const int32_t ex_end = excl_indptr[i + 1];
-
-        grid.query_radius(pts[i], r_query, [&](int j) {
-            if (j <= i) return true;
-
-            // Binary search in sorted exclusion list (1-2, 1-3, 1-4 covalent pairs)
-            if (std::binary_search(excl_indices + ex_begin, excl_indices + ex_end, j)) {
-                return true;
-            }
-
-            double sum_r = r_i + vdw_radii[j];
-            bool hb_pair = (is_polar_h[i] && is_acceptor[j]) || (is_polar_h[j] && is_acceptor[i]);
-            double effective_cut = hb_pair ? (clash_cutoff + hbond_allowance) : clash_cutoff;
-            double thresh = sum_r - effective_cut;
-            if (thresh <= 0.0) return true;
-
-            double d2 = pts[i].dist2(pts[j]);
-            if (d2 <= thresh * thresh) {
-                double ov = sum_r - std::sqrt(d2);
-                double adj_ov = hb_pair ? (ov - hbond_allowance) : ov;
-                if (adj_ov >= clash_cutoff) {
-                    per_atom[i].push_back({i, j, adj_ov});
-                }
-            }
-            return true;
-        });
-    }
-
-    std::vector<PairClash> all_clashes;
-    double max_ov = 0.0;
-    for (int i = 0; i < n_atoms; ++i) {
-        for (const auto& c : per_atom[i]) {
-            if (c.ov > max_ov) max_ov = c.ov;
-            all_clashes.push_back(c);
+    res.status = 0;
+    try {
+        if (n_atoms < 0 || n_excl_indices < 0 || max_out_pairs < 0 ||
+            !std::isfinite(clash_cutoff) || clash_cutoff < 0.0 ||
+            !std::isfinite(hbond_allowance) || hbond_allowance < 0.0) {
+            res.status = -1;
+            return res;
         }
+        if (n_atoms <= 1) {
+            return res;
+        }
+        if (coords == nullptr || vdw_radii == nullptr || is_polar_h == nullptr ||
+            is_acceptor == nullptr || excl_indptr == nullptr) {
+            res.status = -1;
+            return res;
+        }
+        if (n_excl_indices > 0 && excl_indices == nullptr) {
+            res.status = -1;
+            return res;
+        }
+        if (max_out_pairs > 0 && (out_pair_i == nullptr || out_pair_j == nullptr || out_overlap == nullptr)) {
+            res.status = -1;
+            return res;
+        }
+        if (excl_indptr[0] < 0) {
+            res.status = -1;
+            return res;
+        }
+        for (int i = 0; i < n_atoms; ++i) {
+            if (excl_indptr[i] > excl_indptr[i + 1] || excl_indptr[i + 1] > n_excl_indices) {
+                res.status = -1;
+                return res;
+            }
+        }
+
+        std::vector<Vec3> pts(static_cast<size_t>(n_atoms));
+        double max_r = 0.0;
+        for (int i = 0; i < n_atoms; ++i) {
+            size_t base = static_cast<size_t>(i) * 3;
+            Vec3 c(coords[base], coords[base + 1], coords[base + 2]);
+            double rad = vdw_radii[i];
+            if (!is_finite_vec3(c) || !std::isfinite(rad) || rad <= 0.0 || rad > kMaxAtomRadius) {
+                res.status = -1;
+                return res;
+            }
+            pts[i] = c;
+            if (rad > max_r) max_r = rad;
+        }
+
+        double search_max = 2.0 * max_r - clash_cutoff + 0.05;
+        SpatialGrid grid(std::max(search_max, 2.5));
+        grid.build(pts);
+
+        struct PairClash {
+            int32_t i;
+            int32_t j;
+            double ov;
+        };
+
+        std::vector<std::vector<PairClash>> per_atom(static_cast<size_t>(n_atoms));
+        int omp_err = 0;
+
+        #pragma omp parallel for schedule(dynamic, 64)
+        for (int i = 0; i < n_atoms; ++i) {
+            if (omp_err) continue;
+            try {
+                double r_i = vdw_radii[i];
+                double r_query = r_i + max_r - clash_cutoff + 1e-6;
+                if (r_query <= 0.0) continue;
+
+                const int32_t ex_begin = excl_indptr[i];
+                const int32_t ex_end = excl_indptr[i + 1];
+
+                grid.query_radius(pts[i], r_query, [&](int j) {
+                    if (j <= i) return true;
+
+                    // Binary search in sorted exclusion list (1-2, 1-3, 1-4 covalent pairs)
+                    if (ex_end > ex_begin &&
+                        std::binary_search(excl_indices + ex_begin, excl_indices + ex_end, j)) {
+                        return true;
+                    }
+
+                    double sum_r = r_i + vdw_radii[j];
+                    bool hb_pair = (is_polar_h[i] && is_acceptor[j]) || (is_polar_h[j] && is_acceptor[i]);
+                    double effective_cut = hb_pair ? (clash_cutoff + hbond_allowance) : clash_cutoff;
+                    double thresh = sum_r - effective_cut;
+                    if (thresh <= 0.0) return true;
+
+                    double d2 = pts[i].dist2(pts[j]);
+                    if (d2 <= thresh * thresh) {
+                        double ov = sum_r - std::sqrt(d2);
+                        double adj_ov = hb_pair ? (ov - hbond_allowance) : ov;
+                        if (adj_ov >= clash_cutoff) {
+                            per_atom[i].push_back({i, j, adj_ov});
+                        }
+                    }
+                    return true;
+                });
+            } catch (...) {
+                #pragma omp atomic write
+                omp_err = 1;
+            }
+        }
+        if (omp_err) {
+            res.status = -2;
+            return res;
+        }
+
+        std::vector<PairClash> all_clashes;
+        double max_ov = 0.0;
+        for (int i = 0; i < n_atoms; ++i) {
+            for (const auto& c : per_atom[i]) {
+                if (c.ov > max_ov) max_ov = c.ov;
+                all_clashes.push_back(c);
+            }
+        }
+
+        // Sort worst clashes first for deterministic reporting
+        std::sort(all_clashes.begin(), all_clashes.end(), [](const PairClash& a, const PairClash& b) {
+            if (a.ov != b.ov) return a.ov > b.ov;
+            if (a.i != b.i) return a.i < b.i;
+            return a.j < b.j;
+        });
+
+        res.n_clashes = static_cast<int64_t>(all_clashes.size());
+        res.clashscore = (static_cast<double>(res.n_clashes) / static_cast<double>(n_atoms)) * 1000.0;
+        res.max_overlap = max_ov;
+
+        int n_copy = std::min(max_out_pairs, static_cast<int>(all_clashes.size()));
+        for (int k = 0; k < n_copy; ++k) {
+            out_pair_i[k] = all_clashes[k].i;
+            out_pair_j[k] = all_clashes[k].j;
+            out_overlap[k] = all_clashes[k].ov;
+        }
+
+        return res;
+    } catch (const std::bad_alloc&) {
+        res = ClashResultC{};
+        res.status = -2;
+        return res;
+    } catch (...) {
+        res = ClashResultC{};
+        res.status = -3;
+        return res;
     }
-
-    // Sort worst clashes first for deterministic reporting
-    std::sort(all_clashes.begin(), all_clashes.end(), [](const PairClash& a, const PairClash& b) {
-        if (a.ov != b.ov) return a.ov > b.ov;
-        if (a.i != b.i) return a.i < b.i;
-        return a.j < b.j;
-    });
-
-    res.n_clashes = static_cast<int64_t>(all_clashes.size());
-    res.clashscore = (static_cast<double>(res.n_clashes) / static_cast<double>(n_atoms)) * 1000.0;
-    res.max_overlap = max_ov;
-
-    int n_copy = std::min(max_out_pairs, static_cast<int>(all_clashes.size()));
-    for (int k = 0; k < n_copy; ++k) {
-        out_pair_i[k] = all_clashes[k].i;
-        out_pair_j[k] = all_clashes[k].j;
-        out_overlap[k] = all_clashes[k].ov;
-    }
-
-    return res;
 }
 
 // ---------------------------------------------------------------------------
 // Batched Multi-Pose Parallel Kernels (GIL-free outer OpenMP across complexes)
 // ---------------------------------------------------------------------------
-// For B > 1 poses, outer OpenMP assigns each thread a full complex with zero
-// synchronization contention and optimal L1/L2 cache locality. For B == 1,
-// executes directly so inner OpenMP threads parallelize the single complex.
-void demotic_compute_sc_batch(
+int demotic_compute_sc_batch(
     int n_poses,
-    const int32_t* pose_offsets,  // [n_poses + 1]
+    const int64_t* pose_offsets,  // [n_poses + 1]
     const double* coords,         // [total_atoms * 3]
     const double* radii,          // [total_atoms]
     const int32_t* mol_ids,       // [total_atoms]
@@ -1153,45 +1316,74 @@ void demotic_compute_sc_batch(
     double gaussian_w,
     ScResultC* out_results        // [n_poses]
 ) {
-    if (n_poses <= 0) return;
-    if (n_poses == 1) {
-        int start = pose_offsets[0];
-        int count = pose_offsets[1] - start;
-        out_results[0] = demotic_compute_sc(
-            count,
-            coords + 3 * start,
-            radii + start,
-            mol_ids + start,
-            rp,
-            dot_density,
-            peripheral_band,
-            separation_cutoff,
-            gaussian_w
-        );
-        return;
-    }
+    try {
+        if (n_poses < 0) return -1;
+        if (n_poses == 0) return 0;
+        if (pose_offsets == nullptr || coords == nullptr || radii == nullptr ||
+            mol_ids == nullptr || out_results == nullptr) {
+            return -1;
+        }
+        if (pose_offsets[0] != 0) return -1;
+        for (int b = 0; b < n_poses; ++b) {
+            if (pose_offsets[b + 1] < pose_offsets[b]) return -1;
+        }
+        if (n_poses == 1) {
+            int64_t start = pose_offsets[0];
+            int64_t count = pose_offsets[1] - start;
+            if (count > std::numeric_limits<int>::max()) return -1;
+            out_results[0] = demotic_compute_sc(
+                static_cast<int>(count),
+                coords + static_cast<size_t>(start) * 3,
+                radii + static_cast<size_t>(start),
+                mol_ids + static_cast<size_t>(start),
+                rp,
+                dot_density,
+                peripheral_band,
+                separation_cutoff,
+                gaussian_w
+            );
+            return (out_results[0].status < 0) ? out_results[0].status : 0;
+        }
 
-    #pragma omp parallel for schedule(dynamic, 1)
-    for (int b = 0; b < n_poses; ++b) {
-        int start = pose_offsets[b];
-        int count = pose_offsets[b + 1] - start;
-        out_results[b] = demotic_compute_sc(
-            count,
-            coords + 3 * start,
-            radii + start,
-            mol_ids + start,
-            rp,
-            dot_density,
-            peripheral_band,
-            separation_cutoff,
-            gaussian_w
-        );
+        int batch_status = 0;
+        #pragma omp parallel for schedule(dynamic, 1)
+        for (int b = 0; b < n_poses; ++b) {
+            int64_t start = pose_offsets[b];
+            int64_t count = pose_offsets[b + 1] - start;
+            if (count > std::numeric_limits<int>::max()) {
+                out_results[b] = ScResultC{};
+                out_results[b].status = -1;
+                #pragma omp atomic write
+                batch_status = -1;
+                continue;
+            }
+            out_results[b] = demotic_compute_sc(
+                static_cast<int>(count),
+                coords + static_cast<size_t>(start) * 3,
+                radii + static_cast<size_t>(start),
+                mol_ids + static_cast<size_t>(start),
+                rp,
+                dot_density,
+                peripheral_band,
+                separation_cutoff,
+                gaussian_w
+            );
+            if (out_results[b].status < 0) {
+                #pragma omp atomic write
+                batch_status = out_results[b].status;
+            }
+        }
+        return batch_status;
+    } catch (const std::bad_alloc&) {
+        return -2;
+    } catch (...) {
+        return -3;
     }
 }
 
-void demotic_multiprobe_sasa_fraction_batch(
+int demotic_multiprobe_sasa_fraction_batch(
     int n_poses,
-    const int32_t* pose_offsets,  // [n_poses + 1]
+    const int64_t* pose_offsets,  // [n_poses + 1]
     const double* coords,         // [total_atoms * 3]
     const double* radii,          // [total_atoms]
     int n_probes,
@@ -1199,35 +1391,63 @@ void demotic_multiprobe_sasa_fraction_batch(
     int n_sphere_pts,
     double* out_sasa_frac         // [total_atoms * n_probes]
 ) {
-    if (n_poses <= 0 || n_probes <= 0 || n_sphere_pts <= 0) return;
-    if (n_poses == 1) {
-        int start = pose_offsets[0];
-        int count = pose_offsets[1] - start;
-        demotic_multiprobe_sasa_fraction(
-            count,
-            coords + 3 * start,
-            radii + start,
-            n_probes,
-            probe_radii,
-            n_sphere_pts,
-            out_sasa_frac + static_cast<size_t>(start) * n_probes
-        );
-        return;
-    }
+    try {
+        if (n_poses < 0 || n_probes < 0 || n_sphere_pts <= 0 || n_sphere_pts > kMaxSpherePts) {
+            return -1;
+        }
+        if (n_poses == 0 || n_probes == 0) return 0;
+        if (pose_offsets == nullptr || coords == nullptr || radii == nullptr ||
+            probe_radii == nullptr || out_sasa_frac == nullptr) {
+            return -1;
+        }
+        if (pose_offsets[0] != 0) return -1;
+        for (int b = 0; b < n_poses; ++b) {
+            if (pose_offsets[b + 1] < pose_offsets[b]) return -1;
+        }
+        if (n_poses == 1) {
+            int64_t start = pose_offsets[0];
+            int64_t count = pose_offsets[1] - start;
+            if (count > std::numeric_limits<int>::max()) return -1;
+            return demotic_multiprobe_sasa_fraction(
+                static_cast<int>(count),
+                coords + static_cast<size_t>(start) * 3,
+                radii + static_cast<size_t>(start),
+                n_probes,
+                probe_radii,
+                n_sphere_pts,
+                out_sasa_frac + static_cast<size_t>(start) * static_cast<size_t>(n_probes)
+            );
+        }
 
-    #pragma omp parallel for schedule(dynamic, 1)
-    for (int b = 0; b < n_poses; ++b) {
-        int start = pose_offsets[b];
-        int count = pose_offsets[b + 1] - start;
-        demotic_multiprobe_sasa_fraction(
-            count,
-            coords + 3 * start,
-            radii + start,
-            n_probes,
-            probe_radii,
-            n_sphere_pts,
-            out_sasa_frac + static_cast<size_t>(start) * n_probes
-        );
+        int batch_status = 0;
+        #pragma omp parallel for schedule(dynamic, 1)
+        for (int b = 0; b < n_poses; ++b) {
+            int64_t start = pose_offsets[b];
+            int64_t count = pose_offsets[b + 1] - start;
+            if (count > std::numeric_limits<int>::max()) {
+                #pragma omp atomic write
+                batch_status = -1;
+                continue;
+            }
+            int st = demotic_multiprobe_sasa_fraction(
+                static_cast<int>(count),
+                coords + static_cast<size_t>(start) * 3,
+                radii + static_cast<size_t>(start),
+                n_probes,
+                probe_radii,
+                n_sphere_pts,
+                out_sasa_frac + static_cast<size_t>(start) * static_cast<size_t>(n_probes)
+            );
+            if (st != 0) {
+                #pragma omp atomic write
+                batch_status = st;
+            }
+        }
+        return batch_status;
+    } catch (const std::bad_alloc&) {
+        return -2;
+    } catch (...) {
+        return -3;
     }
 }
 

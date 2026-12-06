@@ -13,7 +13,6 @@ Unlike legacy PyRosetta, ``Pose`` has:
 from __future__ import annotations
 
 import contextlib
-import gzip
 import logging
 import re
 import tempfile
@@ -35,6 +34,7 @@ from demotic.core.io import (
     is_gzip_file,
     load_atom_array,
     load_atom_array_from_string,
+    read_gzip_bytes_bounded,
     write_atom_array,
 )
 from demotic.types import AA3_TO_AA1, CANONICAL_AA3, DeviceLike, ResidueInfo, resolve_device
@@ -221,11 +221,9 @@ class Pose:
                 if is_gzip_file(file_path):
                     inner_suffixes = [s for s in file_path.suffixes if s.lower() != ".gz"]
                     inner_ext = inner_suffixes[-1] if inner_suffixes else (f".{format}" if format else ".cif")
-                    with (
-                        gzip.open(file_path, "rb") as gz_in,
-                        tempfile.NamedTemporaryFile(suffix=inner_ext, delete=False) as tf,
-                    ):
-                        tf.write(gz_in.read())
+                    decompressed = read_gzip_bytes_bounded(file_path)
+                    with tempfile.NamedTemporaryFile(suffix=inner_ext, delete=False) as tf:
+                        tf.write(decompressed)
                         tmp_decomp = Path(tf.name)
                     read_path = tmp_decomp
                 with _quiet_atomworks():

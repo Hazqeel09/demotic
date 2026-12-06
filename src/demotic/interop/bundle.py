@@ -14,6 +14,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from demotic.core.crypto import (
+    IntegrityMode,
+    canonical_json_bytes,
+    seal_bytes,
+    verify_sealed_bytes,
+)
 from demotic.core.provenance import ProvenanceStamp, capture_provenance
 from demotic.core.utils import atomic_write_json
 from demotic.theorems import TheoremCertificate
@@ -46,6 +52,8 @@ class ProvenClaimBundleReport:
     n_donors: int
     all_oracles_passed: bool
     summary: str
+    integrity_mode: IntegrityMode = "integrity_only_unkeyed_sha256"
+    bundle_hmac_sha256: str | None = None
     provenance: ProvenanceStamp | None = None
 
     def to_dict(self) -> dict[str, object]:
@@ -56,6 +64,8 @@ class ProvenClaimBundleReport:
             "bundle_id": self.bundle_id,
             "manifest_path": self.manifest_path,
             "bundle_sha256": self.bundle_sha256,
+            "integrity_mode": self.integrity_mode,
+            "bundle_hmac_sha256": self.bundle_hmac_sha256,
             "n_oracles": self.n_oracles,
             "n_oracles_passed": self.n_oracles_passed,
             "n_theorem_certificates": self.n_theorem_certificates,
@@ -69,7 +79,7 @@ class ProvenClaimBundleReport:
 
 @dataclass(frozen=True)
 class ProvenClaimVerificationReport:
-    """Independent integrity & tamper verification report for a proven-claim bundle."""
+    """Independent integrity & HMAC verification report for a proven-claim bundle."""
 
     bundle_dir: str
     verified: bool
@@ -79,11 +89,13 @@ class ProvenClaimVerificationReport:
     missing_files: tuple[str, ...]
     oracle_digest_failures: tuple[str, ...]
     summary: str
+    integrity_mode: IntegrityMode = "integrity_only_unkeyed_sha256"
 
     def to_dict(self) -> dict[str, object]:
         return {
             "bundle_dir": self.bundle_dir,
             "verified": self.verified,
+            "integrity_mode": self.integrity_mode,
             "manifest_digest_ok": self.manifest_digest_ok,
             "checked_files": self.checked_files,
             "mismatched_files": list(self.mismatched_files),
@@ -95,6 +107,20 @@ class ProvenClaimVerificationReport:
 
 def _file_sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _resolve_contained(root: Path, rel: str) -> Path | None:
+    """Resolve a relative manifest path strictly inside ``root`` (blocks absolute paths & ``..``)."""
+    if not isinstance(rel, str) or not rel.strip():
+        return None
+    p = Path(rel)
+    if p.is_absolute():
+        return None
+    base = root.resolve()
+    target = (base / p).resolve()
+    if not target.is_relative_to(base):
+        return None
+    return target
 
 
 def export_proven_claim_bundle(
@@ -109,6 +135,7 @@ def export_proven_claim_bundle(
     donors: Sequence[DonorProvenanceRecord] = (),
     arch_spec: ProteinArchSpec | None = None,
     benchmark_config: dict[str, object] | None = None,
+    signing_key: str | bytes | None = None,
 ) -> ProvenClaimBundleReport:
     """Export one self-contained, SHA-256-sealed proven-claim bundle joining ARAH + Lean-4 + Demotic oracles."""
     if not bundle_id or not bundle_id.strip():
@@ -173,20 +200,25 @@ def export_proven_claim_bundle(
         "oracle_summaries": oracle_files,
         "files_sha256": file_hashes,
     }
-    bundle_sha = canonical_sha256(manifest_core)
+    bundle_sha, bundle_hmac, integrity_mode = seal_bytes(
+        canonical_json_bytes(manifest_core), signing_key=signing_key
+    )
     prov = capture_provenance(
         input_sha256=bundle_sha[:16],
         parameters={"bundle_id": bundle_id, "n_oracles": len(oracle_bundles)},
     )
     manifest = dict(manifest_core)
     manifest["bundle_sha256"] = bundle_sha
+    manifest["integrity_mode"] = integrity_mode
+    if bundle_hmac is not None:
+        manifest["bundle_hmac_sha256"] = bundle_hmac
     manifest["provenance"] = prov.to_dict()
 
     manifest_path = out / "proven_claim_manifest.json"
     atomic_write_json(manifest_path, manifest)
 
     summary = (
-        f"Sealed proven-claim bundle `{bundle_id}` ({bundle_sha[:12]}): "
+        f"Sealed proven-claim bundle `{bundle_id}` ({bundle_sha[:12]}, {integrity_mode}): "
         f"{n_passed}/{len(oracle_bundles)} oracle(s) passed, "
         f"{len(theorem_certificates)} Lean-4 cert(s), {len(theorem_recipes)} theorem recipe(s), "
         f"{len(donors)} donor record(s)."
@@ -203,12 +235,19 @@ def export_proven_claim_bundle(
         n_donors=len(donors),
         all_oracles_passed=all_passed,
         summary=summary,
+        integrity_mode=integrity_mode,
+        bundle_hmac_sha256=bundle_hmac,
         provenance=prov,
     )
 
 
-def verify_proven_claim_bundle(bundle_dir: str | Path) -> ProvenClaimVerificationReport:
-    """Independently verify file SHA-256 digests, manifest digest, and embedded oracle digests."""
+def verify_proven_claim_bundle(
+    bundle_dir: str | Path,
+    *,
+    signing_key: str | bytes | None = None,
+    require_authenticated: bool = False,
+) -> ProvenClaimVerificationReport:
+    """Independently verify contained file SHA-256 digests, manifest digest/HMAC, and embedded oracle digests."""
     root = Path(bundle_dir)
     mpath = root / "proven_claim_manifest.json"
     if not mpath.is_file():
@@ -216,25 +255,63 @@ def verify_proven_claim_bundle(bundle_dir: str | Path) -> ProvenClaimVerificatio
 
     manifest = json.loads(mpath.read_text(encoding="utf-8"))
     expected_sha = str(manifest.get("bundle_sha256", ""))
-    core = {k: v for k, v in manifest.items() if k not in ("bundle_sha256", "provenance")}
-    manifest_ok = canonical_sha256(core) == expected_sha
+    expected_hmac = manifest.get("bundle_hmac_sha256")
+    core = {
+        k: v
+        for k, v in manifest.items()
+        if k not in ("bundle_sha256", "bundle_hmac_sha256", "integrity_mode", "provenance")
+    }
+    manifest_ok, integrity_mode, _seal_err = verify_sealed_bytes(
+        canonical_json_bytes(core),
+        expected_sha256=expected_sha,
+        expected_hmac=str(expected_hmac) if expected_hmac is not None else None,
+        signing_key=signing_key,
+        require_authenticated=require_authenticated,
+    )
 
-    files_sha = manifest.get("files_sha256", {})
+    files_sha = manifest.get("files_sha256")
+    oracle_sums = manifest.get("oracle_summaries")
     missing: list[str] = []
     mismatched: list[str] = []
     oracle_failures: list[str] = []
 
+    if not isinstance(files_sha, dict) or len(files_sha) == 0:
+        mismatched.append("files_sha256 is empty or missing (empty bundle cannot verify).")
+        files_sha = {}
+    if not isinstance(oracle_sums, list):
+        oracle_failures.append("oracle_summaries is missing or malformed.")
+        oracle_sums = []
+    if manifest.get("n_oracles") != len(oracle_sums):
+        oracle_failures.append(
+            f"n_oracles mismatch: declared {manifest.get('n_oracles')}, found {len(oracle_sums)}."
+        )
+
     for rel, exp in files_sha.items():
-        p = root / rel
+        if not isinstance(exp, str) or len(exp) != 64:
+            mismatched.append(f"{rel} (invalid/truncated SHA-256)")
+            continue
+        p = _resolve_contained(root, str(rel))
+        if p is None:
+            mismatched.append(f"{rel} (path traversal or absolute path blocked)")
+            continue
         if not p.is_file():
             missing.append(str(rel))
             continue
         if _file_sha256(p) != exp:
             mismatched.append(str(rel))
 
-    for osum in manifest.get("oracle_summaries", []):
-        rel = osum["path"]
-        p = root / rel
+    for osum in oracle_sums:
+        if not isinstance(osum, dict) or "path" not in osum:
+            oracle_failures.append("malformed oracle_summaries entry")
+            continue
+        rel = str(osum["path"])
+        if rel not in files_sha:
+            oracle_failures.append(f"{rel} (not covered by files_sha256)")
+            continue
+        p = _resolve_contained(root, rel)
+        if p is None:
+            oracle_failures.append(f"{rel} (path traversal or absolute path blocked)")
+            continue
         if not p.is_file():
             oracle_failures.append(f"{rel} (missing)")
             continue
@@ -269,7 +346,7 @@ def verify_proven_claim_bundle(bundle_dir: str | Path) -> ProvenClaimVerificatio
 
     verified = manifest_ok and not missing and not mismatched and not oracle_failures
     summary = (
-        f"Bundle verification {'PASSED' if verified else 'FAILED'}: "
+        f"Bundle verification {'PASSED' if verified else 'FAILED'} ({integrity_mode}): "
         f"manifest_ok={manifest_ok}, checked={len(files_sha)}, "
         f"missing={len(missing)}, mismatched={len(mismatched)}, oracle_failures={len(oracle_failures)}."
     )
@@ -282,4 +359,5 @@ def verify_proven_claim_bundle(bundle_dir: str | Path) -> ProvenClaimVerificatio
         missing_files=tuple(missing),
         oracle_digest_failures=tuple(oracle_failures),
         summary=summary,
+        integrity_mode=integrity_mode,
     )

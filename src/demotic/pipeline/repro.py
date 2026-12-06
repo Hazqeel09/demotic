@@ -31,10 +31,30 @@ from typing import Any
 
 from demotic.analysis.metrics import compute_clashscore, compute_ramachandran
 from demotic.analysis.surface import compute_sasa, compute_shape_complementarity
+from demotic.core.crypto import (
+    IntegrityMode,
+    canonical_json_bytes,
+    seal_bytes,
+    verify_sealed_bytes,
+)
 from demotic.core.pose import Pose
-from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_file, hash_payload
+from demotic.core.provenance import (
+    ProvenanceStamp,
+    _package_version,
+    capture_provenance,
+    hash_file,
+    hash_payload,
+)
 from demotic.core.utils import atomic_write_json, atomic_write_text, parse_interface_spec
 from demotic.validation.reference import run_reference_validation_suite
+
+_DEFAULT_MAX_TOLERANCES: dict[str, float] = {
+    "n_residues": 0.0,
+    "total_sasa_A2": 1e-2,
+    "clashscore": 1e-3,
+    "rama_favored_pct": 1e-3,
+    "connolly_sc": 1e-4,
+}
 
 _CORE_PINNED_PACKAGES = (
     "demotic",
@@ -130,6 +150,7 @@ class ReproductionVerificationReport:
     diffs: tuple[ReproductionCheckDiff, ...]
     elapsed_s: float
     hardware_summary: str
+    integrity_mode: IntegrityMode = "integrity_only_unkeyed_sha256"
     provenance: ProvenanceStamp | None = None
 
     def to_dict(self) -> dict[str, object]:
@@ -137,6 +158,7 @@ class ReproductionVerificationReport:
             "package_name": self.package_name,
             "package_dir": self.package_dir,
             "reproduced": self.reproduced,
+            "integrity_mode": self.integrity_mode,
             "ro_crate_valid": self.ro_crate_valid,
             "all_inputs_verified": self.all_inputs_verified,
             "input_mismatches": list(self.input_mismatches),
@@ -224,7 +246,9 @@ def main() -> int:
     pkg_dir = Path(__file__).resolve().parent
     rep = dm.verify_reproduction_package(pkg_dir)
     out_file = pkg_dir / "replayed_outputs.json"
-    out_file.write_text(json.dumps(rep.to_dict(), indent=2), encoding="utf-8")
+    from demotic.core.utils import atomic_write_json
+
+    atomic_write_json(out_file, rep.to_dict())
     print(rep.to_markdown())
     return 0 if rep.reproduced else 1
 
@@ -294,7 +318,7 @@ def _build_ro_crate_jsonld(
                 "@id": "#demotic-software",
                 "@type": "SoftwareApplication",
                 "name": "Demotic",
-                "version": versions.get("demotic", "0.10.0"),
+                "version": versions.get("demotic", _package_version("demotic", "0.17.0")),
                 "url": "https://github.com/Hazqeel09/demotic",
             },
             {
@@ -340,6 +364,7 @@ def export_reproduction_package(
     device: str = "cpu",
     run_reference_checks: bool = True,
     package_name: str = "demotic_repro_package",
+    signing_key: str | bytes | None = None,
 ) -> ReproductionPackageReport:
     """Export a self-contained Workflow Run RO-Crate reproduction package with executable replay."""
     src = Path(structure_path)
@@ -361,13 +386,7 @@ def export_reproduction_package(
         device=device,
         run_reference_checks=run_reference_checks,
     )
-    tolerances: dict[str, float] = {
-        "n_residues": 0.0,
-        "total_sasa_A2": 1e-2,
-        "clashscore": 1e-3,
-        "rama_favored_pct": 1e-3,
-        "connolly_sc": 1e-4,
-    }
+    tolerances: dict[str, float] = dict(_DEFAULT_MAX_TOLERANCES)
     versions = _pinned_versions()
     created_utc = datetime.now(UTC).isoformat()
 
@@ -398,10 +417,16 @@ def export_reproduction_package(
         "expected_outputs_sha256": hash_payload(expected, length=None),
         "replay_script_sha256": hash_payload(replay_text, length=None),
     }
-    manifest = {
+    pkg_sha, pkg_hmac, integrity_mode = seal_bytes(
+        canonical_json_bytes(manifest_core), signing_key=signing_key
+    )
+    manifest: dict[str, Any] = {
         **manifest_core,
-        "package_sha256": hash_payload(manifest_core, length=None),
+        "package_sha256": pkg_sha,
+        "integrity_mode": integrity_mode,
     }
+    if pkg_hmac is not None:
+        manifest["package_hmac_sha256"] = pkg_hmac
 
     manifest_path = pkg_dir / "manifest.json"
     expected_path = pkg_dir / "expected_outputs.json"
@@ -445,13 +470,17 @@ def verify_reproduction_package(
     package_dir: str | Path,
     *,
     device_override: str | None = None,
+    signing_key: str | bytes | None = None,
+    require_authenticated: bool = False,
+    max_tolerances: dict[str, float] | None = None,
 ) -> ReproductionVerificationReport:
-    """Verify input hashes, RO-Crate metadata, tamper digests, and replayed numerical outputs."""
+    """Verify input hashes, RO-Crate metadata, replay.py, HMAC/SHA-256 seals, and replayed outputs."""
     t0 = time.perf_counter()
     pkg_dir = Path(package_dir)
     manifest_path = pkg_dir / "manifest.json"
     expected_path = pkg_dir / "expected_outputs.json"
     crate_path = pkg_dir / "ro-crate-metadata.json"
+    replay_path = pkg_dir / "replay.py"
     if not manifest_path.is_file() or not expected_path.is_file():
         raise FileNotFoundError(
             f"Incomplete reproduction package at {pkg_dir}: missing manifest.json or expected_outputs.json."
@@ -477,32 +506,79 @@ def verify_reproduction_package(
         except (json.JSONDecodeError, OSError):
             ro_valid = False
 
-    # 2. Verify tamper-evident package digest (manifest + expected_outputs + replay.py)
-    if "package_sha256" in manifest:
-        core_check = {k: v for k, v in manifest.items() if k != "package_sha256"}
-        if hash_payload(core_check, length=None) != manifest["package_sha256"]:
-            mismatches.append("manifest.json package_sha256 mismatch (manifest tampered).")
-    if "expected_outputs_sha256" in manifest and (
-        hash_payload(expected, length=None) != manifest["expected_outputs_sha256"]
-    ):
+    # 2. Mandatory package_sha256, expected_outputs_sha256, replay_script_sha256, & optional/required HMAC
+    integrity_mode: IntegrityMode = "integrity_only_unkeyed_sha256"
+    pkg_sha_exp = manifest.get("package_sha256")
+    if not isinstance(pkg_sha_exp, str) or len(pkg_sha_exp) != 64:
+        mismatches.append("Missing or invalid required package_sha256 (64-hex SHA-256 required).")
+    else:
+        core_check = {
+            k: v
+            for k, v in manifest.items()
+            if k not in ("package_sha256", "package_hmac_sha256", "integrity_mode")
+        }
+        pkg_hmac_exp = manifest.get("package_hmac_sha256")
+        seal_ok, integrity_mode, seal_err = verify_sealed_bytes(
+            canonical_json_bytes(core_check),
+            expected_sha256=pkg_sha_exp,
+            expected_hmac=str(pkg_hmac_exp) if pkg_hmac_exp is not None else None,
+            signing_key=signing_key,
+            require_authenticated=require_authenticated,
+        )
+        if not seal_ok:
+            # Backward compatibility for unkeyed v1 manifests hashed via hash_payload (spaced JSON)
+            legacy_ok = (
+                pkg_hmac_exp is None
+                and signing_key is None
+                and not require_authenticated
+                and hash_payload(core_check, length=None) == pkg_sha_exp
+            )
+            if not legacy_ok:
+                mismatches.append(f"manifest.json package seal verification failed: {seal_err}")
+
+    exp_out_sha = manifest.get("expected_outputs_sha256")
+    if not isinstance(exp_out_sha, str) or len(exp_out_sha) != 64:
+        mismatches.append("Missing or invalid required expected_outputs_sha256.")
+    elif hash_payload(expected, length=None) != exp_out_sha:
         mismatches.append("expected_outputs.json SHA-256 mismatch (expected outputs tampered).")
 
-    # 3. Verify every bundled input file SHA-256 with strict path containment!
+    replay_sha_exp = manifest.get("replay_script_sha256")
+    if not isinstance(replay_sha_exp, str) or len(replay_sha_exp) != 64:
+        mismatches.append("Missing or invalid required replay_script_sha256.")
+    elif not replay_path.is_file():
+        mismatches.append("Missing required replay.py script.")
+    else:
+        actual_replay_sha = hash_payload(replay_path.read_text(encoding="utf-8"), length=None)
+        if actual_replay_sha != replay_sha_exp:
+            mismatches.append("replay.py SHA-256 mismatch (replay script tampered).")
+
+    # 3. Verify every bundled input file (full 64-hex SHA-256, containment, and NO unexpected extra files in inputs/)
     input_shas = dict(manifest.get("input_files_sha256", {}))
     wf = manifest["workflow"]
     struct_rel = str(wf["structure_relpath"])
     if not input_shas or struct_rel not in input_shas:
         mismatches.append(f"Missing required input hash entry for {struct_rel!r}.")
+    verified_input_paths: set[Path] = set()
     for rel_p, exp_sha in input_shas.items():
+        if not isinstance(exp_sha, str) or len(exp_sha) != 64:
+            mismatches.append(f"Truncated or invalid SHA-256 digest for {rel_p!r} (64 hex chars required).")
+            continue
         fp = _safe_resolve_under(pkg_dir, str(rel_p))
         if not fp.is_file():
             mismatches.append(f"Missing input file: {rel_p}")
             continue
-        act_sha = hash_file(fp, length=None if len(str(exp_sha)) == 64 else len(str(exp_sha)))
+        verified_input_paths.add(fp)
+        act_sha = hash_file(fp, length=None)
         if act_sha != exp_sha:
             mismatches.append(f"SHA-256 mismatch on {rel_p}: expected {exp_sha}, got {act_sha}")
         if rel_p in crate_shas and crate_shas[rel_p] != exp_sha:
             mismatches.append(f"RO-Crate sha256 mismatch on {rel_p}: crate={crate_shas[rel_p]} vs manifest={exp_sha}")
+
+    inputs_dir = pkg_dir / "inputs"
+    if inputs_dir.is_dir():
+        for extra in sorted(inputs_dir.rglob("*")):
+            if extra.is_file() and extra.resolve() not in verified_input_paths:
+                mismatches.append(f"Unexpected undeclared file in inputs/: {extra.relative_to(pkg_dir)}")
 
     all_inputs_ok = len(mismatches) == 0
     struct_file = _safe_resolve_under(pkg_dir, struct_rel)
@@ -515,7 +591,10 @@ def verify_reproduction_package(
             device=device_override or str(wf.get("device", "cpu")),
             run_reference_checks=bool(wf.get("run_reference_checks", True)),
         )
-        tols: dict[str, float] = {k: float(v) for k, v in dict(manifest.get("tolerances", {})).items()}
+        # Cap manifest-declared tolerances against caller/canonical ceilings so an attacker
+        # cannot set tolerances to 1e9 and self-verify drifted outputs!
+        tol_caps = dict(_DEFAULT_MAX_TOLERANCES if max_tolerances is None else max_tolerances)
+        raw_tols: dict[str, float] = {k: float(v) for k, v in dict(manifest.get("tolerances", {})).items()}
         for mname, exp_val in expected.items():
             obs_val = observed.get(mname)
             if isinstance(exp_val, bool):
@@ -531,7 +610,9 @@ def verify_reproduction_package(
                     )
                 )
             else:
-                tol = tols.get(mname, 1e-4)
+                cap = tol_caps.get(mname, 1e-4)
+                declared_tol = raw_tols.get(mname, cap)
+                tol = min(max(0.0, declared_tol), cap)
                 ad = abs(float(obs_val) - float(exp_val)) if obs_val is not None else float("inf")
                 diffs.append(
                     ReproductionCheckDiff(
@@ -566,5 +647,6 @@ def verify_reproduction_package(
         diffs=tuple(diffs),
         elapsed_s=elapsed,
         hardware_summary=hw,
+        integrity_mode=integrity_mode,
         provenance=prov,
     )
