@@ -64,7 +64,7 @@ mm = dm.OpenMMScoreFunction(solvent="gbn2").score_breakdown(pose)
 # C++17 Connolly Sc, void packing, H-bonds, and dBUNS
 iface = dm.InterfaceAnalyzer("E_I", pack_separated=False, compute_sc=True).analyze(pose)
 print(f"Sc={iface.sc_value:.3f}, dG={iface.dG_separated:.2f} REU, H-bonds={iface.interface_hbonds}")
-# -> Sc=0.766, dG=-40.23 REU, H-bonds=11
+# -> Sc=0.768, dG=-40.23 REU, H-bonds=11
 
 # BindCraft filters without PyRosetta
 bc = dm.evaluate_bindcraft_filters(
@@ -188,7 +188,7 @@ print(elec.summary)
 # Certified Connolly Sc interval under coordinate uncertainty (MS-6)
 sc_iv = dm.certify_sc_interval(ptc, "E", "I")
 print(sc_iv.summary)
-# -> Certified Connolly Sc interval [0.76138, 0.77019] (point=0.76572, +/-0.00441 at coord_precision=1.0e-03 A; Lipschitz=0.00414, empirical_span=0.00053, dots=14495).
+# -> Certified Connolly Sc interval [0.76361, 0.77235] (point=0.76802, +/-0.00437 at coord_precision=1.0e-03 A; Lipschitz=0.00414, empirical_span=0.00047, dots=14548).
 
 # Self-certify Demotic's 32-method provenance registry, 68 Lean 4.34.1 families (693 theorems / 949 declarations), and 20 live kernel invariants
 print(dm.audit_demotic_self_provenance().summary)
@@ -214,7 +214,7 @@ assert dm.verify_local_lean_invariants()["axioms_ok"]
 | **Ensembles & MD** | `reweight_boltzmann_ensemble`, `analyze_conformational_ensemble`, `DynamicsRunner`, `analyze_ph_switch` | Boltzmann free energies with Kish ESS checks, Markov spectral mixing + discrete Cheeger bounds, Gibbs motif checks, GBn2 or explicit TIP3P MD, and Wyman pH switches. |
 | **Biologics & Clinical** | `analyze_antibody_interface`, `compute_developability`, `screen_hla_immunogenicity`, `analyze_clinical_pk_window` | IMGT numbering, Raybould TAP, 3D SAP, 11-supertype HLA screening, tissue selectivity, and PK windows. |
 | **Validation, Attestation & Merkle Ledger** | `CalibrationBench`, `MerkleExposureLedger`, `certify_negative_result`, `AnytimeSequentialMonitor`, `run_metamorphic_suite`, `sign_defect_attestation`, `mint_publication_figure`, `audit_manuscript_claims` | Adversarial decoy benchmarks, RFC 6962 Ed25519-signed persisted-STH-lineage holdout ledger with witness cosigning and MS-15 foreclosure, MS-16 certified negative results, calibrated MS-20 GRAPA anytime e-processes, live 14/14 MS-14 metamorphic suites, fail-closed MS-13/MS-18 DSSE attestations, 5-state verification, TrueType SVG+PNG figures, and unit-aware + exact integer claim-drift checks. |
-| **Agents & ARAH** | `AgentToolbox`, `DemoticMCPServer`, `run_domain_oracle`, `export_module_to_arah_recipes` | 98 precondition-aware MCP/OpenAI/Anthropic/Gemini tools (embedded `Preconditions:` + `x_preconditions` + pre-dispatch refusals + unified `interface=` entry points), `<800`-token `openbox_autopilot_brief`, handle workspace, `arah-recipe-v1` export, and 14 ARAH-compatible oracles. |
+| **Agents & ARAH** | `AgentToolbox`, `DemoticMCPServer`, `run_domain_oracle`, `export_module_to_arah_recipes` | 98 precondition-aware MCP/OpenAI/Anthropic/Gemini tools (embedded `Preconditions:` + `x_preconditions` + pre-dispatch refusals + unified `interface=` and pose-handle vocabulary), compact summary responses with symmetric 64 KiB MCP outbound elision and `demotic://workspace/artifacts` offloading, `<800`-token `openbox_autopilot_brief`, handle workspace, `arah-recipe-v1` export, and 14 ARAH-compatible oracles. |
 
 ### Comparison
 
@@ -306,10 +306,10 @@ Run `uv run python benchmarks/benchmark_demotic.py` to reproduce these numbers o
 | Benchmark | Structure / Workload | Measured Result |
 | :--- | :--- | :--- |
 | **GPU `FastRelax`** | `1UBQ` Ubiquitin (76 aa, 2 repeats, CA-restrained) | `+195.1 -> -280.3 REU`, clashscore `4.87`, Ramachandran favored `98.6%` |
-| **Connolly $S_c$** | `2PTC` Trypsin-BPTI (281 aa, C++17+OpenMP) | $S_c = 0.7657$ (Lawrence & Colman 1993 reference), certified interval `[0.7614, 0.7702]` at `1e-3 A`, 14,495 interface dots |
+| **Connolly $S_c$** | `2PTC` Trypsin-BPTI (281 aa, C++17+OpenMP, SE(3)-canonical) | $S_c = 0.7680$ (Lawrence & Colman 1993 reference), certified interval `[0.7636, 0.7724]` at `1e-3 A`, 14,548 interface dots |
 | **`InterfaceAnalyzer`** | `2PTC` (3-rep symmetric packing + SASA + $S_c$ + PackStat + $\Delta\text{BUNS}$) | $\Delta G_{\text{sep}} = -24.92$ REU, $\Delta\text{SASA} = 1451.5\text{ Å}^2$, 11 H-bonds, 7 $\Delta\text{BUNS}$ |
 | **GPU Alanine Scan** | `1BRS` Barnase-Barstar (60 interface sites x 3 replicates) | Top 5: **H102A (+8.50), D39A (+8.04), Y29A (+5.29), D35A (+4.41), R59A (+4.19)** (5/5 match Schreiber & Fersht) |
-| **Protein-Ligand** | `1STP` Streptavidin-Biotin (`BTN`, RosettaGenFF + PLIP + RDKit + strain) | $\Delta G_{\text{cross}} = -31.99$ REU, `LE = 2.00`, `91.8%` buried, $S_c = 0.7892$, 7 H-bonds, `QED = 0.502` |
+| **Protein-Ligand** | `1STP` Streptavidin-Biotin (`BTN`, RosettaGenFF + PLIP + RDKit + strain) | $\Delta G_{\text{cross}} = -31.99$ REU, `LE = 2.00`, `91.8%` buried, $S_c = 0.7906$, 7 H-bonds, `QED = 0.502` |
 | **Developability** | `1UBQ` (3D SAP Chennamsetty 2009 + pI + liabilities) | `pI = 7.04`, `SAP 5A pos sum = 1.61` (`max = 0.305`) in **116 ms** |
 | **Vectorization (Live)** | `benchmarks/benchmark_v017_speedups.py` (`1BRS`/`2PTC`, 1 thread, naive vs vectorized) | `compute_rmsd` **53.9x** (`0.0`), `PerGeneBMARKHSDecoder.fit` **32.8x** Laplace / **31.6x** RBF (`<=1.2e-14`), `compute_dockq` **10.2x** (`0.0`), `compute_lddt` **8.6x** (`0.0`), covalent 1-4 CSR **8.4x** (`0.0`) |
 
@@ -365,6 +365,6 @@ If you use Demotic in research, cite [CITATION.cff](CITATION.cff) or use the Bib
 
 ## License
 
-Demotic is source-available under the **Modified MIT License** ([LICENSE](LICENSE)). It is free for everyone under MIT terms, with a single modification: organizations whose gross revenue exceeds $100,000 USD in a calendar month must prominently display public attribution to "Demotic" (in their UI, public documentation/model card, or scientific citation). No fee, royalty, revenue share, profit share, or separate commercial license is required under any circumstances.
+Demotic is source-available under the **Modified MIT License** ([LICENSE](LICENSE)). It is free for everyone under MIT terms, with a single modification: during any calendar month in which an organization (including its parent, subsidiaries, and affiliates under common control) has gross revenue exceeding $100,000 USD, it must display a visible textual mention of "Demotic" in at least one of its UI, public documentation/API reference/model card, or scientific citation (no particular size, placement, or logo is required). No fee, royalty, revenue share, profit share, or separate commercial license is required under any circumstances.
 
 Core dependencies use permissive licenses (`tmol` BSD-3-Clause, `OpenMM` MIT/BSD, `PDBFixer` MIT, `Biotite` BSD-3-Clause, `FreeSASA` MIT, `RDKit` BSD-3-Clause, `NetworkX` BSD-3-Clause). Optional extras install CUDA backends (`[cu12]`, `[cu13]`), ligand parameterization (`[ligand]` via `tmol[ligand]`), CellGemma weights (`[cellgemma]` via `transformers`, `accelerate`, `huggingface-hub`), MLIP calculators (`[mlip]` via `ase`), ESMFold (`[esmfold]`), and scikit-learn cross-checks (`[metrics]`). See [NOTICE](NOTICE) for third-party model and dataset license attributions (including HyFF and Google Gemma Terms of Use for optional external weights).

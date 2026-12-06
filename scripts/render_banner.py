@@ -46,7 +46,7 @@ SUPPORT: Final = (
     "proteins, ligands, RNA, and ensembles.",
 )
 FOOTER_META: Final = "v0.17.3  \u00b7  PyTorch  \u00b7  OpenMM  \u00b7  C++17  \u00b7  MCP"
-CALLOUT_TOP: Final = ("2PTC interface", "Sc 0.766  \u00b7  \u0394G \u221224.9 REU")
+CALLOUT_TOP: Final = ("2PTC interface", "Sc 0.768  \u00b7  \u0394G \u221224.9 REU")
 CALLOUT_BOT: Final = ("Lean-4 + Ed25519", "693 thms  \u00b7  20 live checks")
 
 # Verified interior studio-paper window coordinates (x, y) in 1024x1024 demotic-sculpture.png:
@@ -311,7 +311,9 @@ def _text(draw: ImageDraw.ImageDraw, theme: ThemePalette) -> None:
 
     support = _font(24, theme.weight_support)
     for i, line in enumerate(SUPPORT):
-        draw.text((_s(left), _s(418 + i * 35)), line, font=support, fill=theme.ink_soft, anchor="ls")
+        draw.text(
+            (_s(left), _s(418 + i * 35)), line, font=support, fill=theme.ink_soft, anchor="ls"
+        )
 
     # Quiet runtime-engine line anchored inside bottom safe zone (y = 544 <= 560)
     draw.text(
@@ -329,7 +331,9 @@ def _render_variant(theme: ThemePalette, out_png: Path) -> dict[str, object]:
     sculp_cx = 934.0
     sculp_cy = 310.0
     if theme.halo_rgb is not None and theme.halo_alpha > 0.0:
-        _studio_halo(canvas, sculp_cx, sculp_cy, radius=245.0, rgb=theme.halo_rgb, max_alpha=theme.halo_alpha)
+        _studio_halo(
+            canvas, sculp_cx, sculp_cy, radius=245.0, rgb=theme.halo_rgb, max_alpha=theme.halo_alpha
+        )
 
     sculpture = _extract_sculpture_rgba(SCULPTURE_PATH, dark_defringe=(theme.name == "dark"))
     target_h = _s(356)
@@ -378,7 +382,9 @@ def _render_variant(theme: ThemePalette, out_png: Path) -> dict[str, object]:
     # Strict APCA perceptual readability floor: |Lc| >= 68 across every text tier in both themes
     for key, lc_val in contrast_audit.items():
         if abs(lc_val) < 68.0:
-            raise ValueError(f"Theme {theme.name!r} failed APCA readability floor on {key}: Lc={lc_val}")
+            raise ValueError(
+                f"Theme {theme.name!r} failed APCA readability floor on {key}: Lc={lc_val}"
+            )
 
     return {
         "output": out_png.relative_to(ROOT).as_posix(),
@@ -410,9 +416,19 @@ def render() -> dict[str, object]:
             "callout_bottom": list(CALLOUT_BOT),
         },
         "inputs": {
-            "renderer": {"path": "scripts/render_banner.py", "sha256": _sha256(Path(__file__).resolve())},
-            "sculpture": {"path": SCULPTURE_PATH.relative_to(ROOT).as_posix(), "sha256": _sha256(SCULPTURE_PATH)},
-            "font": {"path": FONT_PATH.relative_to(ROOT).as_posix(), "sha256": _sha256(FONT_PATH), "license": "SIL OFL 1.1"},
+            "renderer": {
+                "path": "scripts/render_banner.py",
+                "sha256": _sha256(Path(__file__).resolve()),
+            },
+            "sculpture": {
+                "path": SCULPTURE_PATH.relative_to(ROOT).as_posix(),
+                "sha256": _sha256(SCULPTURE_PATH),
+            },
+            "font": {
+                "path": FONT_PATH.relative_to(ROOT).as_posix(),
+                "sha256": _sha256(FONT_PATH),
+                "license": "SIL OFL 1.1",
+            },
         },
         "pillow": PIL.__version__,
         "supersample": SUPERSAMPLE,

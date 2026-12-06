@@ -429,8 +429,9 @@ def test_architectural_adoption_zero_field_drop_and_version_parity() -> None:
     }.issubset(strict_trust_boundaries), (
         f"Missing strict MS-13 trust boundary (require_attested=True + attest_theorem_certificate): {sorted(strict_trust_boundaries)}"
     )
-    assert any_annotation_count <= 266, (
-        f"Any annotation ratchet exceeded ({any_annotation_count} > 266); prefer concrete types or `object`."
+    # Exact current count: 263 (zero slack; prefer concrete types or `object`).
+    assert any_annotation_count <= 263, (
+        f"Any annotation ratchet exceeded ({any_annotation_count} > 263); prefer concrete types or `object`."
     )
 
     # Theorem count parity across CLI, proof_audit, and THEOREM_REGISTRY (§5.1)

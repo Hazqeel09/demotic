@@ -23,8 +23,13 @@ MAX_MCP_MESSAGE_BYTES = 16 * 1024 * 1024  # 16 MiB stdin line cap (anti-DoS)
 MAX_MCP_RESPONSE_BYTES = 64 * 1024  # 64 KiB default outbound tool-response cap (~16K tokens)
 
 
-def _json_size_bytes(obj: object) -> int:
-    return len(json.dumps(obj, allow_nan=False).encode("utf-8"))
+def _serialize_tool_text(obj: object) -> str:
+    return json.dumps(obj, indent=2, allow_nan=False)
+
+
+def _json_size_bytes(obj: object, *, formatted: bool = True) -> int:
+    text = _serialize_tool_text(obj) if formatted else json.dumps(obj, allow_nan=False)
+    return len(text.encode("utf-8"))
 
 
 def _make_elision_stub(val: object, *, path: str) -> dict[str, object]:
@@ -63,7 +68,7 @@ def _elide_tool_payload_to_budget(
     """
     sanitized: dict[str, object] = _sanitize_json(payload)
     limit = max(2048, int(max_bytes))
-    if _json_size_bytes(sanitized) <= limit:
+    if _json_size_bytes(sanitized, formatted=True) <= limit:
         return sanitized, []
 
     elided_paths: list[str] = []
@@ -80,7 +85,7 @@ def _elide_tool_payload_to_budget(
                 if isinstance(v, dict) and v.get("_elided") is True:
                     continue
                 if isinstance(v, (dict, list, str)):
-                    sz = _json_size_bytes(v)
+                    sz = _json_size_bytes(v, formatted=True)
                     if sz < 512:
                         continue
                     full_path = f"{prefix}.{k}" if prefix else str(k)
@@ -96,7 +101,12 @@ def _elide_tool_payload_to_budget(
             return best
 
         for _ in range(32):
-            if _json_size_bytes(sanitized) <= limit:
+            if elided_paths:
+                sanitized["_elided"] = {
+                    "max_response_bytes": limit,
+                    "fields": list(elided_paths),
+                }
+            if _json_size_bytes(sanitized, formatted=True) <= limit:
                 break
             cand = _largest_candidate(data_work, "data")
             if cand is None:
@@ -105,15 +115,19 @@ def _elide_tool_payload_to_budget(
             parent_dict[key] = _make_elision_stub(parent_dict[key], path=fpath)
             elided_paths.append(fpath)
 
-        if _json_size_bytes(sanitized) > limit:
+        if elided_paths:
+            sanitized["_elided"] = {
+                "max_response_bytes": limit,
+                "fields": list(elided_paths),
+            }
+        if _json_size_bytes(sanitized, formatted=True) > limit:
             sanitized["data"] = _make_elision_stub(data_work, path="data")
             elided_paths.append("data")
+            sanitized["_elided"] = {
+                "max_response_bytes": limit,
+                "fields": list(elided_paths),
+            }
 
-    if elided_paths:
-        sanitized["_elided"] = {
-            "max_response_bytes": limit,
-            "fields": elided_paths,
-        }
     return sanitized, elided_paths
 
 
@@ -225,7 +239,7 @@ class DemoticMCPServer:
                     "content": [
                         {
                             "type": "text",
-                            "text": json.dumps(bounded_dict, indent=2, allow_nan=False),
+                            "text": _serialize_tool_text(bounded_dict),
                         }
                     ],
                     "isError": not resp.ok,

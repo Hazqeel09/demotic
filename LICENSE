@@ -19,17 +19,25 @@ furnished to do so, subject to the following conditions:
    equivalent in another currency) or less in a given calendar month, the rights
    granted above apply in full under standard MIT terms with no further condition.
 
-   If the Software, or any derivative work thereof, is used in, or to produce,
-   any product, service, or publication offered by or on behalf of an organization
-   whose gross revenue exceeds $100,000 USD (or the equivalent in another currency)
-   in any calendar month, that organization shall prominently display the name
-   "Demotic" to the recipients of that product, service, or publication:
+   During any calendar month in which the Software, or any derivative work
+   thereof, is used in, or to produce, any product, service, or publication
+   offered by or on behalf of an organization whose gross revenue exceeds
+   $100,000 USD (or the equivalent in another currency) in that calendar month,
+   that organization shall prominently display the name "Demotic" to the
+   recipients of that product, service, or publication:
 
      (a) in the user interface of the product or service, where it has one; or
      (b) in its public documentation, API reference, or model card, where it does
          not; or
      (c) for a scientific or technical publication, by citing the Software as set
          out in CITATION.cff.
+
+   For the purposes of this clause, an organization's gross revenue includes
+   that of its parent, subsidiaries, and affiliates under common control.
+
+   For clarity, a visible textual mention of "Demotic" in at least one of (a),
+   (b), or (c) satisfies this requirement; no particular size, placement, or
+   logo is required.
 
    No fee, royalty, revenue share, profit share, or separate license from the
    Copyright Holder is required under any circumstances. Attribution is the entire

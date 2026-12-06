@@ -913,12 +913,19 @@ class Pose:
             scores=dict(self.scores),
         )
 
-    def with_coords(self, new_coords: torch.Tensor) -> Pose:
+    def with_coords(self, new_coords: torch.Tensor | np.ndarray) -> Pose:
         """Return a new ``Pose`` with updated atomic coordinates in ``to_atom_array()`` order.
 
-        Accepts shape ``(n_atoms, 3)`` or ``(1, n_atoms, 3)`` aligned with ``self.coords`` and
-        ``self.to_atom_array()``. Preserves the autograd graph if ``new_coords.requires_grad`` is True.
+        Accepts a ``torch.Tensor`` or ``np.ndarray`` of shape ``(n_atoms, 3)`` or ``(1, n_atoms, 3)``
+        aligned with ``self.coords`` and ``self.to_atom_array()``. Preserves the autograd graph if
+        ``new_coords`` is a tensor with ``requires_grad=True``.
         """
+        if not isinstance(new_coords, torch.Tensor):
+            new_coords = torch.as_tensor(
+                new_coords,
+                device=self._pose_stack.device,
+                dtype=self._pose_stack.coords.dtype,
+            )
         if new_coords.ndim == 2:
             new_coords = new_coords.unsqueeze(0)
         if new_coords.ndim != 3 or new_coords.shape[0] != 1 or new_coords.shape[2] != 3:

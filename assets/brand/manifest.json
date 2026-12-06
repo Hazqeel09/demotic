@@ -6,7 +6,7 @@
     ],
     "callout_top": [
       "2PTC interface",
-      "Sc 0.766  \u00b7  \u0394G \u221224.9 REU"
+      "Sc 0.768  \u00b7  \u0394G \u221224.9 REU"
     ],
     "footer_meta": "v0.17.3  \u00b7  PyTorch  \u00b7  OpenMM  \u00b7  C++17  \u00b7  MCP",
     "headline": [
@@ -27,7 +27,7 @@
     },
     "renderer": {
       "path": "scripts/render_banner.py",
-      "sha256": "2e70a0289c547a818a21032c3c8e1e22625b4ef35e2a8aecec90e35288be649a"
+      "sha256": "757a5472899e992d17fb8fc7d13cebf4bdf1b6f50c9e4b368f33e394a02ab267"
     },
     "sculpture": {
       "path": "assets/brand/demotic-sculpture.png",
@@ -44,10 +44,10 @@
         "headline_ink_lc": -100.6,
         "support_lc": -78.1
       },
-      "bytes": 273302,
+      "bytes": 273554,
       "height": 640,
       "output": "assets/brand/demotic-social-dark.png",
-      "sha256": "586e545e01f1d96710c578cc137dd7d3543ecad82243ed50683f43b76e4f03ae",
+      "sha256": "76e1a30b42bc08d1e4590be1b4084308aa298126f33e2e2567e7660dbd725f37",
       "theme": "dark",
       "width": 1280
     },
@@ -58,10 +58,10 @@
         "headline_ink_lc": 99.3,
         "support_lc": 86.6
       },
-      "bytes": 260451,
+      "bytes": 260782,
       "height": 640,
       "output": "assets/brand/demotic-social.png",
-      "sha256": "31cb931fe88121ac0bc422ab337d3c1298ef88cbf12077bbafa9fb935becf8d0",
+      "sha256": "74c8ba598d1324c02d50ce52a8c9f5c7cdcbbbfa45eb2bff180385881ba5fb4e",
       "theme": "light",
       "width": 1280
     }

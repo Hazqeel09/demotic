@@ -873,3 +873,334 @@ class TestCalibratedGRAPAWheelAndLeanCIGate:
                 assert "source-available" in low, (
                     f"Missing honest 'source-available' wording in {rel}"
                 )
+        lic_norm = " ".join((REPO_ROOT / "LICENSE").read_text(encoding="utf-8").split())
+        assert "parent, subsidiaries, and affiliates under common control" in lic_norm
+        assert "no particular size, placement, or logo is required" in lic_norm
+
+
+# ===========================================================================
+# 6. Part VII Regression Guards: Pose Alignment, Canonical Surface, MCP Diet,
+#    98-Tool Handle Parity, Zero-Arg Certifiers & Strict Merkle Load
+# ===========================================================================
+
+
+class TestPartVIIAuditFixesAndRegressionGuards:
+    def test_pose_coords_and_atom_array_are_the_same_atoms(self) -> None:
+        """All Pose coordinate views and with_coords() index identical atoms on CPU, batch, and CUDA."""
+        import torch
+
+        fixtures = [
+            "1UBQ.pdb",
+            "1UBQ.cif",
+            "2PTC.pdb",
+            "1BRS.pdb",
+            "1MEL.pdb",
+            "1VFB.pdb",
+            "1STP.cif",
+            "1HSG.cif",
+        ]
+        poses: list[tuple[str, dm.Pose]] = [
+            (fname, dm.Pose.from_file(FIXTURES / fname, device="cpu")) for fname in fixtures
+        ]
+        poses.append(("from_sequence", dm.Pose.from_sequence("ACDEFGHIKLM", device="cpu")))
+        pb = dm.PoseBatch.from_poses([poses[0][1], poses[2][1]])
+        poses.append(("padded_batch_0", pb[0]))
+
+        for label, p in poses:
+            a = p.coords.detach().cpu().numpy()
+            b = p.to_atom_array().coord
+            c = p.coords_numpy()
+            d = p.coords_batched[0].detach().cpu().numpy()
+            assert a.shape == b.shape == c.shape == d.shape, label
+            assert float(np.max(np.abs(a - b))) == 0.0, label
+            assert float(np.max(np.abs(a - c))) == 0.0, label
+            assert float(np.max(np.abs(a - d))) == 0.0, label
+
+        # Two-call public no-op on 1BRS must move zero atoms and preserve beta2016 score
+        brs = poses[3][1]
+        sfxn = dm.get_fa_scorefxn(device="cpu")
+        e_base = sfxn.score(brs)
+        e0, g0 = sfxn.score_and_grad(brs)
+        brs2 = brs.with_coords(brs.to_atom_array().coord)
+        assert float(np.max(np.abs(brs2.coords.numpy() - brs.coords.numpy()))) == 0.0
+        assert float(np.max(np.abs(brs2.to_atom_array().coord - brs.to_atom_array().coord))) == 0.0
+        assert sfxn.score(brs2) == pytest.approx(e_base, abs=1e-5)
+        assert sfxn.score(brs2) == pytest.approx(e0, rel=1e-6)
+
+        # Autograd gradient routing matches finite differences on formerly shifted 1BRS A:110:ARG
+        arr = brs.to_atom_array()
+        eps = 5e-3
+        base_c = brs.coords.detach().clone()
+        for atom_name in ("O", "CB", "NH2"):
+            idxs = np.where(
+                (arr.chain_id == "A") & (arr.res_id == 110) & (arr.atom_name == atom_name)
+            )[0]
+            assert len(idxs) == 1
+            idx = int(idxs[0])
+            c_plus = base_c.clone()
+            c_plus[idx, 0] += eps
+            c_minus = base_c.clone()
+            c_minus[idx, 0] -= eps
+            fd = (sfxn.score(brs.with_coords(c_plus)) - sfxn.score(brs.with_coords(c_minus))) / (
+                2.0 * eps
+            )
+            ag = float(g0[idx, 0])
+            assert abs(fd - ag) <= max(0.25, 0.05 * abs(ag)), (atom_name, fd, ag)
+
+        if torch.cuda.is_available():
+            brs_gpu = dm.Pose.from_file(BRS, device="cuda")
+            assert (
+                float(np.max(np.abs(brs_gpu.coords.cpu().numpy() - brs_gpu.to_atom_array().coord)))
+                == 0.0
+            )
+            pb_gpu = dm.PoseBatch.from_poses(
+                [dm.Pose.from_file(UBQ, device="cuda"), dm.Pose.from_file(PTC, device="cuda")]
+            )
+            assert (
+                float(
+                    np.max(np.abs(pb_gpu[0].coords.cpu().numpy() - pb_gpu[0].to_atom_array().coord))
+                )
+                == 0.0
+            )
+
+    def test_surface_se3_exact_rotations_and_single_vs_batch_parity(self) -> None:
+        """All 5 Connolly/packstat entry points are SE(3)-canonical and single==batch bit-exact."""
+        from demotic.analysis.surface import (
+            certify_sc_interval,
+            compute_shape_complementarity,
+            compute_void_packing_score,
+            packstat_batch,
+            shape_complementarity_batch,
+        )
+
+        brs = dm.Pose.from_file(BRS, device="cpu")
+        base_sc = compute_shape_complementarity(brs, ["A"], ["D"]).sc
+        base_ps = compute_void_packing_score(brs).packstat
+        base_iv = certify_sc_interval(brs, "A", "D")
+
+        rotations = [
+            np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]),  # 90 deg z
+            np.array([[-1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]]),  # 180 deg z
+            np.array([[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]]),  # 90 deg y
+        ]
+        shift = np.array([17.25, -42.5, 9.75], dtype=np.float64)
+        base_xyz = brs.coords_numpy().astype(np.float64)
+
+        rotated_poses = [brs]
+        for rot in rotations:
+            p_rot = brs.with_coords((base_xyz @ rot.T + shift).astype(np.float32))
+            rotated_poses.append(p_rot)
+            sc_r = compute_shape_complementarity(p_rot, ["A"], ["D"]).sc
+            ps_r = compute_void_packing_score(p_rot).packstat
+            assert abs(sc_r - base_sc) / max(abs(base_sc), 1e-9) < 1e-5
+            assert abs(ps_r - base_ps) / max(abs(base_ps), 1e-9) < 1e-5
+
+        iv_rot = certify_sc_interval(rotated_poses[1], "A", "D")
+        assert abs(iv_rot.sc_point - base_iv.sc_point) < 1e-5
+
+        batch_sc = shape_complementarity_batch(rotated_poses, ["A"], ["D"])
+        batch_ps = packstat_batch(rotated_poses)
+        for p_item, b_sc, b_ps in zip(rotated_poses, batch_sc, batch_ps, strict=True):
+            assert b_sc.sc == compute_shape_complementarity(p_item, ["A"], ["D"]).sc
+            assert b_ps.packstat == compute_void_packing_score(p_item).packstat
+
+    def test_1mel_agent_payload_byte_budgets_and_mcp_outbound_elision(self) -> None:
+        """diagnose_pose and get_capability_manifest stay compact; MCP server caps outbound bytes."""
+        from demotic.agent.mcp_server import DemoticMCPServer
+
+        ws = dm.AgentWorkspace(default_device="cpu")
+        tb = dm.AgentToolbox(ws)
+        mel_path = FIXTURES / "1MEL.pdb"
+        assert tb.call("load_pose", {"path": str(mel_path), "pose_id": "mel"}).ok is True
+
+        r_diag = tb.call("diagnose_pose", {"pose_id": "mel", "interface": "A_B"})
+        assert r_diag.ok is True
+        diag_bytes = len(
+            json.dumps({"ok": r_diag.ok, "summary": r_diag.summary, "data": r_diag.data}).encode(
+                "utf-8"
+            )
+        )
+        assert diag_bytes <= 30_000, f"diagnose_pose summary bloated to {diag_bytes} bytes"
+        for alias in (
+            "interface",
+            "ligand",
+            "confidence",
+            "developability",
+            "solvation",
+            "antibody",
+            "stability",
+        ):
+            assert alias not in r_diag.data, f"Stale duplicate alias key {alias!r} returned"
+        art_meta = r_diag.data.get("full_tables_artifact")
+        assert isinstance(art_meta, dict)
+        art_id = art_meta.get("artifact_id")
+        assert isinstance(art_id, str) and any(
+            a["artifact_id"] == art_id for a in ws.list_artifacts()
+        )
+        art_tables = ws.get_artifact(art_id)
+        assert isinstance(art_tables, dict) and isinstance(art_tables.get("payload"), dict)
+        assert "residue_energy_attribution" in art_tables["payload"]
+
+        r_man_sum = tb.call("get_capability_manifest", {})
+        r_man_full = tb.call("get_capability_manifest", {"detail": "full"})
+        assert r_man_sum.ok is True and r_man_full.ok is True
+        man_bytes = len(
+            json.dumps(
+                {"ok": r_man_sum.ok, "summary": r_man_sum.summary, "data": r_man_sum.data}
+            ).encode("utf-8")
+        )
+        assert man_bytes <= 10_000, f"get_capability_manifest summary bloated to {man_bytes} bytes"
+        assert r_man_sum.data["manifest_sha256"] == r_man_full.data["manifest_sha256"]
+
+        # Symmetric outbound response budget on DemoticMCPServer produces valid JSON with _elided
+        srv = DemoticMCPServer(tb, max_response_bytes=32768)
+        resp = srv.handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "diagnose_pose",
+                    "arguments": {"pose_id": "mel", "interface": "A_B", "detail": "full"},
+                },
+            }
+        )
+        assert resp is not None
+        text_out = resp["result"]["content"][0]["text"]
+        assert len(text_out.encode("utf-8")) <= 32768
+        parsed = json.loads(text_out)
+        assert "_elided" in parsed and parsed["_elided"]["max_response_bytes"] == 32768
+
+        # Artifact listing MCP resource exposes offloaded tables
+        res_art = srv.handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "resources/read",
+                "params": {"uri": "demotic://workspace/artifacts"},
+            }
+        )
+        assert res_art is not None
+        art_listing = json.loads(res_art["result"]["contents"][0]["text"])
+        assert isinstance(art_listing, list)
+        assert any(a["artifact_id"] == art_id for a in art_listing)
+
+    def test_all_98_tools_precondition_and_handle_vocabulary_parity(self) -> None:
+        """All pose-handle fields use single-source vocabulary and declare/enforce preconditions."""
+        from demotic.agent.toolbox import (
+            _PLURAL_POSE_HANDLE_FIELDS,
+            _SINGLE_POSE_HANDLE_FIELDS,
+        )
+
+        ws = dm.AgentWorkspace(default_device="cpu")
+        tb = dm.AgentToolbox(ws)
+        tb.call("load_pose", {"path": str(PTC), "pose_id": "ptc"})
+        input_handles = (
+            {"pose_id"} | set(_SINGLE_POSE_HANDLE_FIELDS) | set(_PLURAL_POSE_HANDLE_FIELDS)
+        )
+        known_pose_fields = input_handles | {"output_pose_id"}
+        preconds_by_name = {
+            t["name"]: t["inputSchema"].get("x_preconditions", []) for t in tb.mcp_tools()
+        }
+
+        for tname in tb.tool_names:
+            schema = tb._specs[tname].input_model
+            fields = list(schema.model_fields.keys())
+            for fname in fields:
+                if "pose_id" in fname or "pose_" in fname:
+                    assert fname in known_pose_fields, (
+                        f"Tool {tname!r} uses non-canonical pose-handle field {fname!r}"
+                    )
+            if tname != "load_pose" and any(f in input_handles for f in fields):
+                assert preconds_by_name[tname], (
+                    f"Tool {tname!r} takes workspace pose handle(s) but declares empty preconditions"
+                )
+
+        # Explicitly verify previously unguarded tools now emit precondition_violation
+        for tool_name, args in (
+            ("explain_diff", {"before_pose_id": "NOPE_A", "after_pose_id": "NOPE_B"}),
+            (
+                "reconcile_chain_numbering",
+                {"reference_pose_id": "ptc", "query_pose_id": "NOPE_Q"},
+            ),
+            (
+                "certify_descriptor",
+                {
+                    "control_pose_ids": ["NOPE_C"],
+                    "decoy_pose_ids": ["ptc"],
+                    "metric": "dG_separated",
+                },
+            ),
+            ("rerank_multimodel_candidates", {"candidate_pose_ids": {"a": "NOPE_M"}}),
+        ):
+            r = tb.call(tool_name, args)
+            assert not r.ok and r.error_type == "PreconditionViolation", (tool_name, r)
+            assert r.data.get("error_category") == "precondition_violation", (tool_name, r)
+
+    def test_zero_arg_certifiers_never_return_certified(self) -> None:
+        """All 64 exported certify_* functions refuse zero-arg default evaluations."""
+        cert_fns = [
+            n for n in sorted(dm.__all__) if n.startswith("certify_") and callable(getattr(dm, n))
+        ]
+        assert len(cert_fns) == 64
+        for name in cert_fns:
+            fn = getattr(dm, name)
+            with pytest.raises((TypeError, ValueError)):
+                fn()
+
+        # Partial evidence triples also fail loud
+        with pytest.raises(ValueError, match="mwc_L and ligand_x"):
+            dm.certify_allosteric_coupling(mwc_L=10)
+        with pytest.raises(ValueError, match="x_before, x_projected, feasible_ref"):
+            dm.certify_pocs_projection(x_before=[0, 1])
+        with pytest.raises(ValueError, match="cleft_center_dist_A, cleft_r1_A, cleft_r2_A"):
+            dm.certify_glycan_shield_lean(cleft_center_dist_A=10)
+        with pytest.raises(ValueError, match="ki_nM, substrate_conc, km_conc"):
+            dm.certify_enzyme_bioavailability(ki_nM=10)
+
+    def test_merkle_ledger_strict_empty_sth_refusal_two_arg_consistency_and_fraction_units(
+        self, tmp_path: Path
+    ) -> None:
+        """MerkleExposureLedger.load() refuses uncheckpointed non-empty ledgers; RFC 6962 two-arg proofs & fraction_0_1 units work."""
+        _priv, pub = generate_ed25519_keypair()
+        rebuilt = MerkleExposureLedger(ledger_id="rebuilt_scrub")
+        for i in range(1, 4):
+            rebuilt.record_exposure(panel_name="p", query_id=f"q{i}", observed_delta=0.01 * i)
+
+        # Two-arg RFC 6962 §2.1.2 consistency proofs between arbitrary valid tree sizes
+        cp_1_2 = rebuilt.consistency_proof(1, 2)
+        cp_2_3 = rebuilt.consistency_proof(2, 3)
+        assert cp_1_2.old_size == 1 and cp_1_2.new_size == 2
+        assert cp_2_3.old_size == 2 and cp_2_3.new_size == 3
+        assert dm.verify_merkle_consistency_proof(cp_1_2) is True
+        assert dm.verify_merkle_consistency_proof(cp_2_3) is True
+        with pytest.raises(ValueError):
+            rebuilt.consistency_proof(3, 2)
+        with pytest.raises(ValueError):
+            rebuilt.consistency_proof(1, 99)
+
+        # Non-empty records with empty sth_log MUST be refused by default AND with public key
+        scrub_path = rebuilt.save(tmp_path / "scrub.json")
+        with pytest.raises(ValueError, match="empty sth_log"):
+            MerkleExposureLedger.load(scrub_path)
+        with pytest.raises(ValueError, match="empty sth_log"):
+            MerkleExposureLedger.load(scrub_path, ed25519_public_key=pub)
+        with pytest.raises(ValueError, match="empty sth_log"):
+            MerkleExposureLedger.load(
+                scrub_path,
+                ed25519_public_key=pub,
+                integrity_mode="allow_unsigned_empty_sth_log",
+            )
+        scratch_ok = MerkleExposureLedger.load(
+            scrub_path, integrity_mode="allow_unsigned_empty_sth_log"
+        )
+        assert scratch_ok.size == 3
+
+        # Bounded [0, 1] metrics declare unit='fraction_0_1' and get tight 0.002 claim-audit tolerance
+        for mname in ("ipsae_min", "ipsae_max", "pdockq2", "ilis", "sc_value", "packstat"):
+            assert METRIC_REGISTRY.get(mname).unit == "fraction_0_1"
+        claim_drift = dm.audit_manuscript_claims(
+            explicit_claims={"sc_value": 0.775},
+            artifacts={"sc_value": 0.768},
+        )
+        assert claim_drift.all_verified is False
