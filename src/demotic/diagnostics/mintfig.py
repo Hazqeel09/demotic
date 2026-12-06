@@ -1490,6 +1490,69 @@ _NON_CLAIM_TOKENS: frozenset[str] = frozenset(
 _NON_CLAIM_KEY_RE = re.compile(r"^(?:v\d+(?:\.\d+)*|l\d+)$", re.IGNORECASE)
 
 
+_BOUNDED_SCORE_KEYS: frozenset[str] = frozenset(
+    {
+        "sc",
+        "sc_value",
+        "connolly_sc",
+        "ipsae",
+        "ipsae_min",
+        "ipsae_max",
+        "pdockq",
+        "pdockq2",
+        "lis",
+        "ilis",
+        "packstat",
+        "interface_packstat",
+        "dockq",
+        "lddt",
+        "tm_score",
+        "tm",
+        "ptm",
+        "iptm",
+        "auc",
+        "auroc",
+        "auprc",
+        "f1",
+        "pearson_r",
+        "spearman_rho",
+        "r2",
+        "accuracy",
+        "precision",
+        "recall",
+        "bedroc",
+    }
+)
+_PERCENT_SCORE_KEYS: frozenset[str] = frozenset(
+    {
+        "rama_favored_pct",
+        "rama_favored",
+        "plddt",
+        "mean_plddt",
+        "interface_plddt",
+        "ss_retention_pct",
+        "hbond_retention_pct",
+    }
+)
+
+
+def _resolve_metric_unit_for_claim(claim_key: str, matched_path: str) -> tuple[str | None, str]:
+    """Resolve physical unit metadata from ``METRIC_REGISTRY`` or canonical score aliases (§4.8)."""
+    from demotic.validation.metrics_registry import METRIC_REGISTRY
+
+    leaf = matched_path.rsplit(".", 1)[-1]
+    for candidate in (claim_key, leaf, claim_key.lower(), leaf.lower()):
+        if candidate in METRIC_REGISTRY:
+            spec = METRIC_REGISTRY.get(candidate)
+            return spec.unit, spec.name
+    k_low = leaf.lower()
+    if k_low in _BOUNDED_SCORE_KEYS or claim_key.lower() in _BOUNDED_SCORE_KEYS:
+        return "score", k_low
+    if k_low in _PERCENT_SCORE_KEYS or claim_key.lower() in _PERCENT_SCORE_KEYS or k_low.endswith("_pct"):
+        return "percent", k_low
+    return None, k_low
+
+
 def audit_manuscript_claims(
     *,
     report_text: str | None = None,
@@ -1498,6 +1561,8 @@ def audit_manuscript_claims(
     artifacts: Mapping[str, Any] | Sequence[str | Path] = (),
     rel_tol: float = 1e-2,
     abs_tol: float | None = None,
+    bounded_score_abs_tol: float = 2e-3,
+    percent_abs_tol: float = 0.1,
     strict_integers: bool = True,
 ) -> ManuscriptClaimAuditReport:
     """Audit numeric claims in a scientific report or caption against sealed Demotic/mintfig JSON artifacts.
@@ -1505,9 +1570,13 @@ def audit_manuscript_claims(
     - Exact-integer artifact counts (``int`` in JSON, e.g. ``n_genes=500``) require **exact equality**
       under ``=``/``:`` when ``strict_integers=True`` (default), flagging off-by-one/rounded counts as
       ``claim_integer_mismatch`` instead of passing under ``rel_tol=1%``.
-    - Float tolerance is strictly relative ``rel_tol * abs(actual)`` (plus ``1e-9`` only at exact zero)
-      when ``abs_tol is None``, or ``abs_tol + rel_tol * abs(actual)`` when explicitly supplied,
-      so sub-unit values (e.g. ``p=0.0001`` vs ``0.0009``) never silently pass an absolute floor.
+    - Unit-aware float tolerances (§4.8): resolves metric unit from ``METRIC_REGISTRY`` and canonical
+      score aliases. Bounded dimensionless ``[0, 1]`` scores (``sc_value``, ``pdockq2``, ``ipsae_max``,
+      ``dockq``, ``lddt``, ``tm_score``, etc.) use tight absolute tolerance ``bounded_score_abs_tol``
+      (default ``0.002``) instead of a loose 1% relative window; percentage metrics on ``[0, 100]``
+      use ``percent_abs_tol`` (default ``0.1`` pp); extensive/unbounded quantities use strictly
+      relative ``rel_tol * abs(actual)`` (or ``abs_tol + rel_tol * abs(actual)`` when ``abs_tol``
+      is explicitly passed).
     - Accepts prose directly via ``report_text`` OR from disk via ``report_path``.
     """
     if report_text is not None and report_path is not None:
@@ -1573,10 +1642,25 @@ def audit_manuscript_claims(
     for lk, pairs in leaf_entries.items():
         leaf_lower.setdefault(lk.lower(), []).extend(pairs)
 
-    def _tol_for(val: float) -> float:
+    def _tol_for(
+        val: float,
+        *,
+        claim_key: str | None = None,
+        matched_path: str | None = None,
+    ) -> tuple[float, str]:
         if abs_tol is not None:
-            return float(abs_tol) + float(rel_tol) * abs(val)
-        return (float(rel_tol) * abs(val)) if abs(val) > 0.0 else 1e-9
+            return float(abs_tol) + float(rel_tol) * abs(val), "explicit_abs+rel"
+        if claim_key is not None and matched_path is not None:
+            unit, mlabel = _resolve_metric_unit_for_claim(claim_key, matched_path)
+            if unit == "score" and abs(val) <= 1.0 + 1e-9:
+                return float(bounded_score_abs_tol), f"bounded_score:{mlabel}"
+            if unit == "percent":
+                if abs(val) <= 1.0 + 1e-9:
+                    return float(bounded_score_abs_tol), f"bounded_fraction:{mlabel}"
+                return float(percent_abs_tol), f"percent_pp:{mlabel}"
+        if abs(val) > 0.0:
+            return float(rel_tol) * abs(val), f"relative:{rel_tol:g}"
+        return 1e-9, "zero_floor"
 
     def _resolve_candidates(
         candidates: list[tuple[str, float]],
@@ -1593,7 +1677,7 @@ def audit_manuscript_claims(
             return dedup[0][0], dedup[0][1], dedup
         vals = [v for _, v in dedup]
         spread = max(vals) - min(vals)
-        agree_tol = _tol_for(max(abs(v) for v in vals))
+        agree_tol, _ = _tol_for(max(abs(v) for v in vals))
         if spread <= agree_tol:
             return dedup[0][0], dedup[0][1], dedup
         return None, None, dedup
@@ -1648,7 +1732,7 @@ def audit_manuscript_claims(
             if (is_pct and abs(aval) <= 1.0 + 1e-9 and abs(cval_raw) > 1.0)
             else cval_raw
         )
-        tol = _tol_for(aval)
+        tol, tol_basis = _tol_for(aval, claim_key=key, matched_path=mpath)
         is_exact_int_claim = (
             strict_integers and (mpath in int_paths) and (not is_pct) and (op_raw in ("=", ":"))
         )
@@ -1679,7 +1763,7 @@ def audit_manuscript_claims(
                     detail=(
                         f"{key} {op_raw} {int(round(cval))} exactly matches sealed integer `{mpath}`={int(round(aval))}."
                         if is_exact_int_claim
-                        else f"{key} {op_raw} {cval} matches sealed `{mpath}`={aval:.6g} (tol={tol:.4g})."
+                        else f"{key} {op_raw} {cval} matches sealed `{mpath}`={aval:.6g} (tol={tol:.4g}, basis={tol_basis})."
                     ),
                 )
             )
@@ -1705,7 +1789,10 @@ def audit_manuscript_claims(
                     matched_artifact_path=mpath,
                     actual_value=aval,
                     status="claim_number_drifted",
-                    detail=f"DRIFT: claimed {key} {op_raw} {cval} vs sealed `{mpath}`={aval:.6g} (tol={tol:.4g}).",
+                    detail=(
+                        f"DRIFT: claimed {key} {op_raw} {cval} vs sealed `{mpath}`={aval:.6g} "
+                        f"(tol={tol:.4g}, basis={tol_basis})."
+                    ),
                 )
             )
 

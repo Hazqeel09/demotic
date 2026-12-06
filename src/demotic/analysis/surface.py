@@ -18,6 +18,7 @@ from demotic.core.evidence import (
     get_method_provenance,
 )
 from demotic.core.pose import Pose
+from demotic.core.utils import canonicalize_se3_coords
 from demotic.native import (
     ShapeComplementarityResult,
     assign_connolly_sc_radii,
@@ -76,8 +77,14 @@ class PackStatResult(DemoticReport):
         )
 
 
-def compute_sasa(pose: Pose, *, probe_radius: float = 1.4) -> SasaResult:
-    """Compute exact Lee-Richards SASA (total, polar, apolar, per-residue, per-atom) via FreeSASA."""
+def compute_sasa(
+    pose: Pose,
+    *,
+    probe_radius: float = 1.4,
+    n_slices: int = 50,
+    canonical_frame: bool = True,
+) -> SasaResult:
+    """Compute SE(3)-invariant Lee-Richards SASA (total, polar, apolar, per-residue, per-atom) via FreeSASA."""
     try:
         import freesasa
     except ImportError as exc:
@@ -94,6 +101,7 @@ def compute_sasa(pose: Pose, *, probe_radius: float = 1.4) -> SasaResult:
     heavy_res_idx: list[int] = []
     heavy_is_polar: list[bool] = []
     heavy_orig_idx = np.flatnonzero(is_heavy)
+    sasa_coords = canonicalize_se3_coords(heavy.coord) if canonical_frame else heavy.coord
 
     kept_orig_idx: list[int] = []
     for pos_in_heavy, (ch, rnum, ic, rname, aname, elem, xyz) in enumerate(
@@ -104,7 +112,7 @@ def compute_sasa(pose: Pose, *, probe_radius: float = 1.4) -> SasaResult:
             heavy.res_name,
             heavy.atom_name,
             heavy.element,
-            heavy.coord,
+            sasa_coords,
             strict=True,
         )
     ):
@@ -128,6 +136,7 @@ def compute_sasa(pose: Pose, *, probe_radius: float = 1.4) -> SasaResult:
 
     params = freesasa.Parameters()
     params.setProbeRadius(float(probe_radius))
+    params.setNSlices(int(n_slices))
     res = freesasa.calc(struct, params)
 
     per_atom = np.zeros(len(arr), dtype=np.float64)

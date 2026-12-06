@@ -15,6 +15,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from demotic.core.pose import Pose
+from demotic.core.utils import canonicalize_se3_coords
 from demotic.types import AA1_TO_AA3, AA3_TO_AA1
 
 
@@ -68,13 +69,14 @@ def _residue_sasa(pose: Pose, probe_radius: float = 1.4) -> np.ndarray:
 
     struct = freesasa.Structure()
     atom_res_idx: list[int] = []
+    sasa_coords = canonicalize_se3_coords(heavy.coord)
     for ch, rnum, ic, rname, aname, xyz in zip(
         heavy.chain_id,
         heavy.res_id,
         heavy.ins_code,
         heavy.res_name,
         heavy.atom_name,
-        heavy.coord,
+        sasa_coords,
         strict=True,
     ):
         ch_s = str(ch).strip() or "A"
@@ -96,6 +98,7 @@ def _residue_sasa(pose: Pose, probe_radius: float = 1.4) -> np.ndarray:
 
     params = freesasa.Parameters()
     params.setProbeRadius(float(probe_radius))
+    params.setNSlices(50)
     result = freesasa.calc(struct, params)
     sasa = np.zeros(pose.n_residues, dtype=np.float64)
     for atom_i, res_i in enumerate(atom_res_idx):

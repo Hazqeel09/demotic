@@ -493,7 +493,9 @@ class TestMoonshots12To19AndSolvedSync:
         res_fail = obj.evaluate(
             {"sc_value": 0.75, "dG_separated": -20.0, "clashscore": 25.0, "delta_unsat_hbonds": 1.0}
         )
-        assert res_pass["feasible"] is True and res_fail["feasible"] is False
+        assert res_pass.feasible is True and res_fail.feasible is False
+        assert res_pass.epistemic_label == obj.epistemic_label
+        assert res_pass.normalization_mode == "typical_range_unit_interval"
 
         # MS-14 synthesized metamorphic suite on 1BRS A_D (with spectators B,C,E,F)
         brs = dm.Pose.from_file(BRS, device="cpu")

@@ -46,7 +46,7 @@ from demotic.core.evidence import (
 )
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_pose
-from demotic.core.utils import parse_interface_spec
+from demotic.core.utils import canonicalize_se3_coords, parse_interface_spec
 from demotic.types import EnergyValue
 
 WaterSiteClass = Literal["bridging_favorable", "polar_satisfied", "frustrated_apolar_cavity"]
@@ -150,7 +150,8 @@ def _per_heavy_atom_sasa(
     # Map arbitrary (including multi-char mmCIF) chain IDs uniquely to single-char FreeSASA slots
     chain_slot_chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyz"
     chain_slot_map: dict[str, str] = {}
-    for ch, rnum, ic, rname, aname, el, xyz in zip(
+    sasa_coords = canonicalize_se3_coords(heavy.coord)
+    for ch, rnum, ic, rname, aname, el, xyz, xyz_canon in zip(
         heavy.chain_id,
         heavy.res_id,
         heavy.ins_code,
@@ -158,6 +159,7 @@ def _per_heavy_atom_sasa(
         heavy.atom_name,
         heavy.element,
         heavy.coord,
+        sasa_coords,
         strict=True,
     ):
         ch_s = str(ch).strip() or "A"
@@ -177,15 +179,16 @@ def _per_heavy_atom_sasa(
             rn_s,
             f"{int(rnum)}{ic_s}",
             chain_slot_map[ch_s],
-            float(xyz[0]),
-            float(xyz[1]),
-            float(xyz[2]),
+            float(xyz_canon[0]),
+            float(xyz_canon[1]),
+            float(xyz_canon[2]),
         )
         meta.append(
             (f"{ch_s}:{int(rnum)}{ic_s}", rn_s, an_s, el_s, np.asarray(xyz, dtype=np.float64))
         )
     params = freesasa.Parameters()
     params.setProbeRadius(float(probe_radius))
+    params.setNSlices(50)
     res = freesasa.calc(struct, params)
     sasa = np.array([float(res.atomArea(i)) for i in range(len(meta))], dtype=np.float64)
     return sasa, meta

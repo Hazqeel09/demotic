@@ -115,6 +115,39 @@ def parse_interface_spec(
     return pa, pb
 
 
+def canonicalize_se3_coords(coords: Any) -> Any:
+    """Map 3D coordinates ``(N, 3)`` into a deterministic, right-handed SO(3) principal-axis frame.
+
+    Eliminates lab-frame Z-axis slicing anisotropy in numerical quadrature (e.g. FreeSASA
+    Lee-Richards SASA) while preserving all pairwise distances and molecular chirality exactly
+    (``det(R) = +1``). Sign ambiguity along the first two principal axes is broken deterministically
+    by the third central moment (skewness), falling back to the largest-magnitude projection.
+    """
+    import numpy as np
+
+    c = np.asarray(coords, dtype=np.float64)
+    if c.ndim != 2 or c.shape[1] != 3 or len(c) == 0:
+        return c.copy()
+    x = c - np.mean(c, axis=0, keepdims=True)
+    if len(x) < 3:
+        return x
+    cov = (x.T @ x) / float(len(x))
+    eigvals, eigvecs = np.linalg.eigh(cov)
+    order = np.argsort(eigvals)[::-1]
+    rot = eigvecs[:, order].copy()
+    proj = x @ rot
+    for k in (0, 1):
+        m3 = float(np.sum(proj[:, k] ** 3))
+        if abs(m3) < 1e-12:
+            idx = int(np.argmax(np.abs(proj[:, k])))
+            m3 = float(proj[idx, k])
+        if m3 < 0.0:
+            rot[:, k] = -rot[:, k]
+    if float(np.linalg.det(rot)) < 0.0:
+        rot[:, 2] = -rot[:, 2]
+    return x @ rot
+
+
 def split_interface_chains(
     interface: str,
     pose: Pose | None = None,
