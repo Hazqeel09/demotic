@@ -516,7 +516,7 @@ def build_candidate_evidence_report(
         raise ConsistencyError("candidate_id must be non-empty.")
     if not cohort_id.strip() or not generation_spec_version.strip():
         raise ConsistencyError("Both cohort_id and generation_spec_version must be explicitly labeled.")
-    resolved_scoring_version = scoring_version or f"demotic=={_package_version('demotic', '0.17.0')}"
+    resolved_scoring_version = scoring_version or f"demotic=={_package_version('demotic')}"
 
     seq_raw = sequence if sequence is not None else (
         "/".join(pose.sequence(c) for c in pose.chains) if pose is not None else ""

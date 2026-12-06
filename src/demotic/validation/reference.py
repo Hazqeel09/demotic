@@ -470,6 +470,10 @@ def check_confidence_reference_agreement(
                 ("ipsae_max", dm_rep.ipsae_max, ref_max),
                 ("pdockq2", dm_rep.pdockq2, ref_pdq2),
             ):
+                if dval is None or rval is None:
+                    raise RuntimeError(
+                        f"Reference check for {pose.name}_{cname}:{mname} produced None (dval={dval!r}, rval={rval!r})."
+                    )
                 err = abs(float(dval) - float(rval))
                 cur.append(
                     ReferenceCaseResult(

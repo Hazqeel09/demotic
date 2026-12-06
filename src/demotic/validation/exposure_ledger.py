@@ -153,7 +153,7 @@ class SignedTreeHead:
 
     def verify_signature(self, ed25519_public_key: bytes | str | None = None) -> tuple[bool, VerificationStatus]:
         if self.dsse_envelope is None or ed25519_public_key is None:
-            return False, compute_verification_status(True, "unkeyed_sha256")
+            return False, compute_verification_status(True, "integrity_only_unkeyed_sha256")
         ok, payload, _reason = verify_dsse_envelope(
             self.dsse_envelope,
             public_key=ed25519_public_key,

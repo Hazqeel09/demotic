@@ -530,6 +530,8 @@ class ESMFoldBackend:
                 )
             self._tokenizer = AutoTokenizer.from_pretrained(self.model_id, revision=self.revision)
             self._model = EsmForProteinFolding.from_pretrained(self.model_id, revision=self.revision).to(dev).eval()
+        if self._tokenizer is None or self._model is None:
+            raise RuntimeError(f"ESMFold backend failed to initialize tokenizer/model for {self.model_id!r}.")
         seq_clean = "".join(c for c in sequence.strip().upper() if c.isalpha())
         tok = self._tokenizer([seq_clean], return_tensors="pt", add_special_tokens=False)
         tok = {k: v.to(dev) for k, v in tok.items()}

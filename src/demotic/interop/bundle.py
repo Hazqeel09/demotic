@@ -232,7 +232,7 @@ def export_proven_claim_bundle(
         input_sha256=bundle_sha[:16],
         parameters={"bundle_id": bundle_id, "n_oracles": len(oracle_bundles)},
     )
-    manifest = dict(manifest_core)
+    manifest: dict[str, Any] = dict(manifest_core)
     manifest["bundle_sha256"] = bundle_sha
     manifest["integrity_mode"] = integrity_mode
     manifest["domain_separated"] = True

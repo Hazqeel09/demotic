@@ -234,6 +234,8 @@ def _run_batched_mutations(
                 scorer = tmol_sfxn.render_whole_pose_scoring_module(packed_batch)
                 scores_t = scorer(packed_batch.coords)
 
+        if isinstance(scores_t, tuple):
+            scores_t = scores_t[0]
         scores_np = scores_t.detach().cpu().numpy().astype(np.float64)
         for req_i, (r_idx, _) in enumerate(requests):
             rep_wt_vals[rep, req_i] = scores_np[site_to_wt_pose[r_idx]]

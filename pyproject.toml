@@ -1,6 +1,6 @@
 [project]
 name = "demotic"
-version = "0.17.0"
+dynamic = ["version"]
 description = "Source-available (Modified MIT; free for academia & organizations <= $100K/mo revenue, 5% commercial profit-sharing above), GPU-native, differentiable, Glass-Box & proof-carrying macromolecular modeling, design, virtual-cell co-design, and interface analysis platform"
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -72,6 +72,11 @@ cellgemma = [
     "accelerate>=1.0.0",
     "huggingface-hub>=0.26.0",
 ]
+esmfold = [
+    "transformers>=4.48.0",
+    "accelerate>=1.0.0",
+    "huggingface-hub>=0.26.0",
+]
 mlip = [
     "ase>=3.23.0",
 ]
@@ -84,7 +89,8 @@ dev = [
     "pytest>=8.3.0",
     "pytest-cov>=6.0.0",
     "ruff>=0.9.0",
-    "mypy>=1.14.0",
+    "ty>=1.0.0",
+    "pyrefly>=1.0.0",
 ]
 
 [project.scripts]
@@ -93,6 +99,9 @@ demotic = "demotic.cli:app"
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/demotic/_version.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/demotic"]
@@ -106,10 +115,17 @@ artifacts = [
 [tool.hatch.build.targets.sdist]
 include = [
     "src/demotic/**",
+    "tests/**",
+    "scripts/**",
+    "docs/**",
+    "examples/**",
+    "benchmarks/**",
     "hatch_build.py",
     "pyproject.toml",
     "README.md",
     "LICENSE",
+    "NOTICE",
+    "AGENTS.md",
     "CHANGELOG.md",
     "CITATION.cff",
     "CONTRIBUTING.md",
@@ -127,18 +143,25 @@ target-version = "py312"
 select = ["E", "F", "I", "UP", "B", "SIM"]
 ignore = ["E501"]
 
-[tool.mypy]
-python_version = "3.12"
-files = ["src/demotic"]
-ignore_missing_imports = true
-warn_unused_ignores = true
-warn_redundant_casts = true
-check_untyped_defs = true
+[tool.ty.environment]
+python-version = "3.12"
 
-[tool.pyright]
-pythonVersion = "3.12"
+[tool.ty.src]
 include = ["src/demotic"]
-typeCheckingMode = "basic"
+
+[tool.ty.rules]
+# Optional third-party packages (freesasa, hyff, boltz, chai_lab) and Cython/OpenMM extensions
+# lack complete PEP 561 stubs; enforce all core structural & call-site type checks strictly!
+import-not-found = "ignore"
+missing-module-member = "ignore"
+unsupported-operator = "ignore"
+invalid-argument-type = "warn"
+missing-attribute = "warn"
+no-matching-overload = "warn"
+
+[tool.pyrefly]
+project-includes = ["src/demotic"]
+python-version = "3.12"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

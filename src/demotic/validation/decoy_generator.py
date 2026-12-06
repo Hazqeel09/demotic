@@ -236,8 +236,8 @@ def make_decoys(
         if k not in valid_kinds:
             raise ValueError(f"Unknown decoy kind {k!r}. Valid kinds: {sorted(valid_kinds)}.")
 
-    chains_a: list[str] | None = None
-    chains_b: list[str] | None = None
+    chains_a: tuple[str, ...] | None = None
+    chains_b: tuple[str, ...] | None = None
     iface_mask: np.ndarray | None = None
     if interface is not None:
         chains_a, chains_b = _parse_interface_spec(pose, interface)

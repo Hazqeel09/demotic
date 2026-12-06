@@ -17,7 +17,10 @@ import hashlib
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
+
+if TYPE_CHECKING:
+    from demotic.theorems import TheoremCertificate
 
 import numpy as np
 from scipy.integrate import quad
@@ -693,8 +696,8 @@ class ScreenAndConfirmReport:
     warnings: tuple[str, ...]
     summary: str
     provenance: ProvenanceStamp | None = None
-    fwer_certificate: object | None = None
-    attainability_certificate: object | None = None
+    fwer_certificate: TheoremCertificate | None = None
+    attainability_certificate: TheoremCertificate | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -713,14 +716,11 @@ class ScreenAndConfirmReport:
             "warnings": list(self.warnings),
             "summary": self.summary,
             "fwer_certificate": (
-                self.fwer_certificate.to_dict()
-                if self.fwer_certificate is not None and hasattr(self.fwer_certificate, "to_dict")
-                else None
+                self.fwer_certificate.to_dict() if self.fwer_certificate is not None else None
             ),
             "attainability_certificate": (
                 self.attainability_certificate.to_dict()
                 if self.attainability_certificate is not None
-                and hasattr(self.attainability_certificate, "to_dict")
                 else None
             ),
             "provenance": self.provenance.to_dict() if self.provenance else None,

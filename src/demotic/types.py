@@ -24,6 +24,7 @@ class DemoticError(Exception):
 #   63 (6d): pipeline
 #   64 (6e): interop
 PACKAGE_LAYERS: dict[str, int] = {
+    "_version": 0,
     "types": 0,
     "core": 1,
     "native": 1,
@@ -46,6 +47,7 @@ PACKAGE_LAYERS: dict[str, int] = {
     "interop": 64,
     "agent": 70,
     "cli": 70,
+    "__main__": 70,
 }
 
 AA3_TO_AA1: dict[str, str] = {

@@ -21,6 +21,8 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from demotic._version import __version__ as _DEMOTIC_VERSION
+
 if TYPE_CHECKING:
     from demotic.core.pose import Pose
 
@@ -29,10 +31,7 @@ _GIT_CACHE: dict[str, Any] | None = None
 
 def _package_version(name: str, fallback: str = "unknown") -> str:
     if name == "demotic":
-        mod = sys.modules.get("demotic")
-        ver = getattr(mod, "__version__", None) if mod is not None else None
-        if isinstance(ver, str) and ver.strip():
-            return ver.strip()
+        return _DEMOTIC_VERSION
     try:
         return version(name)
     except PackageNotFoundError:
@@ -75,6 +74,7 @@ def get_git_state(*, refresh: bool = False) -> dict[str, Any]:
         "branch": None,
         "dirty": False,
         "dirty_files": (),
+        "untracked_files": (),
         "is_source_checkout": False,
         "git_status_ok": True,
     }
@@ -107,7 +107,7 @@ def get_git_state(*, refresh: bool = False) -> dict[str, Any]:
         if branch.returncode == 0:
             state["branch"] = branch.stdout.strip()
         status = subprocess.run(
-            ["git", "status", "--porcelain", "--untracked-files=no"],
+            ["git", "status", "--porcelain", "--untracked-files=normal"],
             cwd=root,
             capture_output=True,
             text=True,
@@ -115,9 +115,14 @@ def get_git_state(*, refresh: bool = False) -> dict[str, Any]:
             check=False,
         )
         if status.returncode == 0:
-            dirty_lines = [ln.strip() for ln in status.stdout.splitlines() if ln.strip()]
-            state["dirty"] = len(dirty_lines) > 0
-            state["dirty_files"] = tuple(dirty_lines[:50])
+            raw_lines = [ln.rstrip() for ln in status.stdout.splitlines() if ln.strip()]
+            tracked_dirty = [ln.strip() for ln in raw_lines if not ln.startswith("??")]
+            untracked = [ln[3:].strip() for ln in raw_lines if ln.startswith("??")]
+            # Untracked files inside src/demotic/ contaminate imports & count as dirty!
+            src_untracked = [u for u in untracked if u.startswith("src/demotic/")]
+            state["dirty"] = (len(tracked_dirty) > 0) or (len(src_untracked) > 0)
+            state["dirty_files"] = tuple((tracked_dirty + [f"?? {u}" for u in src_untracked])[:50])
+            state["untracked_files"] = tuple(untracked[:50])
         else:
             # Fail closed on non-zero git status exit
             state["dirty"] = True
@@ -191,6 +196,8 @@ class ProvenanceStamp:
     hostname: str
     input_sha256: str | None = None
     parameters: dict[str, object] = field(default_factory=dict)
+    is_source_checkout: bool = False
+    git_untracked_files: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -200,6 +207,8 @@ class ProvenanceStamp:
             "git_branch": self.git_branch,
             "git_dirty": self.git_dirty,
             "git_dirty_files": list(self.git_dirty_files),
+            "git_untracked_files": list(self.git_untracked_files),
+            "is_source_checkout": self.is_source_checkout,
             "timestamp_utc": self.timestamp_utc,
             "python_version": self.python_version,
             "torch_version": self.torch_version,
@@ -273,12 +282,14 @@ def capture_provenance(
     )
 
     return ProvenanceStamp(
-        demotic_version=_package_version("demotic", fallback="0.17.0"),
+        demotic_version=_package_version("demotic", fallback=_DEMOTIC_VERSION),
         git_commit=git["commit"],
         git_short_commit=git["short_commit"],
         git_branch=git["branch"],
         git_dirty=bool(git["dirty"]),
         git_dirty_files=tuple(git["dirty_files"]),
+        is_source_checkout=bool(git.get("is_source_checkout", False)),
+        git_untracked_files=tuple(git.get("untracked_files", ())),
         timestamp_utc=datetime.now(UTC).isoformat(),
         python_version=platform.python_version(),
         torch_version=torch_ver,

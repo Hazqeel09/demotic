@@ -1,0 +1,29 @@
+Demotic Third-Party Attribution and Licensing Notice
+====================================================
+
+Demotic itself is licensed under the Modified MIT (source-available) terms in `LICENSE`
+(free for academia, non-profits, and organizations with <= $100K/month gross revenue;
+commercial profit-sharing above that threshold).
+
+Vendored Formal Proofs
+----------------------
+- `src/demotic/theorems/lean_proofs/Formal/**` (68 Lean 4.34.1 / Mathlib proof modules)
+  Source: https://github.com/Hazqeel09/solved (commit 47d3a1e7ff1f03e7700b4a90c788c9b23171c387)
+  License: MIT License.
+
+Core Scientific Dependencies (installed separately, not vendored)
+-----------------------------------------------------------------
+- PyTorch (BSD-3-Clause), NumPy (BSD-3-Clause), SciPy (BSD-3-Clause), NetworkX (BSD-3-Clause)
+- Biotite (BSD-3-Clause), FreeSASA (MIT), OpenMM (MIT / LGPL-3.0 components), PDBFixer (MIT)
+- RDKit (BSD-3-Clause), tmol (MIT), Pydantic (MIT), Typer (MIT), Rich (MIT), Pillow (MIT-CMU)
+
+Optional Model Integrations & Non-OSI Third-Party Terms
+-------------------------------------------------------
+Demotic ships pure-Python adapter interfaces (zero third-party weights are bundled in Demotic).
+Users who opt into external pretrained models must comply with each model's own license:
+- Tencent Hunyuan HyFF (`demotic.scoring.HyFFBackend`): subject to the Tencent Hunyuan Community
+  License (non-OSI; check commercial/geographic restrictions before production use).
+- Google DeepMind CellGemma (`google/cellgemma-e4b`, `demotic.design.cellgemma`): subject to the
+  Gemma Terms of Use (non-OSI; pin HuggingFace `revision=` SHA for reproducibility).
+- Boltz-2 / Chai-1 / ESMFold (`demotic.predict`): subject to their respective MIT / Apache-2.0 /
+  CC-BY-NC or model-weight terms as published upstream.

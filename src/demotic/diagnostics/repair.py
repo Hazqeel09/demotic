@@ -453,8 +453,15 @@ class DesignRepairer:
                 res_a = [r.index for r in work_pose.residues if r.chain_id in set_a]
                 res_b = [r.index for r in work_pose.residues if r.chain_id in set_b]
                 # Same rigid cross-interface binding energy metric as _run_batched_mutations(mode='binding')
-                e_before = float(sfxn.score_interface_cross(work_pose, res_a, res_b)) if hasattr(sfxn, "score_interface_cross") else float(
-                    before.interface_report.dG_cross if before.interface_report is not None else before.score_breakdown.total
+                score_ic = getattr(sfxn, "score_interface_cross", None)
+                e_before = (
+                    float(score_ic(work_pose, res_a, res_b))
+                    if callable(score_ic)
+                    else float(
+                        before.interface_report.dG_cross
+                        if before.interface_report is not None
+                        else before.score_breakdown.total
+                    )
                 )
                 pre_diag = doctor.diagnose(pre_relax_pose) if did_relax else after
                 e_after = float(

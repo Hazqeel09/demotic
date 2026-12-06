@@ -85,7 +85,7 @@ class DemoticMCPServer:
                     },
                     "serverInfo": {
                         "name": "demotic",
-                        "version": _package_version("demotic", "0.17.0"),
+                        "version": _package_version("demotic"),
                     },
                 }
             elif method == "ping":

@@ -14,6 +14,7 @@ This prevents a pervasive real-world failure mode (e.g., ranking designs by a ve
 
 from __future__ import annotations
 
+import builtins
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -116,7 +117,7 @@ class MetricRegistry:
         *,
         tier: MetricTier | None = None,
         role: MetricRole | None = None,
-    ) -> list[MetricSpec]:
+    ) -> builtins.list[MetricSpec]:
         out = list(self._specs.values())
         if tier is not None:
             out = [s for s in out if s.tier == tier]

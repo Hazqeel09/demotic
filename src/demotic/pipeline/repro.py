@@ -329,7 +329,7 @@ def _build_ro_crate_jsonld(
                 "@id": "#demotic-software",
                 "@type": "SoftwareApplication",
                 "name": "Demotic",
-                "version": versions.get("demotic", _package_version("demotic", "0.17.0")),
+                "version": versions.get("demotic", _package_version("demotic")),
                 "url": "https://github.com/Hazqeel09/demotic",
             },
             {

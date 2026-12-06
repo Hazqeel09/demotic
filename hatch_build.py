@@ -6,10 +6,9 @@ wheel under ``demotic/native/libdemotic_geom_{plat}_{arch}_{digest}{ext}`` with 
 CPython-ABI-neutral ``py3-none-<platform>`` tag (since the binary is loaded via ``ctypes``).
 
 Environment controls:
-- ``DEMOTIC_SKIP_NATIVE_BUILD=1``: skip native pre-compilation and ship a pure-Python wheel
-  (falls back to Demotic's atomic runtime JIT cache).
-- ``DEMOTIC_REQUIRE_NATIVE=1``: fail the wheel build loudly if no C++17 compiler is available
-  or compilation fails (recommended for release wheels).
+- ``DEMOTIC_SKIP_NATIVE_BUILD=1``: explicitly skip native pre-compilation and ship a pure-Python
+  wheel (falls back to Demotic's atomic runtime JIT cache). By default, wheel builds REQUIRE
+  native compilation to succeed so broken toolchains fail loud instead of shipping degraded wheels.
 - ``CXX``: compiler command (supports multi-token wrappers such as ``CXX="ccache g++"``).
 """
 
@@ -63,10 +62,11 @@ class DemoticBuildHook(BuildHookInterface):
         if os.environ.get("DEMOTIC_SKIP_NATIVE_BUILD", "").strip().lower() in {"1", "true", "yes"}:
             return
 
-        require_native = os.environ.get("DEMOTIC_REQUIRE_NATIVE", "").strip().lower() in {
-            "1",
-            "true",
-            "yes",
+        # Fail loud by default unless DEMOTIC_SKIP_NATIVE_BUILD=1 is explicitly set!
+        require_native = os.environ.get("DEMOTIC_REQUIRE_NATIVE", "1").strip().lower() not in {
+            "0",
+            "false",
+            "no",
         }
         root = Path(self.root)
         src = root / "src" / "demotic" / "native" / "_demotic_geom.cpp"

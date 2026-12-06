@@ -1631,9 +1631,11 @@ def codesign_virtual_cell_to_structure(
             return round(max(0.01, targ_sig + onco_drop - esc_pen), 4)
 
         b_only = vc.predict_shift(tumor_cell, blockade_spec)
+        if priming_shift is None:
+            raise RuntimeError("Expected non-None priming_shift when evaluating 2x2 epistasis.")
         f00 = _kill_fitness(tumor_cell.expression_tpm, {})
         f01 = _kill_fitness(b_only.post_expression_tpm, b_only.residual_lfc)
-        f10 = _kill_fitness(priming_shift.post_expression_tpm, priming_shift.residual_lfc)  # type: ignore[union-attr]
+        f10 = _kill_fitness(priming_shift.post_expression_tpm, priming_shift.residual_lfc)
         f11 = _kill_fitness(combo_shift.post_expression_tpm, combo_shift.residual_lfc)
         epistasis_cert = tag_certificate_input_epistemics(
             certify_epistasis([f00, f10, f01, f11], n_loci=2),

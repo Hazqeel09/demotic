@@ -20,6 +20,7 @@ from typing import Literal
 
 import numpy as np
 
+from demotic._version import __version__ as _DEMOTIC_VERSION
 from demotic.core.provenance import capture_provenance
 from demotic.core.utils import atomic_write_json
 
@@ -120,7 +121,7 @@ CANONICAL_DONOR_CATALOG: dict[str, DonorProvenanceRecord] = {
     "demotic_kinematics": DonorProvenanceRecord(
         donor_id="demotic.steer.BackboneKinematicsProjector",
         origin_class="written",
-        version="0.17.0",
+        version=_DEMOTIC_VERSION,
         license="Modified-MIT",
         total_params=0,
         active_params=0,

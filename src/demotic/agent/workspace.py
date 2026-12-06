@@ -160,8 +160,12 @@ class AgentWorkspace:
         metrics: dict[str, float] | None = None,
     ) -> LedgerEntry:
         """Store a ``Pose`` (or ``PredictedComplex``) under a unique handle and append a SHA-256 record."""
-        pred_obj: PredictedComplex | None = pose if isinstance(pose, PredictedComplex) else None
-        raw_pose = pose.pose if pred_obj is not None else pose
+        if isinstance(pose, PredictedComplex):
+            pred_obj: PredictedComplex | None = pose
+            raw_pose = pose.pose
+        else:
+            pred_obj = None
+            raw_pose = pose
         pid = self._allocate_id(pose_id or raw_pose.name)
         stored = raw_pose.clone()
         stored.name = pid

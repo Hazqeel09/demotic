@@ -1034,14 +1034,16 @@ class CompiledCampaignPlan:
             f"draws_per_rung: {json.dumps(spec.get('draws_per_rung', []))}",
             "required_epitope:",
         ]
-        req = spec.get("required_epitope") or []
+        req_raw = spec.get("required_epitope")
+        req = list(req_raw) if isinstance(req_raw, (list, tuple)) else []
         if req:
             for lbl in req:
                 lines.append(f"  - {json.dumps(str(lbl))}")
         else:
             lines[-1] = "required_epitope: []"
         lines.append("hard_forbidden:")
-        hf = spec.get("hard_forbidden") or []
+        hf_raw = spec.get("hard_forbidden")
+        hf = list(hf_raw) if isinstance(hf_raw, (list, tuple)) else []
         if hf:
             for lbl in hf:
                 lines.append(f"  - {json.dumps(str(lbl))}")

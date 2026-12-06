@@ -84,7 +84,7 @@ def _parse_utc_aware(ts: str, *, field_name: str = "timestamp") -> datetime:
 
 
 def _default_software_version() -> str:
-    return f"demotic=={_package_version('demotic', '0.17.0')}"
+    return f"demotic=={_package_version('demotic')}"
 
 
 @dataclass(frozen=True)

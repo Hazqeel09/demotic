@@ -195,13 +195,13 @@ def _extract_spaced_seeds(seq: str) -> set[str]:
     return seeds
 
 
-def _check_fao_who_window(trace: object, q_seq: str, t_clean: str, aln_len: int, local_id: float) -> bool:
+def _check_fao_who_window(trace: Sequence[Sequence[int]], q_seq: str, t_clean: str, aln_len: int, local_id: float) -> bool:
     """FAO/WHO Codex Alimentarius criterion on ungapped query windows (>=80 aa @ >=35% or >=35 aa @ >=80%)."""
     # Collapse alignment to per-query-residue match flags (ungapped query window per Codex 2003)
     q_matches: list[int] = [
-        1 if (ti >= 0 and q_seq[int(qi)] == t_clean[int(ti)]) else 0
-        for qi, ti in trace  # type: ignore[union-attr]
-        if qi >= 0
+        1 if (int(ti) >= 0 and q_seq[int(qi)] == t_clean[int(ti)]) else 0
+        for qi, ti in trace
+        if int(qi) >= 0
     ]
     q_len = len(q_matches)
     if q_len >= 80:

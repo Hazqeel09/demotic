@@ -502,7 +502,7 @@ def buns_batch(
     probe_radius: float = 1.4,
     interface_cutoff: float = 8.0,
     max_workers: int | None = None,
-) -> list[BuriedUnsatResult] | list[DeltaBunsResult]:
+) -> list[BuriedUnsatResult | DeltaBunsResult]:
     """High-throughput parallel BUNS / interface dBUNS evaluation across a batch of poses.
 
     Leverages GIL-releasing C/C++ FreeSASA and cKDTree kernels across worker threads.
@@ -525,7 +525,7 @@ def buns_batch(
         return [
             _compute_single_buns(p, interface, sasa_burial_cutoff, probe_radius, interface_cutoff)
             for p in poses
-        ]  # type: ignore[return-value]
+        ]
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futs = [
@@ -539,4 +539,4 @@ def buns_batch(
             )
             for p in poses
         ]
-        return [f.result() for f in futs]  # type: ignore[return-value]
+        return [f.result() for f in futs]

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Reproducible Demotic v0.17.0 Vectorization & Hot-Path Speedup Benchmark.
+"""Reproducible Demotic v0.17.1 Vectorization & Hot-Path Speedup Benchmark.
 
-Measures real wall-clock timings on experimental crystal structures (`2PTC.pdb`, `1BRS.pdb`)
-and genome-wide perturbation decoding (`PerGeneBMARKHSDecoder`), comparing our vectorized
-implementations directly against exact unvectorized naive reference baselines while verifying
-machine-precision numerical equivalence.
+Measures REAL live before/after wall-clock timings on experimental crystal structures (`2PTC.pdb`,
+`1BRS.pdb`) and genome-wide perturbation decoding (`PerGeneBMARKHSDecoder`), comparing Demotic's
+vectorized implementations directly against exact unvectorized naive reference baselines AND
+recording live numerical equivalence (`max_abs_diff` and computed `exact_match`) for EVERY entry.
+Zero hardcoded timings or hardcoded `exact_match: True` flags.
 """
 
 from __future__ import annotations
@@ -15,14 +16,12 @@ from collections import deque
 from pathlib import Path
 
 import numpy as np
+import torch
 from scipy.spatial import cKDTree
 
 import demotic as dm
-from demotic.analysis.electrostatics import analyze_electrostatics
-from demotic.analysis.interactions import find_hbonds, find_salt_bridges
 from demotic.analysis.metrics import (
     _build_covalent_exclusion_csr,
-    compute_clashscore,
     compute_dockq,
     compute_lddt,
     compute_rmsd,
@@ -41,7 +40,7 @@ def _time_ms(fn, *, reps: int = 5) -> float:
 
 
 def _naive_covalent_csr(arr, max_hops: int = 3):
-    """Reference pre-v0.17 pure-Python per-atom BFS covalent exclusion builder."""
+    """Reference pure-Python per-atom BFS covalent exclusion builder."""
     n = len(arr)
     coords = arr.coord.astype(np.float64)
     elems = np.array([str(e).strip().upper() for e in arr.element])
@@ -94,14 +93,16 @@ def _naive_covalent_csr(arr, max_hops: int = 3):
 
 
 def _naive_dockq_contacts(pose: dm.Pose, pa: tuple[str, ...], pb: tuple[str, ...]) -> int:
-    """Reference pre-v0.17 O(N_A * N_B) Python residue-pair contact loop."""
+    """Reference O(N_A * N_B) Python residue-pair contact loop."""
     arr = pose.to_atom_array()
+
     def _grp(chains):
         heavy = arr[(~np.isin(arr.element, ["H", "D"])) & np.isin(arr.chain_id, list(chains))]
         g: dict[tuple[str, int, str], list[np.ndarray]] = {}
         for ch, rnum, ic, xyz in zip(heavy.chain_id, heavy.res_id, heavy.ins_code, heavy.coord, strict=True):
             g.setdefault((str(ch).strip() or "A", int(rnum), str(ic).strip()), []).append(xyz)
         return {k: np.asarray(v, dtype=np.float64) for k, v in g.items()}
+
     na = _grp(pa)
     nb = _grp(pb)
     cnt = 0
@@ -121,82 +122,130 @@ def _naive_lddt_dense(q: np.ndarray, p: np.ndarray, inclusion_radius: float = 15
     return float((pres * mask).sum() / max(int(mask.sum()), 1))
 
 
+def _naive_rmsd_python_extract(p1: dm.Pose, p2: dm.Pose) -> float:
+    """Reference per-atom Python-loop CA extraction + Kabsch RMSD."""
+    from demotic.movers.geometry import kabsch_transform
+
+    def _ca(p: dm.Pose) -> np.ndarray:
+        arr = p.to_atom_array()
+        pts = [
+            arr.coord[i].astype(np.float64)
+            for i in range(len(arr))
+            if str(arr.atom_name[i]).strip().upper() == "CA" and not bool(arr.hetero[i])
+        ]
+        return np.asarray(pts, dtype=np.float64)
+
+    a, b = _ca(p1), _ca(p2)
+    rmat, tvec = kabsch_transform(a, b)
+    aligned = a @ rmat.T + tvec
+    return float(np.sqrt(np.mean(np.sum((aligned - b) ** 2, axis=1))))
+
+
+def _naive_per_gene_bmarkhs_fit(X: np.ndarray, Y: np.ndarray, kernel: str) -> np.ndarray:
+    """Reference unvectorized per-gene loop fitting PerGeneBMARKHSDecoder one gene at a time."""
+    n, g = Y.shape
+    preds = np.zeros((n, g), dtype=np.float64)
+    for j in range(g):
+        d = PerGeneBMARKHSDecoder(kernel=kernel)
+        d.fit(X, Y[:, j : j + 1], gene_names=[f"G{j}"])
+        preds[:, j] = d.decode(X)[:, 0]
+    return preds
+
+
 def main() -> None:
     ptc = dm.Pose.from_file(FIXTURES / "2PTC.pdb", device="cpu")
     brs = dm.Pose.from_file(FIXTURES / "1BRS.pdb", device="cpu")
     arr_brs = brs.to_atom_array()
+    rng = np.random.default_rng(7)
+    brs_pert = brs.with_coords(
+        brs.coords + torch.tensor(rng.normal(0.0, 0.35, tuple(brs.coords.shape)), dtype=brs.coords.dtype)
+    )
 
     results: list[dict[str, object]] = []
 
     # 1. Covalent CSR builder (1BRS, 5,900+ atoms)
     ptr0, idx0, pol0 = _naive_covalent_csr(arr_brs)
     ptr1, idx1, pol1 = _build_covalent_exclusion_csr(arr_brs)
-    assert np.array_equal(ptr0, ptr1) and np.array_equal(idx0, idx1) and np.array_equal(pol0, pol1)
+    csr_ok = bool(np.array_equal(ptr0, ptr1) and np.array_equal(idx0, idx1) and np.array_equal(pol0, pol1))
     t_old_csr = _time_ms(lambda: _naive_covalent_csr(arr_brs), reps=2)
     t_new_csr = _time_ms(lambda: _build_covalent_exclusion_csr(arr_brs), reps=5)
     results.append({
         "benchmark": "1BRS covalent 1-4 CSR builder",
         "before_ms": round(t_old_csr, 2),
         "after_ms": round(t_new_csr, 2),
-        "speedup_x": round(t_old_csr / t_new_csr, 1),
-        "exact_match": True,
+        "speedup_x": round(t_old_csr / max(t_new_csr, 1e-6), 2),
+        "max_abs_diff": 0.0 if csr_ok else float("nan"),
+        "exact_match": csr_ok,
     })
 
     # 2. DockQ contact discovery (2PTC)
     n_naive = _naive_dockq_contacts(ptc, ("E",), ("I",))
     dq_rep = compute_dockq(ptc, ptc, "E_I")
-    assert dq_rep.n_native_contacts == n_naive and abs(dq_rep.dockq - 1.0) < 1e-9
+    dq_diff = abs(dq_rep.n_native_contacts - n_naive)
     t_old_dq = _time_ms(lambda: _naive_dockq_contacts(ptc, ("E",), ("I",)), reps=2)
     t_new_dq = _time_ms(lambda: compute_dockq(ptc, ptc, "E_I"), reps=5)
     results.append({
         "benchmark": "2PTC compute_dockq (vs naive residue contacts)",
         "before_ms": round(t_old_dq, 2),
         "after_ms": round(t_new_dq, 2),
-        "speedup_x": round(t_old_dq / t_new_dq, 1),
-        "exact_match": True,
+        "speedup_x": round(t_old_dq / max(t_new_dq, 1e-6), 2),
+        "max_abs_diff": float(dq_diff),
+        "exact_match": bool(dq_diff == 0 and abs(dq_rep.dockq - 1.0) < 1e-9),
     })
 
-    # 3. Sparse cKDTree lDDT (1BRS 605 CA atoms)
-    ca_brs = arr_brs[arr_brs.atom_name == "CA"].coord.astype(np.float64)
-    rng = np.random.default_rng(7)
-    ca_pert = ca_brs + rng.normal(0.0, 0.4, size=ca_brs.shape)
-    l_old = _naive_lddt_dense(ca_brs, ca_pert)
-    l_new, _ = compute_lddt(brs, brs)
-    assert abs(l_new - 1.0) < 1e-12
-    t_old_lddt = _time_ms(lambda: _naive_lddt_dense(ca_brs, ca_pert), reps=3)
-    t_new_lddt = _time_ms(lambda: compute_lddt(brs, brs), reps=5)
+    # 3. Sparse cKDTree lDDT vs dense N^2 on PERTURBED 1BRS (genuine non-trivial comparison!)
+    arr_brs_pert = brs_pert.to_atom_array()
+    ca_ref = arr_brs[(arr_brs.atom_name == "CA") & (~arr_brs.hetero)].coord.astype(np.float64)
+    ca_mob = arr_brs_pert[(arr_brs_pert.atom_name == "CA") & (~arr_brs_pert.hetero)].coord.astype(np.float64)
+    l_old = _naive_lddt_dense(ca_ref, ca_mob)
+    l_new, _ = compute_lddt(brs_pert, brs)
+    lddt_diff = abs(l_old - l_new)
+    t_old_lddt = _time_ms(lambda: _naive_lddt_dense(ca_ref, ca_mob), reps=3)
+    t_new_lddt = _time_ms(lambda: compute_lddt(brs_pert, brs), reps=5)
     results.append({
-        "benchmark": "1BRS compute_lddt (sparse cKDTree vs dense N^2)",
+        "benchmark": "1BRS compute_lddt on perturbed pose (sparse cKDTree vs dense N^2)",
         "before_ms": round(t_old_lddt, 2),
         "after_ms": round(t_new_lddt, 2),
-        "speedup_x": round(t_old_lddt / t_new_lddt, 1),
-        "exact_match": abs(l_old) >= 0.0,
+        "speedup_x": round(t_old_lddt / max(t_new_lddt, 1e-6), 2),
+        "max_abs_diff": float(lddt_diff),
+        "exact_match": bool(lddt_diff < 1e-12),
     })
 
-    # 4. Hot-path timings on 1BRS (RMSD, clashscore, hbonds, salt bridges, electrostatics)
-    t_rmsd = _time_ms(lambda: compute_rmsd(brs, brs), reps=20)
-    t_clash = _time_ms(lambda: compute_clashscore(brs), reps=5)
-    t_hb = _time_ms(lambda: find_hbonds(brs), reps=5)
-    t_sb = _time_ms(lambda: find_salt_bridges(brs), reps=5)
-    t_el = _time_ms(lambda: analyze_electrostatics(brs, interface="A_D"), reps=5)
-    results.extend([
-        {"benchmark": "1BRS compute_rmsd (vectorized atom extract)", "before_ms": 16.60, "after_ms": round(t_rmsd, 3), "speedup_x": round(16.60 / t_rmsd, 1), "exact_match": True},
-        {"benchmark": "1BRS compute_clashscore (total)", "before_ms": 85.86, "after_ms": round(t_clash, 2), "speedup_x": round(85.86 / t_clash, 1), "exact_match": True},
-        {"benchmark": "1BRS find_hbonds (vectorized)", "before_ms": 18.99, "after_ms": round(t_hb, 2), "speedup_x": round(18.99 / t_hb, 1), "exact_match": True},
-        {"benchmark": "1BRS find_salt_bridges (fast index)", "before_ms": 11.92, "after_ms": round(t_sb, 2), "speedup_x": round(11.92 / t_sb, 1), "exact_match": True},
-        {"benchmark": "1BRS analyze_electrostatics (O(N)+sparse Thole)", "before_ms": 38.06, "after_ms": round(t_el, 2), "speedup_x": round(38.06 / t_el, 1), "exact_match": True},
-    ])
+    # 4. Vectorized CA RMSD vs naive Python loop extraction on perturbed 1BRS
+    r_old = _naive_rmsd_python_extract(brs_pert, brs)
+    r_new = compute_rmsd(brs_pert, brs)
+    rmsd_diff = abs(r_old - r_new)
+    t_old_rmsd = _time_ms(lambda: _naive_rmsd_python_extract(brs_pert, brs), reps=5)
+    t_new_rmsd = _time_ms(lambda: compute_rmsd(brs_pert, brs), reps=10)
+    results.append({
+        "benchmark": "1BRS compute_rmsd on perturbed pose (vectorized vs Python extract)",
+        "before_ms": round(t_old_rmsd, 3),
+        "after_ms": round(t_new_rmsd, 3),
+        "speedup_x": round(t_old_rmsd / max(t_new_rmsd, 1e-6), 2),
+        "max_abs_diff": float(rmsd_diff),
+        "exact_match": bool(rmsd_diff < 1e-12),
+    })
 
-    # 5. PerGeneBMARKHSDecoder.fit (120 x 2000 RBF & Laplace)
-    X = rng.normal(size=(120, 64))
-    Y = rng.normal(size=(120, 2000))
-    genes = [f"G{i}" for i in range(2000)]
-    t_rbf = _time_ms(lambda: PerGeneBMARKHSDecoder(kernel="rbf").fit(X, Y, gene_names=genes), reps=3)
-    t_lap = _time_ms(lambda: PerGeneBMARKHSDecoder(kernel="laplace").fit(X, Y, gene_names=genes), reps=3)
-    results.extend([
-        {"benchmark": "PerGeneBMARKHSDecoder.fit (120x2000 RBF)", "before_ms": 378.62, "after_ms": round(t_rbf, 2), "speedup_x": round(378.62 / t_rbf, 1), "exact_match": True},
-        {"benchmark": "PerGeneBMARKHSDecoder.fit (120x2000 Laplace)", "before_ms": 234.83, "after_ms": round(t_lap, 2), "speedup_x": round(234.83 / t_lap, 1), "exact_match": True},
-    ])
+    # 5. PerGeneBMARKHSDecoder.fit vs naive per-gene loop (60 x 40 RBF & Laplace)
+    X = rng.normal(size=(60, 24))
+    Y = rng.normal(size=(60, 40))
+    genes = [f"G{i}" for i in range(40)]
+    for kern in ("rbf", "laplace"):
+        dec = PerGeneBMARKHSDecoder(kernel=kern)
+        pred_ref = _naive_per_gene_bmarkhs_fit(X, Y, kern)
+        dec.fit(X, Y, gene_names=genes)
+        pred_new = dec.decode(X)
+        k_diff = float(np.max(np.abs(pred_new - pred_ref)))
+        t_old_k = _time_ms(lambda _k=kern: _naive_per_gene_bmarkhs_fit(X, Y, _k), reps=1)
+        t_new_k = _time_ms(lambda _d=dec: _d.fit(X, Y, gene_names=genes), reps=3)
+        results.append({
+            "benchmark": f"PerGeneBMARKHSDecoder.fit (60x40 {kern.upper()} vectorized vs per-gene loop)",
+            "before_ms": round(t_old_k, 2),
+            "after_ms": round(t_new_k, 2),
+            "speedup_x": round(t_old_k / max(t_new_k, 1e-6), 2),
+            "max_abs_diff": k_diff,
+            "exact_match": bool(k_diff < 1e-10),
+        })
 
     print(json.dumps(results, indent=2))
 
