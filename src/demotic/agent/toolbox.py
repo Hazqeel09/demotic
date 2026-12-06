@@ -2717,8 +2717,13 @@ class AgentToolbox:
         """MS-19 Pre-Dispatch Gate: refuse unsatisfied workspace/chain/interface preconditions BEFORE execution."""
         avail_poses = [str(r["pose_id"]) for r in self.workspace.list_poses()]
         single_pid = getattr(parsed, "pose_id", None)
+        has_inline_source = any(
+            bool(getattr(parsed, src_f, None))
+            for src_f in ("path", "boltz_dir", "alphafold_dir", "chai_dir", "pdb_path", "cif_path")
+        )
         if (
             spec.name != "load_pose"
+            and not has_inline_source
             and isinstance(single_pid, str)
             and single_pid
             and single_pid not in avail_poses

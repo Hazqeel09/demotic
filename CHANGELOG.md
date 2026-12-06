@@ -3,6 +3,42 @@
 All notable changes to **Demotic** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [0.17.2] - 2026-12-06
+
+### Added
+- **Multi-Chain Scoped Steering, MS-11 Epistemic Autodiff & MS-17 Precision Gate (`demotic.steer.steering`, `demotic.core.pose`)**:
+  - Strictly scoped `differentiable_buns_loss`, `differentiable_clash_loss`, and `differentiable_sap_loss` to the declared interface subsystem (`0.000000` spectator-chain gradient share and `0.00e+00` shift delta across `2PTC E_I`, `1VFB AB_C`, `1BRS A_D`, and `1MEL A_B`).
+  - Wired `EpistemicLabel` + `lattice_meet` into `PhysicsSteeringGuide.step()` (MS-11), refusing out-of-scope custom losses with `EpistemicTypeError` whenever spectator gradient share exceeds `max_out_of_scope_grad_share`.
+  - Added `certify_steering_gradient_precision()` & `GradientPrecisionReport` (MS-17, f32 vs f64 gradient cosine/sign/L2 audit backed by `PrecisionDrift.lean`; `2PTC`: `cos=1.000000`, `rel_L2=1.56e-6`, `sign_agree=100%`).
+  - Added `Pose.coords_numpy()`, `Pose.heavy_atom_coords()`, `Pose.n_heavy_atoms`, `guide.heavy_coords(pose)`, `guide.step_pose(pose)`, up-front shape checks, and helpful attribute error hints.
+- **Upgraded Lean 4.34.1 Proof Corpus (`Hazqeel09/solved@fd7aec0`, `demotic.theorems`)**:
+  - Synced all 69 upgraded vendored Lean 4.34.1 files plus 7 companion/transitive modules (`EpistasisPoelwijk.lean`, `JarzynskiEquality.lean`, `MarkovCheeger.lean`, `WaldSequential.lean`, `ComputeScaling.lean`, `SpectralCheeger.lean`, `SpectralGraph.lean`), expanding the SHA-256 manifest-pinned corpus to **68 families across 77 `.lean` files (693 theorems / 256 lemmas / 949 declarations, 0 `sorry`/`admit`/`axiom`)** + 20 live `#print axioms`-audited local invariants (`LEAN_MANIFEST_SHA256` updated and pinned).
+- **4-State `VerificationStatus`, MS-13 Certificate Trust Boundaries & MS-15/16 Exposure Ledger (`demotic.core.crypto`, `demotic.theorems`, `demotic.validation.exposure_ledger`)**:
+  - Split `VerificationStatus` into 4 explicit non-conflated states (`attested_asymmetric`, `authenticated_symmetric`, `integrity_only`, `failed`) across `mintfig`, `pipeline/repro`, and `interop/bundle`.
+  - Added `computation_context`, `dsse_envelope`, `verify_integrity()`, and `attest_theorem_certificate()` on `TheoremCertificate` (MS-13), enforcing live integrity verification at `DemoticReport.to_dict()`, `mintfig`, and `interop/bundle` so tampered or forged certificates can never silently serialize or seal.
+  - Distinguished `underpowered` vs `impossible` in `certify_attainability` with exact `min_detectable_effect_size()` (MDE), added Merkle STH `prev_sth_root_sha256` lineage + `cosign_tree_head()` + `verify_sth_lineage()`, MS-15 `pre_register_exposure()` foreclosure, and MS-16 publishable `NegativeResultCertificate` (`certify_negative_result`).
+- **Field-Complete `DemoticReport` Adoption & Production `Evidence[T]` Lattice (`demotic.core.evidence`, 32 modules)**:
+  - Migrated 48 report/result dataclasses to `DemoticReport` (eliminating all 30 hand-written field-dropping `to_dict()` implementations; 0 unintended field drops enforced by CI AST guard).
+  - Wired `Evidence[T]` / `evidence_from_method` / `lattice_meet` into 8 production modules (`steer`, `metrics`, `surface`, `electrostatics`, `solvation`, `interface`, `cellgemma`, `diagnosis`) and expanded `METHOD_PROVENANCE_REGISTRY` from 24 to **32** self-audited methods (`15 faithful`, `11 approximate`, `5 inspired_by`, `1 rank_ordinal`, 0 violations).
+- **MS-20 GRAPA Anytime E-Process, MS-12 Objective Compiler, MS-14 Synthesized Metamorphic Suites, MS-18 Defect Attestations & MS-19 Precondition-Aware Toolbox**:
+  - Implemented Waudby-Smith & Ramdas (2024) regularized GRAPA adaptive betting (`betting_strategy="grapa"`) + `e_power` / `projected_steps_to_reject` diagnostics in `AnytimeSequentialMonitor` (Monte-Carlo verified Type-I error `<= 0.05` across 2,000 runs x 100 peeks on symmetric & skewed nulls, `1.000` power at `d=0.20`).
+  - Added `compile_design_objective()` & `CompiledDesignObjective` (MS-12, hard `EpistemicTypeError` refusal on veto/diagnostic metrics in rank slot + Goodhart/SurrogateParadox gates).
+  - Added declarative `invariant_under` + `scope` on `MetricSpec`/`@metric` and `run_metamorphic_suite()` (MS-14, auto-synthesizing SE(3), spectator-shift, chain-permutation, and atom-order invariance checks).
+  - Added Ed25519 DSSE-signed `DefectAttestation` / `sign_defect_attestation()` / `verify_defect_attestation()` (MS-18).
+  - Added MS-19 `x_preconditions` metadata and pre-dispatch `PreconditionViolation` refusals on `AgentToolbox`.
+- **Deep Verification, Packaging & 8-Stage Strict CI (`tests/test_v0172_deep_verification.py`, `scripts/verify_ci_local.py`, `pyproject.toml`)**:
+  - Added `tests/test_v0172_deep_verification.py` (multi-chain steering, DockQ/TM/lDDT external formula oracles, MS-11..MS-20, `solved@fd7aec0` parity) and AST adoption/zero-field-drop/zero-`type: ignore`/`CITATION.cff`-parity guards in `tests/test_symphony_e2e.py`.
+  - Upgraded `scripts/verify_ci_local.py` to an 8-stage strict gate (`ruff check` + `ruff format --check`, strict `ty check` 0 errors/0 warnings, `pyrefly --min-severity error` 0 errors, default-strict Lean kernel verification), added Mathlib4 (Apache-2.0) to `NOTICE`, and adopted PEP 639 `license = "LicenseRef-Demotic-Modified-MIT"` + `license-files = ["LICENSE", "NOTICE"]`.
+
+### Fixed & Hardened
+- **Type-System Unification & Zero Stale Type Ignores**:
+  - Unified `SamplingMode`, `PredictionSource`, and `ActionKind` across modules, fixed `@metric` whitespace-only docstring `IndexError`, removed all 47 stale `# type: ignore` comments across `src/demotic/`, and reached 0 errors/0 warnings under strict `ty` and 0 errors under `pyrefly`.
+- **Biophysics, Statistics & Resource Governance**:
+  - Fixed covalent bond search radius in `_build_covalent_exclusion_csr` (`r = max(2.60, 2*max_r + 0.45)` instead of hardcoded `2.30 A`), eliminating false disulfide `SG-SG` clashes on `1VFB`, and added heavy-vs-hydrogen clash breakdown to `ClashReport`.
+  - Flipped `certify_reliability_and_evalue(..., e_values_are_conditional_increments=False)` to default-safe arbitrary-dependence mixture averaging.
+  - Enforced exact integer claim matching (`claim_integer_mismatch`) and added `report_path` to `audit_manuscript_claims`.
+  - Added coverage floor (`verdict="underpowered_audit"`) to `audit_conservative_forces`, and gave `ResourceBudget.max_ram_gb` a finite host-derived RSS default (`80%` of host RAM, `enforce_subprocess_rlimit_as=False` so CUDA virtual reservations never crash).
+
 ## [0.17.1] - 2026-12-06
 
 ### Added

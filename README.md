@@ -10,11 +10,11 @@
 
 **Molecular modeling, design, and formal physics checks on PyTorch, OpenMM, and Lean 4.**
 
-[![Version 0.17.1](https://img.shields.io/badge/version-0.17.1-brightgreen.svg)](pyproject.toml)
+[![Version 0.17.2](https://img.shields.io/badge/version-0.17.2-brightgreen.svg)](pyproject.toml)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](pyproject.toml)
 [![License: Modified MIT](https://img.shields.io/badge/License-Modified%20MIT-blue.svg)](LICENSE)
 
-Model proteins, small-molecule ligands, RNA, DNA, and conformational ensembles in one Python package. Score coordinates with GPU Rosetta `beta2016`, OpenMM AMBER, or 83-element ML potentials. Compute real Connolly shape complementarity with certified coordinate-perturbation intervals (`certify_sc_interval`), multi-probe void packing (`compute_void_packing_score`), disulfide-aware Debye-Huckel electrostatics with two-body Ponder/AMOEBA Thole polarization and Manning condensation, and chemically typed H-bonds and buried unsatisfied polars in C++17. Check geometry, experimental attainability, surrogate-paradox guards, information ceilings, bivalent avidity windows, draw budgets, benchmark parity, virtual-cell priming, selectivity walls, and dosing windows against 68 vendored Lean 4 (`v4.34.1`) proof files (411 theorems, 557 total declarations, SHA-256 manifest-pinned) plus 20 standalone invariants live-checked by the Lean 4.34.1 kernel with `#print axioms` auditing (`DemoticInvariants.lean`). Twenty-four core methods carry a self-audited `MethodProvenance` fidelity tier (`faithful`, `approximate`, `inspired_by`, or `rank_ordinal`), runtime `Evidence[T]` values propagate an epistemic lattice that prevents ordinal-to-continuous misuse and proof laundering, artifacts support asymmetric RFC 8032 Ed25519 DSSE and domain-separated HMAC-SHA256 attestation with explicit tri-state verification (`attested`, `integrity_only`, `failed`), and PEP 562 lazy imports start `import demotic` in under 5 ms without eagerly loading PyTorch or OpenMM.
+Model proteins, small-molecule ligands, RNA, DNA, and conformational ensembles in one Python package. Score coordinates with GPU Rosetta `beta2016`, OpenMM AMBER, or 83-element ML potentials. Compute real Connolly shape complementarity with certified coordinate-perturbation intervals (`certify_sc_interval`), multi-probe void packing (`compute_void_packing_score`), disulfide-aware Debye-Huckel electrostatics with two-body Ponder/AMOEBA Thole polarization and Manning condensation, scoped differentiable interface steering with zero spectator-chain gradient leakage and float32-vs-float64 precision certification (`certify_steering_gradient_precision`), and chemically typed H-bonds and buried unsatisfied polars in C++17. Check geometry, experimental attainability, surrogate-paradox guards, GRAPA anytime e-processes, epistemic objective compilation, information ceilings, bivalent avidity windows, draw budgets, benchmark parity, virtual-cell priming, selectivity walls, and dosing windows against 68 vendored Lean 4 (`v4.34.1`) theorem families across 77 `.lean` files (693 theorems, 256 lemmas, 949 declarations, SHA-256 manifest-pinned from `Hazqeel09/solved@fd7aec0`) plus 20 standalone invariants live-checked by the Lean 4.34.1 kernel with `#print axioms` auditing (`DemoticInvariants.lean`). Thirty-two core methods carry a self-audited `MethodProvenance` fidelity tier (`faithful`, `approximate`, `inspired_by`, or `rank_ordinal`), production reports propagate an `Evidence[T]` epistemic lattice and field-complete `DemoticReport` serialization (48 subclasses, 0 silent field drops), artifacts support asymmetric RFC 8032 Ed25519 DSSE and domain-separated HMAC-SHA256 authentication with explicit 4-state verification (`attested_asymmetric`, `authenticated_symmetric`, `integrity_only`, `failed`), and PEP 562 lazy imports start `import demotic` in under 5 ms without eagerly loading PyTorch or OpenMM.
 
 The name comes from the Demotic script on the Rosetta Stone. Use Demotic from Python, from 60 CLI commands, or from an AI coding agent over its 98-tool MCP server.
 
@@ -190,9 +190,9 @@ sc_iv = dm.certify_sc_interval(ptc, "E", "I")
 print(sc_iv.summary)
 # -> Certified Connolly Sc interval [0.76138, 0.77019] (point=0.76572, +/-0.00441 at coord_precision=1.0e-03 A; Lipschitz=0.00414, empirical_span=0.00053, dots=14495).
 
-# Self-certify Demotic's 24-method provenance registry, 68 vendored Lean 4.34.1 proof hashes, and 20 live kernel invariants
+# Self-certify Demotic's 32-method provenance registry, 68 Lean 4.34.1 families (693 theorems / 949 declarations), and 20 live kernel invariants
 print(dm.audit_demotic_self_provenance().summary)
-# -> Demotic Self-Provenance Audit PASSED: 24 methods (8 faithful, 10 approximate, 5 inspired_by, 1 rank_ordinal), 0 violation(s).
+# -> Demotic Self-Provenance Audit PASSED: 32 methods (15 faithful, 11 approximate, 5 inspired_by, 1 rank_ordinal), 0 violation(s).
 assert dm.verify_all_vendored_lean_proofs()["all_verified"]
 assert dm.verify_local_lean_invariants()["axioms_ok"]
 ```
@@ -210,23 +210,23 @@ assert dm.verify_local_lean_invariants()["axioms_ok"]
 | **Ligands, RNA & Ions** | `LigandInterfaceAnalyzer`, `evaluate_ligand_posebusters`, `evaluate_nucleic_acid_structure`, `evaluate_ion_coordination` | RosettaGenFF + PLIP strain, PoseBusters 2024 symmetry RMSD, RNA/DNA C1' TM-score, and ion shells. |
 | **Predictor Confidence** | `compute_interface_confidence`, `Pose.from_boltz`, `Pose.from_chai`, `cross_family_verify` | Dunbrack `ipSAE v4`, `pDockQ2`, `LIS`, Chai-1 PAE/pLDDT export, and cross-family consensus checks. |
 | **Pre-Flight & Parity Guards** | `compile_campaign_plan`, `discover_designable_epitopes`, `evaluate_preregistered_comparison`, `optimize_draw_schedule` | Exposed, glycan-free epitope discovery, domain-agnostic condition-parity blocking before scoring, outlier-safe e-processes, and SNR-regime draw schedules. |
-| **68 Vendored Lean-4 Proofs + Live Kernel** | `proof_carrying_audit`, `certify_attainability`, `certify_surrogate_paradox_gate`, `certify_information_ceiling`, `certify_bivalent_avidity_hook`, `verify_all_vendored_lean_proofs`, `verify_local_lean_invariants` | Exact rational (`Fraction`) checks pinned by `LEAN_MANIFEST_SHA256` to 68 vendored Lean 4 (`v4.34.1`) proof files (411 theorems / 557 declarations), 20 live `#print axioms`-audited kernel invariants, anti-proof-laundering `Evidence[T]` lattice, and 24-method `MethodProvenance`. |
-| **Ensembles & MD** | `reweight_boltzmann_ensemble`, `analyze_conformational_ensemble`, `DynamicsRunner`, `analyze_ph_switch` | Boltzmann free energies with Kish ESS checks, Markov spectral mixing, Gibbs motif checks, GBn2 or explicit TIP3P MD, and Wyman pH switches. |
+| **68 Vendored Lean-4 Families + Live Kernel** | `proof_carrying_audit`, `certify_attainability`, `certify_surrogate_paradox_gate`, `compile_design_objective`, `certify_information_ceiling`, `certify_bivalent_avidity_hook`, `verify_all_vendored_lean_proofs`, `verify_local_lean_invariants` | Exact rational (`Fraction`) checks pinned by `LEAN_MANIFEST_SHA256` to 68 Lean 4 (`v4.34.1`) families across 77 `.lean` files (693 theorems / 949 declarations from `solved@fd7aec0`), 20 live `#print axioms`-audited kernel invariants, production `Evidence[T]` lattice, and 32-method `MethodProvenance`. |
+| **Ensembles & MD** | `reweight_boltzmann_ensemble`, `analyze_conformational_ensemble`, `DynamicsRunner`, `analyze_ph_switch` | Boltzmann free energies with Kish ESS checks, Markov spectral mixing + discrete Cheeger bounds, Gibbs motif checks, GBn2 or explicit TIP3P MD, and Wyman pH switches. |
 | **Biologics & Clinical** | `analyze_antibody_interface`, `compute_developability`, `screen_hla_immunogenicity`, `analyze_clinical_pk_window` | IMGT numbering, Raybould TAP, 3D SAP, 11-supertype HLA screening, tissue selectivity, and PK windows. |
-| **Validation, Attestation & Merkle Ledger** | `CalibrationBench`, `MerkleExposureLedger`, `DBTLLedger`, `audit_leave_one_target_out`, `mint_publication_figure`, `audit_manuscript_claims` | Adversarial decoy benchmarks, RFC 6962 Ed25519-signed holdout exposure ledger, LOTO dominance audit, ICC(1), RO-Crate replay, Ed25519 DSSE + domain-separated HMAC seals, TrueType SVG+PNG figures, and collision-safe claim-drift checks. |
-| **Agents & ARAH** | `AgentToolbox`, `DemoticMCPServer`, `run_domain_oracle`, `export_module_to_arah_recipes` | 98 typed MCP tools, `<800`-token `openbox_autopilot_brief`, handle workspace, `arah-recipe-v1` export, and 14 ARAH-compatible oracles. |
+| **Validation, Attestation & Merkle Ledger** | `CalibrationBench`, `MerkleExposureLedger`, `certify_negative_result`, `AnytimeSequentialMonitor`, `run_metamorphic_suite`, `sign_defect_attestation`, `mint_publication_figure`, `audit_manuscript_claims` | Adversarial decoy benchmarks, RFC 6962 Ed25519-signed STH-chained holdout ledger with witness cosigning and MS-15 foreclosure, MS-16 certified negative results, MS-20 GRAPA anytime e-processes, MS-14 synthesized metamorphic suites, MS-18 DSSE defect attestations, 4-state verification, TrueType SVG+PNG figures, and exact integer claim-drift checks. |
+| **Agents & ARAH** | `AgentToolbox`, `DemoticMCPServer`, `run_domain_oracle`, `export_module_to_arah_recipes` | 98 precondition-aware MCP tools (`x_preconditions` + pre-dispatch refusals), `<800`-token `openbox_autopilot_brief`, handle workspace, `arah-recipe-v1` export, and 14 ARAH-compatible oracles. |
 
 ### Comparison
 
-| Area | Legacy PyRosetta | Ad-hoc glue scripts | Demotic v0.17.1 |
+| Area | Legacy PyRosetta | Ad-hoc glue scripts | Demotic v0.17.2 |
 | :--- | :--- | :--- | :--- |
 | **License** | Academic / paid commercial | Mixed licenses | Source-available Modified MIT (free up to $100K/mo revenue; 5% profit-sharing above; see `NOTICE`) |
 | **Execution** | Single-structure CPU C++ | Subprocess wrappers | Batched PyTorch GPU + C++17/OpenMP + OpenMM (`<5 ms` lazy import) |
-| **Interface metrics** | CPU C++ | Unverified heuristic wrappers | C++17 Connolly $S_c$ + certified intervals, void packing, $\Delta\text{BUNS}$, electrostatics, MM-GBSA, `Evidence[T]` lattice, 24-method `MethodProvenance` |
-| **Gradients** | None | Custom patches | PyTorch autograd through coordinates and restraints |
+| **Interface metrics** | CPU C++ | Unverified heuristic wrappers | C++17 Connolly $S_c$ + certified intervals, void packing, $\Delta\text{BUNS}$, electrostatics, MM-GBSA, `Evidence[T]` lattice, 32-method `MethodProvenance` |
+| **Gradients** | None | Custom patches | Scoped PyTorch autograd (0% spectator leakage), epistemic autodiff, and f32-vs-f64 precision gate |
 | **Virtual cell & TME** | None | Disconnected scripts | CellGemma (`google/cellgemma-e4b`) + Stage-2 decoders + mandatory VCC baselines + BSB transport |
-| **Formal checks & attestation** | Scalar energy logs | Uncalibrated cutoffs | 68 vendored Lean 4 (`v4.34.1`) files + 20 live `#print axioms` invariants, RFC 6962 Merkle exposure ledger, 14 SHA-256 oracles, Ed25519 DSSE + domain-separated HMAC seals |
-| **AI agents** | None | Shell scraping | 98 strict-Pydantic MCP tools (98/98 live-tested), sandboxed-by-default `demotic mcp`, hash-chained `AgentWorkspace`, `openbox_autopilot_brief`, ARAH interop |
+| **Formal checks & attestation** | Scalar energy logs | Uncalibrated cutoffs | 68 Lean 4 (`v4.34.1`) families (77 files, 693 theorems / 949 declarations) + 20 live `#print axioms` invariants, STH-chained Merkle exposure ledger, 14 SHA-256 oracles, 4-state Ed25519 DSSE + HMAC verification |
+| **AI agents** | None | Shell scraping | 98 precondition-aware strict-Pydantic MCP tools (98/98 live-tested), sandboxed-by-default `demotic mcp`, hash-chained `AgentWorkspace`, `openbox_autopilot_brief`, ARAH interop |
 
 ---
 
@@ -341,7 +341,7 @@ AST tests (covering `import`, `from ... import`, relative imports, `importlib.im
 
 ## Contributing
 
-Run the 7-stage local verification gate (ruff lint, Astral `ty` type check, lazy startup + 24-method self-provenance + 68/68 vendored Lean 4 SHA-256 + 20 live `#print axioms` kernel invariants, strict DAG guard, external oracle & metamorphic tests, property invariants, and gentle pytest) before opening a pull request.
+Run the 8-stage local verification gate (ruff lint + format check, strict Astral `ty` 0 errors/0 warnings, Meta `pyrefly` 0 errors, lazy startup + 32-method self-provenance + 68/68 Lean 4.34.1 families / 693 theorems SHA-256 + 20 live `#print axioms` kernel invariants, strict DAG/adoption/zero-field-drop guards, v0.17.2 deep verification, external oracle & metamorphic tests, property invariants, and gentle pytest) before opening a pull request.
 
 ```bash
 uv run python scripts/verify_ci_local.py
@@ -358,7 +358,7 @@ If you use Demotic in research, cite [CITATION.cff](CITATION.cff) or use the Bib
   author = {Demotic Contributors},
   title = {Demotic: Molecular Modeling, Design, and Formal Physics Checks on PyTorch, OpenMM, and Lean 4},
   url = {https://github.com/Hazqeel09/demotic},
-  version = {0.17.1},
+  version = {0.17.2},
   year = {2026}
 }
 ```
