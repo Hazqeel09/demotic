@@ -188,12 +188,13 @@ class DemoticMCPServer:
                 raw_line = reader.readline(limit + 1)
                 if not raw_line:
                     break
-                if len(raw_line) > limit and not raw_line.endswith("\n"):
+                if len(raw_line.encode("utf-8")) > limit:
                     # Drain the remainder of the oversized line without buffering it in memory
-                    while True:
-                        chunk = reader.readline(limit)
-                        if not chunk or chunk.endswith("\n"):
-                            break
+                    if not raw_line.endswith("\n"):
+                        while True:
+                            chunk = reader.readline(limit)
+                            if not chunk or chunk.endswith("\n"):
+                                break
                     err = {
                         "jsonrpc": "2.0",
                         "id": None,

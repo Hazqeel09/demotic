@@ -1167,9 +1167,10 @@ def _flatten_numeric_facts(obj: Any, prefix: str = "") -> dict[str, float]:
 
 
 # Same-line whitespace only ([ \t]*), supports equality (= / :) AND inequalities (<, <=, >, >=),
-# thousands commas (6,083), scientific notation (8.77e-16), optional trailing %, and long dotted paths.
+# thousands commas (6,083), scientific notation (8.77e-16), optional trailing %, single-char
+# math keys (p < 1e-9, r > 0.8), and long dotted paths.
 _INLINE_CLAIM_RE = re.compile(
-    r"(?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9_.-]{0,126}[A-Za-z0-9_])[ \t]*(<=|>=|<|>|=|:)[ \t]*"
+    r"(?<![A-Za-z0-9_])([A-Za-z](?:[A-Za-z0-9_.-]{0,126}[A-Za-z0-9_])?)[ \t]*(<=|>=|<|>|=|:)[ \t]*"
     r"([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][+-]?\d+)?)(%?)(?![A-Za-z_])"
 )
 
@@ -1261,6 +1262,9 @@ def audit_manuscript_claims(
             k_raw, op_raw, val_s, pct_s = m.group(1), m.group(2), m.group(3), m.group(4)
             k_low = k_raw.lower()
             if k_low in _NON_CLAIM_TOKENS or _NON_CLAIM_KEY_RE.match(k_raw):
+                continue
+            # Single-character prose prefixes with ':' (e.g. "a: 1") are ignored; math ops (=, <, >, <=, >=) are kept
+            if len(k_raw) == 1 and op_raw == ":":
                 continue
             claims_to_check.append((k_raw, op_raw, float(val_s.replace(",", "")), bool(pct_s)))
 
