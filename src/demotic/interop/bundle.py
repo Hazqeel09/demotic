@@ -11,8 +11,9 @@ import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, cast
 
 from demotic.core.crypto import (
     IntegrityMode,
@@ -24,6 +25,7 @@ from demotic.core.crypto import (
     sign_dsse_envelope,
     verify_sealed_bytes,
 )
+from demotic.core.evidence import DemoticReport
 from demotic.core.provenance import ProvenanceStamp, capture_provenance
 from demotic.core.utils import atomic_write_json
 from demotic.theorems import TheoremCertificate, verify_theorem_certificate_provenance
@@ -40,6 +42,9 @@ from .recipes import (
 
 PROVEN_CLAIM_BUNDLE_SCHEMA: str = "demotic.proven_claim_bundle.v1"
 CLAIM_BUNDLE_CRYPTO_DOMAIN: str = "demotic.claim_bundle.v1"
+DEFECT_ATTESTATION_SCHEMA: str = "demotic.defect_attestation.v1"
+DEFECT_ATTESTATION_CRYPTO_DOMAIN: str = "demotic.defect_attestation.v1"
+DefectSeverity = Literal["P0", "P1", "P2", "P3"]
 
 
 @dataclass(frozen=True)
@@ -417,3 +422,228 @@ def verify_proven_claim_bundle(
         verification_status=v_status,
         cryptographically_attested=(v_status == "attested_asymmetric"),
     )
+
+
+# ---------------------------------------------------------------------------
+# MS-18: Machine-Verifiable DSSE-Signed Defect Attestation Artifacts
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class DefectAttestation(DemoticReport):
+    """Machine-verifiable, Ed25519 DSSE / HMAC sealed scientific defect attestation (MS-18)."""
+
+    schema_version: str
+    defect_id: str
+    severity: DefectSeverity
+    category: str
+    title: str
+    summary: str
+    target_repo: str
+    target_commit: str
+    affected_symbol: str
+    reproducer_command: str
+    evidence_metrics: dict[str, object]
+    theorem_certificates: tuple[dict[str, object], ...]
+    timestamp_utc: str
+    content_sha256: str
+    integrity_mode: IntegrityMode
+    verification_status: VerificationStatus
+    hmac_sha256: str | None = None
+    dsse_envelope: dict[str, object] | None = None
+    output_path: str | None = None
+    provenance: ProvenanceStamp | None = None
+
+
+def _defect_attestation_core_dict(
+    *,
+    defect_id: str,
+    severity: DefectSeverity,
+    category: str,
+    title: str,
+    summary: str,
+    target_repo: str,
+    target_commit: str,
+    affected_symbol: str,
+    reproducer_command: str,
+    evidence_metrics: Mapping[str, object],
+    theorem_certificates: Sequence[Mapping[str, object]],
+    timestamp_utc: str,
+) -> dict[str, object]:
+    return {
+        "schema_version": DEFECT_ATTESTATION_SCHEMA,
+        "defect_id": str(defect_id).strip(),
+        "severity": severity,
+        "category": str(category).strip(),
+        "title": str(title).strip(),
+        "summary": str(summary).strip(),
+        "target_repo": str(target_repo).strip(),
+        "target_commit": str(target_commit).strip(),
+        "affected_symbol": str(affected_symbol).strip(),
+        "reproducer_command": str(reproducer_command).strip(),
+        "evidence_metrics": dict(evidence_metrics),
+        "theorem_certificates": [dict(c) for c in theorem_certificates],
+        "timestamp_utc": str(timestamp_utc),
+    }
+
+
+def sign_defect_attestation(
+    *,
+    defect_id: str,
+    severity: DefectSeverity,
+    category: str,
+    title: str,
+    summary: str,
+    target_repo: str,
+    target_commit: str,
+    affected_symbol: str,
+    reproducer_command: str,
+    evidence_metrics: Mapping[str, object],
+    theorem_certificates: Sequence[TheoremCertificate] = (),
+    output_path: str | Path | None = None,
+    signing_key: str | bytes | None = None,
+    ed25519_private_key: str | bytes | None = None,
+) -> DefectAttestation:
+    """Create and cryptographically seal a machine-verifiable ``DefectAttestation`` (MS-18).
+
+    Enforces MS-13 trust boundaries: every attached ``TheoremCertificate`` is verified live via
+    ``verify_theorem_certificate_provenance`` BEFORE sealing. Optionally writes the signed JSON
+    attestation atomically to ``output_path``.
+    """
+    if not str(defect_id).strip() or not str(title).strip():
+        raise ValueError("defect_id and title must be non-empty.")
+    if severity not in ("P0", "P1", "P2", "P3"):
+        raise ValueError(f"Unknown severity {severity!r}; expected one of P0, P1, P2, P3.")
+
+    cert_dicts: list[dict[str, object]] = []
+    for cert in theorem_certificates:
+        if not verify_theorem_certificate_provenance(cert):
+            raise ValueError(
+                f"Refusing to seal tampered TheoremCertificate {cert.theorem_id!r} inside DefectAttestation."
+            )
+        cert_dicts.append(cert.to_dict())
+
+    ts = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    core = _defect_attestation_core_dict(
+        defect_id=defect_id,
+        severity=severity,
+        category=category,
+        title=title,
+        summary=summary,
+        target_repo=target_repo,
+        target_commit=target_commit,
+        affected_symbol=affected_symbol,
+        reproducer_command=reproducer_command,
+        evidence_metrics=evidence_metrics,
+        theorem_certificates=cert_dicts,
+        timestamp_utc=ts,
+    )
+    core_bytes = canonical_json_bytes(core)
+    content_sha, hmac_hex, integrity_mode = seal_bytes(
+        core_bytes,
+        signing_key=signing_key,
+        domain=DEFECT_ATTESTATION_CRYPTO_DOMAIN,
+    )
+    ed_priv = resolve_ed25519_private_key(ed25519_private_key)
+    dsse_env: dict[str, object] | None = None
+    if ed_priv is not None:
+        dsse_env = sign_dsse_envelope(
+            core_bytes,
+            private_key=ed_priv,
+            artifact_domain=DEFECT_ATTESTATION_CRYPTO_DOMAIN,
+        )
+        integrity_mode = "attested_ed25519"
+    v_status = compute_verification_status(True, integrity_mode)
+
+    att = DefectAttestation(
+        schema_version=DEFECT_ATTESTATION_SCHEMA,
+        defect_id=str(defect_id).strip(),
+        severity=severity,
+        category=str(category).strip(),
+        title=str(title).strip(),
+        summary=str(summary).strip(),
+        target_repo=str(target_repo).strip(),
+        target_commit=str(target_commit).strip(),
+        affected_symbol=str(affected_symbol).strip(),
+        reproducer_command=str(reproducer_command).strip(),
+        evidence_metrics=dict(evidence_metrics),
+        theorem_certificates=tuple(cert_dicts),
+        timestamp_utc=ts,
+        content_sha256=content_sha,
+        integrity_mode=integrity_mode,
+        verification_status=v_status,
+        hmac_sha256=hmac_hex,
+        dsse_envelope=dsse_env,
+        output_path=str(output_path) if output_path is not None else None,
+        provenance=capture_provenance(
+            input_sha256=content_sha[:16],
+            parameters={"defect_id": defect_id, "severity": severity, "integrity_mode": integrity_mode},
+        ),
+    )
+    if output_path is not None:
+        out_p = Path(output_path)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_json(out_p, att.to_dict())
+    return att
+
+
+def verify_defect_attestation(
+    attestation: DefectAttestation | Mapping[str, Any] | str | Path,
+    *,
+    signing_key: str | bytes | None = None,
+    ed25519_public_key: str | bytes | None = None,
+    require_authenticated: bool = False,
+) -> dict[str, object]:
+    """Independently verify a sealed ``DefectAttestation`` (content SHA-256 + Ed25519 DSSE / HMAC)."""
+    if isinstance(attestation, DefectAttestation):
+        raw: dict[str, Any] = dict(attestation.to_dict())
+    elif isinstance(attestation, (str, Path)):
+        p = Path(attestation)
+        if not p.is_file():
+            raise FileNotFoundError(f"DefectAttestation JSON not found: {p}")
+        raw = json.loads(p.read_text(encoding="utf-8"))
+    else:
+        raw = dict(attestation)
+
+    core = _defect_attestation_core_dict(
+        defect_id=str(raw.get("defect_id", "")),
+        severity=cast(DefectSeverity, raw.get("severity", "P2")),
+        category=str(raw.get("category", "")),
+        title=str(raw.get("title", "")),
+        summary=str(raw.get("summary", "")),
+        target_repo=str(raw.get("target_repo", "")),
+        target_commit=str(raw.get("target_commit", "")),
+        affected_symbol=str(raw.get("affected_symbol", "")),
+        reproducer_command=str(raw.get("reproducer_command", "")),
+        evidence_metrics=raw.get("evidence_metrics") or {},
+        theorem_certificates=raw.get("theorem_certificates") or (),
+        timestamp_utc=str(raw.get("timestamp_utc", "")),
+    )
+    core_bytes = canonical_json_bytes(core)
+    expected_sha = str(raw.get("content_sha256", ""))
+    expected_hmac = raw.get("hmac_sha256")
+    dsse_env = raw.get("dsse_envelope")
+    integrity_mode: IntegrityMode = cast(
+        IntegrityMode,
+        raw.get("integrity_mode", "integrity_only_unkeyed_sha256"),
+    )
+    verified, mode_used, reason = verify_sealed_bytes(
+        core_bytes,
+        expected_sha256=expected_sha,
+        expected_hmac=str(expected_hmac) if isinstance(expected_hmac, str) else None,
+        dsse_envelope=dsse_env if isinstance(dsse_env, Mapping) else None,
+        signing_key=signing_key,
+        ed25519_public_key=ed25519_public_key,
+        domain=DEFECT_ATTESTATION_CRYPTO_DOMAIN,
+        require_authenticated=require_authenticated,
+    )
+    v_status = compute_verification_status(verified, mode_used if verified else integrity_mode)
+    return {
+        "verified": verified,
+        "defect_id": core["defect_id"],
+        "severity": core["severity"],
+        "integrity_mode": mode_used,
+        "verification_status": v_status,
+        "cryptographically_attested": v_status == "attested_asymmetric",
+        "reason": reason,
+    }

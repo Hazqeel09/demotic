@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Self
 
@@ -1371,6 +1371,24 @@ class ToolSpec:
     description: str
     input_model: type[BaseModel]
     handler: Callable[[Any], ToolResponse]
+    preconditions: tuple[str, ...] = ()
+
+
+def _infer_tool_preconditions(name: str, model: type[BaseModel]) -> tuple[str, ...]:
+    """MS-19: Derive declarative pre-dispatch preconditions from Pydantic schema + tool semantics."""
+    fields = set(model.model_fields.keys())
+    conds: list[str] = []
+    if "pose_id" in fields and name != "load_pose":
+        conds.append("pose_id must exist in workspace (call `load_pose` or `list_poses` first)")
+    if "before_pose_id" in fields or "after_pose_id" in fields:
+        conds.append("both before_pose_id and after_pose_id must exist in workspace")
+    if "pose_ids" in fields:
+        conds.append("every pose_id in pose_ids must exist in workspace")
+    if "interface" in fields:
+        conds.append("when interface is provided, it must use '<chains_A>_<chains_B>' format with chains present in pose")
+    if name in ("preregistered_audit", "certify_attainability", "plan_funnel", "screen_and_confirm"):
+        conds.append("statistical threshold/effect parameters must be finite and satisfy attainability invariants")
+    return tuple(conds)
 
 
 def _recovery_hint_for(exc: Exception, tool_name: str) -> str:
@@ -1418,8 +1436,95 @@ class AgentToolbox:
         description: str,
         model: type[BaseModel],
         fn: Callable[[Any], ToolResponse],
+        *,
+        preconditions: Sequence[str] = (),
     ) -> None:
-        self._specs[name] = ToolSpec(name=name, description=description, input_model=model, handler=fn)
+        resolved_pre = tuple(preconditions) if preconditions else _infer_tool_preconditions(name, model)
+        self._specs[name] = ToolSpec(
+            name=name,
+            description=description,
+            input_model=model,
+            handler=fn,
+            preconditions=resolved_pre,
+        )
+
+    def tool_preconditions(self, tool_name: str) -> tuple[str, ...]:
+        """Return declarative MS-19 preconditions for ``tool_name``."""
+        spec = self._specs.get(tool_name)
+        if spec is None:
+            raise KeyError(f"Unknown tool {tool_name!r}.")
+        return spec.preconditions
+
+    def _check_preconditions(self, spec: ToolSpec, parsed: BaseModel) -> ToolResponse | None:
+        """MS-19 Pre-Dispatch Gate: refuse unsatisfied workspace/chain/interface preconditions BEFORE execution."""
+        avail_poses = [str(r["pose_id"]) for r in self.workspace.list_poses()]
+        single_pid = getattr(parsed, "pose_id", None)
+        if spec.name != "load_pose" and isinstance(single_pid, str) and single_pid and single_pid not in avail_poses:
+            return ToolResponse(
+                ok=False,
+                tool=spec.name,
+                summary=f"Precondition failed for `{spec.name}`: pose_id {single_pid!r} not in workspace.",
+                data={
+                    "error_category": "precondition_violation",
+                    "missing_pose_id": single_pid,
+                    "available_pose_ids": avail_poses,
+                    "preconditions": list(spec.preconditions),
+                },
+                error_type="PreconditionViolation",
+                error_message=f"Pose {single_pid!r} is not loaded in workspace (available: {avail_poses}).",
+                recovery_hint="Call `list_poses` to inspect active pose handles, or `load_pose(path=...)` first.",
+            )
+
+        for field_name in ("before_pose_id", "after_pose_id", "reference_pose_id", "target_pose_id"):
+            pid = getattr(parsed, field_name, None)
+            if isinstance(pid, str) and pid and pid not in avail_poses:
+                return ToolResponse(
+                    ok=False,
+                    tool=spec.name,
+                    summary=f"Precondition failed for `{spec.name}`: {field_name}={pid!r} not in workspace.",
+                    data={
+                        "error_category": "precondition_violation",
+                        "missing_field": field_name,
+                        "missing_pose_id": pid,
+                        "available_pose_ids": avail_poses,
+                        "preconditions": list(spec.preconditions),
+                    },
+                    error_type="PreconditionViolation",
+                    error_message=f"Pose {pid!r} for `{field_name}` is not loaded (available: {avail_poses}).",
+                    recovery_hint="Call `load_pose` or `list_poses` to inspect valid pose handles.",
+                )
+
+        # Pre-dispatch interface chain membership check when both pose_id and interface are supplied
+        iface = getattr(parsed, "interface", None)
+        if (
+            spec.name != "load_pose"
+            and isinstance(single_pid, str)
+            and single_pid in avail_poses
+            and isinstance(iface, str)
+            and iface.strip()
+        ):
+            pose_obj = self.workspace.get(single_pid)
+            pose_chains = list(pose_obj.chains)
+            try:
+                parse_interface_spec(pose_obj, iface)
+            except ValueError as exc:
+                return ToolResponse(
+                    ok=False,
+                    tool=spec.name,
+                    summary=f"Precondition failed for `{spec.name}`: invalid interface {iface!r} for pose {single_pid!r}.",
+                    data={
+                        "error_category": "precondition_violation",
+                        "interface": iface,
+                        "pose_chains": pose_chains,
+                        "preconditions": list(spec.preconditions),
+                    },
+                    error_type="PreconditionViolation",
+                    error_message=str(exc),
+                    recovery_hint=(
+                        f"Call `inspect_pose(pose_id={single_pid!r})` or choose an interface from {pose_chains}."
+                    ),
+                )
+        return None
 
     @property
     def tool_names(self) -> list[str]:
@@ -1429,15 +1534,18 @@ class AgentToolbox:
     # Multi-Provider Schema Exporters (OpenAI, Anthropic, Gemini, MCP)
     # ------------------------------------------------------------------
     def mcp_tools(self) -> list[dict[str, Any]]:
-        """Export tools in Model Context Protocol (MCP) ``tools/list`` format."""
-        return [
-            {
+        """Export tools in Model Context Protocol (MCP) ``tools/list`` format (with MS-19 x_preconditions)."""
+        out: list[dict[str, Any]] = []
+        for s in self._specs.values():
+            schema = s.input_model.model_json_schema()
+            if s.preconditions:
+                schema["x_preconditions"] = list(s.preconditions)
+            out.append({
                 "name": s.name,
                 "description": s.description,
-                "inputSchema": s.input_model.model_json_schema(),
-            }
-            for s in self._specs.values()
-        ]
+                "inputSchema": schema,
+            })
+        return out
 
     def openai_tools(self) -> list[dict[str, Any]]:
         """Export tools in OpenAI / OpenRouter / vLLM function-calling format."""
@@ -1493,6 +1601,9 @@ class AgentToolbox:
             )
         try:
             parsed = spec.input_model.model_validate(arguments or {})
+            pre_fail = self._check_preconditions(spec, parsed)
+            if pre_fail is not None:
+                return pre_fail
             return spec.handler(parsed)
         except Exception as exc:
             err_cat = _classify_tool_error(exc)

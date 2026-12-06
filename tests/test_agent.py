@@ -222,9 +222,9 @@ def test_toolbox_structured_errors_and_recovery_hints() -> None:
     r1 = tb.call("not_a_real_tool", {})
     assert not r1.ok and r1.error_type == "UnknownToolError" and r1.recovery_hint
 
-    # Missing pose_id
+    # Missing pose_id caught upfront by MS-19 pre-dispatch precondition check
     r2 = tb.call("score_pose", {"pose_id": "does_not_exist"})
-    assert not r2.ok and r2.error_type == "KeyError"
+    assert not r2.ok and r2.error_type == "PreconditionViolation"
     assert r2.recovery_hint and "list_poses" in r2.recovery_hint
 
     # Pydantic validation error
