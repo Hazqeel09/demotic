@@ -48,19 +48,20 @@ from demotic.pipeline.runner import BatchRunner, IsolationMode
 from demotic.pipeline.stages import ImmutableStageError, StagePipeline
 from demotic.planning.requirements import BehavioralRequirement
 from demotic.planning.spec_audit import DesignSpecAuditReport, audit_design_spec
+from demotic.types import DemoticError
 
 StageMode = Literal["stage", "map", "command", "command_map"]
 
 
-class ResourceLimitExceededError(RuntimeError):
+class ResourceLimitExceededError(DemoticError, RuntimeError):
     """Raised when live host RAM or configured ResourceBudget ceiling would be breached."""
 
 
-class UnsatisfiableDesignSpecError(ValueError):
+class UnsatisfiableDesignSpecError(DemoticError, ValueError):
     """Raised when pre-flight audit_design_spec finds a physically impossible design specification."""
 
 
-class ExternalStageError(RuntimeError):
+class ExternalStageError(DemoticError, RuntimeError):
     """Raised when an external subprocess stage fails or times out."""
 
 

@@ -34,74 +34,53 @@ UBQ = FIXTURES / "1UBQ.pdb"
 
 
 def test_strict_acyclic_layered_dag_and_report_harmony() -> None:
-    """CI architectural guard: zero upward imports, zero cycles, 100% Report.to_dict() coverage."""
+    """CI architectural guard: single-source PACKAGE_LAYERS, zero upward imports, zero elementary cycles, 100% to_dict()."""
+    from demotic.types import PACKAGE_LAYERS
+
     root = Path(__file__).resolve().parents[1] / "src" / "demotic"
-    layers = {
-        "types": 0,
-        "core": 1,
-        "native": 1,
-        "theorems": 1,
-        "scoring": 2,
-        "selectors": 3,
-        "movers": 4,
-        "analysis": 5,
-        "steer": 5,
-        "ligand": 6,
-        "dynamics": 6,
-        "design": 6,
-        "dbtl": 6,
-        "landscape": 6,
-        "validation": 6,
-        "diagnostics": 6,
-        "pipeline": 6,
-        "planning": 6,
-        "predict": 6,
-        "agent": 7,
-        "cli": 7,
-    }
     edges: dict[str, set[str]] = defaultdict(set)
     violations: list[str] = []
+    unmapped: set[str] = set()
     missing_to_dict: list[str] = []
 
     for py in sorted(root.rglob("*.py")):
         rel = py.relative_to(root)
         parts = rel.parts
         pkg = "__init__" if len(parts) == 1 and parts[0] == "__init__.py" else parts[0].replace(".py", "")
+        if pkg != "__init__" and pkg not in PACKAGE_LAYERS:
+            unmapped.add(pkg)
         tree = ast.parse(py.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("demotic."):
                 target_pkg = node.module.split(".")[1]
                 if pkg != "__init__" and target_pkg != pkg:
                     edges[pkg].add(target_pkg)
-                    if layers.get(target_pkg, 99) > layers.get(pkg, 99):
-                        violations.append(f"{rel} ({pkg}) -> {node.module} ({target_pkg})")
+                    src_l = PACKAGE_LAYERS.get(pkg, -1)
+                    tgt_l = PACKAGE_LAYERS.get(target_pkg, 999)
+                    if tgt_l > src_l:
+                        violations.append(f"{rel} ({pkg}:L{src_l}) -> {node.module} ({target_pkg}:L{tgt_l})")
             elif isinstance(node, ast.ClassDef) and node.name.endswith("Report"):
                 methods = {n.name for n in node.body if isinstance(n, ast.FunctionDef)}
                 if "to_dict" not in methods:
                     missing_to_dict.append(f"{rel}:{node.name}")
 
+    assert not unmapped, f"Packages missing from canonical demotic.types.PACKAGE_LAYERS: {sorted(unmapped)}"
     assert not violations, f"Layered DAG violations detected: {violations}"
     assert not missing_to_dict, f"Report classes missing to_dict(): {missing_to_dict}"
 
-    # Verify zero cycles in inter-package dependency graph
-    visited: set[str] = set()
-    stack: list[str] = []
-    cycles: list[list[str]] = []
-
-    def _dfs(u: str) -> None:
-        visited.add(u)
-        stack.append(u)
-        for v in edges[u]:
-            if v in stack:
-                cycles.append(stack[stack.index(v) :] + [v])
-            elif v not in visited:
-                _dfs(v)
-        stack.pop()
-
-    for node_pkg in list(edges.keys()):
-        if node_pkg not in visited:
-            _dfs(node_pkg)
-    assert not cycles, f"Circular package dependencies detected: {cycles}"
+    # Verify ZERO elementary cycles across the entire inter-package dependency graph
+    all_nodes = sorted(set(edges.keys()) | {v for vs in edges.values() for v in vs})
+    elementary_cycles: set[tuple[str, ...]] = set()
+    for start in all_nodes:
+        stack: list[tuple[str, list[str]]] = [(start, [start])]
+        while stack:
+            u, path = stack.pop()
+            for v in sorted(edges[u]):
+                if v == start:
+                    elementary_cycles.add(tuple(path + [v]))
+                elif v not in path and v > start:
+                    stack.append((v, path + [v]))
+    assert not elementary_cycles, f"Circular package dependencies detected: {sorted(elementary_cycles)}"
 
 
 def test_end_to_end_binder_campaign_symphony(tmp_path: Path) -> None:

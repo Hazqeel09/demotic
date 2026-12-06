@@ -43,16 +43,17 @@ from demotic.dbtl.ledger import (
     OutcomeStatus,
     ReplicateKind,
 )
+from demotic.types import DemoticError
 from demotic.validation.certification import certify
 
 ReplicatePolicy = Literal["primary_only", "median_by_condition", "mean_by_condition"]
 
 
-class ProtocolViolationError(ValueError):
+class ProtocolViolationError(DemoticError, ValueError):
     """Raised when an operation violates a registered prospective study protocol."""
 
 
-class StudyIntegrityError(RuntimeError):
+class StudyIntegrityError(DemoticError, RuntimeError):
     """Raised when a sealed prospective study package fails SHA-256 tamper verification."""
 
 

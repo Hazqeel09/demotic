@@ -32,11 +32,12 @@ from demotic.core.evidence import ClaimTier, EvidenceClaim, audit_evidence_claim
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload, hash_pose
 from demotic.dbtl.ledger import AssayMeasurement
+from demotic.types import DemoticError
 
 CheckStatus = Literal["passed", "failed", "missing", "not_applicable"]
 
 
-class ConsistencyError(ValueError):
+class ConsistencyError(DemoticError, ValueError):
     """Raised when candidate evidence records violate identity, spec, score-definition, or gate consistency."""
 
 

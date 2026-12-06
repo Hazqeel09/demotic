@@ -25,13 +25,14 @@ from demotic.core.provenance import (
     get_git_state,
     hash_payload,
 )
+from demotic.types import DemoticError
 
 
-class ImmutableStageError(RuntimeError):
+class ImmutableStageError(DemoticError, RuntimeError):
     """Raised when attempting to modify or overwrite a committed stage or batch tag."""
 
 
-class StageIntegrityError(RuntimeError):
+class StageIntegrityError(DemoticError, RuntimeError):
     """Raised when a cached stage artifact fails SHA-256 output integrity verification."""
 
 

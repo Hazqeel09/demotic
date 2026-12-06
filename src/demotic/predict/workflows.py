@@ -34,7 +34,6 @@ from demotic.core.adapters import PredictedComplex
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload, hash_pose
 from demotic.core.utils import atomic_write_json
-from demotic.pipeline.funnel import ScreenAndConfirmReport, screen_and_confirm
 from demotic.predict.backends import (
     BoltzBackend,
     ChaiBackend,
@@ -47,6 +46,7 @@ from demotic.predict.backends import (
 from demotic.theorems import TheoremCertificate
 from demotic.types import DeviceLike
 from demotic.validation.consensus import PredictorConsensusReport, aggregate_predictor_consensus
+from demotic.validation.funnel import ScreenAndConfirmReport, screen_and_confirm
 from demotic.validation.reproducibility import EnsembleVarianceReport, analyze_ensemble_variance
 
 

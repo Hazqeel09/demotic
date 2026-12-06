@@ -31,6 +31,7 @@ import numpy as np
 
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
 from demotic.core.system import AssayCondition
+from demotic.types import DemoticError
 from demotic.validation.certification import CertificationReport, certify
 
 CensoringKind = Literal["exact", "right_censored", "left_censored"]
@@ -46,7 +47,7 @@ OutcomeStatus = Literal[
 RuleAction = Literal["tighten_gate", "keep_metric", "downweight_or_drop", "needs_more_data"]
 
 
-class CrossConditionPoolingError(ValueError):
+class CrossConditionPoolingError(DemoticError, ValueError):
     """Raised when attempting to silently flatten measurements recorded under distinct conditions."""
 
 

@@ -3,11 +3,50 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
-import torch
+if TYPE_CHECKING:
+    import torch
 
-DeviceLike = str | torch.device | None
+DeviceLike = "str | torch.device | None"
+
+
+class DemoticError(Exception):
+    """Base exception class for all Demotic-specific runtime, validation, and integrity errors."""
+
+
+# Single source of truth for Demotic's strict acyclic layered architecture.
+# Every cross-package import ``pkg -> target_pkg`` must satisfy ``PACKAGE_LAYERS[target_pkg] < PACKAGE_LAYERS[pkg]``.
+# Sub-layers 60..64 decompose the workflow tier into an explicit acyclic partial order:
+#   60 (6a): domain physics, dynamics, design, landscape, validation
+#   61 (6b): dbtl, planning, predict
+#   62 (6c): diagnostics
+#   63 (6d): pipeline
+#   64 (6e): interop
+PACKAGE_LAYERS: dict[str, int] = {
+    "types": 0,
+    "core": 1,
+    "native": 1,
+    "theorems": 1,
+    "scoring": 2,
+    "selectors": 3,
+    "movers": 4,
+    "analysis": 5,
+    "steer": 5,
+    "ligand": 60,
+    "dynamics": 60,
+    "design": 60,
+    "landscape": 60,
+    "validation": 60,
+    "dbtl": 61,
+    "planning": 61,
+    "predict": 61,
+    "diagnostics": 62,
+    "pipeline": 63,
+    "interop": 64,
+    "agent": 70,
+    "cli": 70,
+}
 
 AA3_TO_AA1: dict[str, str] = {
     "ALA": "A",
@@ -107,6 +146,8 @@ def resolve_device(device: DeviceLike = None) -> torch.device:
     When ``device`` is ``None`` or ``'auto'``, automatically selects CUDA if both
     PyTorch CUDA and ``tmol.has_cuda()`` are available, otherwise CPU.
     """
+    import torch
+
     if device is None or (isinstance(device, str) and device.strip().lower() == "auto"):
         if torch.cuda.is_available():
             try:
@@ -131,7 +172,7 @@ EnergyUnit = Literal["REU", "kcal/mol", "kJ/mol"]
 KCAL_TO_KJ: float = 4.184  # Exact thermochemical calorie (NIST / IUPAC)
 
 
-class UnitMismatchError(TypeError):
+class UnitMismatchError(DemoticError, TypeError):
     """Raised when attempting to compare, add, or convert incompatible energy units (e.g. REU vs kJ/mol)."""
 
 

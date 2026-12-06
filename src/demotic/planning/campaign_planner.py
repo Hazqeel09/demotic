@@ -38,7 +38,6 @@ from demotic.analysis.surface import compute_sasa
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload, hash_pose
 from demotic.core.utils import parse_epitope_spec, residue_charge_at_ph
-from demotic.pipeline.funnel import AcceptanceMode, FunnelRung, plan_funnel
 from demotic.planning.spec_audit import (
     DesignSpecAuditReport,
     EpitopeReachabilityReport,
@@ -57,6 +56,7 @@ from demotic.theorems import (
     certify_goodhart_risk,
     certify_reliability_and_evalue,
 )
+from demotic.validation.funnel import AcceptanceMode, FunnelRung, plan_funnel
 
 DesignabilityVerdict = Literal["eligible", "rescuable", "blocked"]
 ScheduleFamily = Literal["uniform", "staged_mean", "staged_any_max"]
