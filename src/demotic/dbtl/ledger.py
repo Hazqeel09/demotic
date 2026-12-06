@@ -956,7 +956,9 @@ class DBTLLedger:
         # Second pass: compute Benjamini-Hochberg FDR across all audited features so scanning
         # dozens of features on small wet-lab cohorts does NOT fire tighten_gate on pure noise!
         raw_pvals = [
-            float(a.certification.p_value) if np.isfinite(float(a.certification.p_value)) else 1.0
+            float(a.certification.permutation_p_value)
+            if np.isfinite(float(a.certification.permutation_p_value))
+            else 1.0
             for a in audits
         ]
         m_feat = len(raw_pvals)
@@ -985,10 +987,10 @@ class DBTLLedger:
                 "higher_is_better" if hib else "lower_is_better"
             )
             op = ">=" if hib else "<="
-            if cert.n_positives < 3 or cert.n_negatives < 3 or cert.verdict == "underpowered":
+            if cert.n_controls < 3 or cert.n_decoys < 3 or cert.verdict == "underpowered":
                 action: RuleAction = "needs_more_data"
                 rationale = (
-                    f"Underpowered wet-lab audit ({cert.n_positives} hit(s), {cert.n_negatives} failure(s), "
+                    f"Underpowered wet-lab audit ({cert.n_controls} hit(s), {cert.n_decoys} failure(s), "
                     f"verdict={cert.verdict}, provisional AUC={cert.auc:.2f}, BH-q={q_fdr:.3f}). "
                     "Collect more wet-lab data before rewriting selection gates."
                 )

@@ -227,15 +227,13 @@ class TestProofCarryingTheorems:
             float(s_port.exchangeable_asymptotic_floor("0.15", "0.40")), abs=1e-5
         )
 
-        # 3. FWER draws (solved uses gap = 2 * margin = 0.10 and boundary_error_rate(N, delta))
+        # 3. FWER draws (boundary KL between tau and tau + margin=0.05; sufficient equal allocation uses gap=2*margin=0.10)
         df = dm.certify_fwer_draws(20, 0.07, 0.05, 0.05)
-        eps_s = s_thr.boundary_error_rate(20, 0.05)
-        assert float(df.metrics["fwer_per_arm_lower"]) == pytest.approx(
-            s_thr.per_design_necessary(0.07, 0.10, eps_s), abs=1e-3
-        )
-        assert float(df.metrics["fwer_per_arm_sufficient"]) == pytest.approx(
-            s_thr.per_design_sufficient(20, 0.07, 0.10, 0.05), abs=1e-3
-        )
+        kl_boundary = s_thr.gaussian_boundary_kl("0.07", "0.05")
+        nec_iv = s_thr.product_separable_cost_lower_iv(20, "0.05", kl_boundary) / 20
+        suf_iv = s_thr.equal_allocation_per_arm(20, "0.05", "0.07", "0.10")
+        assert float(df.metrics["fwer_per_arm_lower"]) == pytest.approx(float(nec_iv.mid), abs=1e-3)
+        assert float(df.metrics["fwer_per_arm_sufficient"]) == pytest.approx(float(suf_iv.mid), abs=1e-3)
 
         # 4. Ranking separability ceilings
         ds = dm.certify_separability_ceiling(0.05, 0.40, chi=0.05, bedroc_alpha=20.0)
