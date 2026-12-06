@@ -302,10 +302,16 @@ def _run_external_command(
     stdout_log = logs_dir / f"{stage_name}_{safe_key}.stdout.log"
     stderr_log = logs_dir / f"{stage_name}_{safe_key}.stderr.log"
 
-    eff_timeout = timeout_s if timeout_s is not None else budget.item_timeout_s
+    eff_timeout = (
+        timeout_s
+        if timeout_s is not None
+        else (budget.item_timeout_s if budget.item_timeout_s is not None else 3600.0)
+    )
 
     with gpu_pool.lease(gpu_slots) as leased_gpus:
         child_env = dict(os.environ)
+        # Never leak Demotic HMAC signing secrets into external third-party subprocesses
+        child_env.pop("DEMOTIC_SIGNING_KEY", None)
         n_t = str(int(budget.omp_threads))
         for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "TORCH_NUM_THREADS"):
             child_env[var] = n_t
@@ -318,6 +324,20 @@ def _run_external_command(
             for k, v in extra_env.items():
                 child_env[str(k)] = str(v)
 
+        preexec: Callable[[], None] | None = None
+        if budget.max_ram_gb is not None and os.name == "posix":
+            limit_bytes = max(64 * 1024 * 1024, int(float(budget.max_ram_gb) * (1024**3)))
+
+            def _apply_child_rlimit(_lim: int = limit_bytes) -> None:
+                import resource
+
+                with contextlib.suppress(ValueError, OSError):
+                    soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+                    eff = _lim if hard in (-1, resource.RLIM_INFINITY) else min(_lim, hard)
+                    resource.setrlimit(resource.RLIMIT_AS, (eff, hard))
+
+            preexec = _apply_child_rlimit
+
         t0 = time.perf_counter()
         with stdout_log.open("w", encoding="utf-8") as f_out, stderr_log.open("w", encoding="utf-8") as f_err:
             proc = subprocess.Popen(
@@ -327,6 +347,7 @@ def _run_external_command(
                 env=child_env,
                 cwd=str(cwd) if cwd is not None else None,
                 start_new_session=True,
+                preexec_fn=preexec,
             )
             try:
                 rc = proc.wait(timeout=eff_timeout)
@@ -681,7 +702,8 @@ class CampaignRunner:
             t0 = time.perf_counter()
 
             if st.mode == "stage":
-                assert st.fn is not None
+                if st.fn is None:
+                    raise RuntimeError(f"CampaignStage {st.name!r} (mode='stage') requires a callable `fn`.")
                 if not self.resume and (pipeline.tag_dir / f"stage_{st.name}.json").is_file():
                     (pipeline.tag_dir / f"stage_{st.name}.json").unlink()
                 res, rec = pipeline.run_stage(
@@ -697,7 +719,8 @@ class CampaignRunner:
                 from_cache = rec.from_cache
                 art_path = rec.output_path
             elif st.mode == "command":
-                assert st.command is not None
+                if st.command is None:
+                    raise RuntimeError(f"CampaignStage {st.name!r} (mode='command') requires `command`.")
                 if not self.resume and (pipeline.tag_dir / f"stage_{st.name}.json").is_file():
                     (pipeline.tag_dir / f"stage_{st.name}.json").unlink()
                 stage_work_dir = pipeline.tag_dir / f"cmd_{st.name}"
@@ -765,7 +788,8 @@ class CampaignRunner:
                     map_params["git_commit"] = get_git_state().get("commit")
 
                 if st.mode == "map":
-                    assert st.fn is not None
+                    if st.fn is None:
+                        raise RuntimeError(f"CampaignStage {st.name!r} (mode='map') requires a callable `fn`.")
                     worker_fn: Callable[[Any], Any] = st.fn
                     dispatch_map: Mapping[str, Any] = item_map
                     eff_workers = self.budget.max_workers
@@ -775,7 +799,8 @@ class CampaignRunner:
                         base = hash_payload(item)
                         return hash_payload({"item": base, "params": _mp}) if _mp else base
                 else:
-                    assert st.command is not None
+                    if st.command is None:
+                        raise RuntimeError(f"CampaignStage {st.name!r} (mode='command_map') requires `command`.")
                     cmd_root = pipeline.tag_dir / f"cmd_{st.name}"
                     map_params["gpu_slots"] = st.gpu_slots
                     map_params["env"] = sorted((str(k), str(v)) for k, v in (st.env or {}).items())

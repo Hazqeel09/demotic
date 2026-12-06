@@ -43,8 +43,27 @@ def _repo_root() -> Path:
     return Path(__file__).resolve().parents[3]
 
 
+def _is_demotic_source_checkout(root: Path) -> bool:
+    """Return True ONLY if ``root`` is an actual Demotic git checkout (never an enclosing user repo!)."""
+    if not (root / ".git").exists():
+        return False
+    pyproject = root / "pyproject.toml"
+    if not pyproject.is_file():
+        return False
+    try:
+        head = pyproject.read_text(encoding="utf-8", errors="ignore")[:2048]
+    except OSError:
+        return False
+    return 'name = "demotic"' in head or "name = 'demotic'" in head
+
+
 def get_git_state(*, refresh: bool = False) -> dict[str, Any]:
-    """Query git commit, branch, and dirty file list (cached per process unless ``refresh=True``)."""
+    """Query Demotic's own git commit, branch, and dirty file list (cached per process unless ``refresh=True``).
+
+    Returns clean ``None`` fields when Demotic is installed from a wheel inside a user's virtual
+    environment (preventing accidental leakage of the user's enclosing git repo or private filenames).
+    On git status failure or timeout inside a real Demotic checkout, fails closed (``dirty=True``).
+    """
     global _GIT_CACHE
     if _GIT_CACHE is not None and not refresh:
         return dict(_GIT_CACHE)
@@ -56,14 +75,21 @@ def get_git_state(*, refresh: bool = False) -> dict[str, Any]:
         "branch": None,
         "dirty": False,
         "dirty_files": (),
+        "is_source_checkout": False,
+        "git_status_ok": True,
     }
+    if not _is_demotic_source_checkout(root):
+        _GIT_CACHE = dict(state)
+        return state
+
+    state["is_source_checkout"] = True
     try:
         commit = subprocess.run(
             ["git", "rev-parse", "HEAD"],
             cwd=root,
             capture_output=True,
             text=True,
-            timeout=2.0,
+            timeout=5.0,
             check=False,
         )
         if commit.returncode == 0:
@@ -75,7 +101,7 @@ def get_git_state(*, refresh: bool = False) -> dict[str, Any]:
             cwd=root,
             capture_output=True,
             text=True,
-            timeout=2.0,
+            timeout=5.0,
             check=False,
         )
         if branch.returncode == 0:
@@ -85,15 +111,23 @@ def get_git_state(*, refresh: bool = False) -> dict[str, Any]:
             cwd=root,
             capture_output=True,
             text=True,
-            timeout=2.0,
+            timeout=5.0,
             check=False,
         )
         if status.returncode == 0:
             dirty_lines = [ln.strip() for ln in status.stdout.splitlines() if ln.strip()]
             state["dirty"] = len(dirty_lines) > 0
             state["dirty_files"] = tuple(dirty_lines[:50])
+        else:
+            # Fail closed on non-zero git status exit
+            state["dirty"] = True
+            state["git_status_ok"] = False
+            state["dirty_files"] = ("<git status failed>",)
     except (OSError, subprocess.SubprocessError):
-        pass
+        # Fail closed on git timeout/error: NEVER stamp an unknown tree as clean!
+        state["dirty"] = True
+        state["git_status_ok"] = False
+        state["dirty_files"] = ("<git status timeout_or_error>",)
 
     _GIT_CACHE = dict(state)
     return state
@@ -195,18 +229,21 @@ def capture_provenance(
     device: str | None = None,
     refresh_git: bool = False,
     strict_clean_git: bool = False,
+    include_hostname: bool = False,
 ) -> ProvenanceStamp:
     """Capture a ``ProvenanceStamp`` for the current Demotic environment and inputs.
 
-    When ``strict_clean_git=True``, raises ``RuntimeError`` if tracked files in the
-    Demotic repository have uncommitted modifications (preventing silent mid-sweep drift).
+    When ``strict_clean_git=True``, ALWAYS forces a live git refresh (never trusting a stale
+    process cache!) and raises ``RuntimeError`` if tracked files in the Demotic repository
+    have uncommitted modifications or if ``git status`` fails/times out. Hostname is redacted
+    by default (``include_hostname=False``) to avoid leaking internal infrastructure names.
     """
-    git = get_git_state(refresh=refresh_git)
-    if strict_clean_git and git["dirty"]:
+    git = get_git_state(refresh=bool(refresh_git or strict_clean_git))
+    if strict_clean_git and (git["dirty"] or not git.get("git_status_ok", True)):
         files = ", ".join(git["dirty_files"][:10])
         raise RuntimeError(
-            "Refusing to run with strict_clean_git=True on a dirty Demotic working tree. "
-            f"Uncommitted tracked modifications: {files}. Commit or stash before running."
+            "Refusing to run with strict_clean_git=True on a dirty or unverifiable Demotic working tree. "
+            f"Uncommitted tracked modifications / status errors: {files}. Commit or stash before running."
         )
 
     digest = input_sha256
@@ -236,7 +273,7 @@ def capture_provenance(
     )
 
     return ProvenanceStamp(
-        demotic_version=_package_version("demotic", fallback="0.16.0"),
+        demotic_version=_package_version("demotic", fallback="0.17.0"),
         git_commit=git["commit"],
         git_short_commit=git["short_commit"],
         git_branch=git["branch"],
@@ -247,7 +284,7 @@ def capture_provenance(
         torch_version=torch_ver,
         tmol_version=_package_version("tmol", fallback="unknown"),
         device=resolved_dev,
-        hostname=socket.gethostname(),
+        hostname=socket.gethostname() if include_hostname else "",
         input_sha256=digest,
         parameters=dict(parameters) if parameters else {},
     )

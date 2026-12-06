@@ -156,10 +156,13 @@ class TestVendoredLean56Parity:
     def test_all_56_vendored_lean_proofs_sha256_verified(self) -> None:
         res = dm.verify_all_vendored_lean_proofs()
         assert res["all_verified"] is True
+        assert res["manifest_sha256_pinned"] is True
         assert res["n_families_verified"] == 56
         assert res["n_families_total"] == 56
         assert res["total_theorems_verified"] == 351
-        assert res["lean_toolchain"] == "leanprover/lean4:v4.8.0"
+        assert res["total_lemmas_verified"] == 139
+        assert res["total_declarations_verified"] == 490
+        assert res["lean_toolchain"] == "leanprover/lean4:v4.34.1"
         assert res["lean_commit"] == "47d3a1e7ff1f03e7700b4a90c788c9b23171c387"
         assert res["failed"] == []
 
@@ -227,7 +230,7 @@ class TestVendoredLean56Parity:
             assert dm.verify_theorem_certificate_provenance(cert) is True, (
                 f"Provenance verification failed for {cert.theorem_id}"
             )
-            assert cert.lean_toolchain == "leanprover/lean4:v4.8.0"
+            assert cert.lean_toolchain == "leanprover/lean4:v4.34.1"
             assert cert.lean_commit == dm.LEAN_PROVENANCE_COMMIT
             assert len(cert.lean_sha256) == 64
             assert len(cert.lean_theorem_names) >= 1
@@ -238,7 +241,7 @@ class TestVendoredLean56Parity:
         # inside combined certifiers such as Procrustes/QuantumInfo/EValue).
         assert len(seen_families) >= 54
         for fam_key, ref in dm.THEOREM_REGISTRY.items():
-            assert ref.lean_toolchain == "leanprover/lean4:v4.8.0", fam_key
+            assert ref.lean_toolchain == "leanprover/lean4:v4.34.1", fam_key
             assert len(ref.lean_sha256) == 64, fam_key
             assert len(ref.lean_theorem_names) >= 1, fam_key
 

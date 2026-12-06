@@ -487,8 +487,9 @@ class BoltzBackend:
 class ESMFoldBackend:
     """Fast single-chain pLM monomer folder via HuggingFace ``EsmForProteinFolding``."""
 
-    def __init__(self, *, model_id: str = "facebook/esmfold_v1") -> None:
+    def __init__(self, *, model_id: str = "facebook/esmfold_v1", revision: str | None = None) -> None:
         self.model_id = model_id
+        self.revision = revision
         self._tokenizer = None
         self._model = None
 
@@ -519,8 +520,16 @@ class ESMFoldBackend:
 
         dev = resolve_device(device)
         if self._model is None:
-            self._tokenizer = AutoTokenizer.from_pretrained(self.model_id)
-            self._model = EsmForProteinFolding.from_pretrained(self.model_id).to(dev).eval()
+            if self.revision is None:
+                import warnings
+
+                warnings.warn(
+                    f"Loading HuggingFace model {self.model_id!r} without a pinned `revision` commit SHA.",
+                    UserWarning,
+                    stacklevel=2,
+                )
+            self._tokenizer = AutoTokenizer.from_pretrained(self.model_id, revision=self.revision)
+            self._model = EsmForProteinFolding.from_pretrained(self.model_id, revision=self.revision).to(dev).eval()
         seq_clean = "".join(c for c in sequence.strip().upper() if c.isalpha())
         tok = self._tokenizer([seq_clean], return_tensors="pt", add_special_tokens=False)
         tok = {k: v.to(dev) for k, v in tok.items()}

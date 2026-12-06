@@ -1,12 +1,13 @@
-"""Core types, exact rational arithmetic, and Lean 4 (v4.8.0) / Mathlib cryptographic provenance registry for ``demotic.theorems``.
+"""Core types, exact rational arithmetic, and Lean 4 (v4.34.1) / Mathlib SHA-256 provenance registry for ``demotic.theorems``.
 
 Every certificate produced by ``demotic.theorems`` is **self-contained** (zero external runtime
-dependency beyond Python stdlib + NumPy) and maps 1-to-1 to a vendored, SHA-256 hash-pinned,
-kernel-checked Lean 4 (``leanprover/lean4:v4.8.0``) / Mathlib proof file (zero ``sorry``,
-zero ``admit``). Where exact rational boundaries matter (e.g., ``(1 - alpha)^n <= delta``,
-spherical dispersion, Pearson chi-squared, Kish ESS, exchangeable portfolio bounds, Hopfield
-valency), exact ``fractions.Fraction`` arithmetic is used so floating-point rounding can never
-flip a boundary verdict.
+dependency beyond Python stdlib + NumPy) and maps 1-to-1 to a vendored, SHA-256 hash-pinned
+Lean 4 (``leanprover/lean4:v4.34.1``) / Mathlib proof file kernel-checked upstream in
+``https://github.com/Hazqeel09/solved`` (commit ``47d3a1e7ff1f03e7700b4a90c788c9b23171c387``),
+plus Demotic's standalone ``DemoticInvariants.lean`` file that is live-verified locally by the
+Lean 4.34.1 kernel via ``verify_local_lean_invariants()``. The manifest's own SHA-256 digest
+(``LEAN_MANIFEST_SHA256``) is pinned directly in code so tampering both a ``.lean`` source file
+and ``lean_manifest.json`` is immediately rejected.
 """
 
 from __future__ import annotations
@@ -14,7 +15,10 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import re
+import shutil
+import subprocess
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
@@ -24,17 +28,56 @@ import numpy as np
 
 TheoremVerdict = Literal["certified", "warning", "refused", "impossible", "obstruction"]
 
+# Hard-pinned SHA-256 of `lean_manifest.json` bytes (prevents local manifest + proof rewrite forgery)
+LEAN_MANIFEST_SHA256: str = "9aff3f5545a77b4a72cb6fb65c04f6c1b1e82d059c5fe993e4581da84c90dc3f"
+LEAN_UPSTREAM_URL: str = "https://github.com/Hazqeel09/solved"
+
 _THEOREMS_DIR = Path(__file__).resolve().parent
 _LEAN_PROOFS_DIR = _THEOREMS_DIR / "lean_proofs"
 _LEAN_MANIFEST_PATH = _THEOREMS_DIR / "lean_manifest.json"
 _MANIFEST_RAW: dict[str, Any] = (
     json.loads(_LEAN_MANIFEST_PATH.read_text(encoding="utf-8"))
     if _LEAN_MANIFEST_PATH.is_file()
-    else {"lean_commit": "", "lean_toolchain": "leanprover/lean4:v4.8.0", "families": {}}
+    else {"lean_commit": "", "lean_toolchain": "leanprover/lean4:v4.34.1", "families": {}}
 )
 LEAN_PROVENANCE_COMMIT: str = str(_MANIFEST_RAW.get("lean_commit", ""))
-LEAN_TOOLCHAIN: str = str(_MANIFEST_RAW.get("lean_toolchain", "leanprover/lean4:v4.8.0"))
+LEAN_TOOLCHAIN: str = str(_MANIFEST_RAW.get("lean_toolchain", "leanprover/lean4:v4.34.1"))
 LEAN_MANIFEST: dict[str, dict[str, Any]] = dict(_MANIFEST_RAW.get("families", {}))
+LEAN_SUPPORT_FILES: dict[str, str] = dict(_MANIFEST_RAW.get("support_files_sha256", {}))
+
+_FORBIDDEN_LEAN_TOKENS_RE = re.compile(
+    r"\b(sorry|admit|axiom|native_decide|unsafe|implemented_by|sorryAx)\b"
+)
+
+
+def _strip_lean_comments(src: str) -> str:
+    """Strip both ``--`` line comments and nested ``/- ... -/`` block comments from Lean 4 source."""
+    out: list[str] = []
+    i = 0
+    n = len(src)
+    depth = 0
+    while i < n:
+        if depth == 0 and src[i : i + 2] == "--":
+            while i < n and src[i] != "\n":
+                i += 1
+        elif src[i : i + 2] == "/-":
+            depth += 1
+            i += 2
+        elif depth > 0 and src[i : i + 2] == "-/":
+            depth -= 1
+            i += 2
+        else:
+            if depth == 0:
+                out.append(src[i])
+            i += 1
+    return "".join(out)
+
+
+def _manifest_file_pinned_ok() -> bool:
+    """Verify the on-disk ``lean_manifest.json`` bytes match the code-pinned ``LEAN_MANIFEST_SHA256``."""
+    if not _LEAN_MANIFEST_PATH.is_file():
+        return False
+    return hashlib.sha256(_LEAN_MANIFEST_PATH.read_bytes()).hexdigest() == LEAN_MANIFEST_SHA256
 
 RationalLike = Fraction | int | float | str | np.integer | np.floating
 
@@ -149,7 +192,7 @@ def exact_clopper_pearson_upper(k: int, n: int, delta: float = 0.05) -> float:
 
 @dataclass(frozen=True)
 class LeanTheoremRef:
-    """Cryptographically hash-pinned provenance pointer to the vendored Lean 4 (v4.8.0) proof file."""
+    """SHA-256 hash-pinned provenance pointer to the vendored Lean 4 (v4.34.1) proof file."""
 
     theorem_id: str
     lean_module: str
@@ -580,10 +623,14 @@ class TheoremCertificate:
 
 
 def verify_theorem_certificate_provenance(cert: TheoremCertificate) -> bool:
-    """Verify that ``cert`` matches the live SHA-256 of its vendored Lean 4 (v4.8.0) proof file (zero sorry/admit)."""
+    """Verify that ``cert`` matches the code-pinned manifest AND live SHA-256 of its vendored Lean 4.34.1 proof."""
+    if not _manifest_file_pinned_ok():
+        return False
     if cert.theorem_id not in THEOREM_REGISTRY or cert.theorem_id not in LEAN_MANIFEST:
         return False
     entry = LEAN_MANIFEST[cert.theorem_id]
+    if entry.get("has_sorry_or_admit") or entry.get("has_forbidden_axiom_or_escape"):
+        return False
     expected_sha = str(entry.get("lean_sha256", ""))
     if not expected_sha or cert.lean_sha256 != expected_sha:
         return False
@@ -599,8 +646,8 @@ def verify_theorem_certificate_provenance(cert: TheoremCertificate) -> bool:
             return False
         raw = p.read_bytes()
         live_hashes.append(hashlib.sha256(raw).hexdigest())
-        code = "\n".join(ln.split("--", 1)[0] for ln in raw.decode("utf-8").splitlines())
-        if re.search(r"\b(sorry|admit)\b", code):
+        code = _strip_lean_comments(raw.decode("utf-8"))
+        if _FORBIDDEN_LEAN_TOKENS_RE.search(code):
             return False
     live_combined = (
         live_hashes[0]
@@ -611,10 +658,15 @@ def verify_theorem_certificate_provenance(cert: TheoremCertificate) -> bool:
 
 
 def verify_all_vendored_lean_proofs() -> dict[str, object]:
-    """Audit all 56 vendored Lean 4 (v4.8.0) proof files against ``lean_manifest.json`` (SHA-256 + zero sorry/admit)."""
+    """Audit ``lean_manifest.json`` against ``LEAN_MANIFEST_SHA256`` and all 56+ vendored Lean 4.34.1 files."""
     checked = 0
     failed: list[str] = []
     total_theorems = 0
+    total_lemmas = 0
+    manifest_pinned = _manifest_file_pinned_ok()
+    if not manifest_pinned:
+        failed.append("lean_manifest.json SHA-256 does not match code-pinned LEAN_MANIFEST_SHA256")
+
     for tid, ref in sorted(THEOREM_REGISTRY.items()):
         entry = LEAN_MANIFEST.get(tid)
         if not entry:
@@ -631,16 +683,116 @@ def verify_all_vendored_lean_proofs() -> dict[str, object]:
             actionable_fix="none",
         )
         if not verify_theorem_certificate_provenance(dummy):
-            failed.append(f"{tid}: SHA-256 or sorry/admit verification failed")
+            failed.append(f"{tid}: SHA-256 or forbidden-token verification failed")
         else:
             checked += 1
             total_theorems += int(entry.get("n_theorems", 0))
+            total_lemmas += int(entry.get("n_lemmas", 0))
+
+    # Also verify vendored support files (Formal/Stats/Divergence.lean, DemoticInvariants.lean, toolchain, lakefile)
+    support_checked = 0
+    for srel, expected_sha in sorted(LEAN_SUPPORT_FILES.items()):
+        sp = _LEAN_PROOFS_DIR / srel
+        if not sp.is_file():
+            failed.append(f"support:{srel}: missing")
+            continue
+        raw = sp.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != expected_sha:
+            failed.append(f"support:{srel}: SHA-256 mismatch")
+            continue
+        if srel.endswith(".lean") and _FORBIDDEN_LEAN_TOKENS_RE.search(_strip_lean_comments(raw.decode("utf-8"))):
+            failed.append(f"support:{srel}: forbidden Lean token detected")
+            continue
+        support_checked += 1
+
     return {
-        "all_verified": len(failed) == 0 and checked == len(THEOREM_REGISTRY),
+        "all_verified": len(failed) == 0 and manifest_pinned and checked == len(THEOREM_REGISTRY),
+        "manifest_sha256_pinned": manifest_pinned,
+        "manifest_sha256": LEAN_MANIFEST_SHA256,
         "n_families_verified": checked,
         "n_families_total": len(THEOREM_REGISTRY),
+        "n_support_files_verified": support_checked,
         "total_theorems_verified": total_theorems,
+        "total_lemmas_verified": total_lemmas,
+        "total_declarations_verified": total_theorems + total_lemmas,
+        "lean_upstream_url": LEAN_UPSTREAM_URL,
         "lean_commit": LEAN_PROVENANCE_COMMIT,
         "lean_toolchain": LEAN_TOOLCHAIN,
+        "verification_scope": "sha256_pinned_sources_kernel_checked_upstream_plus_local_invariants",
         "failed": failed,
+    }
+
+
+def _find_lean_binary() -> str | None:
+    """Locate an installed Lean 4 binary on PATH or under ``~/.elan/bin/lean``."""
+    found = shutil.which("lean")
+    if found:
+        return found
+    elan_lean = Path.home() / ".elan" / "bin" / "lean"
+    if elan_lean.is_file() and os.access(elan_lean, os.X_OK):
+        return str(elan_lean)
+    return None
+
+
+def verify_local_lean_invariants(*, require_lean: bool = False, timeout_s: float = 60.0) -> dict[str, object]:
+    """Live kernel-check ``DemoticInvariants.lean`` with the local Lean 4.34.1 binary when available."""
+    inv_path = _LEAN_PROOFS_DIR / "DemoticInvariants.lean"
+    if not inv_path.is_file():
+        return {
+            "checked_by_lean_kernel": False,
+            "verified": False,
+            "error": f"Missing {inv_path}",
+        }
+    raw = inv_path.read_bytes()
+    sha = hashlib.sha256(raw).hexdigest()
+    expected_sha = LEAN_SUPPORT_FILES.get("DemoticInvariants.lean", "")
+    sha_ok = bool(expected_sha) and (sha == expected_sha) and _manifest_file_pinned_ok()
+    clean_tokens = not bool(_FORBIDDEN_LEAN_TOKENS_RE.search(_strip_lean_comments(raw.decode("utf-8"))))
+
+    lean_bin = _find_lean_binary()
+    if lean_bin is None:
+        if require_lean:
+            raise RuntimeError("Lean 4 binary not found on PATH or ~/.elan/bin/lean (require_lean=True).")
+        return {
+            "checked_by_lean_kernel": False,
+            "lean_available": False,
+            "sha256_ok": sha_ok,
+            "clean_tokens": clean_tokens,
+            "verified": False,
+            "file": str(inv_path),
+            "sha256": sha,
+            "note": "Lean 4 binary not installed locally; SHA-256 and forbidden-token checks ran only.",
+        }
+
+    proc = subprocess.run(
+        [lean_bin, "DemoticInvariants.lean"],
+        cwd=str(_LEAN_PROOFS_DIR),
+        capture_output=True,
+        text=True,
+        timeout=timeout_s,
+        check=False,
+    )
+    ver_proc = subprocess.run(
+        [lean_bin, "--version"],
+        cwd=str(_LEAN_PROOFS_DIR),
+        capture_output=True,
+        text=True,
+        timeout=10.0,
+        check=False,
+    )
+    kernel_ok = proc.returncode == 0
+    return {
+        "checked_by_lean_kernel": True,
+        "lean_available": True,
+        "lean_binary": lean_bin,
+        "lean_version": ver_proc.stdout.strip(),
+        "sha256_ok": sha_ok,
+        "clean_tokens": clean_tokens,
+        "kernel_exit_code": proc.returncode,
+        "kernel_stdout": proc.stdout.strip(),
+        "kernel_stderr": proc.stderr.strip(),
+        "verified": bool(kernel_ok and sha_ok and clean_tokens),
+        "file": str(inv_path),
+        "sha256": sha,
+        "n_invariants": len(_MANIFEST_RAW.get("local_invariants_theorems", [])),
     }

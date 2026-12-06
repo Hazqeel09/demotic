@@ -339,7 +339,7 @@ class ProteinMPNNBackend:
                 "--model_name", self.model_name,
                 "--batch_size", "1",
             ])
-            proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=600.0)
             if proc.returncode != 0:
                 raise RuntimeError(f"ProteinMPNN failed (exit {proc.returncode}): {proc.stderr[:400]}")
 

@@ -1051,8 +1051,10 @@ class HuggingFaceCellGemmaBackend:
         device: str = "auto",
         max_new_tokens: int = 256,
         local_files_only: bool = False,
+        revision: str | None = None,
     ) -> None:
         self.model_id = model_id
+        self.revision = revision
         self.decoder_weights_path = str(decoder_weights_path) if decoder_weights_path is not None else None
         self._decoder: ExpressionDecoder | None = (
             expression_decoder
@@ -1150,13 +1152,25 @@ class HuggingFaceCellGemmaBackend:
                 "for zero-dependency regulatory-graph inference."
             ) from exc
 
+        if self.revision is None and not self.local_files_only:
+            import warnings
+
+            warnings.warn(
+                f"Loading HuggingFace model {self.model_id!r} without a pinned `revision` commit SHA; "
+                "pass revision='<commit_sha>' for bit-reproducible provenance.",
+                UserWarning,
+                stacklevel=2,
+            )
         try:
             self._tokenizer = AutoTokenizer.from_pretrained(
-                self.model_id, local_files_only=self.local_files_only
+                self.model_id,
+                revision=self.revision,
+                local_files_only=self.local_files_only,
             )
             dtype = torch.bfloat16 if torch.cuda.is_available() else torch.float32
             self._model = AutoModelForCausalLM.from_pretrained(
                 self.model_id,
+                revision=self.revision,
                 torch_dtype=dtype,
                 device_map=self.device if self.device != "cpu" else None,
                 local_files_only=self.local_files_only,

@@ -1,7 +1,10 @@
 """Proof-Carrying Obstruction & Certificate Engine (`demotic.theorems`, Layer 1).
 
-Native, zero-dependency implementation of ALL 56 Lean 4 (v4.8.0) / Mathlib kernel-verified theorem
-families covering statistical certification, cohort FWER screening, TV ranking ceilings,
+Native, zero-dependency Python exact-rational (``fractions.Fraction``) certifiers paired with
+all 56 vendored, SHA-256 hash-pinned Lean 4 (``v4.34.1``) / Mathlib proof families (kernel-checked
+upstream in ``https://github.com/Hazqeel09/solved``) plus Demotic's standalone
+``DemoticInvariants.lean`` file live-verified by the Lean 4.34.1 kernel covering statistical
+certification, cohort FWER screening, TV ranking ceilings,
 correlated portfolio saturation, variational Goodhart bounds, Kiefer-Wolfowitz D-optimal
 design, distribution-shift & active anchoring, spherical epitope separation, Hopfield
 selectivity barriers, kinetic proofreading, nonequilibrium response, Jarzynski/BAR FEP
@@ -25,8 +28,10 @@ info-thermodynamics, and InfoNCE / Fuchs-van de Graaf bounds.
 
 from .base import (
     LEAN_MANIFEST,
+    LEAN_MANIFEST_SHA256,
     LEAN_PROVENANCE_COMMIT,
     LEAN_TOOLCHAIN,
+    LEAN_UPSTREAM_URL,
     THEOREM_REGISTRY,
     LeanTheoremRef,
     RationalLike,
@@ -35,6 +40,7 @@ from .base import (
     exact_clopper_pearson_upper,
     to_fraction,
     verify_all_vendored_lean_proofs,
+    verify_local_lean_invariants,
     verify_theorem_certificate_provenance,
 )
 from .biophysics import (
@@ -110,8 +116,10 @@ from .statistics_extended import (
 
 __all__ = [
     "LEAN_MANIFEST",
+    "LEAN_MANIFEST_SHA256",
     "LEAN_PROVENANCE_COMMIT",
     "LEAN_TOOLCHAIN",
+    "LEAN_UPSTREAM_URL",
     "THEOREM_REGISTRY",
     "LeanTheoremRef",
     "RationalLike",
@@ -174,5 +182,6 @@ __all__ = [
     "exact_clopper_pearson_upper",
     "to_fraction",
     "verify_all_vendored_lean_proofs",
+    "verify_local_lean_invariants",
     "verify_theorem_certificate_provenance",
 ]

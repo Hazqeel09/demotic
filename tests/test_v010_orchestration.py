@@ -228,7 +228,7 @@ class TestStrategicDecisionEngineAndSpecRepair:
         assert r_esc.action == "escalate_to_human"
         assert r_esc.posterior_cohort_yield_mean < 0.05
 
-        # 6. Portfolio clears goal & cross-family verified -> advance_to_wet_lab!
+        # 6. Portfolio clears goal under correlated Gaussian copula & cross-family verified -> advance_to_wet_lab!
         r_adv = dm.next_action(
             dm.CampaignDecisionState(
                 campaign_name="c",
@@ -236,7 +236,7 @@ class TestStrategicDecisionEngineAndSpecRepair:
                 n_designs_evaluated=48,
                 n_confirmed_pass=4,
                 n_cross_family_verified=4,
-                confirmed_hit_probs=(0.55, 0.50, 0.45, 0.40),
+                confirmed_hit_probs=(0.75, 0.70, 0.65, 0.60),
                 target_portfolio_hit_prob=0.85,
                 target_min_confirmed=3,
                 cross_family_required=True,

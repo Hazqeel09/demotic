@@ -1,7 +1,7 @@
-"""Eleven Frontier Lean 4 (v4.8.0) / Mathlib Theorem Certifiers (`demotic.theorems.frontier_ml`, Layer 1).
+"""Eleven Frontier Lean 4 (v4.34.1) / Mathlib Theorem Certifiers (`demotic.theorems.frontier_ml`, Layer 1).
 
 Implements exact rational ``fractions.Fraction`` boundary checks corresponding 1-to-1 to
-``../solved`` commit ``49ad0f8`` (taking Demotic from 29 to 40 kernel-verified theorem families):
+``Hazqeel09/solved`` (taking Demotic from 29 to 40 SHA-256-pinned theorem families):
  30. ``certify_flow_matching``          -> ``Formal/Physics/FlowMatching.lean``
  31. ``certify_pk_compartment``         -> ``Formal/Biophysics/PKCompartment.lean``
  32. ``certify_kabsch_rigidity``        -> ``Formal/Geometry/KabschRigid.lean``
