@@ -1990,6 +1990,17 @@ def evaluate_perturbation_benchmark_matrix(
     if len(g_names) != n_g:
         raise ValueError("len(gene_names) must match observed_matrix.shape[1].")
 
+    # Optional trans-only mask: build BEFORE LOO population means so cis knockdowns/spikes on the
+    # perturbed target gene never leak into other perturbations' LOO column averages or row means.
+    valid_mask = np.ones((n_p, n_g), dtype=bool)
+    if exclude_perturbed_gene:
+        g_lookup = {g: j for j, g in enumerate(g_names)}
+        for i, pk in enumerate(obs_keys):
+            target_sym = pk.strip().upper().split("_", 1)[0]
+            j_self = g_lookup.get(pk.strip().upper(), g_lookup.get(target_sym))
+            if j_self is not None:
+                valid_mask[i, j_self] = False
+
     if population_mean_vector is not None:
         fixed_pop = np.asarray(population_mean_vector, dtype=np.float64)
         if fixed_pop.shape != (n_g,):
@@ -1997,29 +2008,32 @@ def evaluate_perturbation_benchmark_matrix(
         obs_pop_vecs = np.repeat(fixed_pop[None, :], n_p, axis=0)
         pred_pop_vecs = obs_pop_vecs
     elif n_p >= 2:
-        obs_pop_vecs = (np.sum(obs_mat, axis=0, keepdims=True) - obs_mat) / float(n_p - 1)
-        pred_pop_vecs = (np.sum(pred_mat, axis=0, keepdims=True) - pred_mat) / float(n_p - 1)
+        obs_masked = np.where(valid_mask, obs_mat, 0.0)
+        pred_masked = np.where(valid_mask, pred_mat, 0.0)
+        col_cnt = np.sum(valid_mask, axis=0, keepdims=True)
+        loo_cnt = col_cnt - valid_mask.astype(np.int64)
+        obs_loo_sum = np.sum(obs_masked, axis=0, keepdims=True) - obs_masked
+        pred_loo_sum = np.sum(pred_masked, axis=0, keepdims=True) - pred_masked
+        obs_pop_vecs = np.where(loo_cnt > 0, obs_loo_sum / np.maximum(loo_cnt, 1), 0.0)
+        pred_pop_vecs = np.where(loo_cnt > 0, pred_loo_sum / np.maximum(loo_cnt, 1), 0.0)
     else:
         obs_pop_vecs = np.zeros_like(obs_mat)
         pred_pop_vecs = np.zeros_like(pred_mat)
 
-    y_res_mat = obs_mat - obs_pop_vecs
-    p_res_mat = pred_mat - pred_pop_vecs
+    y_res_mat = np.where(valid_mask, obs_mat - obs_pop_vecs, 0.0)
+    p_res_mat = np.where(valid_mask, pred_mat - pred_pop_vecs, 0.0)
 
-    # Optional trans-only evaluation: zero out self-target gene column when perturbation name matches gene symbol
-    if exclude_perturbed_gene:
-        g_lookup = {g: j for j, g in enumerate(g_names)}
-        for i, pk in enumerate(obs_keys):
-            target_sym = pk.strip().upper().split("_", 1)[0]
-            j_self = g_lookup.get(pk.strip().upper(), g_lookup.get(target_sym))
-            if j_self is not None:
-                y_res_mat[i, j_self] = 0.0
-                p_res_mat[i, j_self] = 0.0
-
-    # Vectorized per-row Pearson & Cosine over residuals
-    def _row_pearson(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-        ac = a - np.mean(a, axis=1, keepdims=True)
-        bc = b - np.mean(b, axis=1, keepdims=True)
+    # Vectorized per-row Pearson & Cosine over valid (trans-only if requested) residuals
+    def _row_pearson(a: np.ndarray, b: np.ndarray, mask: np.ndarray | None = None) -> np.ndarray:
+        if mask is None:
+            ac = a - np.mean(a, axis=1, keepdims=True)
+            bc = b - np.mean(b, axis=1, keepdims=True)
+        else:
+            cnt = np.maximum(np.sum(mask, axis=1, keepdims=True), 1)
+            a_m = np.where(mask, a, 0.0)
+            b_m = np.where(mask, b, 0.0)
+            ac = np.where(mask, a_m - (np.sum(a_m, axis=1, keepdims=True) / cnt), 0.0)
+            bc = np.where(mask, b_m - (np.sum(b_m, axis=1, keepdims=True) / cnt), 0.0)
         num = np.sum(ac * bc, axis=1)
         den = np.sqrt(np.sum(ac * ac, axis=1) * np.sum(bc * bc, axis=1))
         return np.where(den > 1e-12, num / np.maximum(den, 1e-12), 0.0)
@@ -2029,10 +2043,11 @@ def evaluate_perturbation_benchmark_matrix(
         den = np.linalg.norm(a, axis=1) * np.linalg.norm(b, axis=1)
         return np.where(den > 1e-12, num / np.maximum(den, 1e-12), 0.0)
 
-    r_arr = _row_pearson(y_res_mat, p_res_mat)
+    m_arg = valid_mask if exclude_perturbed_gene else None
+    r_arr = _row_pearson(y_res_mat, p_res_mat, m_arg)
     cos_arr = _row_cosine(y_res_mat, p_res_mat)
-    base_arr = _row_pearson(obs_mat, obs_pop_vecs)
-    raw_model_arr = _row_pearson(obs_mat, pred_mat)
+    base_arr = _row_pearson(obs_mat, obs_pop_vecs, m_arg)
+    raw_model_arr = _row_pearson(obs_mat, pred_mat, m_arg)
 
     # Global Residual R^2 = 1 - ||Y_res - P_res||_F^2 / ||Y_res||_F^2
     ss_res = float(np.sum((y_res_mat - p_res_mat) ** 2))

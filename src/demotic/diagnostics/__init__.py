@@ -5,6 +5,21 @@ from __future__ import annotations
 import importlib
 from typing import Any
 
+_LAZY_SUBMODULES: frozenset[str] = frozenset({
+    "campaign",
+    "campaign_schema",
+    "counterfactual",
+    "diagnosis",
+    "dossier",
+    "evidence_report",
+    "explain",
+    "failure_modes",
+    "mintfig",
+    "portfolio",
+    "ranking",
+    "repair",
+})
+
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "AppliedRepair": ("demotic.diagnostics.repair", "AppliedRepair"),
     "CampaignAnalyzer": ("demotic.diagnostics.campaign", "CampaignAnalyzer"),
@@ -172,8 +187,12 @@ def __getattr__(name: str) -> Any:
         val = getattr(importlib.import_module(mod_name), attr_name)
         globals()[name] = val
         return val
+    if name in _LAZY_SUBMODULES:
+        mod = importlib.import_module(f"demotic.diagnostics.{name}")
+        globals()[name] = mod
+        return mod
     raise AttributeError(f"module 'demotic.diagnostics' has no attribute {name!r}")
 
 
 def __dir__() -> list[str]:
-    return sorted(set(globals()) | set(__all__))
+    return sorted(set(globals()) | set(__all__) | set(_LAZY_SUBMODULES))

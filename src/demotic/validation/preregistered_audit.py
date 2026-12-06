@@ -375,9 +375,11 @@ def evaluate_preregistered_comparison(
     e_reject = e_val >= (1.0 / float(spec.alpha))
 
     # Lean-4 CRN variance certificate
-    sx = max(float(np.std(b, ddof=1)) if n > 1 else 1e-4, 1e-4)
-    sy = max(float(np.std(c, ddof=1)) if n > 1 else 1e-4, 1e-4)
-    rho = float(np.corrcoef(b, c)[0, 1]) if (n > 1 and sx > 1e-9 and sy > 1e-9) else 0.0
+    raw_sx = float(np.std(b, ddof=1)) if n > 1 else 0.0
+    raw_sy = float(np.std(c, ddof=1)) if n > 1 else 0.0
+    sx = max(raw_sx, 1e-4)
+    sy = max(raw_sy, 1e-4)
+    rho = float(np.corrcoef(b, c)[0, 1]) if (n > 1 and raw_sx > 1e-9 and raw_sy > 1e-9) else 0.0
     rho = max(-0.999, min(0.999, rho if math.isfinite(rho) else 0.0))
     crn_cert = certify_crn_variance(
         sigma_x=round(sx, 5), sigma_y=round(sy, 5), paired_corr_rho=round(rho, 4)
