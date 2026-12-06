@@ -42,6 +42,121 @@ BenchmarkVerdict = Literal[
     "regression",
     "invalid_condition_mismatch",
 ]
+NullAssumption = Literal["bounded_asymmetric", "symmetric_paired"]
+
+# Deterministic pre-registered metric domain bounds M for paired differences d_i in [-M, M].
+# NEVER inferred from observed scores (which would break supermartingale predictability!).
+_UNIT_INTERVAL_METRICS: frozenset[str] = frozenset({
+    "tm_score",
+    "tm",
+    "lddt",
+    "sc",
+    "auroc",
+    "auc",
+    "auprc",
+    "ipsae",
+    "pdockq",
+    "pdockq2",
+    "dockq",
+    "pds_l1",
+    "pds_cosine",
+    "accuracy",
+    "recall",
+    "precision",
+    "f1",
+    "jaccard",
+    "hit_rate",
+    "iptm",
+    "ptm",
+})
+_SIGNED_UNIT_METRICS: frozenset[str] = frozenset({
+    "pearson",
+    "pearson_delta",
+    "spearman",
+    "kendall",
+    "cosine",
+    "cosine_delta",
+    "r2",
+    "cliffs_delta",
+})
+
+# Exact order-invariant Waudby-Smith & Ramdas (2024) mixture betting grid lambda_l in [0, 0.95].
+# Every lambda < 1 guarantees 1 + lambda * x >= 0.05 > 0 for all x in [-1, 1], yielding an exact
+# non-negative supermartingale E[M_n] <= 1 and exact Ville P(sup M_t >= 1/alpha) <= alpha under
+# EVERY distribution supported on [-M, M] with E[d_i] <= 0 (symmetric OR arbitrarily skewed).
+_BETTING_LAMBDAS: np.ndarray = np.array(
+    [0.0, 0.02, 0.05, 0.1, 0.2, 0.35, 0.5, 0.65, 0.8, 0.9, 0.95], dtype=np.float64
+)
+
+
+def _default_max_abs_delta(metric_name: str) -> float:
+    m = metric_name.strip().lower()
+    if m in _SIGNED_UNIT_METRICS:
+        return 2.0
+    if m in _UNIT_INTERVAL_METRICS:
+        return 1.0
+    return 1.0
+
+
+def compute_exact_mixture_eprocess(
+    deltas: np.ndarray,
+    *,
+    max_abs_delta: float,
+    null_assumption: NullAssumption = "bounded_asymmetric",
+    symmetric_scale: float | None = None,
+) -> tuple[float, np.ndarray]:
+    """Compute an exact, 100% order-invariant anytime-valid e-process on paired differences.
+
+    Parameters
+    ----------
+    deltas:
+        1D array of finite paired differences ``d_i = candidate_i - baseline_i``.
+    max_abs_delta:
+        Pre-registered bound ``M > 0`` with ``|d_i| <= M`` (required for ``bounded_asymmetric``).
+    null_assumption:
+        - ``"bounded_asymmetric"`` (default): exact Waudby-Smith & Ramdas (2024) mixture capital
+          e-process ``E_t = mean_l prod_{i<=t} (1 + lam_l * d_i / M)``. Valid for EVERY distribution
+          on ``[-M, M]`` with ``E[d_i] <= 0``, including extreme rare-catastrophe skewed nulls.
+        - ``"symmetric_paired"``: exact sign-symmetric odd-kernel mixture betting
+          ``E_t = mean_l prod_{i<=t} (1 + lam_l * d_i / (s_0 + |d_i|))`` for symmetric nulls
+          ``d_i =_d -d_i`` (explicitly assumes symmetry; NOT valid under asymmetric skewed nulls).
+
+    Returns
+    -------
+    tuple[float, np.ndarray]
+        ``(final_e_value, trajectory_e_values)`` where ``final_e_value`` is exactly permutation-invariant.
+    """
+    d = np.asarray(deltas, dtype=np.float64)
+    if d.size == 0:
+        return 1.0, np.ones(0, dtype=np.float64)
+    if not np.all(np.isfinite(d)):
+        raise ValueError("Paired differences must be finite.")
+    if null_assumption == "bounded_asymmetric":
+        M = float(max_abs_delta)
+        if not math.isfinite(M) or M <= 0.0:
+            raise ValueError(f"max_abs_delta must be finite and > 0, got {max_abs_delta!r}.")
+        obs_max = float(np.max(np.abs(d)))
+        if obs_max > M + 1e-12:
+            raise ValueError(
+                f"Observed paired delta |d_i|={obs_max:.6g} exceeds pre-registered max_abs_delta={M:.6g}. "
+                "Specify an explicit valid max_abs_delta on BenchmarkProtocolSpec BEFORE evaluating."
+            )
+        x = np.clip(d / M, -1.0, 1.0)
+    elif null_assumption == "symmetric_paired":
+        s0 = float(symmetric_scale) if symmetric_scale is not None else max(float(max_abs_delta) * 0.05, 1e-3)
+        if not math.isfinite(s0) or s0 <= 0.0:
+            raise ValueError(f"symmetric_scale must be finite and > 0, got {s0!r}.")
+        x = d / (s0 + np.abs(d))
+    else:
+        raise ValueError(f"Unknown null_assumption {null_assumption!r}.")
+
+    # log_terms shape: (L, n); exact product over i is commutative -> 100% order-invariant at final step!
+    log_terms = np.log1p(_BETTING_LAMBDAS[:, None] * x[None, :])
+    cum_log = np.cumsum(log_terms, axis=1)
+    m = np.max(cum_log, axis=0, keepdims=True)
+    log_e_t = m[0] + np.log(np.mean(np.exp(cum_log - m), axis=0))
+    traj = np.exp(np.clip(log_e_t, -60.0, 60.0))
+    return float(traj[-1]), traj
 
 
 @dataclass(frozen=True)
@@ -88,7 +203,14 @@ class BenchmarkProtocolSpec:
     alpha: float = 0.05
     min_meaningful_delta: float = 0.005
     prior_exposures: int = 0
+    max_abs_delta: float | None = None
+    null_assumption: NullAssumption = "bounded_asymmetric"
     protocol_sha256: str = ""
+
+    def resolved_max_abs_delta(self) -> float:
+        if self.max_abs_delta is not None:
+            return float(self.max_abs_delta)
+        return _default_max_abs_delta(self.required_condition.metric_name)
 
     def __post_init__(self) -> None:
         if not self.case_ids:
@@ -99,6 +221,12 @@ class BenchmarkProtocolSpec:
             raise ValueError(f"alpha must lie in (0, 1), got {self.alpha}.")
         if self.prior_exposures < 0:
             raise ValueError("prior_exposures must be >= 0.")
+        if self.null_assumption not in ("bounded_asymmetric", "symmetric_paired"):
+            raise ValueError(f"Invalid null_assumption {self.null_assumption!r}.")
+        if self.max_abs_delta is not None and (
+            not math.isfinite(float(self.max_abs_delta)) or float(self.max_abs_delta) <= 0.0
+        ):
+            raise ValueError(f"max_abs_delta must be finite and > 0, got {self.max_abs_delta!r}.")
         if not self.protocol_sha256:
             payload = {
                 "panel_name": self.panel_name,
@@ -106,6 +234,8 @@ class BenchmarkProtocolSpec:
                 "condition": self.required_condition.to_dict(),
                 "alpha": self.alpha,
                 "min_meaningful_delta": self.min_meaningful_delta,
+                "max_abs_delta": self.resolved_max_abs_delta(),
+                "null_assumption": self.null_assumption,
             }
             digest = hashlib.sha256(
                 json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -120,6 +250,8 @@ class BenchmarkProtocolSpec:
             "alpha": self.alpha,
             "min_meaningful_delta": self.min_meaningful_delta,
             "prior_exposures": self.prior_exposures,
+            "max_abs_delta": self.resolved_max_abs_delta(),
+            "null_assumption": self.null_assumption,
             "protocol_sha256": self.protocol_sha256,
         }
 
@@ -346,32 +478,15 @@ def evaluate_preregistered_comparison(
     else:
         loo_stable = False
 
-    # Predictable one-sided self-normalized supermartingale (Howard-Ramdas 2021 / Wang-Ramdas 2023):
-    # - Strictly F_{i-1}-predictable betting with 2-step warm-up and running scale floor
-    #   (prevents sample-#1 explosion and maintains E[E_N] <= 1 across Gaussian, Student-t, and skewed H0).
-    # - Positive branch log1p(u) - 0.5*(u/(1+u))^2 is strictly increasing in u >= 0, so large positive
-    #   wins (e.g. Jurkat +1.094) NEVER suffer quadratic collapse (e_val -> 0.0).
-    log_e = 0.0
-    prefix_sum = 0.0
-    prefix_sq = 0.0
-    prefix_max_abs = max(float(spec.min_meaningful_delta), 1e-3)
-    prior_var = max(float(spec.min_meaningful_delta) ** 2, 1e-4)
-    for idx_i, d_i in enumerate(diff.tolist()):
-        if idx_i >= 2 and prefix_sum > 0.0:
-            rms_i = math.sqrt((prefix_sq + prior_var) / float(idx_i))
-            scale_i = max(rms_i, 0.5 * prefix_max_abs)
-            lam_i = prefix_sum / (prefix_sq + 2.0 * prior_var + scale_i * scale_i)
-            lam_i = max(0.0, min(0.5 / scale_i, lam_i))
-            u = lam_i * d_i
-            if u >= 0.0:
-                log_e += math.log1p(u) - 0.5 * (u / (1.0 + u)) ** 2
-            else:
-                log_e += u - 0.5 * u * u
-        prefix_sum += d_i
-        prefix_sq += d_i * d_i
-        if abs(d_i) > prefix_max_abs:
-            prefix_max_abs = abs(d_i)
-    e_val = float(math.exp(max(-60.0, min(60.0, log_e))))
+    # Exact, 100% order-invariant anytime-valid mixture betting e-process
+    # (Waudby-Smith & Ramdas 2024 JRSS-B): E[M_n] <= 1 and P(sup_t M_t >= 1/alpha) <= alpha
+    # across EVERY distribution on [-M, M] with E[d_i] <= 0 (including skewed rare-catastrophe nulls).
+    e_val, _e_traj = compute_exact_mixture_eprocess(
+        diff,
+        max_abs_delta=spec.resolved_max_abs_delta(),
+        null_assumption=spec.null_assumption,
+        symmetric_scale=max(float(spec.min_meaningful_delta) * 2.0, 1e-3),
+    )
     e_reject = e_val >= (1.0 / float(spec.alpha))
 
     # Lean-4 CRN variance certificate
@@ -396,10 +511,10 @@ def evaluate_preregistered_comparison(
         c0_const=1.0,
     )
 
-    # Lean-4 anytime-valid e-value certificate
+    # Lean-4 anytime-valid Ville e-value certificate (pure e-value check; NO fabricated ICC!)
     ev_cert = certify_reliability_and_evalue(
-        single_draw_icc=max(0.05, min(0.99, abs(rho))),
-        observed_replicates=1,
+        single_draw_icc=None,
+        observed_replicates=None,
         e_values=[round(min(e_val, 1e6), 4)],
         alpha=spec.alpha,
     )

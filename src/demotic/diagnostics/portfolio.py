@@ -89,14 +89,14 @@ def evaluate_joint_hit_probability(
     rho = float(np.clip(correlation, 0.0, 1.0))
     off_mask = ~np.eye(m, dtype=bool)
     off_vals = sim[off_mask]
+    # Exact identical clones (sim == 1.0) share identical failure modes regardless of background rho < 1.0
+    if float(np.min(off_vals)) >= 1.0 - 1e-9:
+        return float(np.max(p))
     if rho <= 1e-12 or float(np.max(off_vals)) <= 1e-12:
         return float(1.0 - np.prod(1.0 - p))
-    if rho >= 1.0 - 1e-12 and float(np.min(off_vals)) >= 1.0 - 1e-12:
-        return float(np.max(p))
 
-    # Multi-hop Weisfeiler-Lehman color refinement canonicalization so ANY permutation of
-    # the exact same weighted similarity graph (including 2-hop / k-hop regular symmetries!)
-    # produces the bit-identical QMC integral!
+    # 1-WL color refinement canonicalization (permutation-invariant for generic weighted graphs;
+    # note: graphs that are 1-WL indistinguishable such as C6 vs 2*K3 may retain minor QMC variance).
     colors: list[tuple[object, ...]] = [(round(float(p[i]), 10),) for i in range(m)]
     for _ in range(min(m, 6)):
         new_colors: list[tuple[object, ...]] = []
@@ -105,7 +105,6 @@ def evaluate_joint_hit_probability(
                 sorted((round(float(sim[i, j]), 8), colors[j]) for j in range(m) if j != i)
             )
             new_colors.append((colors[i], nbr_sig))
-        # Compress to dense integer ranks for fast next iteration while preserving total order
         uniq = sorted(set(new_colors), reverse=True)
         rank_map = {c: idx for idx, c in enumerate(uniq)}
         next_colors: list[tuple[object, ...]] = [(rank_map[c],) for c in new_colors]
@@ -117,7 +116,8 @@ def evaluate_joint_hit_probability(
     p_ord = p[order]
     sim_ord = sim[np.ix_(order, order)]
 
-    cov = rho * sim_ord
+    # Exact duplicate clones (sim >= 1 - 1e-9) have latent correlation 1.0; distinct similar designs use rho * sim
+    cov = np.where(sim_ord >= 1.0 - 1e-9, 1.0, rho * sim_ord)
     np.fill_diagonal(cov, 1.0)
     cov_spd = _nearest_spd_correlation(cov)
     L = np.linalg.cholesky(cov_spd)
@@ -318,7 +318,8 @@ def select_hit_portfolio(
         best_gain = -1.0
         best_max_sim = 0.0
 
-        for cand in sorted(remaining):
+        # Iterate in canonical candidate-name order so greedy tie-breaking is 100% input-order invariant!
+        for cand in sorted(remaining, key=lambda idx: names[idx]):
             trial_idx = selected_idx + [cand]
             new_p = evaluate_joint_hit_probability(
                 probs[trial_idx],
@@ -331,7 +332,11 @@ def select_hit_portfolio(
             max_s = max((float(sim[cand, s]) for s in selected_idx), default=0.0)
             if gain > best_gain + 1e-12 or (
                 abs(gain - best_gain) <= 1e-12
-                and probs[cand] > (probs[best_i] if best_i >= 0 else -1.0)
+                and (
+                    best_i < 0
+                    or probs[cand] > probs[best_i] + 1e-12
+                    or (abs(probs[cand] - probs[best_i]) <= 1e-12 and names[cand] < names[best_i])
+                )
             ):
                 best_i = cand
                 best_new_p = new_p

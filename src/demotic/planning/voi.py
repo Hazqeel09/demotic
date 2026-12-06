@@ -392,7 +392,7 @@ class FragilityReport:
     n_candidates: int
     mean_pairwise_kendall_tau: float
     mean_top_k_jaccard: float
-    most_disruptive_condition: str
+    most_disruptive_condition: str | None
     robust_core_candidates: tuple[str, ...]
     fragile_candidates: tuple[str, ...]
     candidate_details: list[CandidateFragility]
@@ -451,18 +451,23 @@ def check_ranking_fragility(
         vals = [float(sc[cid]) for cid in common_cands]
         if not all(np.isfinite(vals)):
             raise ValueError(f"Condition {cond!r} contains non-finite (NaN/Inf) scores.")
-        raw_scores_by_cond[cond] = [-v if higher_is_better else v for v in vals]
-        ordered = sorted(
-            common_cands,
-            key=lambda cid: (-float(sc[cid]) if higher_is_better else float(sc[cid]), cid),
-        )
-        ranks_by_cond[cond] = {cid: r + 1 for r, cid in enumerate(ordered)}
-        # If ALL scores in a condition are identical (degenerate flat scorer), top-k membership is empty
-        # rather than artificially selecting alphabetically first candidate IDs!
-        if len(set(vals)) <= 1:
+        oriented = [-v if higher_is_better else v for v in vals]
+        raw_scores_by_cond[cond] = oriented
+        # Tie-safe competition ranks (1 + count of strictly better scores) so renaming candidates
+        # NEVER alters ranks or top-k membership!
+        ranks_by_cond[cond] = {
+            cid: 1 + sum(1 for ov in oriented if ov < oriented[idx] - 1e-12)
+            for idx, cid in enumerate(common_cands)
+        }
+        # If ALL scores in a condition are identical (degenerate flat scorer), top-k membership is empty;
+        # otherwise include EVERY candidate tied at or above the k-th oriented score (tie-invariant!).
+        if len(set(oriented)) <= 1:
             topk_sets[cond] = set()
         else:
-            topk_sets[cond] = set(ordered[:k_eff])
+            cutoff_val = sorted(oriented)[k_eff - 1]
+            topk_sets[cond] = {
+                cid for idx, cid in enumerate(common_cands) if oriented[idx] <= cutoff_val + 1e-12
+            }
 
     # Pairwise Kendall tau (computed directly on raw oriented scores so flat/tied scorers give tau=0.0,
     # NEVER fake tau=1.0 from alphabetical tie-breaking!) & Top-k Jaccard
@@ -489,7 +494,13 @@ def check_ranking_fragility(
                 off_jacc.append(inter / union if union > 0 else 0.0)
         cond_mean_tau[c1] = float(np.mean(c_taus))
 
-    most_disruptive = min(cond_mean_tau, key=lambda c: cond_mean_tau[c])
+    # When all conditions have identical mean tau (e.g., exactly 2 conditions), no single condition
+    # is uniquely most disruptive -> return None rather than arbitrarily picking the first dict key.
+    tau_vals = list(cond_mean_tau.values())
+    if max(tau_vals) - min(tau_vals) <= 1e-12:
+        most_disruptive: str | None = None
+    else:
+        most_disruptive = min(sorted(cond_mean_tau), key=lambda c: cond_mean_tau[c])
 
     details: list[CandidateFragility] = []
     robust: list[str] = []

@@ -778,6 +778,8 @@ def optimize_draw_schedule(
     higher_is_better: bool = True,
     cost_per_eval_usd: float | None = None,
     selection_fraction: float = 0.05,
+    enforce_fwer: bool = True,
+    proxy_error_std: float | None = None,
 ) -> DrawScheduleOptimizationReport:
     """Choose the cheapest certified draw schedule balancing recall, ICC reliability, and FWER.
 
@@ -815,8 +817,11 @@ def optimize_draw_schedule(
         raw_k = rel_cert.metrics.get("min_replicates_k")
         min_rel_k = int(raw_k) if raw_k is not None else None
 
+    eff_proxy_std = float(proxy_error_std) if proxy_error_std is not None else float(sigma_w)
+    if not math.isfinite(eff_proxy_std) or eff_proxy_std <= 0.0:
+        raise ValueError(f"proxy_error_std must be finite and > 0, got {proxy_error_std!r}.")
     gh_cert = certify_goodhart_risk(
-        proxy_error_std=float(sigma_w),
+        proxy_error_std=eff_proxy_std,
         selection_fraction=float(selection_fraction),
     )
 
@@ -837,8 +842,13 @@ def optimize_draw_schedule(
         (8, 16, 32),
         (16, 32),
     ]
-    if fwer_k > 16:
-        staged_templates.append((max(4, fwer_k // 4), max(8, fwer_k // 2), fwer_k))
+    if fwer_k >= 4:
+        r1 = max(1, fwer_k // 4)
+        r2 = max(r1 + 1, fwer_k // 2)
+        if r2 < fwer_k:
+            staged_templates.append((r1, r2, fwer_k))
+        elif r1 < fwer_k:
+            staged_templates.append((r1, fwer_k))
     if min_rel_k is not None and min_rel_k > 16:
         staged_templates.append((max(4, min_rel_k // 4), max(8, min_rel_k // 2), min_rel_k))
 
@@ -896,7 +906,13 @@ def optimize_draw_schedule(
         )
 
     evaluated.sort(key=lambda c: (c.total_evaluations, -c.expected_recall, c.name))
-    feasible = [c for c in evaluated if c.meets_recall and c.meets_reliability in (None, True)]
+    feasible = [
+        c
+        for c in evaluated
+        if c.meets_recall
+        and c.meets_reliability in (None, True)
+        and (not enforce_fwer or c.meets_fwer)
+    ]
     chosen = feasible[0] if feasible else None
 
     # Determine binding constraint & regime
@@ -906,9 +922,13 @@ def optimize_draw_schedule(
     else:
         recall_only = [c for c in evaluated if c.meets_recall]
         cheapest_rec = recall_only[0] if recall_only else chosen
-        if min_rel_k is not None and chosen.total_evaluations > cheapest_rec.total_evaluations:
+        rec_and_rel = [c for c in evaluated if c.meets_recall and c.meets_reliability in (None, True)]
+        cheapest_rec_rel = rec_and_rel[0] if rec_and_rel else chosen
+        if enforce_fwer and chosen.total_evaluations > cheapest_rec_rel.total_evaluations:
+            binding = "fwer"
+        elif min_rel_k is not None and chosen.total_evaluations > cheapest_rec.total_evaluations:
             binding = "reliability_icc"
-        elif chosen.meets_fwer and chosen.draws_per_rung[-1] == fwer_k:
+        elif chosen.meets_fwer and chosen.draws_per_rung[-1] == fwer_k and enforce_fwer:
             binding = "fwer"
         else:
             binding = "recall"

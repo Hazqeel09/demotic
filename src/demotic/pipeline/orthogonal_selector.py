@@ -216,7 +216,7 @@ def rerank_multimodel_candidates(
         n_res = max(1, pose.n_residues)
         beta_per_res = float(sfxn(pose)) / float(n_res)
         omm_per_res = (
-            float(omm_sfxn.score_breakdown(pose).total.value) / float(n_res)
+            float(omm_sfxn.score_breakdown(pose).total_energy.value) / float(n_res)
             if omm_sfxn is not None
             else None
         )

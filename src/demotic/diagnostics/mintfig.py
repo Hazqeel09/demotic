@@ -1086,11 +1086,11 @@ def _flatten_numeric_facts(obj: Any, prefix: str = "") -> dict[str, float]:
     return full_facts
 
 
-# Same-line whitespace only ([ \t]*), thousands commas (6,083), scientific notation (8.77e-16),
-# long dotted artifact paths (up to 128 chars), and negative lookahead against hex/identifier suffixes.
+# Same-line whitespace only ([ \t]*), supports equality (= / :) AND inequalities (<, <=, >, >=),
+# thousands commas (6,083), scientific notation (8.77e-16), optional trailing %, and long dotted paths.
 _INLINE_CLAIM_RE = re.compile(
-    r"(?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9_.-]{0,126}[A-Za-z0-9_])[ \t]*(?:=|:)[ \t]*"
-    r"([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][+-]?\d+)?)(?![A-Za-z_])"
+    r"(?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9_.-]{0,126}[A-Za-z0-9_])[ \t]*(<=|>=|<|>|=|:)[ \t]*"
+    r"([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][+-]?\d+)?)(%?)(?![A-Za-z_])"
 )
 
 _NON_CLAIM_TOKENS: frozenset[str] = frozenset({
@@ -1136,16 +1136,18 @@ def audit_manuscript_claims(
     explicit_claims: Mapping[str, float] | None = None,
     artifacts: Mapping[str, Any] | Sequence[str | Path] = (),
     rel_tol: float = 1e-2,
-    abs_tol: float = 1e-3,
+    abs_tol: float | None = None,
 ) -> ManuscriptClaimAuditReport:
     """Audit numeric claims in a scientific report or caption against sealed Demotic/mintfig JSON artifacts.
 
-    - Tolerance is strictly ``abs_tol + rel_tol * abs(actual)`` (never floored at ``rel_tol * 1.0``
-      for sub-unit values such as 0.000433).
-    - Colliding bare leaf keys across multiple artifact files are flagged as ``claim_number_ambiguous``
-      rather than silently overwritten last-writer-wins; use dotted paths (e.g. ``study_results.metric``).
-    - Inline prose parsing restricts whitespace to the same line and supports thousands commas
-      (``6,083``) and scientific notation (``8.77e-16``).
+    - Tolerance is strictly relative ``rel_tol * abs(actual)`` (plus ``1e-9`` only at exact zero)
+      when ``abs_tol is None``, or ``abs_tol + rel_tol * abs(actual)`` when explicitly supplied,
+      so sub-unit values (e.g. ``p=0.0001`` vs ``0.0009``) never silently pass an absolute floor.
+    - Parses both equality (``=``, ``:``) AND inequality (``<``, ``<=``, ``>``, ``>=``) claims,
+      as well as percentage notation (``62%`` matched cleanly against ``0.62`` or ``62.0``),
+      thousands commas (``6,083``), and scientific notation (``8.77e-16``).
+    - Colliding bare leaf keys across artifacts are flagged as ``claim_number_ambiguous`` rather
+      than silently overwritten last-writer-wins; use dotted paths (e.g. ``study_results.metric``).
     """
     full_facts: dict[str, float] = {}
     leaf_entries: dict[str, list[tuple[str, float]]] = {}
@@ -1169,17 +1171,18 @@ def audit_manuscript_claims(
             for lk, pairs in le.items():
                 leaf_entries.setdefault(lk, []).extend(pairs)
 
-    claims_to_check: list[tuple[str, float]] = []
+    # Tuple: (claim_key, operator, raw_claimed_val, is_percent)
+    claims_to_check: list[tuple[str, str, float, bool]] = []
     if explicit_claims:
         for k, v in explicit_claims.items():
-            claims_to_check.append((str(k), float(v)))
+            claims_to_check.append((str(k), "=", float(v), False))
     if report_text:
         for m in _INLINE_CLAIM_RE.finditer(report_text):
-            k_raw, val_s = m.group(1), m.group(2)
+            k_raw, op_raw, val_s, pct_s = m.group(1), m.group(2), m.group(3), m.group(4)
             k_low = k_raw.lower()
             if k_low in _NON_CLAIM_TOKENS or _NON_CLAIM_KEY_RE.match(k_raw):
                 continue
-            claims_to_check.append((k_raw, float(val_s.replace(",", ""))))
+            claims_to_check.append((k_raw, op_raw, float(val_s.replace(",", "")), bool(pct_s)))
 
     if not claims_to_check:
         raise ValueError("Provide `explicit_claims` and/or `report_text` containing key=value claims.")
@@ -1193,10 +1196,14 @@ def audit_manuscript_claims(
     for lk, pairs in leaf_entries.items():
         leaf_lower.setdefault(lk.lower(), []).extend(pairs)
 
+    def _tol_for(val: float) -> float:
+        if abs_tol is not None:
+            return float(abs_tol) + float(rel_tol) * abs(val)
+        return (float(rel_tol) * abs(val)) if abs(val) > 0.0 else 1e-9
+
     def _resolve_candidates(
         candidates: list[tuple[str, float]],
     ) -> tuple[str | None, float | None, list[tuple[str, float]]]:
-        # Deduplicate exact (path, val) pairs while preserving order
         dedup: list[tuple[str, float]] = []
         seen_p: set[str] = set()
         for pth, val in candidates:
@@ -1209,13 +1216,13 @@ def audit_manuscript_claims(
             return dedup[0][0], dedup[0][1], dedup
         vals = [v for _, v in dedup]
         spread = max(vals) - min(vals)
-        agree_tol = float(abs_tol) + float(rel_tol) * max(abs(v) for v in vals)
+        agree_tol = _tol_for(max(abs(v) for v in vals))
         if spread <= agree_tol:
             return dedup[0][0], dedup[0][1], dedup
         return None, None, dedup
 
     checked: list[ClaimCheckItem] = []
-    for key, cval in claims_to_check:
+    for key, op_raw, cval_raw, is_pct in claims_to_check:
         mpath: str | None = None
         aval: float | None = None
         ambiguous_candidates: list[tuple[str, float]] = []
@@ -1235,7 +1242,7 @@ def audit_manuscript_claims(
                 checked.append(
                     ClaimCheckItem(
                         claim_key=key,
-                        claimed_value=cval,
+                        claimed_value=cval_raw,
                         matched_artifact_path=None,
                         actual_value=None,
                         status="claim_number_ambiguous",
@@ -1249,17 +1256,33 @@ def audit_manuscript_claims(
                 checked.append(
                     ClaimCheckItem(
                         claim_key=key,
-                        claimed_value=cval,
+                        claimed_value=cval_raw,
                         matched_artifact_path=None,
                         actual_value=None,
                         status="claim_number_unverified",
-                        detail=f"Key {key!r} (claimed {cval}) not backed by any sealed artifact.",
+                        detail=f"Key {key!r} (claimed {op_raw}{cval_raw}{'%' if is_pct else ''}) not backed by any sealed artifact.",
                     )
                 )
             continue
 
-        tol = float(abs_tol) + float(rel_tol) * abs(aval)
-        if abs(cval - aval) <= tol:
+        # Handle percentage claims cleanly: "62%" matches 0.62 (fractional artifact) or 62.0 (percent artifact)
+        cval = cval_raw / 100.0 if (is_pct and abs(aval) <= 1.0 + 1e-9 and abs(cval_raw) > 1.0) else cval_raw
+        tol = _tol_for(aval)
+
+        if op_raw in ("=", ":"):
+            passed = abs(cval - aval) <= tol
+        elif op_raw == "<":
+            passed = aval < cval + 1e-15
+        elif op_raw == "<=":
+            passed = aval <= cval + tol
+        elif op_raw == ">":
+            passed = aval > cval - 1e-15
+        elif op_raw == ">=":
+            passed = aval >= cval - tol
+        else:
+            passed = False
+
+        if passed:
             checked.append(
                 ClaimCheckItem(
                     claim_key=key,
@@ -1267,7 +1290,7 @@ def audit_manuscript_claims(
                     matched_artifact_path=mpath,
                     actual_value=aval,
                     status="verified",
-                    detail=f"{key}={cval} matches sealed `{mpath}`={aval:.6g} (tol={tol:.4g}).",
+                    detail=f"{key} {op_raw} {cval} matches sealed `{mpath}`={aval:.6g} (tol={tol:.4g}).",
                 )
             )
         else:
@@ -1278,7 +1301,7 @@ def audit_manuscript_claims(
                     matched_artifact_path=mpath,
                     actual_value=aval,
                     status="claim_number_drifted",
-                    detail=f"DRIFT: claimed {key}={cval} vs sealed `{mpath}`={aval:.6g} (tol={tol:.4g}).",
+                    detail=f"DRIFT: claimed {key} {op_raw} {cval} vs sealed `{mpath}`={aval:.6g} (tol={tol:.4g}).",
                 )
             )
 

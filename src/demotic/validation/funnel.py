@@ -13,6 +13,7 @@ caused by high within-design stochastic noise (low ICC):
 
 from __future__ import annotations
 
+import hashlib
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -417,8 +418,9 @@ class SuccessiveHalvingFunnel:
             for cid in active:
                 existing = draws_by_id[cid]
                 needed = max(0, rung.total_draws - len(existing))
+                cid_salt = int.from_bytes(hashlib.sha256(str(cid).encode("utf-8")).digest()[:4], "big") % 100_003
                 for d_i in range(needed):
-                    seed_val = self.base_seed + (len(existing) * 1009) + d_i * 37
+                    seed_val = self.base_seed + cid_salt * 997 + (len(existing) * 1009) + d_i * 37
                     val = float(self.draw_fn(cand_map[cid], seed_val))
                     existing.append(val)
                     new_draws_this_rung += 1
@@ -731,6 +733,8 @@ def screen_and_confirm(
     require_lcb_pass: bool = True,
     fwer_margin: float | None = None,
     base_seed: int = 42,
+    multiplicity_correction: Literal["bonferroni", "none"] = "bonferroni",
+    split_sample_confirmation: bool = True,
 ) -> ScreenAndConfirmReport:
     """Screen a cohort with a hard Winner's Curse guard, refusing to confirm under-drawn passes.
 
@@ -786,6 +790,12 @@ def screen_and_confirm(
         max_init_k = max(max_init_k, len(finite_vals))
 
     infl = expected_max_inflation(sw, k=max_init_k, n_candidates=len(parsed))
+    n_cohort = max(1, len(parsed))
+    alpha_eff = (
+        float(alpha) / float(n_cohort)
+        if multiplicity_correction == "bonferroni"
+        else float(alpha)
+    )
 
     confirmed_ids: list[str] = []
     provisional_ids: list[str] = []
@@ -818,25 +828,36 @@ def screen_and_confirm(
         init_passed_target = (sign * init_best) >= (sign * tgt)
 
         all_draws = list(init_draws)
+        fresh_confirm_draws: list[float] = []
         if draw_fn is not None and init_passed_screen and len(all_draws) < min_d:
-            needed = min_d - len(all_draws)
+            # Split-sample confirmation: collect >= max(2, min_d) independent draws when requested so
+            # the biased screening draw that triggered selection is NEVER reused in confirmation inference!
+            needed = max(min_d, 2) if split_sample_confirmation else (min_d - len(all_draws))
+            cid_salt = int.from_bytes(hashlib.sha256(str(cid).encode("utf-8")).digest()[:4], "big") % 100_003
             for j in range(needed):
-                seed_val = int(base_seed) + c_idx * 1009 + (len(all_draws) + j) * 37
+                seed_val = int(base_seed) + cid_salt * 997 + c_idx * 1009 + (len(all_draws) + j) * 37
                 nv = float(draw_fn(cid, seed_val))
                 if math.isfinite(nv):
+                    fresh_confirm_draws.append(nv)
                     all_draws.append(nv)
 
+        eval_draws = (
+            fresh_confirm_draws
+            if (split_sample_confirmation and len(fresh_confirm_draws) >= 2)
+            else all_draws
+        )
         n_d = len(all_draws)
-        mean_v = float(np.mean(all_draws))
-        std_v = float(np.std(all_draws, ddof=1)) if n_d >= 2 else 0.0
+        n_eval = len(eval_draws)
+        mean_v = float(np.mean(eval_draws))
+        std_v = float(np.std(eval_draws, ddof=1)) if n_eval >= 2 else 0.0
         lcb_v = (
             lower_confidence_bound(
-                all_draws,
-                alpha=float(alpha),
+                eval_draws,
+                alpha=alpha_eff,
                 higher_is_better=higher_is_better,
                 method="t",
             ).bound
-            if n_d >= 2
+            if n_eval >= 2
             else None
         )
         reg_delta = sign * (mean_v - init_best)

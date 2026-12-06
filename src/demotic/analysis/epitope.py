@@ -202,12 +202,20 @@ class EpitopeUsageReport:
 
 
 def _benjamini_hochberg(p_values: Sequence[float]) -> list[float]:
-    """Exact Benjamini–Hochberg step-up FDR q-values preserving original order."""
-    m = len(p_values)
-    if m == 0:
+    """Exact Benjamini–Hochberg step-up FDR q-values excluding NaNs from m and preserving order."""
+    n = len(p_values)
+    if n == 0:
         return []
-    order = np.argsort(p_values, kind="mergesort")
-    ranked_p = np.asarray(p_values, dtype=np.float64)[order]
+    arr = np.asarray(p_values, dtype=np.float64)
+    finite_mask = np.isfinite(arr)
+    m = int(np.sum(finite_mask))
+    out = np.full(n, 1.0, dtype=np.float64)
+    if m == 0:
+        return [1.0] * n
+    finite_idx = np.flatnonzero(finite_mask)
+    finite_p = arr[finite_idx]
+    order = np.argsort(finite_p, kind="mergesort")
+    ranked_p = finite_p[order]
     q_ranked = np.empty(m, dtype=np.float64)
     running_min = 1.0
     for i in range(m - 1, -1, -1):
@@ -215,8 +223,7 @@ def _benjamini_hochberg(p_values: Sequence[float]) -> list[float]:
         val = ranked_p[i] * m / rank
         running_min = min(running_min, val)
         q_ranked[i] = min(1.0, max(0.0, running_min))
-    out = np.empty(m, dtype=np.float64)
-    out[order] = q_ranked
+    out[finite_idx[order]] = q_ranked
     return [float(x) for x in out]
 
 
@@ -590,10 +597,17 @@ def analyze_epitope_usage(
 
     patch_reports.sort(key=lambda p: (p.fisher_p_value, -abs(p.good_rate - p.bad_rate), p.patch_id))
 
-    # Determine separability verdict respecting exact Fisher's exact permutation power floor!
-    min_fisher_p = (
-        (2.0 / math.comb(n_good + n_bad, n_good)) if (n_good >= 1 and n_bad >= 1) else 1.0
-    )
+    # Determine separability verdict respecting exact Fisher's exact two-sided minimum p-value!
+    # For a perfectly separated 2x2 table [[n_good, 0], [0, n_bad]]:
+    #   - when n_good == n_bad: the opposite extreme table [[0, n_good], [n_bad, 0]] has identical
+    #     probability -> exact two-sided p_min = 2 / C(n_good + n_bad, n_good).
+    #   - when n_good != n_bad: the flipped table has different marginals, so only 1 table attains
+    #     this probability -> exact two-sided p_min = 1 / C(n_good + n_bad, n_good).
+    if n_good >= 1 and n_bad >= 1:
+        denom = math.comb(n_good + n_bad, n_good)
+        min_fisher_p = (2.0 / denom) if (n_good == n_bad) else (1.0 / denom)
+    else:
+        min_fisher_p = 1.0
     if n_good < 2 or n_bad < 2 or min_fisher_p > 0.05 or not all_contacted_labels:
         separable = False
         verdict: EpitopeSeparabilityVerdict = "insufficient_samples"

@@ -257,10 +257,29 @@ class BoundedPhysicsCorrection:
                 np.clip(pred_i, -self.max_correction_magnitude, self.max_correction_magnitude)
             )
 
-        base_rmse = float(np.sqrt(np.mean((yb - ye) ** 2)))
-        loo_rmse = float(np.sqrt(np.mean(((yb + loo_pred_corr) - ye) ** 2)))
+        base_sq_err = (yb - ye) ** 2
+        loo_sq_err = ((yb + loo_pred_corr) - ye) ** 2
+        base_rmse = float(np.sqrt(np.mean(base_sq_err)))
+        loo_rmse = float(np.sqrt(np.mean(loo_sq_err)))
         impr_frac = (base_rmse - loo_rmse) / max(base_rmse, 1e-12)
-        promoted = bool(impr_frac >= self.min_loo_improvement_frac)
+
+        # Paired sign-flip permutation test on per-sample LOO squared-error gain so small-sample
+        # noise (e.g. n=6..10) cannot spuriously promote to `supported_prediction`!
+        delta_se = base_sq_err - loo_sq_err
+        obs_gain = float(np.mean(delta_se))
+        if n <= 12:
+            # Exact enumeration over all 2^n sign flips (<= 4096, deterministic & exact!)
+            idx_bits = np.arange(1 << n, dtype=np.uint32)[:, None]
+            signs = np.where(((idx_bits >> np.arange(n, dtype=np.uint32)[None, :]) & 1) == 1, 1.0, -1.0)
+            perm_means = (signs @ delta_se) / float(n)
+            p_perm = float(np.mean(perm_means >= obs_gain - 1e-12))
+        else:
+            rng_p = np.random.default_rng(42)
+            signs = rng_p.choice([-1.0, 1.0], size=(4000, n))
+            perm_means = (signs @ delta_se) / float(n)
+            p_perm = float((1 + np.sum(perm_means >= obs_gain - 1e-12)) / (1 + len(perm_means)))
+
+        promoted = bool(impr_frac >= self.min_loo_improvement_frac and p_perm <= 0.05)
 
         self._weights = w if promoted else np.zeros(d, dtype=np.float64)
         self._bias = r_mean if promoted else 0.0
@@ -268,10 +287,11 @@ class BoundedPhysicsCorrection:
 
         reason = (
             f"Promoted: held-out LOO RMSE improved by {100.0 * impr_frac:.1f}% "
-            f"({base_rmse:.3f} -> {loo_rmse:.3f})."
+            f"({base_rmse:.3f} -> {loo_rmse:.3f}, paired permutation p={p_perm:.4f} <= 0.05)."
             if promoted
             else f"Not promoted (reverted to physical baseline): LOO RMSE improvement "
-            f"({100.0 * impr_frac:.1f}%) < required {100.0 * self.min_loo_improvement_frac:.1f}%."
+            f"({100.0 * impr_frac:.1f}%, paired permutation p={p_perm:.4f}) failed promotion gate "
+            f"(>= {100.0 * self.min_loo_improvement_frac:.1f}% and p <= 0.05)."
         )
         prov = capture_provenance(
             input_sha256=hash_payload({"n": n, "d": d, "base_rmse": round(base_rmse, 5)}),

@@ -206,7 +206,8 @@ class PrefilterLadder:
 
         n_pos = len(positives)
         n_neg = len(negatives)
-        w_probs: np.ndarray | None = None
+        w_norm: np.ndarray | None = None
+        p_test_inf: float = 0.0
         shift_cert: TheoremCertificate | None = None
         if importance_weights is not None:
             if len(importance_weights) != n_pos:
@@ -216,14 +217,18 @@ class PrefilterLadder:
             w_arr = np.asarray([float(w) for w in importance_weights], dtype=np.float64)
             if not bool(np.all(np.isfinite(w_arr))) or bool(np.any(w_arr <= 0.0)):
                 raise ValueError("importance_weights must be strictly positive and finite.")
-            w_probs = w_arr / float(np.sum(w_arr))
+            w_max = float(np.max(w_arr))
+            denom = float(np.sum(w_arr)) + w_max
+            w_norm = w_arr / denom
+            p_test_inf = w_max / denom
+            # Pass exact Tibshirani (n + 1) calibration + test-point weights to ConformalShift.lean
             shift_cert = certify_conformal_shift(
-                [float(w) for w in w_arr],
+                [float(w) for w in w_arr] + [w_max],
                 alpha=1.0 - float(min_recall),
             )
         else:
             shift_cert = certify_conformal_shift(
-                [1.0] * n_pos,
+                [1.0] * (n_pos + 1),
                 alpha=1.0 - float(min_recall),
             )
 
@@ -260,27 +265,26 @@ class PrefilterLadder:
             tier_costs_ms.append(max(cost_ms, 1e-4))
 
             pos_ori = pos_raw if tier.higher_is_better else -pos_raw
-            if w_probs is not None:
-                # Exact weighted conformal (1 - alpha_t)-coverage cutoff on nonconformity scores (-pos_ori):
-                # include finite-sample test-point weight w_max conservatively -> pass-all if p_max > alpha_t
+            if w_norm is not None:
+                # Exact Tibshirani (2019) weighted conformal (1 - alpha_t)-coverage cutoff:
+                # test point carries p_test_inf = w_max / (sum(w) + w_max); pass-all if p_test_inf > alpha_t.
                 order = np.argsort(pos_ori)
-                p_max = float(np.max(w_probs))
-                if p_max > alpha_t:
+                if p_test_inf > alpha_t + 1e-12:
                     conservative = True
                     raw_thr = float("-inf") if tier.higher_is_better else float("inf")
                     warnings.append(
-                        f"Tier `{tier.name}`: max importance weight p_max={p_max:.4f} > alpha={alpha_t:.4f} "
+                        f"Tier `{tier.name}`: test-point weight p_inf={p_test_inf:.4f} > alpha={alpha_t:.4f} "
                         "(WCP triviality barrier); set to conservative pass-all."
                     )
                 else:
                     conservative = False
-                    # Find highest oriented cutoff such that weighted mass strictly below cutoff <= alpha_t - p_max
-                    budget = max(0.0, alpha_t - p_max)
+                    # Find highest oriented cutoff such that weighted mass strictly below cutoff <= alpha_t - p_test_inf
+                    budget = max(0.0, alpha_t - p_test_inf)
                     cum = 0.0
                     idx_sel = 0
                     for pos_k, orig_i in enumerate(order):
-                        if cum + float(w_probs[orig_i]) <= budget + 1e-12:
-                            cum += float(w_probs[orig_i])
+                        if cum + float(w_norm[orig_i]) <= budget + 1e-12:
+                            cum += float(w_norm[orig_i])
                             idx_sel = min(pos_k + 1, n_pos - 1)
                         else:
                             break

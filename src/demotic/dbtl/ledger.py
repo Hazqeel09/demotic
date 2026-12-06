@@ -952,36 +952,64 @@ class DBTLLedger:
                 )
             )
 
-            # Generate concrete autonomous rule update
+        # Second pass: compute Benjamini-Hochberg FDR across all audited features so scanning
+        # dozens of features on small wet-lab cohorts does NOT fire tighten_gate on pure noise!
+        raw_pvals = [
+            float(a.certification.p_value) if np.isfinite(float(a.certification.p_value)) else 1.0
+            for a in audits
+        ]
+        m_feat = len(raw_pvals)
+        if m_feat > 0:
+            order_p = np.argsort(raw_pvals, kind="mergesort")
+            bh_q = [1.0] * m_feat
+            run_min = 1.0
+            for rank_rev in range(m_feat - 1, -1, -1):
+                idx_p = int(order_p[rank_rev])
+                q_val = min(1.0, raw_pvals[idx_p] * float(m_feat) / float(rank_rev + 1))
+                run_min = min(run_min, q_val)
+                bh_q[idx_p] = run_min
+        else:
+            bh_q = []
+
+        for a_idx, audit_item in enumerate(audits):
+            fname = audit_item.feature_name
+            hib = audit_item.higher_is_better
+            cert = audit_item.certification
+            youden_t = audit_item.youden_threshold
+            hit_med = audit_item.hit_median
+            fail_med = audit_item.fail_median
+            q_fdr = bh_q[a_idx] if a_idx < len(bh_q) else 1.0
+
             dir_lbl: Literal["higher_is_better", "lower_is_better"] = (
                 "higher_is_better" if hib else "lower_is_better"
             )
             op = ">=" if hib else "<="
-            if len(pos_vals) < 3 or len(neg_vals) < 3:
+            if cert.n_positives < 3 or cert.n_negatives < 3 or cert.verdict == "underpowered":
                 action: RuleAction = "needs_more_data"
                 rationale = (
-                    f"Only {len(pos_vals)} hit(s) and {len(neg_vals)} failure(s) observed; "
-                    f"provisional AUC={cert.auc:.2f}. Keep collecting wet-lab data before rewriting gates."
+                    f"Underpowered wet-lab audit ({cert.n_positives} hit(s), {cert.n_negatives} failure(s), "
+                    f"verdict={cert.verdict}, provisional AUC={cert.auc:.2f}, BH-q={q_fdr:.3f}). "
+                    "Collect more wet-lab data before rewriting selection gates."
                 )
-            elif cert.auc >= 0.75 and abs(cert.cliffs_delta) >= 0.33:
+            elif cert.auc >= 0.75 and abs(cert.cliffs_delta) >= 0.33 and q_fdr <= 0.10:
                 action = "tighten_gate"
                 rationale = (
                     f"Strong prospective wet-lab predictor (AUC={cert.auc:.3f}, Cliff's d={cert.cliffs_delta:+.2f}, "
-                    f"hit median={hit_med:.3f} vs fail median={fail_med:.3f}). "
+                    f"BH-FDR q={q_fdr:.3f}, hit median={hit_med:.3f} vs fail median={fail_med:.3f}). "
                     f"Enforce `{fname} {op} {youden_t:.3f}` in the next generative round."
                 )
             elif cert.auc >= 0.62:
                 action = "keep_metric"
                 rationale = (
-                    f"Moderate wet-lab signal (AUC={cert.auc:.3f}, Cliff's d={cert.cliffs_delta:+.2f}); "
-                    f"retain as secondary ranking feature (suggested cutoff `{op} {youden_t:.3f}`)."
+                    f"Moderate wet-lab signal (AUC={cert.auc:.3f}, Cliff's d={cert.cliffs_delta:+.2f}, "
+                    f"BH-FDR q={q_fdr:.3f}); retain as secondary ranking feature (suggested cutoff `{op} {youden_t:.3f}`)."
                 )
             else:
                 action = "downweight_or_drop"
                 rationale = (
-                    f"Poor prospective wet-lab separation (AUC={cert.auc:.3f}, Cliff's d={cert.cliffs_delta:+.2f}): "
-                    f"in-silico values did not separate wet-lab hits ({hit_med:.3f}) from failures ({fail_med:.3f}). "
-                    f"Downweight or remove `{fname}` from this target's ranking objective."
+                    f"Poor prospective wet-lab separation (AUC={cert.auc:.3f}, Cliff's d={cert.cliffs_delta:+.2f}, "
+                    f"BH-FDR q={q_fdr:.3f}): in-silico values did not separate wet-lab hits ({hit_med:.3f}) from "
+                    f"failures ({fail_med:.3f}). Downweight or remove `{fname}` from this target's ranking objective."
                 )
 
             updates.append(

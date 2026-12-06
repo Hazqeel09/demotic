@@ -400,9 +400,10 @@ class TestFieldProductionBugRegressions:
         assert abs(rep.items[1].claimed_value - 8.77e-16) < 1e-20
 
     def test_p0_4_preregistered_eprocess_survives_positive_outlier_and_respects_h0(self) -> None:
-        # Jurkat-style panel with a huge +1.0943 positive win MUST NOT collapse e_val -> 0.0!
-        n = 30
-        cids = tuple(f"pert_{i:02d}" for i in range(n))
+        # 1. Jurkat-style panel (N=200 perturbations in [-2, 2]) with a huge +1.0943 positive win
+        # MUST NOT collapse e_val -> 0.0 under exact bounded_asymmetric mixture betting!
+        n = 200
+        cids = tuple(f"pert_{i:03d}" for i in range(n))
         cond = dm.BenchmarkRunCondition(metric_name="pearson_delta", protocol_params={"cell_line": "jurkat"})
         spec = dm.BenchmarkProtocolSpec(
             panel_name="jurkat_outlier_panel",
@@ -420,12 +421,32 @@ class TestFieldProductionBugRegressions:
             baseline_condition=cond,
             candidate_condition=cond,
         )
-        assert rep.paired_e_value > 100.0, f"Positive outlier collapsed e_val={rep.paired_e_value}"
+        assert rep.paired_e_value > 25.0, f"Positive outlier collapsed e_val={rep.paired_e_value}"
         assert rep.verdict == "confirmed_win"
         assert rep.can_claim_generalization is True
+        assert rep.evalue_certificate is not None and rep.evalue_certificate.verdict == "certified"
         assert rep.method_provenance.method_id == "preregistered_fgl_eprocess"
 
-        # Domain-agnostic protocol_params mismatch MUST block before scoring!
+        # 2. Exact symmetric_paired regime on N=30 with +1.0943 positive outlier also confirms without collapse!
+        spec_sym = dm.BenchmarkProtocolSpec(
+            panel_name="jurkat_sym_30",
+            case_ids=cids[:30],
+            required_condition=cond,
+            alpha=0.05,
+            min_meaningful_delta=0.01,
+            null_assumption="symmetric_paired",
+        )
+        rep_sym = dm.evaluate_preregistered_comparison(
+            spec_sym,
+            baseline_scores={k: base[k] for k in cids[:30]},
+            candidate_scores={k: cand[k] for k in cids[:30]},
+            baseline_condition=cond,
+            candidate_condition=cond,
+        )
+        assert rep_sym.paired_e_value > 100.0
+        assert rep_sym.verdict == "confirmed_win"
+
+        # 3. Domain-agnostic protocol_params mismatch MUST block before scoring!
         bad_cond = dm.BenchmarkRunCondition(metric_name="pearson_delta", protocol_params={"cell_line": "k562"})
         rep_bad = dm.evaluate_preregistered_comparison(
             spec,
@@ -437,22 +458,18 @@ class TestFieldProductionBugRegressions:
         assert rep_bad.verdict == "invalid_condition_mismatch"
         assert rep_bad.parity_report.parity_ok is False
 
-        # Under H0 (zero-mean noise), empirical mean(E_N) across 300 trials must stay <= 1.0 (supermartingale)
+        # 4. Under the lethal skewed catastrophe null (+0.01 w.p. 0.98, -0.49 w.p. 0.02, N=59, M=1.0),
+        # exact bounded_asymmetric mixture betting MUST keep E[E_N] <= 1 and P(E_N >= 20) <= 0.05!
         rng = np.random.default_rng(123)
-        e_vals = []
-        for _ in range(300):
-            d = rng.normal(0.0, 0.1, size=20)
-            b_null = {cid: 0.5 for cid in cids[:20]}
-            c_null = {cid: 0.5 + float(d[i]) for i, cid in enumerate(cids[:20])}
-            sp_null = dm.BenchmarkProtocolSpec(
-                panel_name="h0_check", case_ids=cids[:20], required_condition=cond, alpha=0.05, min_meaningful_delta=0.01
-            )
-            r_null = dm.evaluate_preregistered_comparison(
-                sp_null, baseline_scores=b_null, candidate_scores=c_null,
-                baseline_condition=cond, candidate_condition=cond, n_bootstrap=50,
-            )
-            e_vals.append(r_null.paired_e_value)
-        assert float(np.mean(e_vals)) <= 1.15, f"H0 supermartingale violated: mean(E)={np.mean(e_vals):.3f}"
+        from demotic.validation.preregistered_audit import compute_exact_mixture_eprocess
+
+        skew_e = []
+        for _ in range(1000):
+            d = np.where(rng.random(59) < 0.98, 0.01, -0.49)
+            ev, _ = compute_exact_mixture_eprocess(d, max_abs_delta=1.0)
+            skew_e.append(ev)
+        assert float(np.mean(skew_e)) <= 1.15, f"Skewed H0 supermartingale violated: {np.mean(skew_e):.3f}"
+        assert float(np.mean(np.array(skew_e) >= 20.0)) <= 0.05
 
     def test_p0_5_6_7_11_rank_axis_hessian_pareto_and_ndarray_repro(self) -> None:
         # Issue #5: RankAxis invalid direction raises ValueError

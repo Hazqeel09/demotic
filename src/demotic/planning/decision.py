@@ -192,8 +192,14 @@ class CampaignDecisionReport:
         return "\n".join(lines)
 
 
-def _portfolio_hit_prob(probs: Sequence[float], n_fallback_confirmed: int) -> float:
-    """Compute conservative portfolio P(>=1 hit) from per-design probabilities (strictly validated)."""
+def _portfolio_hit_prob(
+    probs: Sequence[float],
+    n_fallback_confirmed: int,
+    *,
+    intra_cohort_correlation: float = 0.65,
+    assumed_similarity: float = 0.50,
+) -> float:
+    """Compute correlated Gaussian-copula portfolio P(>=1 hit) (consistent with ``select_hit_portfolio``)."""
     clean: list[float] = []
     for p in probs:
         if isinstance(p, bool):
@@ -204,13 +210,26 @@ def _portfolio_hit_prob(probs: Sequence[float], n_fallback_confirmed: int) -> fl
                 f"confirmed_hit_probs must contain only finite probabilities in [0, 1], got {p!r}."
             )
         clean.append(fp)
-    # Include conservative 0.35 fallback for any confirmed designs lacking explicit probability
     n_missing = max(0, int(n_fallback_confirmed) - len(clean))
     all_p = clean + [0.35] * n_missing
     if not all_p:
         return 0.0
-    arr = np.asarray(all_p, dtype=np.float64)
-    return float(1.0 - np.prod(1.0 - arr))
+    if len(all_p) == 1:
+        return float(all_p[0])
+    from demotic.diagnostics.portfolio import evaluate_joint_hit_probability
+
+    m = len(all_p)
+    sim = np.full((m, m), float(assumed_similarity), dtype=np.float64)
+    np.fill_diagonal(sim, 1.0)
+    return float(
+        evaluate_joint_hit_probability(
+            all_p,
+            sim,
+            correlation=float(intra_cohort_correlation),
+            n_qmc_samples=2048,
+            seed=42,
+        )
+    )
 
 
 def recommend_campaign_action(state: CampaignDecisionState) -> CampaignDecisionReport:

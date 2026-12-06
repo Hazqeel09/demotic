@@ -3029,7 +3029,7 @@ class AgentToolbox:
             tool="select_hit_portfolio",
             summary=(
                 f"Selected {len(rep.selected)}/{inp.k} diverse designs: {[c.name for c in rep.selected]} "
-                f"| Order-invariant Gaussian-copula P(>=1 hit) = {100.0 * rep.joint_p_at_least_one:.1f}%."
+                f"| Order-invariant Gaussian-copula P(>=1 hit) = {100.0 * rep.prob_at_least_one_hit:.1f}%."
             ),
             data=rep.to_dict(),
             next_suggested_tools=("plan_next_action", "route_to_assay"),
@@ -3083,8 +3083,8 @@ class AgentToolbox:
             tool="check_ranking_fragility",
             summary=(
                 f"Ranking fragility ({len(rep.conditions)} conditions, top-{rep.top_k}): "
-                f"mean Kendall tau={rep.mean_kendall_tau:.3f}, top-k Jaccard={rep.mean_topk_jaccard:.3f}, "
-                f"robust_core={list(rep.robust_core)}, fragile={list(rep.fragile_candidates)}."
+                f"mean Kendall tau={rep.mean_pairwise_kendall_tau:.3f}, top-k Jaccard={rep.mean_top_k_jaccard:.3f}, "
+                f"robust_core={list(rep.robust_core_candidates)}, fragile={list(rep.fragile_candidates)}."
             ),
             data=rep.to_dict(),
             next_suggested_tools=("plan_next_action", "shortlist_diverse"),

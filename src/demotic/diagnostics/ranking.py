@@ -282,11 +282,30 @@ def _aggregate_matrix(
 
 
 def _scores_to_ranks(scores: np.ndarray) -> np.ndarray:
-    """Convert descending scores to 1-based ranks (1 = best)."""
+    """Convert descending scores to 1-based tie-safe average midranks (1 = best; order-invariant)."""
+    from scipy.stats import rankdata
+
+    return np.asarray(rankdata(-scores, method="average"), dtype=np.float64)
+
+
+def _tie_aware_topk_probs(scores: np.ndarray, k: int) -> np.ndarray:
+    """Exact permutation-invariant top-k inclusion probabilities sharing credit equally across ties."""
+    n = len(scores)
+    probs = np.zeros(n, dtype=np.float64)
+    k_eff = min(max(1, k), n)
     order = np.argsort(-scores, kind="mergesort")
-    ranks = np.empty(len(scores), dtype=np.int64)
-    ranks[order] = np.arange(1, len(scores) + 1, dtype=np.int64)
-    return ranks
+    sv = scores[order]
+    i = 0
+    while i < n:
+        j = i + 1
+        while j < n and abs(sv[j] - sv[i]) <= 1e-12:
+            j += 1
+        # Positions [i, j) are tied; slots remaining in top-k are max(0, min(j, k_eff) - i)
+        slots_in_k = max(0, min(j, k_eff) - i)
+        if slots_in_k > 0:
+            probs[order[i:j]] = float(slots_in_k) / float(j - i)
+        i = j
+    return probs
 
 
 def aggregate_certified_ranks(
@@ -368,24 +387,34 @@ def aggregate_certified_ranks(
     base_scores, contrib = _aggregate_matrix(raw_mat, active, normalization, missing_policy)
     base_ranks = _scores_to_ranks(base_scores)
 
-    # Bootstrap rank confidence intervals via noise propagation (or exact point rank if zero noise)
+    # Propagated input-noise rank confidence intervals (exact tie-aware probabilities when zero noise)
     has_noise = bool(np.any(noise_mat > 0.0))
     if has_noise and n_bootstrap > 0:
         rng = np.random.default_rng(seed)
-        boot_ranks = np.empty((n_bootstrap, n), dtype=np.int64)
+        boot_ranks = np.empty((n_bootstrap, n), dtype=np.float64)
+        boot_top1 = np.empty((n_bootstrap, n), dtype=np.float64)
+        boot_topk = np.empty((n_bootstrap, n), dtype=np.float64)
         for b in range(n_bootstrap):
             pert = raw_mat + rng.normal(0.0, noise_mat)
             b_scores, _ = _aggregate_matrix(pert, active, normalization, missing_policy)
             boot_ranks[b] = _scores_to_ranks(b_scores)
+            boot_top1[b] = _tie_aware_topk_probs(b_scores, 1)
+            boot_topk[b] = _tie_aware_topk_probs(b_scores, k_eff)
         ci_low = np.quantile(boot_ranks, 0.025, axis=0)
         ci_high = np.quantile(boot_ranks, 0.975, axis=0)
-        p_top1 = np.mean(boot_ranks == 1, axis=0)
-        p_topk = np.mean(boot_ranks <= k_eff, axis=0)
+        p_top1 = np.mean(boot_top1, axis=0)
+        p_topk = np.mean(boot_topk, axis=0)
     else:
-        ci_low = base_ranks.astype(np.float64)
-        ci_high = base_ranks.astype(np.float64)
-        p_top1 = (base_ranks == 1).astype(np.float64)
-        p_topk = (base_ranks <= k_eff).astype(np.float64)
+        # Exact tie-aware min/max rank span and fractional top-1 / top-k probabilities (order-invariant!)
+        ci_low = np.empty(n, dtype=np.float64)
+        ci_high = np.empty(n, dtype=np.float64)
+        for i in range(n):
+            n_strictly_better = int(np.sum(base_scores > base_scores[i] + 1e-12))
+            n_tied = int(np.sum(np.abs(base_scores - base_scores[i]) <= 1e-12))
+            ci_low[i] = float(n_strictly_better + 1)
+            ci_high[i] = float(n_strictly_better + n_tied)
+        p_top1 = _tie_aware_topk_probs(base_scores, 1)
+        p_topk = _tie_aware_topk_probs(base_scores, k_eff)
 
     ranked_list: list[RankedCandidate] = []
     for i, cname in enumerate(names):
@@ -394,17 +423,17 @@ def aggregate_certified_ranks(
         ranked_list.append(
             RankedCandidate(
                 name=cname,
-                point_rank=int(base_ranks[i]),
+                point_rank=int(math.floor(float(base_ranks[i]) + 1e-9)),
                 composite_score=float(base_scores[i]),
-                rank_ci95_low=int(round(float(ci_low[i]))),
-                rank_ci95_high=int(round(float(ci_high[i]))),
+                rank_ci95_low=int(math.floor(float(ci_low[i]) + 1e-9)),
+                rank_ci95_high=int(math.ceil(float(ci_high[i]) - 1e-9)),
                 prob_top_1=float(p_top1[i]),
                 prob_top_k=float(p_topk[i]),
                 n_missing_axes=n_miss,
                 axis_contributions=ax_contribs,
             )
         )
-    ranked_list.sort(key=lambda r: r.point_rank)
+    ranked_list.sort(key=lambda r: (r.point_rank, -r.composite_score, r.name))
 
     # Indistinguishable top set: every design whose 95% rank CI reaches Rank 1
     indist = tuple(r.name for r in ranked_list if r.rank_ci95_low <= 1)

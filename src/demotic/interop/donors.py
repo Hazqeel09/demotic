@@ -120,13 +120,13 @@ CANONICAL_DONOR_CATALOG: dict[str, DonorProvenanceRecord] = {
     "demotic_kinematics": DonorProvenanceRecord(
         donor_id="demotic.steer.BackboneKinematicsProjector",
         origin_class="written",
-        version="0.14.0",
+        version="0.17.0",
         license="Modified-MIT",
         total_params=0,
         active_params=0,
         modalities=("protein_backbone",),
         requires_msa_for_high_accuracy=False,
-        known_failure_modes=("CA-level projection only; follow with all-atom relax for sidechain packing"),
+        known_failure_modes=("CA-level projection only; follow with all-atom relax for sidechain packing",),
     ),
 }
 

@@ -727,8 +727,8 @@ def proof_carrying_audit(
     if d_optimal_feature_matrix is not None:
         certs["d_optimal_batch"] = certify_d_optimal_batch(
             d_optimal_feature_matrix,
-            k=d_optimal_batch_k or min(4, len(d_optimal_feature_matrix)),
-            noise_variance=d_optimal_noise_var,
+            batch_k=d_optimal_batch_k or min(4, len(d_optimal_feature_matrix)),
+            snr_s=1.0 / max(float(d_optimal_noise_var), 1e-6),
         )
 
     # 13. Wyman pH-switch barrier

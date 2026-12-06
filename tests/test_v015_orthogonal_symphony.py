@@ -301,8 +301,8 @@ class TestPreRegisteredBenchmarkGuard:
         assert r_inc.can_claim_generalization is False
         assert r_inc.crn_certificate is not None and r_inc.minimax_certificate is not None
 
-        # 3. Genuine strong paired win on clean untainted panel -> confirmed_win!
-        cand_win = np.clip(base_v + 0.04 + rng.normal(0.0, 0.01, size=59), 0.1, 0.999)
+        # 3. Genuine strong paired win (+0.09 TM on N=59, clearing the exact Bahadur-Savage bounded wall!)
+        cand_win = np.clip(base_v + 0.09 + rng.normal(0.0, 0.01, size=59), 0.1, 0.999)
         r_win = dm.evaluate_preregistered_comparison(
             spec,
             baseline_scores=dict(zip(cases, base_v.tolist(), strict=True)),
@@ -312,6 +312,7 @@ class TestPreRegisteredBenchmarkGuard:
         )
         assert r_win.verdict == "confirmed_win"
         assert r_win.can_claim_generalization is True
+        assert r_win.evalue_certificate is not None and r_win.evalue_certificate.verdict == "certified"
 
         # 4. Same strong win on a TAINTED panel (prior_exposures=1) -> exploratory_only_tainted!
         spec_tainted = dm.BenchmarkProtocolSpec(

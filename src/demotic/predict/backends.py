@@ -230,7 +230,7 @@ class DirectoryPredictorBackend:
             return load_boltz_complex(self.prediction_dir, model_index=self.model_index, device=device, name=name)
         if self.source_format == "chai":
             return load_chai_complex(self.prediction_dir, model_index=self.model_index, device=device, name=name)
-        return load_alphafold_complex(self.prediction_dir, model_index=self.model_index, device=device, name=name)
+        return load_alphafold_complex(self.prediction_dir, device=device, name=name)
 
     def predict_monomer(
         self,
