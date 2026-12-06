@@ -6,7 +6,7 @@ authors:
   - name: "Demotic Contributors"
 repository-code: "https://github.com/Hazqeel09/demotic"
 url: "https://github.com/Hazqeel09/demotic"
-version: "0.17.0"
+version: "0.17.1"
 date-released: "2026-12-06"
 license-url: "https://github.com/Hazqeel09/demotic/blob/main/LICENSE"
 keywords:
@@ -27,9 +27,11 @@ abstract: >-
   ligand design, virtual-cell co-design, interface analysis, molecular dynamics,
   and epistemic validation platform. It unifies Rosetta beta2016/RosettaGenFF (tmol),
   OpenMM AMBER ff14SB/GBn2/explicit TIP3P MD, C++17+OpenMP Connolly shape
-  complementarity, 56 vendored Lean 4 (v4.34.1) proof files (351 theorems / 490
-  declarations, SHA-256 manifest-pinned) plus 15 locally kernel-checked standalone
-  invariants, a 24-method self-audited MethodProvenance registry, optional keyed
-  HMAC-SHA256 artifact authentication, prospective DBTL study workflows, Workflow
-  Run RO-Crate reproduction packages, and a strictly typed 98-tool Model Context
-  Protocol (MCP) agentic interface.
+  complementarity with certified coordinate-perturbation intervals, 68 vendored
+  Lean 4 (v4.34.1) proof files (411 theorems / 557 declarations, SHA-256
+  manifest-pinned) plus 20 locally kernel-checked invariants with #print axioms
+  auditing, a runtime Evidence epistemic lattice, an RFC 6962 Merkle exposure
+  ledger, a 24-method self-audited MethodProvenance registry, RFC 8032 Ed25519
+  DSSE and domain-separated HMAC-SHA256 attestation, prospective DBTL study
+  workflows, Workflow Run RO-Crate reproduction packages, and a strictly typed
+  98-tool Model Context Protocol (MCP) agentic interface.

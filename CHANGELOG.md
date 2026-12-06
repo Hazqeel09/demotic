@@ -3,6 +3,37 @@
 All notable changes to **Demotic** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [0.17.1] - 2026-12-06
+
+### Added
+- **Asymmetric RFC 8032 Ed25519 DSSE Attestation & Tri-State Verification (MS-3, `demotic.core.crypto`)**:
+  - Implemented pure-Python RFC 8032 Ed25519 signing/verification (bit-exact against IETF RFC 8032 §7.1 test vectors 1–3), DSSE PAE + in-toto v1 statements, mandatory per-artifact HKDF-style domain-separated HMAC-SHA256 (`MINTFIG_CRYPTO_DOMAIN`, `REPRO_CRYPTO_DOMAIN`, `CLAIM_BUNDLE_CRYPTO_DOMAIN`), fail-closed rejection on empty `DEMOTIC_SIGNING_KEY=""`, and explicit tri-state `VerificationStatus` (`attested | integrity_only | failed`) across `mintfig`, `pipeline/repro`, and `interop/bundle`.
+- **Runtime Epistemic Lattice, `DemoticReport` & Anti-Proof-Laundering (MS-4, `demotic.types`, `demotic.core.evidence`, `demotic.theorems`)**:
+  - Added `EpistemicTypeError`, `EpistemicLabel`, `Evidence[T]`, `lattice_meet`, and `DemoticReport` enforcing monotonic fidelity/scope propagation and blocking continuous arithmetic or `2**lfc` fold-change transforms on `rank_ordinal` data.
+  - Added `tag_certificate_input_epistemics()` + `certificate_content_sha256` tamper-evident binding on `TheoremCertificate` (with strict runtime validation of `input_fidelity` against `MethodFidelity`) so approximate/in-sample inputs automatically downgrade `verdict="certified"` to `"warning"` (`heuristic_input_bound` / `in_sample_bound`).
+- **68 Vendored Lean 4.34.1 Proofs + 20 Live `#print axioms`-Audited Invariants + MS-1/2/5/8/10 Certifiers (`demotic.theorems`, `demotic.validation.exposure_ledger`)**:
+  - Vendored 12 additional Lean 4.34.1 proof families (**68/68** families, **411** theorems / **146** lemmas / **557** total declarations, regenerated `lean_manifest.json` + pinned `LEAN_MANIFEST_SHA256`) and expanded `DemoticInvariants.lean` to **20** live kernel-checked invariants verified with `#print axioms` (`['Quot.sound', 'propext']`).
+  - Added `certify_attainability` (MS-1, exact pure-NumPy Student-t & noncentral-t power verified to `4.34e-8` vs `scipy.stats.nct`, attached to `ScreenAndConfirmReport` & `PreRegisteredComparisonReport`), `certify_surrogate_paradox_gate` + `e_bh_discoveries` (MS-5), `certify_information_ceiling` (MS-8), `certify_bivalent_avidity_hook` (MS-10), `certify_online_elond`, and `certify_potts_gauge`.
+  - Added RFC 6962 append-only `MerkleExposureLedger` with inclusion/consistency proofs, Ed25519 `SignedTreeHead`, history-rewrite detection, and Lean-4 exposure budget gates (MS-2).
+- **Certified Connolly $S_c$ Coordinate-Perturbation Intervals (MS-6, `demotic.analysis.surface`)**:
+  - Added `certify_sc_interval()` returning `CertifiedScIntervalReport` (analytic Lipschitz + empirical perturbation + density convergence bounds + `PrecisionDrift.lean` certificate; `2PTC`: `[0.76138, 0.77019]` around `0.76572`).
+- **Mandatory Virtual-Cell Baselines & Leave-One-Target-Out Dominance Audit (MS-9, `demotic.design.cellgemma`, `demotic.diagnostics.mintfig`)**:
+  - Upgraded `evaluate_perturbation_benchmark_matrix` with mandatory `population_mean_loo`, `zero_change`, `additive_combination`, and `ridge_linear_loo` baselines plus paired 95% CI lift over the strongest baseline, and added `audit_leave_one_target_out()` to catch single-target dominance in multi-target benchmarks.
+- **External Oracle & MS-7 Metamorphic Test Suite + Modern Type Checking (`tests/test_v0171_moonshot_and_oracles.py`, `scripts/verify_ci_local.py`)**:
+  - Added external-oracle verification (RFC 8032 Ed25519, FreeSASA, SciPy `nct`, Lawrence & Colman `2PTC`) and MS-7 metamorphic contracts (SE(3) invariance, chain-order symmetry, distant-chain decoupling, unsorted CSR canonicalization, PDB/mmCIF/`.pdb.gz` round-trip).
+  - Adopted Astral `ty` (0 errors enforced in 7-stage `scripts/verify_ci_local.py`) and `pyrefly` in `pyproject.toml`, centralized `__version__` in `src/demotic/_version.py`, added `src/demotic/__main__.py`, `NOTICE`, `[esmfold]` extra, and live naive-vs-vectorized benchmarks in `benchmarks/benchmark_v017_speedups.py`.
+
+### Fixed & Hardened
+- **Security, Sandbox, C++ & Clean Removal of Backward-Compat Escape Hatches**:
+  - Sandboxed `demotic mcp` to cwd by default, blocked `save_snapshot` from overwriting non-empty non-snapshot directories or `sandbox_root`, enforced mandatory SHA-256 hash-chained ledgers (`ledger_head_sha256`, `ledger_chain_sha256`) and prediction hashes in `load_snapshot(verify_hashes=True)`, enforced mandatory `ro_crate_sha256` and extra-file rejection across `repro` and `bundle`, and removed legacy downgrade toggles (`domain_separated=False`, `repro.py` `legacy_ok`), the redundant `demotic.pipeline.funnel` re-export shim, the misleading `compute_packstat` alias (use `compute_void_packing_score`), and dead helpers.
+  - Hardened MCP JSON-RPC against `NaN`/`Infinity`, deep nesting, and huge-integer DoS (`-32700`), enforced recursive Pydantic resource caps, bounded FASTA/structure I/O, added `to_fraction` exponent DoS guards, skipped disulfide-bonded cysteines in `AlanineScanner`, validated `mol_ids`/cutoffs/probes & unsorted CSR canonicalization in `_demotic_geom.cpp`, included compiler/ABI fingerprints in the JIT cache key, and hardened `_strip_lean_comments` + `_FORBIDDEN_LEAN_TOKENS_RE` against `decide +native`, `opaque`, `import Lean`, and `@[extern]`.
+- **Statistical & Decision Correctness**:
+  - Fixed `AnytimeSequentialMonitor.update_e_value(*, is_conditional_increment: bool)` and `certify_reliability_and_evalue` mixture-vs-product e-value safety, split-sample survivor Holm-Bonferroni & auto-scaled `min_confirm_draws` in `screen_and_confirm`, smooth Schur-product clone correlation kernel (`rho*S + (1-rho)*S^8`) + independence warning in `select_hit_portfolio`, 6-clone guard in `recommend_campaign_action`, BH-FDR `keep_metric` (`q_fdr <= 0.20`) in `DBTLLedger`, `js_divergence is None` crash in `planning/policy.py`, `ScoreCalibrator` out-of-fold CV Brier/ECE + `.save()`/`.load()`, and `DiagnosticReport.to_dict()` completeness.
+- **Biophysics, Steering, MD & Diagnostics**:
+  - Passed partner masks into `PhysicsSteeringGuide.step()` (`2PTC` delta-BUNS `3.38`, down from `176.76`) and recalibrated `differentiable_sap_loss` (`burial_n0=42.0`, zero hydrophilic pedestal).
+  - Excluded disulfide-bonded cystines and same-residue Thole pairs in `analyze_electrostatics` (`2PTC`: `40` charged sites, `net_q=+12.11e`, `E_pol=-1.315 kcal/mol`).
+  - Released CA restraints after equilibration (`release_restraints_after_equilibration=True`) and downgraded `<100 ps` runs to `"inconclusive_short_probe"` in `md_stability`; removed sulfur `S` from H-bond acceptors; calibrated `analyze_monomer_stability(..., relaxed=False)` for unrelaxed crystals (`1UBQ`, `1BRS`, `2PTC I` -> `"stable_folded"`); defaulted `analyze_conformational_ensemble` to `sampling_mode="boltzmann_at_temperature"`; froze `exclusion_pairs` during `audit_conservative_forces` finite differences; warned when `remove_heterogens=True` drops bound cofactors/ligands; filtered `~arr.hetero` in CA/Ramachandran metrics; set unknown-element ASP to `0.0`; and fixed `InterfaceAnalyzer` best-replicate `complex_score` consistency and `examples/01_binder_triage_and_dbtl_walkthrough.py`.
+
 ## [0.17.0] - 2026-12-06
 
 ### Added

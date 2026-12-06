@@ -19,12 +19,13 @@ python scripts/verify_ci_local.py
 ```
 
 This checks:
-1. `ruff check src tests` (zero lint errors).
-2. Strict Acyclic Layered DAG invariant (`demotic.types.PACKAGE_LAYERS`, zero upward imports, zero elementary package cycles, and `to_dict()` on every `*Report` class).
-3. Cryptographic SHA-256 verification of all 56 vendored Lean 4 (`v4.8.0`) theorem source files (`verify_all_vendored_lean_proofs()`).
-4. Self-applied Glass-Box method provenance audit (`audit_demotic_self_provenance()`).
-5. PEP 562 lazy startup time and zero eager loading of `torch`/`tmol`/`openmm`/`freesasa` on pure-Python paths.
-6. Gentle single-threaded `pytest` across experimental crystal fixtures (`tests/fixtures/`).
+1. `ruff check src tests hatch_build.py scripts/verify_ci_local.py benchmarks/benchmark_v017_speedups.py` (zero lint errors).
+2. Astral `ty check --exit-zero-on-warning src/demotic` (0 static type errors; `pyrefly` also configured in `pyproject.toml`).
+3. PEP 562 lazy startup time (`<5 ms`), self-applied Glass-Box method provenance audit (`audit_demotic_self_provenance()`, 24 methods), cryptographic SHA-256 verification of all 68 vendored Lean 4 (`v4.34.1`) theorem source files (`verify_all_vendored_lean_proofs()`, 411 theorems / 557 declarations), and live Lean 4.34.1 kernel + `#print axioms` verification of all 20 local invariants (`verify_local_lean_invariants()`).
+4. Strict Acyclic Layered DAG invariant (`demotic.types.PACKAGE_LAYERS`, zero upward imports, zero elementary package cycles, and `to_dict()` on every `*Report` class).
+5. External oracle, MS-7 metamorphic contract, security, epistemic lattice, and moonshot verification (`tests/test_v0171_moonshot_and_oracles.py`).
+6. Self-certifying Glass-Box & property invariant suites (`tests/test_v016_self_certifying_glassbox.py`, `tests/test_v017_property_invariants.py`).
+7. Full gentle single-threaded `pytest` across experimental crystal fixtures (`tests/fixtures/`).
 
 ## Engineering & Epistemic Rules
 

@@ -45,9 +45,9 @@ SUPPORT: Final = (
     "PyTorch physics and Lean-4 checks for",
     "proteins, ligands, RNA, and ensembles.",
 )
-FOOTER_META: Final = "v0.17  \u00b7  PyTorch  \u00b7  OpenMM  \u00b7  C++17  \u00b7  MCP"
-CALLOUT_TOP: Final = ("2PTC interface", "Sc 0.77  \u00b7  \u0394G \u221224.9 REU")
-CALLOUT_BOT: Final = ("Lean-4 + SHA-256", "L-chiral 1.00  \u00b7  bond 0.04 \u00c5")
+FOOTER_META: Final = "v0.17.1  \u00b7  PyTorch  \u00b7  OpenMM  \u00b7  C++17  \u00b7  MCP"
+CALLOUT_TOP: Final = ("2PTC interface", "Sc 0.766  \u00b7  \u0394G \u221224.9 REU")
+CALLOUT_BOT: Final = ("Lean-4 + Ed25519", "68 proofs  \u00b7  20 live checks")
 
 # Verified interior studio-paper window coordinates (x, y) in 1024x1024 demotic-sculpture.png:
 # (1) open window inside the lower-left cobalt ribbon loop, (2) narrow gap at lower-right rim.

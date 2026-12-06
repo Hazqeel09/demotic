@@ -6,18 +6,18 @@ Every package in `src/demotic/` is assigned an explicit layer rank in `demotic.t
 
 | Layer | Packages | Role |
 |---|---|---|
-| 0 | `types` | Units (`EnergyValue`), `DemoticError` hierarchy, `PACKAGE_LAYERS` |
-| 1 | `core`, `native`, `theorems` | `Pose`, `PoseBatch`, I/O, `MethodProvenance`, HMAC/SHA-256 `crypto`, C++17+OpenMP geometry, 56 vendored Lean 4 (`v4.34.1`) theorem families + live kernel-checked `DemoticInvariants.lean` |
+| 0 | `types`, `_version` | Units (`EnergyValue`), `DemoticError` + `EpistemicTypeError` hierarchy, `MethodFidelity`, `ValidationScope`, `PACKAGE_LAYERS`, single-source `__version__` |
+| 1 | `core`, `native`, `theorems` | `Pose`, `PoseBatch`, bounded I/O, `MethodProvenance` + `Evidence[T]` epistemic lattice + `DemoticReport`, RFC 8032 Ed25519 DSSE + domain-separated HMAC `crypto`, C++17+OpenMP geometry, 68 vendored Lean 4 (`v4.34.1`) theorem families + 20 live kernel-checked invariants (`DemoticInvariants.lean`) |
 | 2 | `scoring` | Rosetta `beta2016` (`tmol`), OpenMM AMBER, pluggable MLIPs (`HyFFBackend`, `ASEMLIPBackend`, float64 `AnalyticalNonbondedBackend`), differentiable restraints |
 | 3 | `selectors` | Composable residue/epitope boolean selector algebra |
 | 4 | `movers` | `PackRotamersMover`, `MutateResidueMover`, `FastRelaxMover`, `OpenMMRelaxMover`, `DifferentiableOptimizeMover`, `MonteCarloMover` |
-| 5 | `analysis`, `steer` | Connolly $S_c$, void packing, BUNS/dBUNS, Debye-Huckel + 2-body Ponder/AMOEBA Thole + Manning electrostatics, confidence, SE(3) POCS kinematics |
-| 60 | `ligand`, `dynamics`, `design`, `landscape`, `validation` | Small molecules, implicit/explicit MD, antibody/HLA/TME/CellGemma co-design, Boltzmann ensembles, calibration bench, mixture-capital e-process guard, PoseBusters/RNA/Ion multimodal eval, pure funnel math |
+| 5 | `analysis`, `steer` | Connolly $S_c$ + certified coordinate-perturbation intervals (`certify_sc_interval`), `compute_void_packing_score`, BUNS/dBUNS, disulfide-aware Debye-Huckel + 2-body Ponder/AMOEBA Thole + Manning electrostatics, confidence, SE(3) POCS kinematics |
+| 60 | `ligand`, `dynamics`, `design`, `landscape`, `validation` | Small molecules, implicit/explicit MD (unrestrained production + short-probe honesty), antibody/HLA/TME/CellGemma co-design (with mandatory baselines), Boltzmann ensembles, calibration bench, mixture-capital e-process guard, RFC 6962 `MerkleExposureLedger`, PoseBusters/RNA/Ion multimodal eval, pure funnel math |
 | 61 | `dbtl`, `planning`, `predict` | DBTL ledger & active learning, BindCraft presets, design spec audit/repair, VoI next-action planner, designability-first campaign compiler, structure predictors |
 | 62 | `diagnostics` | `DesignDoctor`, causal counterfactuals, `mintfig` + `seal_publication_figure`, manuscript claim audit, certified ranking, portfolio selection |
 | 63 | `pipeline` | `OrthogonalPhysicsSelector`, `PhysicsPortfolioRefiner`, `CoDesignCampaign`, `CampaignRunner` + `ResourceBudget`, RO-Crate reproduction packages |
 | 64 | `interop` | ARAH `dc5a2b5`-pinned `arah-recipe-v1`, 14 SHA-256 Domain Oracles, `CachedFeatureDonor`, proven claim bundles |
-| 70 | `agent`, `cli` | `AgentWorkspace` (sandboxed, atomic, SHA-256 verified), 98-tool strict-Pydantic `AgentToolbox`, `DemoticMCPServer` (JSON-RPC 2.0 stdio), 60 CLI commands |
+| 70 | `agent`, `cli`, `__main__` | `AgentWorkspace` (sandboxed, atomic, hash-chained ledger), 98-tool strict-Pydantic `AgentToolbox`, `DemoticMCPServer` (sandboxed by default, JSON-RPC 2.0 stdio), 60 CLI commands (`python -m demotic`) |
 
 ## 2. Self-Certifying Glass-Box Method Provenance (`demotic.core.evidence`)
 
@@ -30,16 +30,17 @@ Demotic applies its own epistemic rules to itself via `METHOD_PROVENANCE_REGISTR
 
 ## 3. Lean 4 (`v4.34.1`) Proof-Carrying Certificates & Live Kernel Verification (`demotic.theorems`)
 
-Demotic separates two explicit provenance tiers for formal verification:
+Demotic separates two explicit provenance tiers for formal verification and binds every emitted `TheoremCertificate` via `certificate_content_sha256` + anti-proof-laundering (`tag_certificate_input_epistemics`):
 
-1. **Vendored Mathlib-based theorem library (`src/demotic/theorems/lean_proofs/`)**: All 56 upstream theorem family files (`351` `theorem` + `139` `lemma` = `490` declarations, `0` `sorry`/`admit`/`axiom`/`native_decide`/`unsafe`, upstream toolchain `leanprover/lean4:v4.34.1`, plus vendored `Formal/Stats/Divergence.lean`, `lean-toolchain`, `lakefile.toml`, `lake-manifest.json`). Integrity is verified against `src/demotic/theorems/lean_manifest.json` whose SHA-256 digest is pinned inside `demotic.theorems.base.LEAN_MANIFEST_SHA256`.
-2. **Live local Lean 4.34.1 kernel-checked invariants (`src/demotic/theorems/lean_proofs/DemoticInvariants.lean`)**: 15 standalone zero-dependency theorems covering Demotic's exact e-process supermartingale validity, Boltzmann uniformity at $T=T_0$, Kish ESS bounds, FWER draw scaling, tie-midrank conservation, and clone-invariant copula bounds. Verified directly by running the Lean 4 kernel via `dm.verify_local_lean_invariants()`.
+1. **Vendored Mathlib-based theorem library (`src/demotic/theorems/lean_proofs/`)**: All 68 upstream theorem family files (`411` `theorem` + `146` `lemma` = `557` declarations, `0` `sorry`/`admit`/`axiom`/`native_decide`/`unsafe`/`decide +native`/`opaque`/`import Lean`/`@[extern]`, upstream toolchain `leanprover/lean4:v4.34.1`, plus vendored `Formal/Stats/Divergence.lean`, `lean-toolchain`, `lakefile.toml`, `lake-manifest.json`). Integrity is verified against `src/demotic/theorems/lean_manifest.json` whose SHA-256 digest is pinned inside `demotic.theorems.base.LEAN_MANIFEST_SHA256`.
+2. **Live local Lean 4.34.1 kernel-checked invariants (`src/demotic/theorems/lean_proofs/DemoticInvariants.lean`)**: 20 standalone zero-dependency theorems covering Demotic's exact e-process supermartingale validity, Boltzmann uniformity at $T=T_0$, Kish ESS bounds, FWER draw scaling, tie-midrank conservation, clone-invariant copula bounds, surrogate paradox bounds, information ceilings, bivalent avidity hook optimum, and Merkle/e-BH/Potts gauge invariants. Verified directly by running the Lean 4.34.1 kernel plus `#print axioms` (`['Quot.sound', 'propext']`) via `dm.verify_local_lean_invariants()`.
 
-## 4. Integrity & Authentication Model (`demotic.core.crypto`)
+## 4. Tri-State Integrity & Cryptographic Attestation Model (`demotic.core.crypto`)
 
-Artifacts (`mintfig`, `repro`, `interop/bundle`) explicitly distinguish:
-- **`integrity_only_unkeyed_sha256`** (default when no `DEMOTIC_SIGNING_KEY` is provided): detects accidental corruption and drift, not adversarial re-hashing by an attacker with write access.
-- **`authenticated_hmac_sha256`** (when `signing_key` or `DEMOTIC_SIGNING_KEY` is supplied): verifies constant-time keyed HMAC-SHA256 tags and rejects forged re-hashed artifacts.
+Artifacts (`mintfig`, `repro`, `interop/bundle`, `MerkleExposureLedger`) emit an explicit tri-state `VerificationStatus` (`attested | integrity_only | failed`):
+- **`integrity_only`** (`integrity_only_unkeyed_sha256`): detects accidental corruption and drift, not adversarial re-hashing by an attacker with write access.
+- **`attested`** (`attested_ed25519` or `authenticated_hmac_sha256`): either asymmetric RFC 8032 Ed25519 inside a DSSE PAE + in-toto v1 envelope (public-key verifiable without sharing secrets) or constant-time mandatory domain-separated HMAC-SHA256 (per-artifact domain separation prevents cross-artifact tag replay; empty `DEMOTIC_SIGNING_KEY=""` fails closed).
+- **`failed`**: any hash mismatch, invalid signature, missing mandatory field (`ro_crate_sha256`, `ledger_head_sha256`), or injected extra file anywhere in the artifact directory.
 
 Verify integrity at any time with:
 
