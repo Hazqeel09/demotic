@@ -1547,7 +1547,7 @@ def _resolve_metric_unit_for_claim(claim_key: str, matched_path: str) -> tuple[s
             return spec.unit, spec.name
     k_low = leaf.lower()
     if k_low in _BOUNDED_SCORE_KEYS or claim_key.lower() in _BOUNDED_SCORE_KEYS:
-        return "score", k_low
+        return "fraction_0_1", k_low
     if (
         k_low in _PERCENT_SCORE_KEYS
         or claim_key.lower() in _PERCENT_SCORE_KEYS
@@ -1656,7 +1656,7 @@ def audit_manuscript_claims(
             return float(abs_tol) + float(rel_tol) * abs(val), "explicit_abs+rel"
         if claim_key is not None and matched_path is not None:
             unit, mlabel = _resolve_metric_unit_for_claim(claim_key, matched_path)
-            if unit == "score" and abs(val) <= 1.0 + 1e-9:
+            if unit in ("fraction_0_1", "score") and abs(val) <= 1.0 + 1e-9:
                 return float(bounded_score_abs_tol), f"bounded_score:{mlabel}"
             if unit == "percent":
                 if abs(val) <= 1.0 + 1e-9:

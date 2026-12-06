@@ -62,6 +62,7 @@ from demotic.theorems import (
     certify_smc_steering,
     certify_wyman_ph_switch,
 )
+from demotic.theorems.base import check_int
 
 AuditVerdict = TheoremVerdict | Literal["insufficient_evidence"]
 
@@ -131,6 +132,8 @@ class ProofCarryingAuditReport(DemoticReport):
     causal_stratum: CausalStratum = "ready_to_advance"
     n_families_total: int = 0
     n_families_exercised: int = 0
+    min_families_exercised: int = 2
+    coverage_fraction: float = 0.0
     families_exercised: tuple[str, ...] = ()
     families_skipped: tuple[str, ...] = ()
     do_not_do: tuple[str, ...] = ()
@@ -148,7 +151,8 @@ class ProofCarryingAuditReport(DemoticReport):
             f"- **Overall Verdict:** `{self.verdict.upper()}` (`certified={self.certified}`)",
             f"- **Causal Stratum:** `{self.causal_stratum.upper()}`",
             f"- **Theorem Coverage:** `{self.n_families_exercised}` of `{self.n_families_total}` families exercised "
-            f"(`{len(self.families_skipped)}` skipped for want of inputs) | "
+            f"(`{100.0 * self.coverage_fraction:.1f}%`, min required=`{self.min_families_exercised}`, "
+            f"`{len(self.families_skipped)}` skipped for want of inputs) | "
             f"**Certificates:** `{self.n_certificates}` | **Blockers:** `{self.n_blockers}`",
             f"- **Summary:** {self.summary}",
             f"- **Recommended Next Tool:** `{self.next_tool_call.get('tool')}` — {self.next_tool_call.get('reason')}",
@@ -378,6 +382,8 @@ def proof_carrying_audit(
     observed_drmsd_A: float | None = None,
     observed_rmsd_A: float | None = None,
     n_atoms: int | None = None,
+    # 23. Coverage gate: minimum distinct theorem families required before advancing
+    min_families_exercised: int = 2,
 ) -> ProofCarryingAuditReport:
     """Run all applicable machine-checked Lean-4 theorem certificates and physical guards in one call.
 
@@ -385,9 +391,13 @@ def proof_carrying_audit(
     checks may be provided; every populated domain executes its exact kernel-checked bound and
     contributes to the global verdict lattice (``impossible > refused > warning >
     insufficient_evidence > certified``), causal stratum, ``do_not_do`` vetoes, and schema-valid
-    ``next_tool_call``. Never certifies the empty certificate set: when ``n_certificates == 0`` and
-    no blockers fired, returns ``verdict="insufficient_evidence"`` and ``certified=False``.
+    ``next_tool_call``. Never certifies an under-covered audit: requires at least
+    ``min_families_exercised`` (default ``2``) distinct passing theorem families with zero blockers
+    before returning ``certified=True`` and ``causal_stratum="ready_to_advance"``.
     """
+    min_fam = check_int(
+        "min_families_exercised", min_families_exercised, low=1, high=len(THEOREM_REGISTRY)
+    )
     if interface is not None:
         ref_pose = complex_pose if complex_pose is not None else target_pose
         side_a, side_b = split_interface_chains(interface, pose=ref_pose)
@@ -892,8 +902,12 @@ def proof_carrying_audit(
     exercised_ids = tuple(sorted({c.theorem_id for c in certs.values()}))
     skipped_ids = tuple(sorted(set(THEOREM_REGISTRY.keys()) - set(exercised_ids)))
     n_families_exercised = len(exercised_ids)
+    coverage_fraction = (
+        round(n_families_exercised / n_families_total, 6) if n_families_total > 0 else 0.0
+    )
+    meets_coverage = n_families_exercised >= min_fam
 
-    worst_verdict: AuditVerdict = "certified" if certs else "insufficient_evidence"
+    worst_verdict: AuditVerdict = "certified" if meets_coverage else "insufficient_evidence"
     for cert in certs.values():
         if _VERDICT_RANK[cert.verdict] > _VERDICT_RANK[worst_verdict]:
             worst_verdict = cert.verdict
@@ -901,7 +915,12 @@ def proof_carrying_audit(
         if _VERDICT_RANK[blk.severity] > _VERDICT_RANK[worst_verdict]:
             worst_verdict = blk.severity
 
-    worst_stratum: CausalStratum = "ready_to_advance" if certs else "insufficient_evidence"
+    if meets_coverage:
+        worst_stratum: CausalStratum = "ready_to_advance"
+    elif n_families_exercised > 0:
+        worst_stratum = "actionable_optimization"
+    else:
+        worst_stratum = "insufficient_evidence"
     for blk in blockers:
         if _STRATUM_RANK[blk.causal_stratum] > _STRATUM_RANK[worst_stratum]:
             worst_stratum = blk.causal_stratum
@@ -911,6 +930,23 @@ def proof_carrying_audit(
         v = _veto_for_blocker(blk.source, blk.severity)
         if v is not None and v not in vetoes:
             vetoes.append(v)
+
+    def _suggest_missing_inputs() -> list[str]:
+        candidates: list[tuple[str, list[str]]] = [
+            ("fwer_draws", ["n_designs", "sigma_w", "threshold_margin"]),
+            ("portfolio_correlation", ["p_hit", "portfolio_correlation_rho", "portfolio_k"]),
+            ("goodhart_risk", ["proxy_error_std", "selection_fraction"]),
+            ("spherical_separation", ["required_epitope", "forbidden_patches"]),
+            ("sample_complexity", ["n_observed_negatives"]),
+            ("reliability_and_evalue", ["single_draw_icc", "observed_replicates"]),
+        ]
+        missing: list[str] = []
+        for cert_key, fields in candidates:
+            if cert_key not in certs:
+                missing.extend(fields)
+            if len(missing) >= 6:
+                break
+        return missing[:6]
 
     next_call: dict[str, object]
     if blockers:
@@ -922,25 +958,32 @@ def proof_carrying_audit(
             "blocker": top.source,
             "reason": top.actionable_fix,
         }
-    elif not certs:
-        # Never tell an agent to advance when zero theorem certificates were evaluated!
-        missing_hint = (
-            "Zero theorem families were exercised (only structural glycan/spec guard(s) ran). "
-            "Supply at least one quantitative theorem domain — e.g. `(n_designs, sigma_w, "
-            "threshold_margin)` for FWER draw complexity, `(p_hit, portfolio_correlation_rho, "
-            "portfolio_k)` for portfolio saturation, `(proxy_error_std, selection_fraction)` for "
-            "Goodhart drift, or `required_epitope` + `forbidden_patches` for spherical separation."
-        )
+    elif not meets_coverage:
+        missing_inputs = _suggest_missing_inputs()
+        if n_families_exercised == 0:
+            missing_hint = (
+                "Zero theorem families were exercised (only structural glycan/spec guard(s) ran). "
+                f"Supply at least {min_fam} quantitative theorem domain(s) — e.g. `(n_designs, "
+                "sigma_w, threshold_margin)` for FWER draw complexity, `(p_hit, "
+                "portfolio_correlation_rho, portfolio_k)` for portfolio saturation, "
+                "`(proxy_error_std, selection_fraction)` for Goodhart drift, or "
+                "`required_epitope` + `forbidden_patches` for spherical separation."
+            )
+            blocker_key = "zero_theorem_certificates_exercised"
+        else:
+            missing_hint = (
+                f"Only {n_families_exercised} of {n_families_total} theorem families exercised "
+                f"({100.0 * coverage_fraction:.1f}%, below min_families_exercised={min_fam}). "
+                f"Supply additional orthogonal theorem inputs ({', '.join(missing_inputs)}) "
+                "before advancing, or pass min_families_exercised explicitly for a scoped check."
+            )
+            blocker_key = "insufficient_theorem_coverage"
         next_call = {
             "tool": "proof_carrying_audit",
             "priority": "insufficient_evidence",
-            "causal_stratum": "insufficient_evidence",
-            "blocker": "zero_theorem_certificates_exercised",
-            "missing_highest_value_inputs": [
-                "n_designs",
-                "sigma_w",
-                "threshold_margin",
-            ],
+            "causal_stratum": worst_stratum,
+            "blocker": blocker_key,
+            "missing_highest_value_inputs": missing_inputs,
             "reason": missing_hint,
         }
     else:
@@ -951,25 +994,27 @@ def proof_carrying_audit(
             "blocker": None,
             "reason": (
                 f"All {n_families_exercised} exercised machine-checked theorem family(ies) "
-                "and physical guards passed with zero blockers; safe to advance campaign."
+                f"(>= min_families_exercised={min_fam}) and physical guards passed with zero "
+                "blockers; safe to advance campaign."
             ),
         }
 
-    is_certified = bool(certs) and worst_verdict == "certified" and len(blockers) == 0
+    is_certified = meets_coverage and worst_verdict == "certified" and len(blockers) == 0
     coverage_prefix = (
         f"{n_families_exercised} of {n_families_total} theorem families exercised "
-        f"({len(skipped_ids)} skipped for want of inputs)"
+        f"({100.0 * coverage_fraction:.1f}%, min={min_fam}, {len(skipped_ids)} skipped for want of inputs)"
     )
     if is_certified:
         summary = (
             f"CERTIFIED ({coverage_prefix}): all {len(certs)} machine-checked theorem "
             "certificate(s) and physical guards passed with zero blockers."
         )
-    elif not certs and not blockers:
+    elif not meets_coverage and not blockers:
         summary = (
-            f"INSUFFICIENT_EVIDENCE ({coverage_prefix}): physical guards checked with 0 blockers, "
-            "but 0 theorem certificates were evaluated — cannot certify or advance without "
-            "quantitative theorem inputs (e.g. n_designs/sigma_w/threshold_margin)."
+            f"INSUFFICIENT_EVIDENCE [{worst_stratum}] ({coverage_prefix}): physical guards and "
+            f"{n_families_exercised} theorem family(ies) checked with 0 blockers, but coverage is "
+            f"below min_families_exercised={min_fam} — cannot certify or advance without "
+            "additional orthogonal theorem evidence."
         )
     else:
         summary = (
@@ -988,6 +1033,8 @@ def proof_carrying_audit(
         "n_certificates": len(certs),
         "n_families_exercised": n_families_exercised,
         "n_families_total": n_families_total,
+        "min_families_exercised": min_fam,
+        "coverage_fraction": coverage_fraction,
         "certificate_ids": sorted(certs.keys()),
         "geometry_source": geometry_source,
     }
@@ -998,6 +1045,8 @@ def proof_carrying_audit(
             "n_certificates": len(certs),
             "n_families_exercised": n_families_exercised,
             "n_families_total": n_families_total,
+            "min_families_exercised": min_fam,
+            "coverage_fraction": coverage_fraction,
             "n_blockers": len(blockers),
             "verdict": worst_verdict,
             "causal_stratum": worst_stratum,
@@ -1015,6 +1064,8 @@ def proof_carrying_audit(
         causal_stratum=worst_stratum,
         n_families_total=n_families_total,
         n_families_exercised=n_families_exercised,
+        min_families_exercised=min_fam,
+        coverage_fraction=coverage_fraction,
         families_exercised=exercised_ids,
         families_skipped=skipped_ids,
         do_not_do=tuple(vetoes),

@@ -1494,6 +1494,15 @@ class ProofCarryingAuditInput(_StrictToolInput):
         default=None,
         description="2D minimization Pareto front to check linear-scalarization blindness.",
     )
+    min_families_exercised: int = Field(
+        default=2,
+        ge=1,
+        le=68,
+        description=(
+            "Minimum distinct Lean-4 theorem families required before reporting certified=True "
+            "and causal_stratum='ready_to_advance' (default 2 to prevent single-axis sign-off)."
+        ),
+    )
 
 
 class CheckGlycanShieldInput(_StrictToolInput):
@@ -5673,6 +5682,7 @@ class AgentToolbox:
             conformal_weights=inp.conformal_weights,
             consensus_member_probs=inp.consensus_member_probs,
             pareto_front_2d=inp.pareto_front_2d,
+            min_families_exercised=inp.min_families_exercised,
         )
         next_t = str(rep.next_tool_call.get("tool", "guided_triage"))
         guard_list = [f"DO NOT: {v}" for v in rep.do_not_do[:3]]

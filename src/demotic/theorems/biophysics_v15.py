@@ -31,23 +31,48 @@ from .base import (
 
 def certify_pocs_projection(
     *,
-    cos_friedrichs_angle: RationalLike = Fraction(3, 5),
-    n_steps: int = 16,
-    relaxation_omega: RationalLike = Fraction(1, 1),
+    cos_friedrichs_angle: RationalLike | None = None,
+    n_steps: int | None = None,
+    relaxation_omega: RationalLike | None = None,
     x_before: Sequence[RationalLike] | None = None,
     x_projected: Sequence[RationalLike] | None = None,
     feasible_ref: Sequence[RationalLike] | None = None,
-    target_contraction: RationalLike = Fraction(1, 100),
+    target_contraction: RationalLike | None = None,
 ) -> TheoremCertificate:
     """Certify POCS Fejer monotonicity, Friedrichs contraction c^(2k), and relaxation omega*(2-omega)."""
-    c = to_fraction("cos_friedrichs_angle", cos_friedrichs_angle)
+    if all(
+        v is None
+        for v in (
+            cos_friedrichs_angle,
+            n_steps,
+            relaxation_omega,
+            x_before,
+            x_projected,
+            feasible_ref,
+            target_contraction,
+        )
+    ):
+        raise ValueError(
+            "certify_pocs_projection requires at least one explicit parameter "
+            "(cos_friedrichs_angle, n_steps, relaxation_omega, target_contraction, "
+            "or x_before+x_projected+feasible_ref); refusing to certify bare library defaults."
+        )
+    fejer_args = (x_before, x_projected, feasible_ref)
+    if any(v is not None for v in fejer_args) and not all(v is not None for v in fejer_args):
+        raise ValueError(
+            "Fejer monotonicity check requires all three of (x_before, x_projected, feasible_ref)."
+        )
+    c_raw: RationalLike = Fraction(3, 5) if cos_friedrichs_angle is None else cos_friedrichs_angle
+    c = to_fraction("cos_friedrichs_angle", c_raw)
     if not (Fraction(0) <= c < Fraction(1)):
-        raise ValueError(f"cos_friedrichs_angle must lie in [0, 1), got {cos_friedrichs_angle}.")
-    k = check_int("n_steps", n_steps, low=0)
-    w = to_fraction("relaxation_omega", relaxation_omega)
+        raise ValueError(f"cos_friedrichs_angle must lie in [0, 1), got {c_raw}.")
+    k = check_int("n_steps", 16 if n_steps is None else n_steps, low=0)
+    w_raw: RationalLike = Fraction(1, 1) if relaxation_omega is None else relaxation_omega
+    w = to_fraction("relaxation_omega", w_raw)
     if not (Fraction(0) < w < Fraction(2)):
-        raise ValueError(f"relaxation_omega must lie strictly in (0, 2), got {relaxation_omega}.")
-    targ = to_fraction("target_contraction", target_contraction)
+        raise ValueError(f"relaxation_omega must lie strictly in (0, 2), got {w_raw}.")
+    targ_raw: RationalLike = Fraction(1, 100) if target_contraction is None else target_contraction
+    targ = to_fraction("target_contraction", targ_raw)
     if targ <= 0:
         raise ValueError("target_contraction must be > 0.")
 
@@ -202,33 +227,62 @@ def certify_symplectic_md(
 
 def certify_glycan_shield_lean(
     *,
-    atom_radius_A: RationalLike = Fraction(17, 10),
-    probe_radius_A: RationalLike = Fraction(14, 10),
-    cone_half_angle_deg: float = 55.0,
-    total_surface_area_A2: RationalLike = Fraction(1000, 1),
-    glycan_patch_areas_A2: Sequence[RationalLike] = (),
+    atom_radius_A: RationalLike | None = None,
+    probe_radius_A: RationalLike | None = None,
+    cone_half_angle_deg: float | None = None,
+    total_surface_area_A2: RationalLike | None = None,
+    glycan_patch_areas_A2: Sequence[RationalLike] | None = None,
     cleft_center_dist_A: RationalLike | None = None,
     cleft_r1_A: RationalLike | None = None,
     cleft_r2_A: RationalLike | None = None,
 ) -> TheoremCertificate:
     """Certify Lee-Richards probe inflation, glycan solid-angle fraction, unshielded area floor, and cleft access."""
-    ra = to_fraction("atom_radius_A", atom_radius_A)
-    rp = to_fraction("probe_radius_A", probe_radius_A)
+    if all(
+        v is None
+        for v in (
+            atom_radius_A,
+            probe_radius_A,
+            cone_half_angle_deg,
+            total_surface_area_A2,
+            glycan_patch_areas_A2,
+            cleft_center_dist_A,
+            cleft_r1_A,
+            cleft_r2_A,
+        )
+    ):
+        raise ValueError(
+            "certify_glycan_shield_lean requires at least one explicit parameter "
+            "(total_surface_area_A2, glycan_patch_areas_A2, atom_radius_A, probe_radius_A, "
+            "cone_half_angle_deg, or cleft geometry); refusing to certify bare library defaults."
+        )
+    cleft_args = (cleft_center_dist_A, cleft_r1_A, cleft_r2_A)
+    if any(v is not None for v in cleft_args) and not all(v is not None for v in cleft_args):
+        raise ValueError(
+            "Cleft probe accessibility check requires all three of "
+            "(cleft_center_dist_A, cleft_r1_A, cleft_r2_A)."
+        )
+    ra = to_fraction("atom_radius_A", Fraction(17, 10) if atom_radius_A is None else atom_radius_A)
+    rp = to_fraction(
+        "probe_radius_A", Fraction(14, 10) if probe_radius_A is None else probe_radius_A
+    )
     if ra <= 0 or rp <= 0:
         raise ValueError("atom_radius_A and probe_radius_A must be > 0.")
     alpha_deg = check_finite_float(
         "cone_half_angle_deg",
-        cone_half_angle_deg,
+        55.0 if cone_half_angle_deg is None else cone_half_angle_deg,
         low=0.0,
         high=180.0,
         strict_low=True,
         strict_high=True,
     )
     alpha_rad = math.radians(alpha_deg)
-    a_tot = to_fraction("total_surface_area_A2", total_surface_area_A2)
+    a_tot = to_fraction(
+        "total_surface_area_A2",
+        Fraction(1000, 1) if total_surface_area_A2 is None else total_surface_area_A2,
+    )
     if a_tot <= 0:
         raise ValueError("total_surface_area_A2 must be > 0.")
-    patches = [to_fraction("glycan_patch_area", p) for p in glycan_patch_areas_A2]
+    patches = [to_fraction("glycan_patch_area", p) for p in (glycan_patch_areas_A2 or ())]
     if any(p < 0 for p in patches):
         raise ValueError("glycan_patch_areas_A2 entries must be >= 0.")
 
@@ -302,18 +356,48 @@ def certify_enzyme_bioavailability(
     substrate_conc: RationalLike | None = None,
     km_conc: RationalLike | None = None,
     inhibition_mode: str = "competitive",
-    fa: RationalLike = Fraction(4, 5),
-    fg: RationalLike = Fraction(9, 10),
+    fa: RationalLike | None = None,
+    fg: RationalLike | None = None,
     qh_L_per_h: RationalLike | None = None,
     fu: RationalLike | None = None,
     cl_int_L_per_h: RationalLike | None = None,
     hepatic_extraction_eh: RationalLike | None = None,
-    min_oral_f: RationalLike = Fraction(1, 5),
+    min_oral_f: RationalLike | None = None,
 ) -> TheoremCertificate:
     """Certify exact Cheng-Prusoff IC50-Ki conversion, hepatic extraction E_H, and oral bioavailability F."""
-    f_a = to_fraction("fa", fa)
-    f_g = to_fraction("fg", fg)
-    f_min = to_fraction("min_oral_f", min_oral_f)
+    if all(
+        v is None
+        for v in (
+            ki_nM,
+            substrate_conc,
+            km_conc,
+            fa,
+            fg,
+            qh_L_per_h,
+            fu,
+            cl_int_L_per_h,
+            hepatic_extraction_eh,
+            min_oral_f,
+        )
+    ):
+        raise ValueError(
+            "certify_enzyme_bioavailability requires at least one explicit physical parameter "
+            "(ki_nM+substrate_conc+km_conc, fa, fg, hepatic_extraction_eh, "
+            "qh_L_per_h+fu+cl_int_L_per_h, or min_oral_f); refusing to certify bare library defaults."
+        )
+    cp_args = (ki_nM, substrate_conc, km_conc)
+    if any(v is not None for v in cp_args) and not all(v is not None for v in cp_args):
+        raise ValueError(
+            "Cheng-Prusoff IC50-Ki conversion requires all three of (ki_nM, substrate_conc, km_conc)."
+        )
+    cl_args = (qh_L_per_h, fu, cl_int_L_per_h)
+    if any(v is not None for v in cl_args) and not all(v is not None for v in cl_args):
+        raise ValueError(
+            "Well-stirred hepatic extraction requires all three of (qh_L_per_h, fu, cl_int_L_per_h)."
+        )
+    f_a = to_fraction("fa", Fraction(4, 5) if fa is None else fa)
+    f_g = to_fraction("fg", Fraction(9, 10) if fg is None else fg)
+    f_min = to_fraction("min_oral_f", Fraction(1, 5) if min_oral_f is None else min_oral_f)
     if not (0 <= f_a <= 1 and 0 <= f_g <= 1 and 0 <= f_min <= 1):
         raise ValueError("fa, fg, and min_oral_f must lie in [0, 1].")
 
@@ -564,24 +648,64 @@ def certify_loop_entropy(
 
 def certify_debye_huckel(
     *,
-    ionic_strength_M: float = 0.15,
-    debye_const_A_sqrtM: float = 3.04,
-    cutoff_r_A: float = 12.0,
-    max_abs_charge_prod: float = 1.0,
-    dielectric_eff: float = 16.0,
-    coulomb_const_kcal_A: float = 332.0637,
-    bjerrum_length_A: RationalLike = Fraction(71, 10),
+    ionic_strength_M: float | None = None,
+    debye_const_A_sqrtM: float | None = None,
+    cutoff_r_A: float | None = None,
+    max_abs_charge_prod: float | None = None,
+    dielectric_eff: float | None = None,
+    coulomb_const_kcal_A: float | None = None,
+    bjerrum_length_A: RationalLike | None = None,
     charge_spacing_A: RationalLike | None = None,
-    max_cutoff_tail: float = 0.25,
+    max_cutoff_tail: float | None = None,
 ) -> TheoremCertificate:
     """Certify Debye screening length, physical Yukawa cutoff energy tail (kcal/mol), and Manning condensation."""
-    ion = check_finite_float("ionic_strength_M", ionic_strength_M, low=1e-6)
-    c_deb = check_finite_float("debye_const_A_sqrtM", debye_const_A_sqrtM, low=1e-6)
-    r_cut = check_finite_float("cutoff_r_A", cutoff_r_A, low=1e-3)
-    q_abs = check_finite_float("max_abs_charge_prod", max_abs_charge_prod, low=0.0)
-    eps_eff = check_finite_float("dielectric_eff", dielectric_eff, low=1e-6)
-    k_coul = check_finite_float("coulomb_const_kcal_A", coulomb_const_kcal_A, low=1e-6)
-    tail_lim = check_finite_float("max_cutoff_tail", max_cutoff_tail, low=1e-9)
+    # Refuse zero-argument calls uniformly across all 64 theorem certifiers rather than relying
+    # on incidental default parameter combinations (e.g. r_cut=12 A producing verdict='warning').
+    if all(
+        v is None
+        for v in (
+            ionic_strength_M,
+            debye_const_A_sqrtM,
+            cutoff_r_A,
+            max_abs_charge_prod,
+            dielectric_eff,
+            coulomb_const_kcal_A,
+            bjerrum_length_A,
+            charge_spacing_A,
+            max_cutoff_tail,
+        )
+    ):
+        raise ValueError(
+            "certify_debye_huckel requires at least one explicit physical parameter "
+            "(ionic_strength_M, cutoff_r_A, dielectric_eff, charge_spacing_A, etc.); "
+            "refusing to evaluate bare library defaults."
+        )
+    ion = check_finite_float(
+        "ionic_strength_M", 0.15 if ionic_strength_M is None else ionic_strength_M, low=1e-6
+    )
+    c_deb = check_finite_float(
+        "debye_const_A_sqrtM",
+        3.04 if debye_const_A_sqrtM is None else debye_const_A_sqrtM,
+        low=1e-6,
+    )
+    r_cut = check_finite_float("cutoff_r_A", 12.0 if cutoff_r_A is None else cutoff_r_A, low=1e-3)
+    q_abs = check_finite_float(
+        "max_abs_charge_prod",
+        1.0 if max_abs_charge_prod is None else max_abs_charge_prod,
+        low=0.0,
+    )
+    eps_eff = check_finite_float(
+        "dielectric_eff", 16.0 if dielectric_eff is None else dielectric_eff, low=1e-6
+    )
+    k_coul = check_finite_float(
+        "coulomb_const_kcal_A",
+        332.0637 if coulomb_const_kcal_A is None else coulomb_const_kcal_A,
+        low=1e-6,
+    )
+    tail_lim = check_finite_float(
+        "max_cutoff_tail", 0.25 if max_cutoff_tail is None else max_cutoff_tail, low=1e-9
+    )
+    bjerrum_eff: RationalLike = Fraction(71, 10) if bjerrum_length_A is None else bjerrum_length_A
 
     lambda_d = c_deb / math.sqrt(ion)
     kappa = 1.0 / lambda_d  # inverse Debye screening length (A^-1)
@@ -603,7 +727,7 @@ def certify_debye_huckel(
 
     exact_rat: str | None = None
     if charge_spacing_A is not None:
-        lb = to_fraction("bjerrum_length_A", bjerrum_length_A)
+        lb = to_fraction("bjerrum_length_A", bjerrum_eff)
         b = to_fraction("charge_spacing_A", charge_spacing_A)
         if lb <= 0 or b <= 0:
             raise ValueError("bjerrum_length_A and charge_spacing_A must be > 0.")

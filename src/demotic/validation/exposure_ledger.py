@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from fractions import Fraction
 from pathlib import Path
+from typing import Literal
 
 from demotic.core.crypto import (
     VerificationStatus,
@@ -482,6 +483,7 @@ class MerkleExposureLedger:
 
     @property
     def last_sth_root_sha256(self) -> str:
+        """Read-only SHA-256 hex digest of the latest emitted SignedTreeHead (empty string before first STH)."""
         return self._last_sth_root
 
     def panel_exposure_count(self, panel_name: str) -> int:
@@ -640,18 +642,28 @@ class MerkleExposureLedger:
             audit_path=tuple(h.hex() for h in path),
         )
 
-    def consistency_proof(self, old_size: int) -> MerkleConsistencyProof:
-        """Generate an RFC 6962 consistency proof from prior ``old_size`` to current ``self.size``."""
-        m = check_int("old_size", old_size, low=0, high=self.size)
-        old_root = _merkle_tree_hash(self._leaf_hashes[:m]).hex()
-        new_root = self.root_sha256
-        if m == 0 or m == self.size:
+    def consistency_proof(
+        self,
+        old_size: int,
+        new_size: int | None = None,
+    ) -> MerkleConsistencyProof:
+        """Generate an RFC 6962 §2.1.2 append-only consistency proof from ``old_size`` to ``new_size`` (default ``self.size``)."""
+        n = (
+            self.size
+            if new_size is None
+            else check_int("new_size", new_size, low=0, high=self.size)
+        )
+        m = check_int("old_size", old_size, low=0, high=n)
+        prefix = self._leaf_hashes[:n]
+        old_root = _merkle_tree_hash(prefix[:m]).hex()
+        new_root = _merkle_tree_hash(prefix).hex()
+        if m == 0 or m == n:
             path_bytes: list[bytes] = []
         else:
-            path_bytes = _merkle_consistency_subproof(m, self._leaf_hashes, True)
+            path_bytes = _merkle_consistency_subproof(m, prefix, True)
         return MerkleConsistencyProof(
             old_size=m,
-            new_size=self.size,
+            new_size=n,
             old_root_sha256=old_root,
             new_root_sha256=new_root,
             consistency_path=tuple(h.hex() for h in path_bytes),
@@ -810,8 +822,22 @@ class MerkleExposureLedger:
         *,
         expected_prior_sth: SignedTreeHead | None = None,
         ed25519_public_key: bytes | str | None = None,
+        witness_public_keys: Mapping[str, bytes | str] | None = None,
+        min_witnesses: int = 0,
+        integrity_mode: Literal["strict", "allow_unsigned_empty_sth_log"] = "strict",
     ) -> MerkleExposureLedger:
-        """Load ledger from disk, verifying root hash, persisted STH lineage, and optional prior STH consistency."""
+        """Load ledger from disk, verifying root hash, persisted STH lineage, and optional prior STH consistency.
+
+        In default ``integrity_mode="strict"``, refuses any non-empty ledger with an empty
+        ``sth_log`` (closing rebuilt-ledger STH scrubbing even when ``expected_prior_sth`` is
+        omitted) and refuses ``ed25519_public_key`` / ``min_witnesses > 0`` verification against an
+        empty ``sth_log``.
+        """
+        if integrity_mode not in ("strict", "allow_unsigned_empty_sth_log"):
+            raise ValueError(
+                "integrity_mode must be 'strict' or 'allow_unsigned_empty_sth_log', "
+                f"got {integrity_mode!r}."
+            )
         raw = json.loads(Path(path).read_text(encoding="utf-8"))
         if not isinstance(raw, Mapping):
             raise ValueError("Invalid MerkleExposureLedger JSON payload.")
@@ -896,6 +922,8 @@ class MerkleExposureLedger:
             ok_lin, lin_errs = verify_sth_lineage(
                 parsed_sths,
                 ed25519_public_key=ed25519_public_key,
+                witness_public_keys=witness_public_keys,
+                min_witnesses=min_witnesses,
                 allow_single_sth=True,
             )
             if not ok_lin:
@@ -918,6 +946,18 @@ class MerkleExposureLedger:
                     "Persisted MerkleExposureLedger has non-empty last_sth_root_sha256 "
                     f"({recorded_last[:12]}) but empty sth_log (possible STH log scrubbing/tampering)."
                 )
+            if ed25519_public_key is not None or min_witnesses > 0:
+                raise ValueError(
+                    "Cannot verify Ed25519/witness attestation on a MerkleExposureLedger with an "
+                    "empty sth_log (possible rebuilt/scrubbed ledger without SignedTreeHead checkpoints)."
+                )
+            if ledger.size > 0 and integrity_mode != "allow_unsigned_empty_sth_log":
+                raise ValueError(
+                    f"Refusing to load non-empty MerkleExposureLedger (size={ledger.size}) with "
+                    "empty sth_log in strict mode (possible rebuilt/scrubbed ledger without "
+                    "SignedTreeHead checkpoints). Emit signed_tree_head() before save(), or pass "
+                    "integrity_mode='allow_unsigned_empty_sth_log' explicitly for uncheckpointed scratch files."
+                )
             ledger._last_sth_root = ""
 
         # Verify no exposure record references a prev_sth_root_sha256 that was scrubbed from sth_log
@@ -931,6 +971,16 @@ class MerkleExposureLedger:
                 )
 
         if expected_prior_sth is not None:
+            if ed25519_public_key is not None or min_witnesses > 0:
+                ok_prior, _ = expected_prior_sth.verify_signature(
+                    ed25519_public_key,
+                    witness_public_keys=witness_public_keys,
+                    min_witnesses=min_witnesses,
+                )
+                if not ok_prior:
+                    raise ValueError(
+                        "Supplied expected_prior_sth failed Ed25519/witness signature verification."
+                    )
             if ledger.size < expected_prior_sth.tree_size:
                 raise ValueError(
                     f"Append-only rollback detected: loaded tree_size={ledger.size} < prior STH tree_size={expected_prior_sth.tree_size}."

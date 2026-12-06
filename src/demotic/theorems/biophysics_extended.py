@@ -33,22 +33,44 @@ from demotic.theorems.base import (
 
 def certify_wyman_ph_switch(
     *,
-    ph_high: float = 7.4,
-    ph_low: float = 6.0,
-    n_ionizable_sites: int = 1,
-    delta_pka: float = 1.5,
-    min_neutral_retention: float = 0.50,
+    ph_high: float | None = None,
+    ph_low: float | None = None,
+    n_ionizable_sites: int | None = None,
+    delta_pka: float | None = None,
+    min_neutral_retention: float | None = None,
     target_switch_ratio: float | None = None,
 ) -> TheoremCertificate:
     """Exact Wyman protonation-linkage pH-switch ceiling, optimal pKa midpoint, and minimum site count."""
-    ph_hi = check_finite_float("ph_high", ph_high, low=0.0, high=14.0)
-    ph_lo = check_finite_float("ph_low", ph_low, low=0.0, high=14.0)
+    if all(
+        v is None
+        for v in (
+            ph_high,
+            ph_low,
+            n_ionizable_sites,
+            delta_pka,
+            min_neutral_retention,
+            target_switch_ratio,
+        )
+    ):
+        raise ValueError(
+            "certify_wyman_ph_switch requires at least one explicit parameter "
+            "(ph_high, ph_low, n_ionizable_sites, delta_pka, min_neutral_retention, "
+            "or target_switch_ratio); refusing to certify bare library defaults."
+        )
+    ph_hi = check_finite_float("ph_high", 7.4 if ph_high is None else ph_high, low=0.0, high=14.0)
+    ph_lo = check_finite_float("ph_low", 6.0 if ph_low is None else ph_low, low=0.0, high=14.0)
     if ph_lo >= ph_hi:
         raise ValueError(f"Require ph_low < ph_high, got ph_low={ph_lo}, ph_high={ph_hi}.")
-    k_sites = check_int("n_ionizable_sites", n_ionizable_sites, low=1)
-    dpka = check_finite_float("delta_pka", delta_pka, low=0.0)
+    k_sites = check_int(
+        "n_ionizable_sites", 1 if n_ionizable_sites is None else n_ionizable_sites, low=1
+    )
+    dpka = check_finite_float("delta_pka", 1.5 if delta_pka is None else delta_pka, low=0.0)
     ret_min = check_finite_float(
-        "min_neutral_retention", min_neutral_retention, low=0.0, high=1.0, strict_low=True
+        "min_neutral_retention",
+        0.50 if min_neutral_retention is None else min_neutral_retention,
+        low=0.0,
+        high=1.0,
+        strict_low=True,
     )
 
     delta_ph = ph_hi - ph_lo
@@ -306,8 +328,8 @@ def certify_preorganization(
 
 def certify_allosteric_coupling(
     *,
-    n_sites: int = 2,
-    mwc_c: RationalLike = "0.01",
+    n_sites: int | None = None,
+    mwc_c: RationalLike | None = None,
     mwc_L: RationalLike | None = None,
     ligand_x: RationalLike | None = None,
     eam_gamma: RationalLike | None = None,
@@ -316,10 +338,33 @@ def certify_allosteric_coupling(
     target_population_shift: float | None = None,
 ) -> TheoremCertificate:
     """Exact MWC Hill-slope ceiling, EAM link-shift ceiling, and serial allosteric cascade attenuation."""
-    n = check_int("n_sites", n_sites, low=1)
-    c_f = to_fraction("mwc_c", mwc_c)
+    if all(
+        v is None
+        for v in (
+            n_sites,
+            mwc_c,
+            mwc_L,
+            ligand_x,
+            eam_gamma,
+            cascade_couplings_kbt,
+            target_hill_slope,
+            target_population_shift,
+        )
+    ):
+        raise ValueError(
+            "certify_allosteric_coupling requires at least one explicit parameter "
+            "(n_sites, mwc_c, mwc_L+ligand_x, eam_gamma, cascade_couplings_kbt, "
+            "target_hill_slope, or target_population_shift); refusing to certify bare library defaults."
+        )
+    if (mwc_L is not None) != (ligand_x is not None):
+        raise ValueError(
+            "Exact MWC Hill slope evaluation requires both mwc_L and ligand_x together."
+        )
+    n = check_int("n_sites", 2 if n_sites is None else n_sites, low=1)
+    c_raw: RationalLike = "0.01" if mwc_c is None else mwc_c
+    c_f = to_fraction("mwc_c", c_raw)
     if c_f <= 0:
-        raise ValueError(f"mwc_c must be > 0, got {mwc_c!r}.")
+        raise ValueError(f"mwc_c must be > 0, got {c_raw!r}.")
     sqrt_c = math.sqrt(float(c_f))
     hill_ceiling = 1.0 + (n - 1) * ((1.0 - sqrt_c) / (1.0 + sqrt_c)) ** 2
 

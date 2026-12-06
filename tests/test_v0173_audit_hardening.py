@@ -116,19 +116,52 @@ class TestAuditVerdictsAndTrustBoundaries:
         assert empty.next_tool_call is not None
         assert json.dumps(empty.to_dict(), allow_nan=False)
 
-        # Providing real structure + interface + theorem inputs exercises concrete families
+        # Providing real structure + interface + 1 theorem family is below default min_families_exercised=2
         ptc = dm.Pose.from_file(PTC, device="cpu")
-        rep = dm.proof_carrying_audit(
+        rep_one = dm.proof_carrying_audit(
             complex_pose=ptc,
             interface="E_I",
             n_designs=48,
             sigma_w=0.06,
             threshold_margin=0.04,
         )
-        assert rep.n_certificates >= 1
-        assert rep.n_families_exercised >= 1
-        assert rep.n_families_exercised + len(rep.families_skipped) == 68
-        assert rep.verdict != "insufficient_evidence"
+        assert rep_one.n_certificates == 1
+        assert rep_one.n_families_exercised == 1
+        assert rep_one.min_families_exercised == 2
+        assert rep_one.coverage_fraction == pytest.approx(1.0 / 68.0, abs=1e-6)
+        assert rep_one.n_families_exercised + len(rep_one.families_skipped) == 68
+        assert rep_one.certified is False
+        assert rep_one.verdict == "insufficient_evidence"
+        assert rep_one.causal_stratum == "actionable_optimization"
+        assert rep_one.next_tool_call["blocker"] == "insufficient_theorem_coverage"
+
+        # Explicit min_families_exercised=1 OR >=2 orthogonal families certifies cleanly
+        rep_scoped = dm.proof_carrying_audit(
+            complex_pose=ptc,
+            interface="E_I",
+            n_designs=48,
+            sigma_w=0.06,
+            threshold_margin=0.04,
+            min_families_exercised=1,
+        )
+        assert rep_scoped.certified is True
+        assert rep_scoped.causal_stratum == "ready_to_advance"
+
+        rep_two = dm.proof_carrying_audit(
+            complex_pose=ptc,
+            interface="E_I",
+            n_designs=48,
+            sigma_w=0.06,
+            threshold_margin=0.04,
+            p_hit=0.35,
+            portfolio_correlation_rho=0.05,
+            portfolio_k=12,
+        )
+        assert rep_two.n_families_exercised == 2
+        assert rep_two.coverage_fraction == pytest.approx(2.0 / 68.0, abs=1e-6)
+        assert rep_two.certified is True
+        assert rep_two.verdict == "certified"
+        assert rep_two.causal_stratum == "ready_to_advance"
 
         with pytest.raises(ValueError, match="Conflicting"):
             dm.proof_carrying_audit(

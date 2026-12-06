@@ -43,19 +43,28 @@ def _bernoulli_kl(a: float, b: float) -> float:
 
 
 def certify_sample_complexity(
-    alpha: RationalLike = "0.05",
-    delta: RationalLike = "0.05",
+    alpha: RationalLike | None = None,
+    delta: RationalLike | None = None,
     *,
     n_observed_negatives: int | None = None,
-    observed_fp: int = 0,
+    observed_fp: int | None = None,
 ) -> TheoremCertificate:
     """Exact zero-violation trial count ``n*(alpha, delta)``, Pinsker/BH floors, and Clopper-Pearson bound."""
-    a = check_unit_open("alpha", alpha)
-    d = check_unit_open("delta", delta)
+    if all(v is None for v in (alpha, delta, n_observed_negatives, observed_fp)):
+        raise ValueError(
+            "certify_sample_complexity requires at least one explicit parameter "
+            "(alpha, delta, n_observed_negatives, or observed_fp); "
+            "refusing to certify bare library defaults."
+        )
+    alpha_eff: RationalLike = "0.05" if alpha is None else alpha
+    delta_eff: RationalLike = "0.05" if delta is None else delta
+    obs_fp_eff = 0 if observed_fp is None else observed_fp
+    a = check_unit_open("alpha", alpha_eff)
+    d = check_unit_open("delta", delta_eff)
     if not (a < Fraction(1, 2)):
-        raise ValueError(f"alpha must lie in (0, 1/2), got {alpha!r}.")
+        raise ValueError(f"alpha must lie in (0, 1/2), got {alpha_eff!r}.")
     if not (d < Fraction(1, 2)):
-        raise ValueError(f"delta must lie in (0, 1/2), got {delta!r}.")
+        raise ValueError(f"delta must lie in (0, 1/2), got {delta_eff!r}.")
 
     one_minus_a = Fraction(1) - a
     n_star = max(1, math.ceil(math.log(float(d)) / math.log(float(one_minus_a))))
@@ -66,7 +75,7 @@ def certify_sample_complexity(
 
     af, df = float(a), float(d)
     if af >= 0.5 or 2.0 * af >= 1.0:
-        raise ValueError(f"alpha is too close to 1/2 for float KL precision: {alpha!r}.")
+        raise ValueError(f"alpha is too close to 1/2 for float KL precision: {alpha_eff!r}.")
     kl_12 = _bernoulli_kl(af, 2.0 * af)
     pinsker = math.ceil(2.0 * (1.0 - 2.0 * df) ** 2 / kl_12)
     bh = math.ceil(math.log(1.0 / (4.0 * df * (1.0 - df))) / kl_12)
@@ -89,7 +98,7 @@ def certify_sample_complexity(
     verdict: TheoremVerdict = "certified"
     if n_observed_negatives is not None:
         n_obs = check_int("n_observed_negatives", n_observed_negatives, low=1)
-        fp_obs = check_int("observed_fp", observed_fp, low=0, high=n_obs)
+        fp_obs = check_int("observed_fp", obs_fp_eff, low=0, high=n_obs)
         cp_upper = exact_clopper_pearson_upper(fp_obs, n_obs, df)
         meets_zero = fp_obs == 0 and (one_minus_a**n_obs <= d)
         meets_det = n_obs >= max(pinsker, bh)

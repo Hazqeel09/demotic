@@ -158,6 +158,7 @@ class TestVolumetricGlycanAndRescue:
             required_epitope=["E:60", "E:61", "E:62"],
             explicit_glycan_sites=[asn_res.pdb_label],
             glycan_constraint_mode="volumetric_reachability",
+            min_families_exercised=1,
         )
         # Legacy contact_prohibition promotes all 54 cone-masked residues to hard_forbidden -> impossible!
         rep_con = dm.proof_carrying_audit(
