@@ -912,7 +912,23 @@ class MerkleExposureLedger:
                     f"sth_log[-1].root_sha256 ({ledger._last_sth_root[:12]})."
                 )
         else:
-            ledger._last_sth_root = str(raw.get("last_sth_root_sha256", ""))
+            recorded_last = str(raw.get("last_sth_root_sha256", "") or "")
+            if recorded_last:
+                raise ValueError(
+                    "Persisted MerkleExposureLedger has non-empty last_sth_root_sha256 "
+                    f"({recorded_last[:12]}) but empty sth_log (possible STH log scrubbing/tampering)."
+                )
+            ledger._last_sth_root = ""
+
+        # Verify no exposure record references a prev_sth_root_sha256 that was scrubbed from sth_log
+        known_sth_roots = {s.root_sha256 for s in ledger._sth_log}
+        for rec in ledger._records:
+            ref_root = str(rec.metadata.get("prev_sth_root_sha256", "") or "")
+            if ref_root and ref_root not in known_sth_roots:
+                raise ValueError(
+                    f"Persisted record #{rec.index} references prev_sth_root_sha256={ref_root[:12]} "
+                    "which is missing from sth_log (possible STH log scrubbing/tampering)."
+                )
 
         if expected_prior_sth is not None:
             if ledger.size < expected_prior_sth.tree_size:

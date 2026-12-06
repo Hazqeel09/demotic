@@ -1,10 +1,10 @@
 """Cryptographic integrity, keyed HMAC-SHA256, and RFC 8032 Ed25519 DSSE/in-toto attestation (`demotic.core.crypto`).
 
-Provides three explicit, non-conflated trust modes (``IntegrityMode``) and a 4-state
+Provides explicit, non-conflated trust modes (``IntegrityMode``) and a 5-state fail-closed
 ``VerificationStatus`` (``"attested_asymmetric"`` / ``"authenticated_symmetric"`` /
-``"integrity_only"`` / ``"failed"``) so consumers and AI agents never conflate third-party
-verifiable asymmetric Ed25519 signatures with shared-secret symmetric HMAC tags or unkeyed
-bit-rot checksums:
+``"integrity_only"`` / ``"unknown_integrity_mode"`` / ``"failed"``) so consumers and AI agents
+never conflate third-party verifiable asymmetric Ed25519 signatures with shared-secret symmetric
+HMAC tags, unkeyed bit-rot checksums, or unrecognised future mode strings:
 
 - ``attested_ed25519``: Asymmetric RFC 8032 Ed25519 signature over a Dead Simple Signing
   Envelope (DSSE) wrapping an ``in-toto`` v1 statement with per-artifact-type domain
@@ -35,6 +35,7 @@ IntegrityMode = Literal[
     "integrity_only_unkeyed_sha256",
     "authenticated_hmac_sha256",
     "attested_ed25519",
+    "unknown_integrity_mode",
 ]
 KNOWN_INTEGRITY_MODES: frozenset[str] = frozenset(
     {
@@ -531,13 +532,10 @@ def verify_sealed_bytes(
     ``require_authenticated=False``). Unrecognised ``declared_integrity_mode`` strings fail closed.
     Returns ``(ok, integrity_mode, error_reason_or_none)``.
     """
-    if (
-        declared_integrity_mode is not None
-        and declared_integrity_mode not in KNOWN_INTEGRITY_MODES
-    ):
+    if declared_integrity_mode is not None and declared_integrity_mode not in KNOWN_INTEGRITY_MODES:
         return (
             False,
-            "integrity_only_unkeyed_sha256",
+            "unknown_integrity_mode",
             f"Unrecognized integrity_mode {declared_integrity_mode!r}; refusing silent downgrade.",
         )
     if not isinstance(expected_sha256, str) or len(expected_sha256) != 64:

@@ -19,7 +19,7 @@ import inspect
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, ClassVar, Literal, Protocol, cast, runtime_checkable
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, cast, runtime_checkable
 
 import numpy as np
 
@@ -29,7 +29,6 @@ from demotic.core.evidence import (
     evidence_from_method,
     lattice_meet,
 )
-from demotic.core.pose import Pose
 from demotic.core.utils import parse_interface_spec
 from demotic.theorems import (
     TheoremCertificate,
@@ -37,7 +36,10 @@ from demotic.theorems import (
     certify_surrogate_paradox_gate,
 )
 from demotic.types import DemoticError, EpistemicTypeError, UnitMismatchError
-from demotic.validation.certification import CertificationReport, certify
+
+if TYPE_CHECKING:
+    from demotic.core.pose import Pose
+    from demotic.validation.certification import CertificationReport
 
 MetricTier = Literal["binding", "conformational", "manufacturability", "specificity"]
 MetricRole = Literal["rank", "veto", "diagnostic"]
@@ -588,6 +590,8 @@ def certify_metric(
             "certify_metric expects a registered metric name, MetricSpec, or @metric-decorated callable."
         )
 
+    from demotic.validation.certification import certify
+
     base_cert = certify(
         fn,
         controls,
@@ -754,7 +758,11 @@ class CompiledDesignObjective(DemoticReport):
             if m_name in self.rank_scales:
                 lo, hi = self.rank_scales[m_name]
                 span = hi - lo
-                scaled = (val - lo) / span if self.rank_directions[m_name] == "max" else (hi - val) / span
+                scaled = (
+                    (val - lo) / span
+                    if self.rank_directions[m_name] == "max"
+                    else (hi - val) / span
+                )
             else:
                 sign = 1.0 if self.rank_directions[m_name] == "max" else -1.0
                 scaled = sign * val
@@ -809,7 +817,9 @@ class CompiledDesignObjective(DemoticReport):
                 )
                 for cid, metrics in candidates.items()
             ]
-            return sorted(reports, key=lambda r: (not r.feasible, -r.rank_score, r.candidate_id or ""))
+            return sorted(
+                reports, key=lambda r: (not r.feasible, -r.rank_score, r.candidate_id or "")
+            )
 
         # Scale-free rank-percentile standardization (exact tie-averaged midranks in [0, 1])
         cids = list(candidates.keys())
@@ -824,7 +834,9 @@ class CompiledDesignObjective(DemoticReport):
                     )
                 fv = float(candidates[cid][m_name])
                 if not math.isfinite(fv):
-                    raise ValueError(f"Non-finite rank metric {m_name}={fv!r} on candidate {cid!r}.")
+                    raise ValueError(
+                        f"Non-finite rank metric {m_name}={fv!r} on candidate {cid!r}."
+                    )
                 vals.append(fv)
             sign = 1.0 if self.rank_directions[m_name] == "max" else -1.0
             oriented = np.asarray([sign * v for v in vals], dtype=np.float64)
@@ -1130,9 +1142,11 @@ def _transform_pose_coords(pose: Pose, new_coords_np: np.ndarray) -> Pose:
     injecting ~6e-6 A round-trip quantization noise at |x| ~ 50 A. Synthesized metamorphic
     tolerances therefore cannot certify coordinate invariance tighter than the float32 floor.
     """
+    from demotic.core.pose import Pose as _Pose
+
     arr = pose.to_atom_array()
     arr.coord = np.asarray(new_coords_np, dtype=np.float32)
-    return Pose.from_atom_array(
+    return _Pose.from_atom_array(
         arr,
         name=f"{pose.name}_perturbed",
         device=pose.device,
@@ -1242,7 +1256,9 @@ def run_metamorphic_suite(
             rev_order = list(reversed(chains))
             idx_blocks = [np.flatnonzero(arr0.chain_id == ch) for ch in rev_order]
             perm = np.concatenate(idx_blocks)
-            p_out = Pose.from_atom_array(
+            from demotic.core.pose import Pose as _Pose
+
+            p_out = _Pose.from_atom_array(
                 arr0[perm],
                 name=f"{pose.name}_chainperm",
                 device=pose.device,
@@ -1263,7 +1279,9 @@ def run_metamorphic_suite(
                 perm_blocks.append(np.arange(end - 1, start - 1, -1, dtype=np.int64))
                 start = end
             perm = np.concatenate(perm_blocks) if perm_blocks else np.arange(0, dtype=np.int64)
-            p_out = Pose.from_atom_array(
+            from demotic.core.pose import Pose as _Pose
+
+            p_out = _Pose.from_atom_array(
                 arr0[perm],
                 name=f"{pose.name}_atomperm",
                 device=pose.device,

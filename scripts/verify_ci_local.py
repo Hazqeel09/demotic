@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Local zero-GA-quota CI verification gate for Demotic v0.17.2.
+"""Local zero-GA-quota CI verification gate for Demotic v0.17.3.
 
 Runs Ruff lint + format check, strict Astral `ty` (0 errors, 0 warnings), Meta `pyrefly`
-(0 errors), architectural DAG/cycle/adoption/zero-field-drop guards, cryptographic Lean-4.34.1
-SHA-256 + pinned manifest + live Lean kernel `#print axioms` verification (default-strict),
-self-provenance (32 methods), lazy-startup, v0.17.2 deep verification, property/oracle/metamorphic
-suites, and gentle single-threaded pytest locally with peak RSS reporting.
+(0 errors), strict full-AST DAG/cycle/adoption/zero-field-drop/MS-13 guards, cryptographic
+Lean-4.34.1 SHA-256 + pinned manifest + fail-closed live Lean kernel `#print axioms` verification
+(default-strict; fails loud if `lean` is missing unless `DEMOTIC_REQUIRE_LEAN=0`), exact
+32-method self-provenance, lazy-startup, v0.17.2 + v0.17.3 deep verification, property/oracle/
+metamorphic suites, and gentle single-threaded pytest locally with peak RSS reporting.
 
 Usage:
     python scripts/verify_ci_local.py          # Full suite (lint + format + ty + pyrefly + audits + all tests)
-    python scripts/verify_ci_local.py --fast   # Fast pre-commit gate (core + v0.15..v0.17.2)
+    python scripts/verify_ci_local.py --fast   # Fast pre-commit gate (core + v0.15..v0.17.3)
 """
 
 from __future__ import annotations
@@ -50,6 +51,23 @@ def _run_step(label: str, cmd: list[str], *, env: dict[str, str]) -> float:
         sys.exit(proc.returncode)
     print(f"PASSED [{label}] ({dt:.2f}s)", flush=True)
     return dt
+
+
+def _enforce_lean_toolchain_gate(*, require_lean: bool, has_lean: bool) -> None:
+    """Fail closed when DEMOTIC_REQUIRE_LEAN=1 (default) and no Lean binary is available."""
+    if require_lean and not has_lean:
+        sys.exit(
+            "FAILED [3/8 Lean Kernel Gate]: DEMOTIC_REQUIRE_LEAN=1 (default) but no `lean` "
+            "toolchain was found on PATH or ~/.elan/bin/lean. Install Lean 4.34.1 via elan, "
+            "or explicitly set DEMOTIC_REQUIRE_LEAN=0 to accept vendored-SHA256-only verification "
+            "(kernel_checked=False)."
+        )
+    if not require_lean:
+        print(
+            "\nWARNING [3/8 Lean Kernel Gate]: DEMOTIC_REQUIRE_LEAN=0 — skipping live Lean kernel "
+            "check (kernel_checked=False; vendored SHA-256 manifest still enforced).",
+            flush=True,
+        )
 
 
 def main() -> None:
@@ -115,28 +133,47 @@ def main() -> None:
             "\n==> [2b/8 Meta pyrefly Type Check] skipped (`pyrefly` binary not found)", flush=True
         )
 
-    # 3. Cold lazy import + self-provenance + 68/68 vendored Lean-4 SHA-256 + pinned manifest + live Lean kernel + #print axioms
+    # 3. Cold lazy import + exact 32-method self-provenance + 68/68 vendored Lean-4 SHA-256 + pinned manifest + fail-closed live Lean kernel (#print axioms)
     require_lean = os.environ.get("DEMOTIC_REQUIRE_LEAN", "1").strip() != "0"
     has_lean = bool(shutil.which("lean") or (Path.home() / ".elan" / "bin" / "lean").is_file())
+    _enforce_lean_toolchain_gate(require_lean=require_lean, has_lean=has_lean)
+    if require_lean:
+        lean_kernel_check = (
+            "lk=dm.verify_local_lean_invariants(require_lean=True); "
+            "assert lk['verified'] and lk['checked_by_lean_kernel'] "
+            "and lk['axioms_ok'] and lk['version_ok'], lk; "
+            'lk_summary = f\'local_kernel={lk["verified"]} ({lk["n_invariants"]} invs, '
+            'axioms={lk.get("axioms_used")}, {lk.get("lean_version")}, kernel_checked=True) OK\'; '
+        )
+    else:
+        lean_kernel_check = (
+            "lk=dm.verify_local_lean_invariants(require_lean=False); "
+            'lk_summary = f\'local_kernel=SKIPPED (kernel_checked={lk.get("checked_by_lean_kernel", False)}, '
+            "DEMOTIC_REQUIRE_LEAN=0)'; "
+        )
     audit_code = (
         "import sys, time; t0=time.perf_counter(); import demotic as dm; "
         "dt=(time.perf_counter()-t0)*1000; "
         "heavy=[m for m in ('torch','tmol','openmm','freesasa','biotite','rdkit') if m in sys.modules]; "
         "assert not heavy, heavy; "
         "sp=dm.audit_demotic_self_provenance(); assert sp.all_passed, sp.violations; "
-        "assert sp.n_methods >= 30, f'Expected >=30 provenance methods, got {sp.n_methods}'; "
+        "assert sp.n_methods == 32, f'Expected exact 32 provenance methods, got {sp.n_methods}'; "
         "lp=dm.verify_all_vendored_lean_proofs(); assert lp['all_verified'], lp['failed']; "
         "assert lp['manifest_sha256_pinned'], 'LEAN_MANIFEST_SHA256 mismatch!'; "
         "assert lp['n_families_verified'] == 68 and lp['total_theorems_verified'] == 693, lp; "
-        f"lk=dm.verify_local_lean_invariants(require_lean={bool(require_lean and has_lean)!r}); "
-        f"assert (lk['verified'] and lk['checked_by_lean_kernel'] and lk['axioms_ok'] and lk['version_ok']) if {bool(require_lean and has_lean)!r} else True, lk; "
-        "print(f'import={dt:.2f}ms | version={dm.__version__} | ' "
+        + lean_kernel_check
+        + "print(f'import={dt:.2f}ms | version={dm.__version__} | ' "
         "f'self_provenance={sp.n_methods} methods OK | ' "
         'f\'lean_proofs={lp["n_families_verified"]}/{lp["n_families_total"]} ({lp["total_theorems_verified"]} thms, {lp["total_declarations_verified"]} decls, {lp["lean_toolchain"]}, manifest_pinned=True) | \' '
-        'f\'local_kernel={lk["verified"]} ({lk["n_invariants"]} invs, axioms={lk.get("axioms_used")}, {lk.get("lean_version")}) OK\')'
+        "f'{lk_summary}')"
+    )
+    stage3_label = (
+        "3/8 Lazy Startup + Self-Provenance + 68 Lean Proofs + Live Lean Kernel (#print axioms)"
+        if require_lean
+        else "3/8 Lazy Startup + Self-Provenance + 68 Lean Proofs [kernel_checked=False, DEMOTIC_REQUIRE_LEAN=0]"
     )
     _run_step(
-        "3/8 Lazy Startup + Self-Provenance + 68 Lean Proofs + Live Lean Kernel (#print axioms)",
+        stage3_label,
         [py, "-c", audit_code],
         env=env,
     )
@@ -156,10 +193,17 @@ def main() -> None:
         env=env,
     )
 
-    # 5. v0.17.2 Deep Verification Suite (Steering Isolation, Oracles, MS-11..MS-20)
+    # 5. v0.17.2 + v0.17.3 Deep Verification & Audit Hardening Suite
     _run_step(
-        "5/8 v0.17.2 Deep Verification Suite (MS-11..MS-20 & Oracles)",
-        [py, "-m", "pytest", "-q", "tests/test_v0172_deep_verification.py"],
+        "5/8 v0.17.2 + v0.17.3 Deep Verification & Audit Hardening Suite",
+        [
+            py,
+            "-m",
+            "pytest",
+            "-q",
+            "tests/test_v0172_deep_verification.py",
+            "tests/test_v0173_audit_hardening.py",
+        ],
         env=env,
     )
 

@@ -1,7 +1,7 @@
 [project]
 name = "demotic"
 dynamic = ["version"]
-description = "Source-available (Modified MIT; free for academia & organizations <= $100K/mo revenue, 5% commercial profit-sharing above), GPU-native, differentiable, Glass-Box & proof-carrying macromolecular modeling, design, virtual-cell co-design, and interface analysis platform"
+description = "Source-available (Modified MIT; free for everyone, public attribution required above $100K/mo revenue, no fees or revenue share), GPU-native, differentiable, Glass-Box & proof-carrying macromolecular modeling, design, virtual-cell co-design, and interface analysis platform"
 readme = "README.md"
 license = "LicenseRef-Demotic-Modified-MIT"
 license-files = ["LICENSE", "NOTICE"]

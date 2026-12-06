@@ -152,12 +152,12 @@ def _verify_and_attest_certificates(
             ed25519_public_key=ed_pub,
             require_attested=True,
         ):
-                raise ValueError(
-                    f"Refusing to seal unattested TheoremCertificate {cur.theorem_id!r} in {boundary_name} "
-                    "(MS-13 trust boundary: require_attested_certificates=True). Pass `ed25519_private_key` "
-                    "to auto-attest, pass `ed25519_public_key` to verify an already-attested certificate, "
-                    "or pass `require_attested_certificates=False` explicitly for integrity-only archival."
-                )
+            raise ValueError(
+                f"Refusing to seal unattested TheoremCertificate {cur.theorem_id!r} in {boundary_name} "
+                "(MS-13 trust boundary: require_attested_certificates=True). Pass `ed25519_private_key` "
+                "to auto-attest, pass `ed25519_public_key` to verify an already-attested certificate, "
+                "or pass `require_attested_certificates=False` explicitly for integrity-only archival."
+            )
         prepared.append(cur)
     return prepared
 
@@ -497,11 +497,7 @@ def verify_proven_claim_bundle(
                                 )
 
     verified = (
-        manifest_ok
-        and not missing
-        and not mismatched
-        and not oracle_failures
-        and not cert_failures
+        manifest_ok and not missing and not mismatched and not oracle_failures and not cert_failures
     )
     mode_for_status = (
         str(declared_mode)

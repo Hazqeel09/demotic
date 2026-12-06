@@ -10,9 +10,9 @@
 
 **Molecular modeling, design, and formal physics checks on PyTorch, OpenMM, and Lean 4.**
 
-[![Version 0.17.2](https://img.shields.io/badge/version-0.17.2-brightgreen.svg)](pyproject.toml)
+[![Version 0.17.3](https://img.shields.io/badge/version-0.17.3-brightgreen.svg)](pyproject.toml)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](pyproject.toml)
-[![License: Modified MIT](https://img.shields.io/badge/License-Modified%20MIT-blue.svg)](LICENSE)
+[![License: Modified MIT (attribution)](https://img.shields.io/badge/License-Modified%20MIT%20(attribution)-blue.svg)](LICENSE)
 
 Model proteins, small-molecule ligands, RNA, DNA, and conformational ensembles in one Python package. Score coordinates with GPU Rosetta `beta2016`, OpenMM AMBER, or 83-element ML potentials. Compute real Connolly shape complementarity with certified coordinate-perturbation intervals (`certify_sc_interval`), multi-probe void packing (`compute_void_packing_score`), disulfide-aware Debye-Huckel electrostatics with two-body Ponder/AMOEBA Thole polarization and Manning condensation, scoped differentiable interface steering with zero spectator-chain gradient leakage and float32-vs-float64 precision certification (`certify_steering_gradient_precision`), and chemically typed H-bonds and buried unsatisfied polars in C++17. Check geometry, experimental attainability, surrogate-paradox guards, GRAPA anytime e-processes, epistemic objective compilation, information ceilings, bivalent avidity windows, draw budgets, benchmark parity, virtual-cell priming, selectivity walls, and dosing windows against 68 vendored Lean 4 (`v4.34.1`) theorem families across 77 `.lean` files (693 theorems, 256 lemmas, 949 declarations, SHA-256 manifest-pinned from `Hazqeel09/solved@fd7aec0`) plus 20 standalone invariants live-checked by the Lean 4.34.1 kernel with `#print axioms` auditing (`DemoticInvariants.lean`). Thirty-two core methods carry a self-audited `MethodProvenance` fidelity tier (`faithful`, `approximate`, `inspired_by`, or `rank_ordinal`), production reports propagate an `Evidence[T]` epistemic lattice and field-complete `DemoticReport` serialization (48 subclasses, 0 silent field drops), artifacts support asymmetric RFC 8032 Ed25519 DSSE and domain-separated HMAC-SHA256 authentication with explicit 4-state verification (`attested_asymmetric`, `authenticated_symmetric`, `integrity_only`, `failed`), and PEP 562 lazy imports start `import demotic` in under 5 ms without eagerly loading PyTorch or OpenMM.
 
@@ -218,9 +218,9 @@ assert dm.verify_local_lean_invariants()["axioms_ok"]
 
 ### Comparison
 
-| Area | Legacy PyRosetta | Ad-hoc glue scripts | Demotic v0.17.2 |
+| Area | Legacy PyRosetta | Ad-hoc glue scripts | Demotic v0.17.3 |
 | :--- | :--- | :--- | :--- |
-| **License** | Academic / paid commercial | Mixed licenses | Source-available Modified MIT (free up to $100K/mo revenue; 5% profit-sharing above; see `NOTICE`) |
+| **License** | Academic / paid commercial | Mixed licenses | Source-available Modified MIT (free for everyone; public attribution required above $100K/mo revenue; no fees or revenue share; see `NOTICE`) |
 | **Execution** | Single-structure CPU C++ | Subprocess wrappers | Batched PyTorch GPU + C++17/OpenMP + OpenMM (`<5 ms` lazy import) |
 | **Interface metrics** | CPU C++ | Unverified heuristic wrappers | C++17 Connolly $S_c$ + certified intervals, void packing, $\Delta\text{BUNS}$, electrostatics, MM-GBSA, `Evidence[T]` lattice, 32-method `MethodProvenance` |
 | **Gradients** | None | Custom patches | Scoped PyTorch autograd (0% spectator leakage), epistemic autodiff, and f32-vs-f64 precision gate |
@@ -365,6 +365,6 @@ If you use Demotic in research, cite [CITATION.cff](CITATION.cff) or use the Bib
 
 ## License
 
-Demotic is source-available under the **Modified MIT License** ([LICENSE](LICENSE)). Researchers, universities, non-profits, individuals, and organizations at or below $100,000 USD monthly revenue use it free under MIT terms. Commercial organizations above $100,000 USD/month need a 5% profit-sharing commercial license.
+Demotic is source-available under the **Modified MIT License** ([LICENSE](LICENSE)). It is free for everyone under MIT terms, with a single modification: organizations whose gross revenue exceeds $100,000 USD in a calendar month must prominently display public attribution to "Demotic" (in their UI, public documentation/model card, or scientific citation). No fee, royalty, revenue share, profit share, or separate commercial license is required under any circumstances.
 
 Core dependencies use permissive licenses (`tmol` BSD-3-Clause, `OpenMM` MIT/BSD, `PDBFixer` MIT, `Biotite` BSD-3-Clause, `FreeSASA` MIT, `RDKit` BSD-3-Clause, `NetworkX` BSD-3-Clause). Optional extras install CUDA backends (`[cu12]`, `[cu13]`), ligand parameterization (`[ligand]` via `tmol[ligand]`), CellGemma weights (`[cellgemma]` via `transformers`, `accelerate`, `huggingface-hub`), MLIP calculators (`[mlip]` via `ase`), ESMFold (`[esmfold]`), and scikit-learn cross-checks (`[metrics]`). See [NOTICE](NOTICE) for third-party model and dataset license attributions (including HyFF and Google Gemma Terms of Use for optional external weights).

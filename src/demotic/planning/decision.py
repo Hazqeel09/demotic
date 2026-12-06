@@ -133,14 +133,19 @@ class CampaignDecisionReport(DemoticReport):
     provenance: ProvenanceStamp | None = None
 
     def to_markdown(self) -> str:
-        if self.evidence_basis == "empirical_posterior" and self.posterior_cohort_yield_mean is not None:
+        if (
+            self.evidence_basis == "empirical_posterior"
+            and self.posterior_cohort_yield_mean is not None
+        ):
             ci = self.posterior_cohort_yield_ci95 or (0.0, 1.0)
             yield_line = (
                 f"- **Posterior Cohort Yield Rate (n={self.n_designs_evaluated}):** "
                 f"`{self.posterior_cohort_yield_mean:.1%}` (95% CrI `[{ci[0]:.1%}, {ci[1]:.1%}]`)"
             )
         else:
-            p_mean = self.prior_cohort_yield_mean if self.prior_cohort_yield_mean is not None else 0.1
+            p_mean = (
+                self.prior_cohort_yield_mean if self.prior_cohort_yield_mean is not None else 0.1
+            )
             p_ci = self.prior_cohort_yield_ci95 or (0.0, 1.0)
             yield_line = (
                 f"- **Prior-Only Cohort Yield Rate (n=0 observations — NO empirical posterior yet):** "

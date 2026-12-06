@@ -19,13 +19,14 @@ python scripts/verify_ci_local.py
 ```
 
 This checks:
-1. `ruff check src tests hatch_build.py scripts/verify_ci_local.py benchmarks/benchmark_v017_speedups.py` (zero lint errors).
-2. Astral `ty check --exit-zero-on-warning src/demotic` (0 static type errors; `pyrefly` also configured in `pyproject.toml`).
-3. PEP 562 lazy startup time (`<5 ms`), self-applied Glass-Box method provenance audit (`audit_demotic_self_provenance()`, 32 methods), cryptographic SHA-256 verification of all 68 vendored Lean 4 (`v4.34.1`) theorem families across 77 `.lean` files (`verify_all_vendored_lean_proofs()`, 693 theorems / 949 declarations from `Hazqeel09/solved@fd7aec0`), and live Lean 4.34.1 kernel + `#print axioms` verification of all 20 local invariants (`verify_local_lean_invariants()`).
-4. Strict Acyclic Layered DAG invariant (`demotic.types.PACKAGE_LAYERS`, zero upward imports, zero elementary package cycles, and `to_dict()` on every `*Report` class).
-5. External oracle, MS-7 metamorphic contract, security, epistemic lattice, and moonshot verification (`tests/test_v0171_moonshot_and_oracles.py`).
-6. Self-certifying Glass-Box & property invariant suites (`tests/test_v016_self_certifying_glassbox.py`, `tests/test_v017_property_invariants.py`).
-7. Full gentle single-threaded `pytest` across experimental crystal fixtures (`tests/fixtures/`).
+1. `ruff check` and `ruff format --check` across `src`, `tests`, `hatch_build.py`, `scripts/verify_ci_local.py`, and benchmarks (zero lint or formatting errors).
+2. Strict Astral `ty check --output-format concise src/demotic` (0 errors, 0 warnings) and Meta `pyrefly check --min-severity error src/demotic` (0 errors).
+3. PEP 562 lazy startup time (`<5 ms`), exact 32-method self-applied Glass-Box method provenance audit (`audit_demotic_self_provenance()`), cryptographic SHA-256 verification of all 68 vendored Lean 4 (`v4.34.1`) theorem families across 77 `.lean` files (`verify_all_vendored_lean_proofs()`, 693 theorems / 949 declarations from `Hazqeel09/solved@fd7aec0`), and fail-closed live Lean 4.34.1 kernel + `#print axioms` verification of all 20 local invariants (`verify_local_lean_invariants(require_lean=True)`).
+4. Strict Acyclic Layered DAG invariant (`demotic.types.PACKAGE_LAYERS`, zero upward imports, zero elementary package cycles) plus zero-slack AST guards for `DemoticReport` adoption (57 subclasses), zero field drops, zero `# type: ignore` comments, MS-13 attestation enforcement, theorem-count parity, and `CITATION.cff` version parity.
+5. `v0.17.2` + `v0.17.3` deep verification & audit hardening suites (`tests/test_v0172_deep_verification.py`, `tests/test_v0173_audit_hardening.py`).
+6. External oracle, MS-7 metamorphic contract, security, epistemic lattice, and moonshot verification (`tests/test_v0171_moonshot_and_oracles.py`).
+7. Self-certifying Glass-Box & property invariant suites (`tests/test_v016_self_certifying_glassbox.py`, `tests/test_v017_property_invariants.py`).
+8. Full gentle single-threaded `pytest` across experimental crystal fixtures (`tests/fixtures/`).
 
 ## Engineering & Epistemic Rules
 
@@ -33,4 +34,4 @@ This checks:
 - **Honest `MethodProvenance`**: every new biophysical or ML method must register a `MethodProvenance` entry in `src/demotic/core/evidence.py` with explicit `fidelity` (`faithful | approximate | inspired_by | rank_ordinal`), `known_approximations`, and published `reference_anchors` (mandatory for `faithful`).
 - **Strict Acyclic Layering**: never import upward across `demotic.types.PACKAGE_LAYERS`.
 - **Fail loud**: never silently swallow missing chains, invalid parameters, colliding artifact keys, or missing optional backends.
-- **License**: Demotic is source-available under the Modified MIT License in [LICENSE](LICENSE) (free for academic, personal, and commercial organizations with monthly revenue up to $100,000 USD).
+- **License**: Demotic is source-available under the Modified MIT License in [LICENSE](LICENSE) (free for everyone, with public attribution required of organizations above $100,000 USD/month revenue; no fees, royalties, or revenue share).

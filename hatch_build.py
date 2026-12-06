@@ -1,14 +1,18 @@
 """Hatchling custom build hook for Demotic wheels.
 
-Pre-compiles Demotic's C++17+OpenMP geometry engine (`_demotic_geom.cpp`) into an isolated
-temporary staging directory (never dirtying the source tree) and forces it into the built
-wheel under ``demotic/native/libdemotic_geom_{plat}_{arch}_{digest}{ext}`` with a
-CPython-ABI-neutral ``py3-none-<platform>`` tag (since the binary is loaded via ``ctypes``).
+By default, ``uv build --wheel`` / ``pip wheel`` produces a universal, PyPI-valid
+``py3-none-any`` wheel that ships ``demotic/native/_demotic_geom.cpp`` and compiles it
+on first use via Demotic's security-hardened compiler-fingerprinted JIT cache.
 
-Environment controls:
-- ``DEMOTIC_SKIP_NATIVE_BUILD=1``: explicitly skip native pre-compilation and ship a pure-Python
-  wheel (falls back to Demotic's atomic runtime JIT cache). By default, wheel builds REQUIRE
-  native compilation to succeed so broken toolchains fail loud instead of shipping degraded wheels.
+To build a pre-compiled per-platform binary wheel (e.g. inside a ``manylinux_2_28_x86_64``
+container with ``auditwheel repair``, or on macOS/Windows), set:
+
+- ``DEMOTIC_BUILD_NATIVE_WHEEL=1``: pre-compile ``_demotic_geom.cpp`` into an isolated
+  temporary staging directory (never dirtying the source tree) and bundle it under
+  ``demotic/native/libdemotic_geom_{plat}_{arch}_{digest}{ext}`` with a CPython-ABI-neutral
+  ``py3-none-<platform>`` tag (loaded via ``ctypes``). Fails loud if compilation fails.
+- ``DEMOTIC_WHEEL_PLATFORM_TAG``: optional explicit platform tag override (for example
+  ``manylinux_2_28_x86_64`` or ``macosx_14_0_arm64``).
 - ``CXX``: compiler command (supports multi-token wrappers such as ``CXX="ccache g++"``).
 """
 
@@ -44,11 +48,14 @@ def _resolve_compiler_cmd() -> list[str] | None:
 
 
 def _wheel_platform_tag() -> str:
+    override = os.environ.get("DEMOTIC_WHEEL_PLATFORM_TAG", "").strip()
+    if override:
+        return override
     return sysconfig.get_platform().replace("-", "_").replace(".", "_")
 
 
 class DemoticBuildHook(BuildHookInterface):
-    """Pre-compile `_demotic_geom.cpp` into wheel artifacts in an isolated staging dir."""
+    """Build universal ``py3-none-any`` wheels by default, or opt-in native binary wheels."""
 
     PLUGIN_NAME = "custom"
 
@@ -59,29 +66,28 @@ class DemoticBuildHook(BuildHookInterface):
     def initialize(self, version: str, build_data: dict[str, Any]) -> None:
         if self.target_name != "wheel":
             return
-        if os.environ.get("DEMOTIC_SKIP_NATIVE_BUILD", "").strip().lower() in {"1", "true", "yes"}:
+        build_native = os.environ.get("DEMOTIC_BUILD_NATIVE_WHEEL", "").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+        }
+        if not build_native:
+            # Universal PyPI-valid wheel: _demotic_geom.cpp is packaged and JIT-compiled on first use.
+            build_data["pure_python"] = True
+            build_data["infer_tag"] = False
+            build_data["tag"] = "py3-none-any"
             return
 
-        # Fail loud by default unless DEMOTIC_SKIP_NATIVE_BUILD=1 is explicitly set!
-        require_native = os.environ.get("DEMOTIC_REQUIRE_NATIVE", "1").strip().lower() not in {
-            "0",
-            "false",
-            "no",
-        }
         root = Path(self.root)
         src = root / "src" / "demotic" / "native" / "_demotic_geom.cpp"
         if not src.is_file():
-            if require_native:
-                raise RuntimeError(f"DEMOTIC_REQUIRE_NATIVE=1 but missing C++ source: {src}")
-            return
+            raise RuntimeError(f"DEMOTIC_BUILD_NATIVE_WHEEL=1 but missing C++ source: {src}")
 
         compiler_cmd = _resolve_compiler_cmd()
         if not compiler_cmd:
-            msg = "DemoticBuildHook: no C++17 compiler found; shipping wheel without pre-compiled native library."
-            if require_native:
-                raise RuntimeError(f"DEMOTIC_REQUIRE_NATIVE=1: {msg}")
-            print(f"WARNING: {msg}", file=sys.stderr)
-            return
+            raise RuntimeError(
+                "DEMOTIC_BUILD_NATIVE_WHEEL=1: no C++17 compiler found (set CXX or install g++/clang++)."
+            )
 
         digest = hashlib.sha256(src.read_bytes()).hexdigest()[:16]
         ext = ".dylib" if sys.platform == "darwin" else ".so"
@@ -135,18 +141,21 @@ class DemoticBuildHook(BuildHookInterface):
             msg = f"DemoticBuildHook: failed to compile {src.name} with {compiler_cmd!r}: {last_err[:400]}"
             shutil.rmtree(staging, ignore_errors=True)
             self._staging_dir = None
-            if require_native:
-                raise RuntimeError(f"DEMOTIC_REQUIRE_NATIVE=1: {msg}")
+            raise RuntimeError(f"DEMOTIC_BUILD_NATIVE_WHEEL=1: {msg}")
+
+        plat_tag = _wheel_platform_tag()
+        if plat_tag.startswith("linux_"):
             print(
-                f"WARNING: {msg} (falling back to pure-Python wheel with runtime JIT).",
+                f"WARNING: Built native wheel with bare platform tag '{plat_tag}'. "
+                "PyPI rejects bare linux_* tags (PEP 513): run `auditwheel repair` or build in "
+                "quay.io/pypa/manylinux_2_28_x86_64 with DEMOTIC_WHEEL_PLATFORM_TAG before uploading.",
                 file=sys.stderr,
             )
-            return
 
         # ctypes shared library does NOT depend on CPython C-API -> py3-none-<platform>
         build_data["pure_python"] = False
         build_data["infer_tag"] = False
-        build_data["tag"] = f"py3-none-{_wheel_platform_tag()}"
+        build_data["tag"] = f"py3-none-{plat_tag}"
         build_data.setdefault("force_include", {})[str(final_out)] = f"demotic/native/{lib_name}"
 
     def finalize(self, version: str, build_data: dict[str, Any], artifact_path: str) -> None:

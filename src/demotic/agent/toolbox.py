@@ -2740,7 +2740,9 @@ def _format_description_with_preconditions(spec: ToolSpec) -> str:
     return f"{spec.description}\n\nPreconditions: " + "; ".join(spec.preconditions)
 
 
-def _suggest_extra_fields(exc: ValidationError, model: type[BaseModel] | None) -> dict[str, list[str]]:
+def _suggest_extra_fields(
+    exc: ValidationError, model: type[BaseModel] | None
+) -> dict[str, list[str]]:
     """Suggest closest valid schema field names for Pydantic `extra_forbidden` typos (§5.9)."""
     if model is None:
         return {}
@@ -2970,18 +2972,18 @@ class AgentToolbox:
                     and isinstance(c_scores, dict)
                     and (not b_scores or not c_scores)
                 ):
-                        return ToolResponse(
-                            ok=False,
-                            tool=spec.name,
-                            summary=f"Precondition failed for `{spec.name}`: empty baseline_scores or candidate_scores.",
-                            data={
-                                "error_category": "precondition_violation",
-                                "preconditions": list(spec.preconditions),
-                            },
-                            error_type="PreconditionViolation",
-                            error_message="Both `baseline_scores` and `candidate_scores` must be non-empty.",
-                            recovery_hint="Supply paired baseline and candidate scores over the pre-registered case_ids.",
-                        )
+                    return ToolResponse(
+                        ok=False,
+                        tool=spec.name,
+                        summary=f"Precondition failed for `{spec.name}`: empty baseline_scores or candidate_scores.",
+                        data={
+                            "error_category": "precondition_violation",
+                            "preconditions": list(spec.preconditions),
+                        },
+                        error_type="PreconditionViolation",
+                        error_message="Both `baseline_scores` and `candidate_scores` must be non-empty.",
+                        recovery_hint="Supply paired baseline and candidate scores over the pre-registered case_ids.",
+                    )
             if spec.name == "plan_funnel":
                 rungs = getattr(parsed, "rungs", None)
                 if isinstance(rungs, list) and len(rungs) >= 2:
@@ -3027,7 +3029,11 @@ class AgentToolbox:
                             "`n_cohorts_completed` and `n_designs_evaluated` (with `allow_prior_only=True` if 0)."
                         ),
                     )
-                if int(n_des) == 0 and not allow_prior and bool(getattr(parsed, "spec_satisfiable", True)):
+                if (
+                    int(n_des) == 0
+                    and not allow_prior
+                    and bool(getattr(parsed, "spec_satisfiable", True))
+                ):
                     return ToolResponse(
                         ok=False,
                         tool=spec.name,
