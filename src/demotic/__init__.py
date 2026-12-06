@@ -743,7 +743,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "import_arah_checkpoint": ("demotic.interop", "import_arah_checkpoint"),
     "import_experimental_csv": ("demotic.dbtl", "import_experimental_csv"),
     "interface_score_ensemble": ("demotic.analysis", "interface_score_ensemble"),
-    "inverse_fold": ("demotic.design", "inverse_fold"),
+    "inverse_fold": ("demotic.design.inverse_fold", "inverse_fold"),
     "is_gzip_file": ("demotic.core", "is_gzip_file"),
     "load_alphafold_complex": ("demotic.core", "load_alphafold_complex"),
     "load_atom_array": ("demotic.core", "load_atom_array"),

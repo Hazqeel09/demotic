@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import importlib
+import sys
+import types
 from typing import Any
 
 _LAZY_SUBMODULES: frozenset[str] = frozenset({
@@ -10,7 +12,6 @@ _LAZY_SUBMODULES: frozenset[str] = frozenset({
     "cellgemma",
     "developability",
     "docking",
-    "inverse_fold",
     "safety",
     "scanning",
     "spatial_tme",
@@ -212,8 +213,14 @@ __all__ = [
 def __getattr__(name: str) -> Any:
     if name in _LAZY_EXPORTS:
         mod_name, attr_name = _LAZY_EXPORTS[name]
-        val = getattr(importlib.import_module(mod_name), attr_name)
+        mod = importlib.import_module(mod_name)
+        val = getattr(mod, attr_name)
         globals()[name] = val
+        # Prevent Python's submodule auto-binding from shadowing same-named exported symbols
+        # (e.g., `demotic.design.inverse_fold` function vs submodule).
+        leaf = mod_name.rsplit(".", 1)[-1]
+        if leaf in _LAZY_EXPORTS and leaf != name:
+            globals()[leaf] = getattr(mod, _LAZY_EXPORTS[leaf][1])
         return val
     if name in _LAZY_SUBMODULES:
         mod = importlib.import_module(f"demotic.design.{name}")
@@ -224,3 +231,19 @@ def __getattr__(name: str) -> Any:
 
 def __dir__() -> list[str]:
     return sorted(set(globals()) | set(__all__) | set(_LAZY_SUBMODULES))
+
+
+class _DesignPackageModule(types.ModuleType):
+    """Preserve callable ``demotic.design.inverse_fold`` even if the submodule is imported first."""
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if (
+            name in _LAZY_EXPORTS
+            and isinstance(value, types.ModuleType)
+            and getattr(value, "__name__", None) == _LAZY_EXPORTS[name][0]
+        ):
+            value = getattr(value, _LAZY_EXPORTS[name][1], value)
+        super().__setattr__(name, value)
+
+
+sys.modules[__name__].__class__ = _DesignPackageModule

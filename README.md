@@ -10,11 +10,11 @@
 
 **Molecular modeling, design, and formal physics checks on PyTorch, OpenMM, and Lean 4.**
 
-[![Version 0.15.0](https://img.shields.io/badge/version-0.15.0-brightgreen.svg)](pyproject.toml)
+[![Version 0.16.0](https://img.shields.io/badge/version-0.16.0-brightgreen.svg)](pyproject.toml)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](pyproject.toml)
 [![License: Modified MIT](https://img.shields.io/badge/License-Modified%20MIT-blue.svg)](LICENSE)
 
-Model proteins, small-molecule ligands, RNA, DNA, and conformational ensembles in one Python package. Score coordinates with GPU Rosetta `beta2016`, OpenMM AMBER, or 83-element ML potentials. Compute real Connolly shape complementarity, PackStat, screened Debye-Huckel electrostatics, and buried unsatisfied H-bonds in C++17 instead of relying on hardcoded placeholders. Check geometry, draw budgets, benchmark parity, virtual-cell priming, selectivity walls, and dosing windows against 56 exact rational barriers mirrored from Lean 4 before spending GPU time.
+Model proteins, small-molecule ligands, RNA, DNA, and conformational ensembles in one Python package. Score coordinates with GPU Rosetta `beta2016`, OpenMM AMBER, or 83-element ML potentials. Compute real Connolly shape complementarity, multi-probe void packing, solvent-screened Debye-Huckel electrostatics with two-body Thole polarization and Manning condensation, and buried unsatisfied H-bonds in C++17. Check geometry, draw budgets, benchmark parity, virtual-cell priming, selectivity walls, and dosing windows against 56 vendored Lean 4 (`v4.8.0`) proof files (351 declarations, SHA-256 verified) before spending GPU time. Every core method carries a self-audited `MethodProvenance` fidelity tier (`faithful`, `approximate`, `inspired_by`, or `rank_ordinal`), and PEP 562 lazy imports start `import demotic` in under 5 ms without eagerly loading PyTorch or OpenMM.
 
 The name comes from the Demotic script on the Rosetta Stone. Use Demotic from Python, from 60 CLI commands, or from an AI coding agent over its 98-tool MCP server.
 
@@ -61,7 +61,7 @@ sfxn = dm.get_fa_scorefxn(device=pose.device)
 energy, grad = sfxn.score_and_grad(pose)
 mm = dm.OpenMMScoreFunction(solvent="gbn2").score_breakdown(pose)
 
-# C++17 Connolly Sc, PackStat, H-bonds, and dBUNS
+# C++17 Connolly Sc, void packing, H-bonds, and dBUNS
 iface = dm.InterfaceAnalyzer("E_I", pack_separated=False, compute_sc=True).analyze(pose)
 print(f"Sc={iface.sc_value:.3f}, dG={iface.dG_separated:.2f} REU, H-bonds={iface.interface_hbonds}")
 # -> Sc=0.766, dG=-40.23 REU, H-bonds=11
@@ -179,11 +179,16 @@ co = dm.codesign_virtual_cell_to_structure(
 print(co.summary)
 # -> Virtual-Cell->Structure Co-Design [GPNMB | preemptive_bispecific_interception]: tumor 2.5->10.2 TPM (3.96x), tumor/healthy=14.23x (worst=liver), modality=igg_antibody->vhh_nanobody (BSB_collapse=True), bispecific_escape=['ERBB3'], MHC-I amp=1.00x.
 
-# Screened Debye-Huckel electrostatics + Thole polarization on 2PTC
+# Solvent-screened Debye-Huckel electrostatics + two-body Thole polarization on 2PTC
 ptc = dm.Pose.from_file("tests/fixtures/2PTC.pdb", device="cpu")
 elec = dm.analyze_electrostatics(ptc, interface="E_I", ph=7.4, ionic_strength_M=0.15)
 print(elec.summary)
-# -> Electrostatics `2PTC` (pH=7.4, I=0.15 M, lambda_D=3.54 A): net_q=+10.36e, E_coulomb=-1.23 kcal/mol (interface=-1.64), E_pol(Thole)=-1.290 kcal/mol, repulsive_hotspots=6.
+# -> Electrostatics `2PTC` (pH=7.4, I=0.15 M, lambda_D=7.85 A): net_q=+10.36e, E_coulomb=-2.46 kcal/mol (interface=-3.67), E_pol(Thole)=-2.448 kcal/mol, repulsive_hotspots=19.
+
+# Self-certify Demotic's own method provenance and all 56 vendored Lean 4 (v4.8.0) proof hashes
+print(dm.audit_demotic_self_provenance().summary)
+# -> Demotic Self-Provenance Audit PASSED: 12 methods (4 faithful, 3 approximate, 4 inspired_by, 1 rank_ordinal), 0 violation(s).
+assert dm.verify_all_vendored_lean_proofs()["all_verified"]
 ```
 
 ---
@@ -193,28 +198,28 @@ print(elec.summary)
 | Domain | Key APIs | What you get |
 | :--- | :--- | :--- |
 | **Physics & MLIPs** | `get_fa_scorefxn`, `OpenMMScoreFunction`, `MLIPScoreFunction`, `HyFFBackend` | GPU Rosetta `beta2016`, OpenMM AMBER/GBn2, 83-element MLIPs, conservative-force audit, and multi-fidelity control variates. |
-| **Interfaces & Electrostatics** | `InterfaceAnalyzer`, `AlanineScanner`, `evaluate_bindcraft_filters`, `analyze_electrostatics` | C++17 Connolly $S_c$, PackStat, H-bonds, $\Delta\text{BUNS}$, cavity waters, BindCraft JSON interop, and Debye-Huckel + Thole electrostatics. |
+| **Interfaces & Electrostatics** | `InterfaceAnalyzer`, `AlanineScanner`, `evaluate_bindcraft_filters`, `analyze_electrostatics` | C++17 Connolly $S_c$, void packing, H-bonds, $\Delta\text{BUNS}$, cavity waters, BindCraft JSON interop, and Debye-Huckel + two-body Thole + Manning electrostatics. |
 | **Orthogonal Reranking & SE(3)** | `OrthogonalPhysicsSelector`, `refine_structure_portfolio`, `BackboneKinematicsProjector` | All-atom physics reranking across rival neural models, gap-safe SE(3) POCS projection, and hard G4 chirality/clash gates. |
-| **CellGemma & Spatial TME** | `codesign_virtual_cell_to_structure`, `HuggingFaceCellGemmaBackend`, `analyze_spatial_tme`, `evaluate_perturbation_benchmark` | Two-stage CellGemma (`google/cellgemma-e4b`) virtual-cell shifts, BSB modality switching, pre-emptive bispecific escape synthesis, and Pearson-Delta audits. |
+| **CellGemma & Spatial TME** | `codesign_virtual_cell_to_structure`, `PerGeneBMARKHSDecoder`, `evaluate_perturbation_benchmark_matrix`, `analyze_spatial_tme` | Two-stage CellGemma (`google/cellgemma-e4b`) shifts, fitted Stage-2 MLP/BMA-RKHS decoders, BSB modality switching, bispecific escape synthesis, and VCC PDS/R2 audits. |
 | **Ligands, RNA & Ions** | `LigandInterfaceAnalyzer`, `evaluate_ligand_posebusters`, `evaluate_nucleic_acid_structure`, `evaluate_ion_coordination` | RosettaGenFF + PLIP strain, PoseBusters 2024 symmetry RMSD, RNA/DNA C1' TM-score, and ion shells. |
 | **Predictor Confidence** | `compute_interface_confidence`, `Pose.from_boltz`, `Pose.from_chai`, `cross_family_verify` | Dunbrack `ipSAE v4`, `pDockQ2`, `LIS`, Chai-1 PAE/pLDDT export, and cross-family consensus checks. |
-| **Pre-Flight & Parity Guards** | `compile_campaign_plan`, `discover_designable_epitopes`, `evaluate_preregistered_comparison`, `optimize_draw_schedule` | Exposed, glycan-free epitope discovery, MSA/condition-parity blocking before scoring, and SNR-regime draw schedules. |
-| **56 Lean-4 Barriers** | `proof_carrying_audit`, `THEOREM_REGISTRY`, `certify_*` | Exact rational (`Fraction`) checks mirroring 56 Lean 4.34.1 theorems for stats, geometry, metrology, and biophysics. |
+| **Pre-Flight & Parity Guards** | `compile_campaign_plan`, `discover_designable_epitopes`, `evaluate_preregistered_comparison`, `optimize_draw_schedule` | Exposed, glycan-free epitope discovery, domain-agnostic condition-parity blocking before scoring, outlier-safe e-processes, and SNR-regime draw schedules. |
+| **56 Vendored Lean-4 Proofs** | `proof_carrying_audit`, `verify_all_vendored_lean_proofs`, `audit_demotic_self_provenance`, `certify_*` | Exact rational (`Fraction`) checks pinned by SHA-256 to 56 vendored Lean 4 (`v4.8.0`) proof files (351 declarations) plus self-audited `MethodProvenance`. |
 | **Ensembles & MD** | `reweight_boltzmann_ensemble`, `analyze_conformational_ensemble`, `DynamicsRunner`, `analyze_ph_switch` | Boltzmann free energies with Kish ESS checks, Markov spectral mixing, Gibbs motif checks, GBn2 or explicit TIP3P MD, and Wyman pH switches. |
 | **Biologics & Clinical** | `analyze_antibody_interface`, `compute_developability`, `screen_hla_immunogenicity`, `analyze_clinical_pk_window` | IMGT numbering, Raybould TAP, 3D SAP, 11-supertype HLA screening, tissue selectivity, and PK windows. |
-| **Validation, Figures & Claims** | `CalibrationBench`, `DBTLLedger`, `ProspectiveStudyManager`, `mint_publication_figure`, `audit_manuscript_claims` | Adversarial decoy benchmarks, ICC(1), active learning, RO-Crate replay, SHA-256 figures, and automated numeric claim-drift checks. |
+| **Validation, Figures & Claims** | `CalibrationBench`, `DBTLLedger`, `mint_publication_figure`, `seal_publication_figure`, `audit_manuscript_claims` | Adversarial decoy benchmarks, ICC(1), RO-Crate replay, TrueType SVG+PNG figures, external figure sealing, and collision-safe claim-drift checks. |
 | **Agents & ARAH** | `AgentToolbox`, `DemoticMCPServer`, `run_domain_oracle`, `export_module_to_arah_recipes` | 98 typed MCP tools, `<800`-token `openbox_autopilot_brief`, handle workspace, `arah-recipe-v1` export, and 14 ARAH-compatible oracles. |
 
 ### Comparison
 
-| Area | Legacy PyRosetta | Ad-hoc glue scripts | Demotic v0.15 |
+| Area | Legacy PyRosetta | Ad-hoc glue scripts | Demotic v0.16 |
 | :--- | :--- | :--- | :--- |
-| **License** | Academic / paid commercial | Mixed licenses | Modified MIT (free up to $100K/mo revenue) |
-| **Execution** | Single-structure CPU C++ | Subprocess wrappers | Batched PyTorch GPU + C++17/OpenMP + OpenMM |
-| **Interface metrics** | CPU C++ | Hardcoded `0.70` $S_c$ | Real C++17 Connolly $S_c$, PackStat, $\Delta\text{BUNS}$, electrostatics, MM-GBSA |
+| **License** | Academic / paid commercial | Mixed licenses | Source-available Modified MIT (free up to $100K/mo revenue) |
+| **Execution** | Single-structure CPU C++ | Subprocess wrappers | Batched PyTorch GPU + C++17/OpenMP + OpenMM (`<5 ms` lazy import) |
+| **Interface metrics** | CPU C++ | Unverified heuristic wrappers | C++17 Connolly $S_c$, void packing, $\Delta\text{BUNS}$, electrostatics, MM-GBSA, explicit `MethodProvenance` |
 | **Gradients** | None | Custom patches | PyTorch autograd through coordinates and restraints |
-| **Virtual cell & TME** | None | Disconnected scripts | Closed-loop CellGemma (`google/cellgemma-e4b`) + BSB transport + bispecific escape |
-| **Formal checks** | Scalar energy logs | Uncalibrated cutoffs | 56 Lean-4 rational barriers, 14 SHA-256 oracles, `mintfig` + claim auditor |
+| **Virtual cell & TME** | None | Disconnected scripts | CellGemma (`google/cellgemma-e4b`) + Stage-2 decoders + BSB transport + VCC benchmarks |
+| **Formal checks** | Scalar energy logs | Uncalibrated cutoffs | 56 vendored Lean 4 (`v4.8.0`) proof files, 14 SHA-256 oracles, `mintfig` + claim auditor |
 | **AI agents** | None | Shell scraping | 98 typed MCP tools, `openbox_autopilot_brief`, handle workspace, ARAH interop |
 
 ---
@@ -307,7 +312,7 @@ Run `uv run python benchmarks/benchmark_demotic.py` to reproduce these numbers o
 
 AST tests enforce an acyclic layered graph so lower layers cannot import upper layers.
 
-- **Layers 0–1 (Core, Proofs, Native Geometry)**: `types`, `core` (`Pose`, `.gz` I/O, disulfide thiol-H sanitization, provenance, `warmup_demotic`), `theorems` (56 Lean-4 rational certifiers), `native` (C++17+OpenMP Connolly $S_c$, SASA, clashscore).
+- **Layers 0–1 (Core, Proofs, Native Geometry)**: `types` (`EnergyValue`, `DemoticError`, `PACKAGE_LAYERS`), `core` (lazy; `Pose`, `.gz` I/O, disulfide thiol-H sanitization, `MethodProvenance`, `warmup_demotic`), `theorems` (56 vendored Lean 4 `v4.8.0` proof files + SHA-256 manifest + rational certifiers), `native` (C++17+OpenMP Connolly $S_c$, SASA, clashscore).
 - **Layer 2 (Scoring)**: `scoring` (Rosetta `beta2016` autograd, restraints, OpenMM AMBER/GBn2, pluggable `MLIPScoreFunction` and 83-element `HyFFBackend`).
 - **Layers 3–4 (Selection & Moves)**: `selectors` (boolean `& | ~ -` algebra), `movers` (`PackRotamers`, `MutateResidue`, `FastRelax`, `OpenMMRelax`, `DifferentiableOptimize`, `MonteCarlo`, `SequenceMover` `>>`).
 - **Layer 5 (Analysis & Steering)**: `analysis` (interfaces, solvation, electrostatics, confidence, clearance, metrics, stability), `steer` (`PhysicsSteeringGuide`, gap-safe SE(3) `BackboneKinematicsProjector`).
@@ -318,22 +323,24 @@ AST tests enforce an acyclic layered graph so lower layers cannot import upper l
 
 ## Documentation
 
+- **Architecture, self-provenance & Lean 4 manifest**: [docs/PROVENANCE_AND_ARCHITECTURE.md](docs/PROVENANCE_AND_ARCHITECTURE.md)
 - **Agent guide & full module map**: [AGENTS.md](AGENTS.md)
 - **MCP skill recipe for coding agents**: [skills/demotic/SKILL.md](skills/demotic/SKILL.md)
+- **Contributing guide & local CI gate**: [CONTRIBUTING.md](CONTRIBUTING.md)
+- **Security policy**: [SECURITY.md](SECURITY.md)
 - **Release history**: [CHANGELOG.md](CHANGELOG.md)
 - **Benchmark script**: [benchmarks/benchmark_demotic.py](benchmarks/benchmark_demotic.py)
 - **Citation metadata**: [CITATION.cff](CITATION.cff)
 
 ## Contributing
 
-Run linting and tests before opening a pull request.
+Run the local verification gate (lint, strict DAG guard, 56/56 vendored Lean 4 SHA-256 check, self-provenance audit, lazy startup, and gentle pytest) before opening a pull request.
 
 ```bash
-uv run ruff check src tests benchmarks
-uv run pytest -v
+uv run python scripts/verify_ci_local.py
 ```
 
-Validate new physical calculations against experimental structures in `tests/fixtures/`, keep placeholder metrics out of the codebase, and preserve the acyclic layer order.
+Validate new physical calculations against experimental structures in `tests/fixtures/`, register an honest `MethodProvenance`, keep placeholder metrics out of the codebase, and preserve the acyclic layer order.
 
 ## Citation
 
@@ -344,13 +351,13 @@ If you use Demotic in research, cite [CITATION.cff](CITATION.cff) or use the Bib
   author = {Demotic Contributors},
   title = {Demotic: Molecular Modeling, Design, and Formal Physics Checks on PyTorch, OpenMM, and Lean 4},
   url = {https://github.com/Hazqeel09/demotic},
-  version = {0.15.0},
+  version = {0.16.0},
   year = {2026}
 }
 ```
 
 ## License
 
-Demotic uses the **Modified MIT License** ([LICENSE](LICENSE)). Researchers, universities, non-profits, individuals, and organizations at or below $100,000 USD monthly revenue use it free under MIT terms. Commercial organizations above $100,000 USD/month need a 5% profit-sharing commercial license.
+Demotic is source-available under the **Modified MIT License** ([LICENSE](LICENSE)). Researchers, universities, non-profits, individuals, and organizations at or below $100,000 USD monthly revenue use it free under MIT terms. Commercial organizations above $100,000 USD/month need a 5% profit-sharing commercial license.
 
 Core dependencies use permissive licenses (`tmol` BSD-3-Clause, `OpenMM` MIT/BSD, `PDBFixer` MIT, `Biotite` BSD-3-Clause, `FreeSASA` MIT, `Gemmi` MPL-2.0, `RDKit` BSD-3-Clause). The optional `[ligand]` extra installs `openbabel-wheel`.

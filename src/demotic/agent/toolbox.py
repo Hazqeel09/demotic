@@ -4958,6 +4958,7 @@ class AgentToolbox:
             "recommended_next_tool_call": next_call,
         }
         status_tag = "READY" if not blockers else f"{len(blockers)} BLOCKER(S)"
+        suggested_tool = str(next_call["tool"])
         return ToolResponse(
             ok=True,
             tool="openbox_autopilot_brief",
@@ -4965,10 +4966,10 @@ class AgentToolbox:
             summary=(
                 f"OpenBox Autopilot Brief `{inp.pose_id}` [{status_tag}]: "
                 f"clash={crep.clashscore:.1f}, bond={kin.bond_rmsd_A:.4f} A, rama={rama.favored_pct:.1f}%, "
-                f"next -> `{next_call['tool']}`."
+                f"next -> `{suggested_tool}`."
             ),
             data=brief,
-            next_suggested_tools=(str(next_call["tool"]),),
+            next_suggested_tools=(suggested_tool,),
             guardrails=tuple(do_not_do),
         )
 

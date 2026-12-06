@@ -3,6 +3,38 @@
 All notable changes to **Demotic** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [0.16.0] - 2026-12-06
+
+### Added
+- **Self-Certifying Glass-Box Method Provenance (`demotic.core.evidence`)**:
+  - Added `MethodFidelity` (`faithful | approximate | inspired_by | rank_ordinal`), `MethodProvenance` (with strict `__post_init__` epistemic invariants blocking `faithful` without `reference_anchors` or `approximate`/`inspired_by` without `known_approximations`), `METHOD_PROVENANCE_REGISTRY` (12 core methods), `get_method_provenance`, `SelfProvenanceAuditReport`, and `audit_demotic_self_provenance()`.
+  - Attached explicit `method_provenance` metadata to `PackStatResult`, `ElectrostaticsReport`, `SolvationReport`, `ConfidenceReport`, `HLAImmunogenicityReport`, `SpatialTMEReport`, `PreRegisteredComparisonReport`, `DifferentialExpressionShift`, and `AgentToolbox.capability_manifest()`.
+- **Vendored, Cryptographically Hash-Pinned Lean 4 (`v4.8.0`) Proofs (`demotic.theorems`)**:
+  - Vendored all 56 MIT-licensed `.lean` proof source files (`351` theorem declarations, `0` `sorry`/`admit`, toolchain `leanprover/lean4:v4.8.0`, pinned to commit `47d3a1e7ff1f03e7700b4a90c788c9b23171c387`) inside `src/demotic/theorems/lean_proofs/` with a SHA-256 index (`src/demotic/theorems/lean_manifest.json`).
+  - Auto-populated `lean_commit`, `lean_toolchain`, `lean_sha256`, and `lean_theorem_names` on every `LeanTheoremRef` and `TheoremCertificate`, with `verify_theorem_certificate_provenance()` and `verify_all_vendored_lean_proofs()`.
+- **Genuine Stage-2 CellGemma `ExpressionDecoder`s & Vectorized VCC Matrix Benchmark (`demotic.design.cellgemma`)**:
+  - Added `ExpressionDecoder` protocol, `MLPExpressionDecoder` (`.npz`/`.json`, no pickle), `PerGeneBMARKHSDecoder` (scale-invariant LOO PRESS Bayesian Model Averaging RKHS + Shen & Louis 1998 Constrained Bayes variance-matching), and `load_expression_decoder()`.
+  - Wired `HuggingFaceCellGemmaBackend` to execute attached Stage-2 decoders or honestly emit bounded `[-1, +1]` rank-ordinal proxies (`is_continuous_lfc=False`, `fidelity="rank_ordinal"`) without fabricated exponential decay.
+  - Added vectorized genome-wide `evaluate_perturbation_benchmark_matrix` computing VCC **PDS-L1**, **PDS-Cosine** (exact mid-rank tie handling), **Global Residual $R^2$**, and true cis-masked **`exclude_perturbed_gene=True`** (masking perturbed target entries BEFORE LOO population means and row Pearson centering).
+- **PEP 562 Lazy Startup, Packaging, Type Marker & Local Zero-GA CI Gate**:
+  - Converted `demotic`, `core`, `diagnostics`, `validation`, and `design` `__init__.py` to PEP 562 lazy exports + lazy submodule lookup (`_LAZY_SUBMODULES`), cutting cold `import demotic` from ~3–5 s to **~4 ms** with zero eager loading of `torch`, `tmol`, `openmm`, `freesasa`, `biotite`, or `rdkit` on pure-Python paths.
+  - Made `freesasa` lazy in `selectors.py`, `analysis/surface.py`, and `analysis/solvation.py`, and `torch` lazy in `core/provenance.py` and `types.py`.
+  - Added unified `DemoticError` base exception hierarchy, single-source `PACKAGE_LAYERS` in `demotic.types`, PEP 561 `src/demotic/py.typed`, Hatchling native wheel build hook (`hatch_build.py`) with bundled binary lookup + runtime JIT fallback, `CONTRIBUTING.md`, `SECURITY.md`, `docs/PROVENANCE_AND_ARCHITECTURE.md`, `tests/conftest.py`, and local zero-GA-quota CI gate `scripts/verify_ci_local.py`.
+- **`seal_publication_figure` & TrueType PNG Parity (`demotic.diagnostics.mintfig`)**:
+  - Added `seal_publication_figure()` so externally rendered matplotlib/SVG/PNG figures receive standard `demotic.mintfig.v1` 4-hash sidecars verifiable by `verify_minted_figure()`.
+  - Upgraded Pillow PNG rendering with TrueType fonts (`InterVariable.ttf` + portable fallbacks), bar/value/scatter labels, x-ticks, rotated y-axis label, `yerr` error bars, Pareto frontier polyline, and legend.
+
+### Fixed
+- **Zero-Cycle Strict Layered DAG (`demotic.validation.funnel`, `demotic.planning.campaign_planner`, `demotic.predict.workflows`)**: Eliminated both inter-package import cycles (`diagnostics -> planning -> pipeline -> diagnostics` and `pipeline -> planning -> pipeline`) by moving pure funnel math to Layer-61 `demotic.validation.funnel` (with backward-compatible re-export in `demotic.pipeline.funnel`).
+- **Biophysical Correctness & Honest Method Naming (`demotic.analysis.electrostatics`, `surface`, `solvation`)**:
+  - Fixed bulk aqueous Debye screening length to $\lambda_D = 3.04 / \sqrt{I}$ (`7.85 A` at 150 mM, 298 K, vs prior interior-dielectric distortion), fixed genuine two-body Thole (1981) mutual damping $u_{ij} = r_{ij} / (\alpha_i \alpha_j)^{1/6}$, and surfaced explicit Manning (1969) `manning_xi` / `manning_condensed_fraction` fields on `ElectrostaticsReport`.
+  - Renamed multi-probe cavity score canonically to `compute_void_packing_score` (keeping `compute_packstat` as a documented alias) and removed misleading `"WaterMap-style"` phrasing from geometric interfacial cavity heuristics.
+- **All 11 P0/P1 Production Audit & Benchmark Bugs**:
+  - Fixed `audit_manuscript_claims` sub-unit tolerance floor (`tol = abs_tol + rel_tol * abs(actual)`), multi-artifact bare leaf-key silent overwrite (now flagged as `claim_number_ambiguous`), and `_INLINE_CLAIM_RE` cross-newline matching, thousands commas (`6,083`), scientific notation (`8.77e-16`), and non-claim token filtering.
+  - Fixed positive-outlier quadratic collapse in `evaluate_preregistered_comparison` via 2-step warm-up, running max-abs scale floor, and concave positive betting branch; made `BenchmarkRunCondition` domain-agnostic via `protocol_params` and guarded zero-variance `np.corrcoef` warnings.
+  - Enforced `RankAxis.direction in ("max", "min")`, `HessianQuant.lean` Thm 5 precondition (`max(group_max_abs) <= weight_max_abs`), explicit `directions` on `certify_pareto_and_procrustes`, and native `np.ndarray` flattening in `check_reproducibility`.
+  - Updated license descriptions in `pyproject.toml`, `CITATION.cff`, `AGENTS.md`, and `README.md` to accurately reflect source-available Modified MIT terms.
+
 ## [0.15.0] - 2026-12-04
 
 ### Added

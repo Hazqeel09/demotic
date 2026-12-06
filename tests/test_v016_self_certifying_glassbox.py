@@ -139,6 +139,13 @@ print(f"OK:{dt_ms:.2f}")
             assert issubclass(exc_cls, dm.DemoticError), f"{exc_cls.__name__} must inherit from DemoticError"
             assert issubclass(exc_cls, Exception)
 
+        # Verify PEP 562 submodule auto-binding cannot shadow callable exports (e.g. inverse_fold)
+        import demotic.design.inverse_fold as _inv_mod
+
+        assert _inv_mod is not None
+        assert callable(dm.inverse_fold)
+        assert callable(dm.design.inverse_fold)
+
 
 # ---------------------------------------------------------------------------
 # 2. All 56/56 Vendored Lean 4 (v4.8.0) Proof Parity & Tamper Rejection
