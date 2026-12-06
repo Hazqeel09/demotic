@@ -12,6 +12,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from fractions import Fraction
+from typing import Literal
 
 from demotic.theorems.base import (
     THEOREM_REGISTRY,
@@ -424,6 +425,10 @@ def certify_pareto_and_procrustes(
     *,
     pareto_front_2d: Sequence[tuple[RationalLike, RationalLike]] | None = None,
     reference_point_2d: tuple[RationalLike, RationalLike] | None = None,
+    directions: tuple[Literal["minimize", "maximize"], Literal["minimize", "maximize"]] = (
+        "minimize",
+        "minimize",
+    ),
     observed_drmsd_A: float | None = None,
     observed_rmsd_A: float | None = None,
     n_atoms: int | None = None,
@@ -431,6 +436,10 @@ def certify_pareto_and_procrustes(
     """Certify 2D Pareto hypervolume, linear-scalarization blindness (non-convexity) & dRMSD/RMSD geometry."""
     if pareto_front_2d is None and observed_drmsd_A is None:
         raise ValueError("certify_pareto_and_procrustes requires pareto_front_2d and/or observed_drmsd_A+observed_rmsd_A.")
+    if len(directions) != 2 or any(d not in ("minimize", "maximize") for d in directions):
+        raise ValueError(
+            f"directions must be a 2-tuple of 'minimize' or 'maximize', got {directions!r}."
+        )
 
     metrics: dict[str, object] = {}
     verdict: TheoremVerdict = "certified"
@@ -442,8 +451,10 @@ def certify_pareto_and_procrustes(
     if pareto_front_2d is not None:
         if not pareto_front_2d:
             raise ValueError("pareto_front_2d must be non-empty.")
-        raw_pts = [(to_fraction("x", a), to_fraction("y", b)) for a, b in pareto_front_2d]
-        # Extract strict non-dominated front (minimization on both coordinates)
+        sx = Fraction(-1) if directions[0] == "maximize" else Fraction(1)
+        sy = Fraction(-1) if directions[1] == "maximize" else Fraction(1)
+        raw_pts = [(sx * to_fraction("x", a), sy * to_fraction("y", b)) for a, b in pareto_front_2d]
+        # Extract strict non-dominated front in canonical minimization coordinates
         pts_sorted = sorted(set(raw_pts))
         front: list[tuple[Fraction, Fraction]] = []
         best_y: Fraction | None = None
@@ -473,10 +484,12 @@ def certify_pareto_and_procrustes(
                 blind_indices.append(j)
 
         if reference_point_2d is not None:
-            r1 = to_fraction("ref_x", reference_point_2d[0])
-            r2 = to_fraction("ref_y", reference_point_2d[1])
+            r1 = sx * to_fraction("ref_x", reference_point_2d[0])
+            r2 = sy * to_fraction("ref_y", reference_point_2d[1])
             if any(not (a < r1 and b < r2) for a, b in front):
-                raise ValueError("All Pareto front points must strictly dominate reference_point_2d (a < r1, b < r2).")
+                raise ValueError(
+                    f"All Pareto front points must strictly dominate reference_point_2d under directions={directions}."
+                )
             hv = Fraction(0)
             for i, (ai, bi) in enumerate(front):
                 next_x = front[i + 1][0] if i + 1 < len(front) else r1
@@ -484,6 +497,7 @@ def certify_pareto_and_procrustes(
             exact_rat = f"{hv.numerator}/{hv.denominator}"
             bound_val = float(hv)
             metrics["pareto_hypervolume_2d"] = round(float(hv), 6)
+            metrics["directions"] = list(directions)
         else:
             bound_val = float(len(blind_indices))
             headline_metric = "n_linearly_unreachable_pareto_points"

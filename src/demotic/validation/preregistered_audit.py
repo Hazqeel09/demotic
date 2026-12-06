@@ -21,11 +21,12 @@ import hashlib
 import json
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-from typing import Literal
+from dataclasses import dataclass, field
+from typing import Any, Literal
 
 import numpy as np
 
+from demotic.core.evidence import MethodProvenance, get_method_provenance
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
 from demotic.theorems import (
     TheoremCertificate,
@@ -45,14 +46,25 @@ BenchmarkVerdict = Literal[
 
 @dataclass(frozen=True)
 class BenchmarkRunCondition:
-    """Explicit execution protocol conditions that MUST match between baseline and candidate."""
+    """Explicit execution protocol conditions that MUST match between baseline and candidate.
 
-    msa_mode: str
-    n_samples: int
-    n_recycles: int
+    Domain-agnostic: structural-biology fields (``msa_mode``, ``n_samples``, ``n_recycles``) default
+    cleanly so genomics, perturbation, or general ML benchmarks can pass arbitrary ``protocol_params``.
+    """
+
+    msa_mode: str = "unspecified"
+    n_samples: int = 1
+    n_recycles: int = 0
     metric_name: str = "tm_score"
     seed_policy: str = "fixed_paired"
     extra: tuple[tuple[str, str], ...] = ()
+    protocol_params: dict[str, Any] = field(default_factory=dict)
+
+    def normalized_params(self) -> dict[str, Any]:
+        merged: dict[str, Any] = {str(k): v for k, v in self.extra}
+        for k, v in self.protocol_params.items():
+            merged[str(k)] = v
+        return merged
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -62,6 +74,7 @@ class BenchmarkRunCondition:
             "metric_name": self.metric_name,
             "seed_policy": self.seed_policy,
             "extra": dict(self.extra),
+            "protocol_params": self.normalized_params(),
         }
 
 
@@ -155,6 +168,9 @@ class PreRegisteredComparisonReport:
     minimax_certificate: TheoremCertificate | None
     evalue_certificate: TheoremCertificate | None
     summary: str
+    method_provenance: MethodProvenance = field(
+        default_factory=lambda: get_method_provenance("preregistered_fgl_eprocess")
+    )
     provenance: ProvenanceStamp | None = None
 
     def to_dict(self) -> dict[str, object]:
@@ -181,6 +197,7 @@ class PreRegisteredComparisonReport:
             "minimax_certificate": self.minimax_certificate.to_dict() if self.minimax_certificate else None,
             "evalue_certificate": self.evalue_certificate.to_dict() if self.evalue_certificate else None,
             "summary": self.summary,
+            "method_provenance": self.method_provenance.to_dict(),
             "provenance": self.provenance.to_dict() if self.provenance else None,
         }
 
@@ -206,6 +223,19 @@ def audit_condition_parity(
             mismatches.append(f"candidate.{field_name}={cv!r} != protocol.{field_name}={rv!r}")
         if bv != cv:
             mismatches.append(f"baseline.{field_name}={bv!r} != candidate.{field_name}={cv!r}")
+
+    # Audit arbitrary domain-agnostic protocol_params / extra keys as well
+    rp = req.normalized_params()
+    bp = baseline_condition.normalized_params()
+    cp = candidate_condition.normalized_params()
+    for pk in sorted(set(rp) | set(bp) | set(cp)):
+        rv, bv, cv = rp.get(pk), bp.get(pk), cp.get(pk)
+        if bv != rv:
+            mismatches.append(f"baseline.protocol_params[{pk!r}]={bv!r} != protocol={rv!r}")
+        if cv != rv:
+            mismatches.append(f"candidate.protocol_params[{pk!r}]={cv!r} != protocol={rv!r}")
+        if bv != cv:
+            mismatches.append(f"baseline.protocol_params[{pk!r}]={bv!r} != candidate={cv!r}")
 
     req_set = set(spec.case_ids)
     b_set = set(baseline_case_ids)
@@ -316,22 +346,31 @@ def evaluate_preregistered_comparison(
     else:
         loo_stable = False
 
-    # Predictable self-normalized Kelly-style anytime-valid paired e-process
-    # (de la Pena / Howard-Ramdas-McAuliffe-Sekhon supermartingale: uses predictable prefix
-    # second moment sum(d_j^2) so strong signals never over-bet and H0 has zero peeking bias).
+    # Predictable one-sided self-normalized supermartingale (Howard-Ramdas 2021 / Wang-Ramdas 2023):
+    # - Strictly F_{i-1}-predictable betting with 2-step warm-up and running scale floor
+    #   (prevents sample-#1 explosion and maintains E[E_N] <= 1 across Gaussian, Student-t, and skewed H0).
+    # - Positive branch log1p(u) - 0.5*(u/(1+u))^2 is strictly increasing in u >= 0, so large positive
+    #   wins (e.g. Jurkat +1.094) NEVER suffer quadratic collapse (e_val -> 0.0).
     log_e = 0.0
     prefix_sum = 0.0
     prefix_sq = 0.0
-    prior_var = max(float(spec.min_meaningful_delta) ** 2, 1e-6)
+    prefix_max_abs = max(float(spec.min_meaningful_delta), 1e-3)
+    prior_var = max(float(spec.min_meaningful_delta) ** 2, 1e-4)
     for idx_i, d_i in enumerate(diff.tolist()):
-        if idx_i >= 1 and prefix_sum > 0.0:
-            # Predictable Kelly bet lambda_i = E_hat[d] / E_hat[d^2], shrunk by prior_var
-            lam_i = prefix_sum / (prefix_sq + prior_var)
-            rms_i = math.sqrt(max(prefix_sq / float(idx_i), prior_var))
-            lam_i = max(0.0, min(0.5 / rms_i, lam_i))
-            log_e += lam_i * d_i - 0.5 * (lam_i * lam_i) * (d_i * d_i)
+        if idx_i >= 2 and prefix_sum > 0.0:
+            rms_i = math.sqrt((prefix_sq + prior_var) / float(idx_i))
+            scale_i = max(rms_i, 0.5 * prefix_max_abs)
+            lam_i = prefix_sum / (prefix_sq + 2.0 * prior_var + scale_i * scale_i)
+            lam_i = max(0.0, min(0.5 / scale_i, lam_i))
+            u = lam_i * d_i
+            if u >= 0.0:
+                log_e += math.log1p(u) - 0.5 * (u / (1.0 + u)) ** 2
+            else:
+                log_e += u - 0.5 * u * u
         prefix_sum += d_i
         prefix_sq += d_i * d_i
+        if abs(d_i) > prefix_max_abs:
+            prefix_max_abs = abs(d_i)
     e_val = float(math.exp(max(-60.0, min(60.0, log_e))))
     e_reject = e_val >= (1.0 / float(spec.alpha))
 

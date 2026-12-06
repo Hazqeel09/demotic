@@ -74,6 +74,7 @@ from .mintfig import (
     MintedFigureReport,
     audit_manuscript_claims,
     mint_publication_figure,
+    seal_publication_figure,
     verify_minted_figure,
 )
 from .portfolio import (
@@ -164,6 +165,7 @@ __all__ = [
     "mint_publication_figure",
     "probe_interface_counterfactuals",
     "reconcile_cohort_summaries",
+    "seal_publication_figure",
     "select_diverse_shortlist",
     "select_hit_portfolio",
     "summarize_cohort_buckets",

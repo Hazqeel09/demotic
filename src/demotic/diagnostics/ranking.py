@@ -40,6 +40,17 @@ class RankAxis:
     certification: CertificationReport | None = None
     noise_std: float = 0.0  # within-design scorer noise sigma (from check_reproducibility / ensemble)
 
+    def __post_init__(self) -> None:
+        if self.direction not in ("max", "min"):
+            raise ValueError(
+                f"RankAxis({self.name!r}) direction must be strictly 'max' or 'min', got {self.direction!r}. "
+                "Refusing to fall back silently to avoid inverting rankings."
+            )
+        if not math.isfinite(float(self.weight)) or float(self.weight) < 0.0:
+            raise ValueError(f"RankAxis({self.name!r}) weight must be finite and >= 0, got {self.weight!r}.")
+        if not math.isfinite(float(self.noise_std)) or float(self.noise_std) < 0.0:
+            raise ValueError(f"RankAxis({self.name!r}) noise_std must be finite and >= 0, got {self.noise_std!r}.")
+
     @classmethod
     def from_registry(
         cls,

@@ -35,9 +35,31 @@ SamplingRecommendation = Literal["add_samples_per_seed", "add_seeds", "add_both"
 
 
 def _flatten_numeric_output(out: Any, prefix: str = "") -> dict[str, float]:
-    """Extract numeric scalar(s) from a float, dict, or Demotic report (via ``to_dict()``)."""
+    """Extract numeric scalar(s) from a float, np.ndarray, dict, or Demotic report (via ``to_dict()``)."""
     if isinstance(out, (int, float, np.integer, np.floating)) and not isinstance(out, bool):
         return {prefix or "score": float(out)}
+    if isinstance(out, np.ndarray):
+        arr = np.asarray(out, dtype=np.float64).ravel()
+        if arr.size == 0:
+            raise ValueError("Scorer returned an empty numpy array.")
+        if not np.all(np.isfinite(arr)):
+            raise ValueError("Scorer returned a numpy array containing NaN or Inf.")
+        base = prefix or "array"
+        if arr.size <= 64:
+            return {f"{base}[{i}]": float(v) for i, v in enumerate(arr.tolist())}
+        # For large vectors (>64), preserve full elementwise checksum + distributional moments
+        idx = np.arange(1, arr.size + 1, dtype=np.float64)
+        proj_a = float(np.dot(arr, np.cos(idx))) / float(arr.size)
+        proj_b = float(np.dot(arr, np.sin(idx))) / float(arr.size)
+        return {
+            f"{base}.mean": float(np.mean(arr)),
+            f"{base}.std": float(np.std(arr)),
+            f"{base}.l2_norm": float(np.linalg.norm(arr)),
+            f"{base}.min": float(np.min(arr)),
+            f"{base}.max": float(np.max(arr)),
+            f"{base}.proj_cos": proj_a,
+            f"{base}.proj_sin": proj_b,
+        }
     if hasattr(out, "to_dict") and callable(out.to_dict):
         out = out.to_dict()
     if isinstance(out, Mapping):
@@ -47,11 +69,11 @@ def _flatten_numeric_output(out: Any, prefix: str = "") -> dict[str, float]:
             if isinstance(v, (int, float, np.integer, np.floating)) and not isinstance(v, bool):
                 if math.isfinite(float(v)):
                     flat[key] = float(v)
-            elif isinstance(v, Mapping):
+            elif isinstance(v, (Mapping, np.ndarray)):
                 flat.update(_flatten_numeric_output(v, prefix=key))
         return flat
     raise TypeError(
-        f"Expected scorer to return a float, Mapping, or object with .to_dict(), got {type(out).__name__}."
+        f"Expected scorer to return a float, np.ndarray, Mapping, or object with .to_dict(), got {type(out).__name__}."
     )
 
 

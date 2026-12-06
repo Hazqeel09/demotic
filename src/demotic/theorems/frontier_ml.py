@@ -860,6 +860,11 @@ def certify_hessian_quantization(
         gm = [to_fraction(f"group_max[{i}]", v) for i, v in enumerate(group_max_abs)]
         if any(v < 0 for v in gm):
             raise ValueError("group_max_abs entries must be >= 0.")
+        if max(gm) > m_glob:
+            raise ValueError(
+                f"HessianQuant.lean Thm 5 precondition violated: max(group_max_abs)={float(max(gm)):.6g} "
+                f"> weight_max_abs={float(m_glob):.6g}. Pass the true global max_abs >= max_g M_g."
+            )
         avg_grp_sq = sum((v * v for v in gm), Fraction(0)) / Fraction(len(gm))
         group_drop_ratio = float(avg_grp_sq / (m_glob * m_glob)) if m_glob > 0 else 1.0
 
