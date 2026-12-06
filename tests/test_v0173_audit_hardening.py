@@ -451,7 +451,8 @@ class TestLiveMetamorphicRegistryAndMS12Units:
             )
 
         brs = dm.Pose.from_file(BRS, device="cpu")
-        suite = dm.run_metamorphic_suite(brs, interface="A_D", rtol=5e-3)
+        # Must pass at the exact shipped default tolerance (rtol=1e-3, never loosened in CI!)
+        suite = dm.run_metamorphic_suite(brs, interface="A_D")
         assert suite.n_checks >= 14
         assert suite.all_passed is True
         assert suite.all_applicable_passed is True
@@ -459,6 +460,8 @@ class TestLiveMetamorphicRegistryAndMS12Units:
 
         by_key = {(c.metric_name, c.invariance): c for c in suite.results}
         assert by_key[("delta_unsat_hbonds", "se3_rigid")].abs_diff == 0.0
+        assert by_key[("sc_value", "se3_rigid")].abs_diff < 1e-4
+        assert by_key[("packstat", "se3_rigid")].abs_diff < 1e-4
         sap_res = by_key[("sap_positive_sum_5a", "se3_rigid")]
         assert sap_res.abs_diff / max(abs(sap_res.base_value), 1e-12) < 1e-3
 
@@ -467,7 +470,7 @@ class TestLiveMetamorphicRegistryAndMS12Units:
             dm.run_metamorphic_suite(brs, interface="A_D", registry=MetricRegistry())
 
         # Omitting interface records unexpected_skips for interface-scoped metrics
-        suite_no_iface = dm.run_metamorphic_suite(brs, interface=None, rtol=5e-3)
+        suite_no_iface = dm.run_metamorphic_suite(brs, interface=None)
         assert len(suite_no_iface.unexpected_skips) > 0
         assert suite_no_iface.all_applicable_passed is True
         assert suite_no_iface.all_passed is False

@@ -169,18 +169,14 @@ def compute_sasa(
     )
 
 
-def compute_shape_complementarity(
+def _extract_sc_inputs(
     pose: Pose,
     partner_a: str | Sequence[str] | ResidueSelector,
     partner_b: str | Sequence[str] | ResidueSelector,
     *,
-    probe_radius: float = 1.7,
-    dot_density: float = 15.0,
-    peripheral_band: float = 1.5,
-    separation_cutoff: float = 8.0,
-    gaussian_w: float = 0.5,
-) -> ShapeComplementarityResult:
-    """Compute exact Lawrence & Colman (1993) Connolly Shape Complementarity (Sc)."""
+    canonical_frame: bool = True,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Extract partner-only heavy-atom ``(coords, radii, mol_ids)`` for Connolly Sc in an SE(3)-canonical frame."""
     sel_a = partner_a if isinstance(partner_a, ResidueSelector) else ChainSelector(partner_a)
     sel_b = partner_b if isinstance(partner_b, ResidueSelector) else ChainSelector(partner_b)
     mask_a = sel_a.apply(pose)
@@ -188,7 +184,7 @@ def compute_shape_complementarity(
     if np.any(mask_a & mask_b):
         raise ValueError("Shape complementarity partners A and B must be disjoint.")
 
-    arr = pose.to_atom_array()
+    arr = pose._atom_array_readonly()
     heavy = arr[~np.isin(arr.element, ["H", "D"])]
     res_lookup = {(r.chain_id, r.res_id, r.ins_code): r.index for r in pose.residues}
 
@@ -227,12 +223,33 @@ def compute_shape_complementarity(
         raise ValueError("No heavy atoms selected for shape complementarity partners.")
 
     coords = np.asarray(coords_list, dtype=np.float64)
+    if canonical_frame:
+        coords = canonicalize_se3_coords(coords)
     radii = assign_connolly_sc_radii(
         np.asarray(res_names_list),
         np.asarray(atom_names_list),
         np.asarray(elems_list),
     )
     mol_ids = np.asarray(mol_ids_list, dtype=np.int32)
+    return coords, radii, mol_ids
+
+
+def compute_shape_complementarity(
+    pose: Pose,
+    partner_a: str | Sequence[str] | ResidueSelector,
+    partner_b: str | Sequence[str] | ResidueSelector,
+    *,
+    probe_radius: float = 1.7,
+    dot_density: float = 15.0,
+    peripheral_band: float = 1.5,
+    separation_cutoff: float = 8.0,
+    gaussian_w: float = 0.5,
+    canonical_frame: bool = True,
+) -> ShapeComplementarityResult:
+    """Compute exact SE(3)-invariant Lawrence & Colman (1993) Connolly Shape Complementarity (Sc)."""
+    coords, radii, mol_ids = _extract_sc_inputs(
+        pose, partner_a, partner_b, canonical_frame=canonical_frame
+    )
     return compute_connolly_sc(
         coords,
         radii,
@@ -272,8 +289,9 @@ def compute_void_packing_score(
         atom_res_idx[i] = idx
 
     radii = assign_connolly_sc_radii(heavy.res_name, heavy.atom_name, heavy.element)
+    canon_coords = canonicalize_se3_coords(heavy.coord)
     fracs = compute_multiprobe_sasa_fractions(
-        heavy.coord, radii, _PACKSTAT_PROBES, n_sphere_pts=n_sphere_pts
+        canon_coords, radii, _PACKSTAT_PROBES, n_sphere_pts=n_sphere_pts
     )
 
     # Burial weight: strongly focuses on solvent-occluded atoms (water probe 1.4 A & bulk 2.2 A)
@@ -329,66 +347,6 @@ def compute_void_packing_score(
         per_residue_packstat=per_res,
         method_provenance=get_method_provenance("void_packing_score"),
     )
-
-
-def _extract_sc_inputs(
-    pose: Pose,
-    partner_a: str | Sequence[str] | ResidueSelector,
-    partner_b: str | Sequence[str] | ResidueSelector,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    sel_a = partner_a if isinstance(partner_a, ResidueSelector) else ChainSelector(partner_a)
-    sel_b = partner_b if isinstance(partner_b, ResidueSelector) else ChainSelector(partner_b)
-    mask_a = sel_a.apply(pose)
-    mask_b = sel_b.apply(pose)
-    if np.any(mask_a & mask_b):
-        raise ValueError("Shape complementarity partners A and B must be disjoint.")
-
-    arr = pose.to_atom_array()
-    heavy = arr[~np.isin(arr.element, ["H", "D"])]
-    res_lookup = {(r.chain_id, r.res_id, r.ins_code): r.index for r in pose.residues}
-
-    coords_list: list[np.ndarray] = []
-    res_names_list: list[str] = []
-    atom_names_list: list[str] = []
-    elems_list: list[str] = []
-    mol_ids_list: list[int] = []
-
-    for ch, rnum, ic, rname, aname, elem, xyz in zip(
-        heavy.chain_id,
-        heavy.res_id,
-        heavy.ins_code,
-        heavy.res_name,
-        heavy.atom_name,
-        heavy.element,
-        heavy.coord,
-        strict=True,
-    ):
-        r_idx = res_lookup.get((str(ch).strip() or "A", int(rnum), str(ic).strip()))
-        if r_idx is None:
-            continue
-        if mask_a[r_idx]:
-            mol = 0
-        elif mask_b[r_idx]:
-            mol = 1
-        else:
-            continue
-        coords_list.append(xyz)
-        res_names_list.append(str(rname))
-        atom_names_list.append(str(aname))
-        elems_list.append(str(elem))
-        mol_ids_list.append(mol)
-
-    if not coords_list:
-        raise ValueError("No heavy atoms selected for shape complementarity partners.")
-
-    coords = np.asarray(coords_list, dtype=np.float64)
-    radii = assign_connolly_sc_radii(
-        np.asarray(res_names_list),
-        np.asarray(atom_names_list),
-        np.asarray(elems_list),
-    )
-    mol_ids = np.asarray(mol_ids_list, dtype=np.int32)
-    return coords, radii, mol_ids
 
 
 def shape_complementarity_batch(
@@ -471,7 +429,7 @@ def packstat_batch(
             atom_res_idx[i] = res_lookup.get(
                 (str(ch).strip() or "A", int(rnum), str(ic).strip()), -1
             )
-        coords_list.append(heavy.coord.astype(np.float64))
+        coords_list.append(canonicalize_se3_coords(heavy.coord))
         radii_list.append(assign_connolly_sc_radii(heavy.res_name, heavy.atom_name, heavy.element))
         atom_res_list.append(atom_res_idx)
 
@@ -607,57 +565,7 @@ def certify_sc_interval(
     if n_perturbations < 0 or n_perturbations > 64:
         raise ValueError(f"n_perturbations must lie in [0, 64], got {n_perturbations}.")
 
-    sel_a = partner_a if isinstance(partner_a, ResidueSelector) else ChainSelector(partner_a)
-    sel_b = partner_b if isinstance(partner_b, ResidueSelector) else ChainSelector(partner_b)
-    mask_a = sel_a.apply(pose)
-    mask_b = sel_b.apply(pose)
-    if np.any(mask_a & mask_b):
-        raise ValueError("Shape complementarity partners A and B must be disjoint.")
-
-    arr = pose.to_atom_array()
-    heavy = arr[~np.isin(arr.element, ["H", "D"])]
-    res_lookup = {(r.chain_id, r.res_id, r.ins_code): r.index for r in pose.residues}
-
-    coords_list: list[np.ndarray] = []
-    res_names_list: list[str] = []
-    atom_names_list: list[str] = []
-    elems_list: list[str] = []
-    mol_ids_list: list[int] = []
-    for ch, rnum, ic, rname, aname, elem, xyz in zip(
-        heavy.chain_id,
-        heavy.res_id,
-        heavy.ins_code,
-        heavy.res_name,
-        heavy.atom_name,
-        heavy.element,
-        heavy.coord,
-        strict=True,
-    ):
-        r_idx = res_lookup.get((str(ch).strip() or "A", int(rnum), str(ic).strip()))
-        if r_idx is None:
-            continue
-        if mask_a[r_idx]:
-            mol = 0
-        elif mask_b[r_idx]:
-            mol = 1
-        else:
-            continue
-        coords_list.append(xyz)
-        res_names_list.append(str(rname))
-        atom_names_list.append(str(aname))
-        elems_list.append(str(elem))
-        mol_ids_list.append(mol)
-
-    if not coords_list:
-        raise ValueError("No heavy atoms selected for shape complementarity partners.")
-
-    coords = np.asarray(coords_list, dtype=np.float64)
-    radii = assign_connolly_sc_radii(
-        np.asarray(res_names_list),
-        np.asarray(atom_names_list),
-        np.asarray(elems_list),
-    )
-    mol_ids = np.asarray(mol_ids_list, dtype=np.int32)
+    coords, radii, mol_ids = _extract_sc_inputs(pose, partner_a, partner_b, canonical_frame=True)
 
     base = compute_connolly_sc(
         coords,

@@ -524,7 +524,7 @@ class TestMoonshots12To19AndSolvedSync:
         def _hvy_clash(pose: dm.Pose) -> float:
             return float(dm.compute_clashscore(pose, heavy_atoms_only=True).clashscore)
 
-        suite = dm.run_metamorphic_suite(brs, interface="A_D", registry=reg, rtol=5e-3)
+        suite = dm.run_metamorphic_suite(brs, interface="A_D", registry=reg)
         assert suite.all_passed and suite.n_checks == 4
 
     def test_ms18_defect_attestation_and_ms19_precondition_toolbox(self, tmp_path: Path) -> None:
