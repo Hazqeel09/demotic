@@ -80,11 +80,25 @@ class BuriedUnsatResult:
 
 
 def _atom_to_res_index(pose: Pose) -> tuple[np.ndarray, list[str]]:
-    arr = pose.to_atom_array()
+    import biotite.structure as struc
+
+    arr = pose._atom_array_readonly()
     res_lookup = {(r.chain_id, r.res_id, r.ins_code): r.index for r in pose.residues}
     atom_res = np.full(len(arr), -1, dtype=np.int64)
-    for i, (ch, rnum, ic) in enumerate(zip(arr.chain_id, arr.res_id, arr.ins_code, strict=True)):
-        atom_res[i] = res_lookup.get((str(ch).strip() or "A", int(rnum), str(ic).strip()), -1)
+    starts = struc.get_residue_starts(arr, add_exclusive_stop=True)
+    ch_arr = arr.chain_id
+    rid_arr = arr.res_id
+    ic_arr = arr.ins_code
+    for k in range(len(starts) - 1):
+        s0, s1 = int(starts[k]), int(starts[k + 1])
+        key = (
+            str(ch_arr[s0]).strip() or "A",
+            int(rid_arr[s0]),
+            str(ic_arr[s0]).strip(),
+        )
+        r_idx = res_lookup.get(key, -1)
+        if r_idx >= 0:
+            atom_res[s0:s1] = r_idx
     labels = [r.pdb_label for r in pose.residues]
     return atom_res, labels
 
@@ -100,15 +114,15 @@ def find_hbonds(
 
     Requires explicit hydrogens (automatically present in all Demotic ``Pose`` objects).
     """
-    arr = pose.to_atom_array()
+    arr = pose._atom_array_readonly()
     atom_res, _ = _atom_to_res_index(pose)
-    coords = arr.coord.astype(np.float64)
-    elems = np.array([str(e).strip().upper() for e in arr.element])
-    anames = np.array([str(a).strip().upper() for a in arr.atom_name])
-    rnames = np.array([str(r).strip().upper() for r in arr.res_name])
+    coords = np.asarray(arr.coord, dtype=np.float64)
+    elems = arr.element
+    anames = arr.atom_name
+    rnames = arr.res_name
 
     is_h = np.isin(elems, ["H", "D"])
-    is_polar = np.isin(elems, list(_POLAR_ELEMENTS))
+    is_polar = np.isin(elems, ["N", "O", "S"])
     h_indices = np.flatnonzero(is_h)
     polar_indices = np.flatnonzero(is_polar)
 
@@ -117,59 +131,53 @@ def find_hbonds(
 
     # Map each hydrogen to its covalently bonded heavy polar donor (within 1.25 A, same residue)
     polar_tree = cKDTree(coords[polar_indices])
-
-    donors: list[tuple[int, int]] = []  # (donor_atom_idx, h_atom_idx)
-    n_bonded_h = np.zeros(len(arr), dtype=np.int32)
     d_dists, d_pos = polar_tree.query(coords[h_indices], k=1, distance_upper_bound=1.25)
-    for hi_local, (dist, p_local) in enumerate(zip(d_dists, d_pos, strict=True)):
-        if not np.isfinite(dist) or p_local >= len(polar_indices):
-            continue
-        h_idx = int(h_indices[hi_local])
-        d_idx = int(polar_indices[p_local])
-        if atom_res[h_idx] == atom_res[d_idx] and atom_res[d_idx] >= 0:
-            donors.append((d_idx, h_idx))
-            n_bonded_h[d_idx] += 1
-
-    if not donors:
+    valid_dh = np.isfinite(d_dists) & (d_pos < len(polar_indices))
+    if not np.any(valid_dh):
+        return []
+    h_cand = h_indices[valid_dh]
+    d_cand = polar_indices[d_pos[valid_dh]]
+    same_res = (atom_res[h_cand] == atom_res[d_cand]) & (atom_res[d_cand] >= 0)
+    h_don = h_cand[same_res]
+    d_don = d_cand[same_res]
+    if d_don.size == 0:
         return []
 
-    # Chemically valid H-bond acceptor mask: excludes non-acceptor protein nitrogens
-    # (backbone N, Lys NZ, Arg NE/NH1/NH2, Trp NE1, Asn ND2, Gln NE2, and protonated His ND1/NE2).
-    is_acc_polar = np.ones(len(polar_indices), dtype=bool)
-    for p_local, a_idx in enumerate(polar_indices):
-        if elems[a_idx] == "N":
-            an = str(anames[a_idx])
-            rn = str(rnames[a_idx])
-            if (
-                an in _NON_ACCEPTOR_NITROGENS
-                or (rn in {"ASN", "GLN"} and an in {"ND2", "NE2"})
-                or (rn in {"HIS", "HID", "HIE", "HIP", "HSP"} and an in {"ND1", "NE2"} and n_bonded_h[a_idx] > 0)
-            ):
-                is_acc_polar[p_local] = False
-    acc_indices = polar_indices[is_acc_polar]
+    n_bonded_h = np.bincount(d_don, minlength=len(arr))
+    donors = list(zip(d_don.tolist(), h_don.tolist(), strict=True))
+
+    # Chemically valid H-bond acceptor mask (vectorized over polar atoms only!)
+    p_elems = elems[polar_indices]
+    p_anames = anames[polar_indices]
+    p_rnames = rnames[polar_indices]
+    is_n = p_elems == "N"
+    bad_n = is_n & (
+        np.isin(p_anames, list(_NON_ACCEPTOR_NITROGENS))
+        | (np.isin(p_rnames, ["ASN", "GLN"]) & np.isin(p_anames, ["ND2", "NE2"]))
+        | (
+            np.isin(p_rnames, ["HIS", "HID", "HIE", "HIP", "HSP"])
+            & np.isin(p_anames, ["ND1", "NE2"])
+            & (n_bonded_h[polar_indices] > 0)
+        )
+    )
+    acc_indices = polar_indices[~bad_n]
     if len(acc_indices) == 0:
         return []
 
-    donor_h_coords = np.array([coords[h_idx] for _, h_idx in donors], dtype=np.float64)
+    donor_h_coords = coords[h_don]
     dh_tree = cKDTree(donor_h_coords)
     acc_tree = cKDTree(coords[acc_indices])
     cand_lists = dh_tree.query_ball_tree(acc_tree, r=max_ha_distance)
 
-    hbonds: list[HydrogenBond] = []
-    cos_min = np.cos(np.deg2rad(min_dha_angle_deg))
-
+    # Batch-vectorize all candidate (D, H, A) geometry checks in one NumPy pass
+    cand_d: list[int] = []
+    cand_h: list[int] = []
+    cand_a: list[int] = []
     for dh_i, acc_locals in enumerate(cand_lists):
         if not acc_locals:
             continue
         d_idx, h_idx = donors[dh_i]
         d_res = int(atom_res[d_idx])
-        c_d = coords[d_idx]
-        c_h = coords[h_idx]
-        v_hd = c_d - c_h
-        norm_hd = float(np.linalg.norm(v_hd))
-        if norm_hd < 1e-8:
-            continue
-
         for p_local in acc_locals:
             a_idx = int(acc_indices[p_local])
             if a_idx == d_idx:
@@ -177,35 +185,70 @@ def find_hbonds(
             a_res = int(atom_res[a_idx])
             if a_res < 0 or a_res == d_res:
                 continue
-            c_a = coords[a_idx]
-            da_dist = float(np.linalg.norm(c_a - c_d))
-            if da_dist > max_da_distance:
-                continue
-            v_ha = c_a - c_h
-            ha_dist = float(np.linalg.norm(v_ha))
-            if ha_dist > max_ha_distance or ha_dist < 1e-8:
-                continue
+            cand_d.append(d_idx)
+            cand_h.append(h_idx)
+            cand_a.append(a_idx)
 
-            cos_ang = float(np.dot(v_hd, v_ha) / (norm_hd * ha_dist))
-            cos_ang = float(np.clip(cos_ang, -1.0, 1.0))
-            # Note: D-H...A angle >= 120 deg <=> cos(angle) <= cos(120 deg) = -0.5
-            if cos_ang <= cos_min:
-                ang_deg = float(np.rad2deg(np.arccos(cos_ang)))
-                hbonds.append(
-                    HydrogenBond(
-                        donor_res=d_res,
-                        donor_atom_idx=d_idx,
-                        donor_atom_name=str(anames[d_idx]),
-                        h_atom_idx=h_idx,
-                        acceptor_res=a_res,
-                        acceptor_atom_idx=a_idx,
-                        acceptor_atom_name=str(anames[a_idx]),
-                        da_distance=da_dist,
-                        ha_distance=ha_dist,
-                        dha_angle_deg=ang_deg,
-                    )
-                )
+    if not cand_d:
+        return []
 
+    d_arr = np.asarray(cand_d, dtype=np.int64)
+    h_arr = np.asarray(cand_h, dtype=np.int64)
+    a_arr = np.asarray(cand_a, dtype=np.int64)
+
+    c_d = coords[d_arr]
+    c_h = coords[h_arr]
+    c_a = coords[a_arr]
+
+    v_hd = c_d - c_h
+    v_ha = c_a - c_h
+    da_dist = np.linalg.norm(c_a - c_d, axis=-1)
+    norm_hd = np.linalg.norm(v_hd, axis=-1)
+    ha_dist = np.linalg.norm(v_ha, axis=-1)
+
+    cos_min = float(np.cos(np.deg2rad(min_dha_angle_deg)))
+    denom = norm_hd * ha_dist
+    geom_ok = (
+        (norm_hd >= 1e-8)
+        & (ha_dist >= 1e-8)
+        & (ha_dist <= max_ha_distance)
+        & (da_dist <= max_da_distance)
+    )
+    if not np.any(geom_ok):
+        return []
+
+    d_ok = d_arr[geom_ok]
+    h_ok = h_arr[geom_ok]
+    a_ok = a_arr[geom_ok]
+    da_ok = da_dist[geom_ok]
+    ha_ok = ha_dist[geom_ok]
+    cos_ang = np.clip(
+        np.einsum("ij,ij->i", v_hd[geom_ok], v_ha[geom_ok]) / denom[geom_ok],
+        -1.0,
+        1.0,
+    )
+    ang_ok = cos_ang <= cos_min
+    if not np.any(ang_ok):
+        return []
+
+    ang_deg = np.rad2deg(np.arccos(cos_ang[ang_ok]))
+    hbonds: list[HydrogenBond] = [
+        HydrogenBond(
+            donor_res=int(atom_res[di]),
+            donor_atom_idx=int(di),
+            donor_atom_name=str(anames[di]),
+            h_atom_idx=int(hi),
+            acceptor_res=int(atom_res[ai]),
+            acceptor_atom_idx=int(ai),
+            acceptor_atom_name=str(anames[ai]),
+            da_distance=float(dad),
+            ha_distance=float(had),
+            dha_angle_deg=float(ang),
+        )
+        for di, hi, ai, dad, had, ang in zip(
+            d_ok[ang_ok], h_ok[ang_ok], a_ok[ang_ok], da_ok[ang_ok], ha_ok[ang_ok], ang_deg, strict=True
+        )
+    ]
     return hbonds
 
 
@@ -221,41 +264,44 @@ def find_salt_bridges(
     residues with both ``HD1`` and ``HE2`` protons). Neutral histidine (pKa ~ 6.0) is excluded
     at physiological pH unless ``include_his=True``.
     """
-    arr = pose.to_atom_array()
+    arr = pose._atom_array_readonly()
     atom_res, _ = _atom_to_res_index(pose)
+    valid_res = atom_res >= 0
+    rnames = arr.res_name
+    anames = arr.atom_name
 
-    # Detect HIS residues that explicitly carry both HD1 and HE2 protons (positively charged)
-    his_protons_by_res: dict[int, set[str]] = {}
-    for i, (rname, aname) in enumerate(zip(arr.res_name, arr.atom_name, strict=True)):
-        if atom_res[i] < 0:
-            continue
-        rn = str(rname).strip().upper()
-        an = str(aname).strip().upper()
-        if rn == "HIS" and an in {"HD1", "HE2"}:
-            his_protons_by_res.setdefault(int(atom_res[i]), set()).add(an)
-    protonated_his_res = {r for r, hs in his_protons_by_res.items() if len(hs) == 2}
+    # Vectorized detection of Arg/Lys/Asp/Glu/HIP/HSP & doubly-protonated HIS
+    pos_mask = valid_res & (
+        ((rnames == "ARG") & np.isin(anames, ["NE", "NH1", "NH2"]))
+        | ((rnames == "LYS") & (anames == "NZ"))
+        | (np.isin(rnames, ["HIP", "HSP"]) & np.isin(anames, ["ND1", "NE2"]))
+    )
+    his_mask = valid_res & (rnames == "HIS")
+    if np.any(his_mask):
+        if include_his:
+            pos_mask |= his_mask & np.isin(anames, ["ND1", "NE2"])
+        else:
+            hd1_res = set(atom_res[his_mask & (anames == "HD1")].tolist())
+            he2_res = set(atom_res[his_mask & (anames == "HE2")].tolist())
+            prot_his = hd1_res & he2_res
+            if prot_his:
+                pos_mask |= (
+                    his_mask
+                    & np.isin(anames, ["ND1", "NE2"])
+                    & np.isin(atom_res, list(prot_his))
+                )
 
-    pos_idx: list[int] = []
-    neg_idx: list[int] = []
-    for i, (rname, aname) in enumerate(zip(arr.res_name, arr.atom_name, strict=True)):
-        r_idx = int(atom_res[i])
-        if r_idx < 0:
-            continue
-        rn = str(rname).strip().upper()
-        an = str(aname).strip().upper()
-        if an in _POSITIVE_ATOMS.get(rn, ()) or (
-            rn == "HIS"
-            and an in _HIS_POSITIVE_ATOMS
-            and (include_his or r_idx in protonated_his_res)
-        ):
-            pos_idx.append(i)
-        elif an in _NEGATIVE_ATOMS.get(rn, ()):
-            neg_idx.append(i)
+    neg_mask = valid_res & (
+        ((rnames == "ASP") & np.isin(anames, ["OD1", "OD2"]))
+        | ((rnames == "GLU") & np.isin(anames, ["OE1", "OE2"]))
+    )
+    pos_idx = np.flatnonzero(pos_mask)
+    neg_idx = np.flatnonzero(neg_mask)
 
-    if not pos_idx or not neg_idx:
+    if pos_idx.size == 0 or neg_idx.size == 0:
         return []
 
-    coords = arr.coord.astype(np.float64)
+    coords = np.asarray(arr.coord, dtype=np.float64)
     p_coords = coords[pos_idx]
     n_coords = coords[neg_idx]
     tree_p = cKDTree(p_coords)
@@ -264,21 +310,24 @@ def find_salt_bridges(
 
     best_by_pair: dict[tuple[int, int], SaltBridge] = {}
     for pi, nbrs in enumerate(hits):
+        if not nbrs:
+            continue
+        ai = int(pos_idx[pi])
+        rp = int(atom_res[ai])
+        ci = coords[ai]
         for ni in nbrs:
-            ai = pos_idx[pi]
-            aj = neg_idx[ni]
-            rp = int(atom_res[ai])
+            aj = int(neg_idx[ni])
             rn = int(atom_res[aj])
             if rp == rn:
                 continue
-            dist = float(np.linalg.norm(coords[ai] - coords[aj]))
+            dist = float(np.linalg.norm(ci - coords[aj]))
             key = (rp, rn)
             if key not in best_by_pair or dist < best_by_pair[key].distance:
                 best_by_pair[key] = SaltBridge(
                     res_pos=rp,
-                    atom_pos=str(arr.atom_name[ai]).strip(),
+                    atom_pos=str(anames[ai]).strip(),
                     res_neg=rn,
-                    atom_neg=str(arr.atom_name[aj]).strip(),
+                    atom_neg=str(anames[aj]).strip(),
                     distance=dist,
                 )
 

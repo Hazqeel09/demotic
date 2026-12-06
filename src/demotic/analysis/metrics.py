@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
 import biotite.structure as struc
 import numpy as np
+from scipy.sparse import csr_matrix
 from scipy.spatial import cKDTree
 
 from demotic.analysis.interface import _parse_interface_spec
@@ -153,76 +153,77 @@ class QualityReport:
         }
 
 
+_COVALENT_RADII_A: dict[str, float] = {
+    "H": 0.31, "D": 0.31, "C": 0.76, "N": 0.71, "O": 0.66, "S": 1.05,
+    "P": 1.07, "SE": 1.20, "F": 0.57, "CL": 1.02, "BR": 1.20, "I": 1.39,
+}
+
+
 def _build_covalent_exclusion_csr(
     arr: struc.AtomArray,
     max_hops: int = 3,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Build sorted CSR exclusion graph for all 1-2, 1-3, 1-4 covalent pairs (up to ``max_hops``).
 
+    Vectorized via ``cKDTree.query_pairs`` + sparse CSR adjacency powers ``A + A^2 + ... + A^k``,
+    eliminating Python per-atom BFS overhead while remaining bit-identical to explicit BFS.
     Also returns ``is_polar_h`` boolean mask identifying hydrogens covalently bonded to N, O, or S.
     """
     n = len(arr)
-    coords = arr.coord.astype(np.float64)
-    elems = np.array([str(e).strip().upper() for e in arr.element])
+    if n == 0:
+        return np.zeros(1, dtype=np.int32), np.zeros(0, dtype=np.int32), np.zeros(0, dtype=bool)
+    coords = np.asarray(arr.coord, dtype=np.float64)
+    elems_list = [str(e).strip().upper() for e in arr.element]
+    radii = np.fromiter((_COVALENT_RADII_A.get(e, 0.80) for e in elems_list), dtype=np.float64, count=n)
+    is_h = np.fromiter((e in {"H", "D"} for e in elems_list), dtype=bool, count=n)
+    is_nos = np.fromiter((e in {"N", "O", "S"} for e in elems_list), dtype=bool, count=n)
 
-    # Covalent radii (Cordero et al. 2008) for reliable bond inference across polymers & ligands
-    cov_r = {
-        "H": 0.31, "D": 0.31, "C": 0.76, "N": 0.71, "O": 0.66, "S": 1.05,
-        "P": 1.07, "SE": 1.20, "F": 0.57, "CL": 1.02, "BR": 1.20, "I": 1.39,
-    }
-    radii = np.array([cov_r.get(e, 0.80) for e in elems], dtype=np.float64)
-
-    tree = cKDTree(coords)
-    pairs = tree.query_pairs(r=2.30, output_type="ndarray")
-
-    adj: list[list[int]] = [[] for _ in range(n)]
+    pairs = cKDTree(coords).query_pairs(r=2.30, output_type="ndarray")
     is_polar_h = np.zeros(n, dtype=bool)
+    if len(pairs) == 0:
+        return np.zeros(n + 1, dtype=np.int32), np.zeros(0, dtype=np.int32), is_polar_h
 
-    for i_raw, j_raw in pairs:
-        i, j = int(i_raw), int(j_raw)
-        # Skip H-H spurious proximity
-        if elems[i] in {"H", "D"} and elems[j] in {"H", "D"}:
-            continue
-        dist = float(np.linalg.norm(coords[i] - coords[j]))
-        # Standard covalent bond tolerance: sum(r_cov) + 0.45 A (or 0.35 A for X-H)
-        tol = 0.35 if (elems[i] in {"H", "D"} or elems[j] in {"H", "D"}) else 0.45
-        if dist <= radii[i] + radii[j] + tol:
-            adj[i].append(j)
-            adj[j].append(i)
-            if elems[i] in {"H", "D"} and elems[j] in {"N", "O", "S"}:
-                is_polar_h[i] = True
-            elif elems[j] in {"H", "D"} and elems[i] in {"N", "O", "S"}:
-                is_polar_h[j] = True
+    i_idx = pairs[:, 0]
+    j_idx = pairs[:, 1]
+    not_hh = ~(is_h[i_idx] & is_h[j_idx])
+    i_idx = i_idx[not_hh]
+    j_idx = j_idx[not_hh]
+    if i_idx.size == 0:
+        return np.zeros(n + 1, dtype=np.int32), np.zeros(0, dtype=np.int32), is_polar_h
 
-    # BFS up to max_hops (3 hops = 1-4 pairs) from each atom
-    indptr = np.zeros(n + 1, dtype=np.int32)
-    excl_lists: list[list[int]] = []
-    for src in range(n):
-        visited = {src}
-        q: deque[tuple[int, int]] = deque([(src, 0)])
-        while q:
-            u, d = q.popleft()
-            if d >= max_hops:
-                continue
-            for v in adj[u]:
-                if v not in visited:
-                    visited.add(v)
-                    q.append((v, d + 1))
-        visited.discard(src)
-        nbrs = sorted(visited)
-        excl_lists.append(nbrs)
-        indptr[src + 1] = indptr[src] + len(nbrs)
+    diff = coords[i_idx] - coords[j_idx]
+    d2 = np.einsum("ij,ij->i", diff, diff)
+    tol = np.where(is_h[i_idx] | is_h[j_idx], 0.35, 0.45)
+    cut = radii[i_idx] + radii[j_idx] + tol
+    bonded = d2 <= cut * cut
+    bi = i_idx[bonded]
+    bj = j_idx[bonded]
+    if bi.size == 0:
+        return np.zeros(n + 1, dtype=np.int32), np.zeros(0, dtype=np.int32), is_polar_h
 
-    total_entries = int(indptr[-1])
-    indices = np.empty(total_entries, dtype=np.int32)
-    pos = 0
-    for nbrs in excl_lists:
-        k = len(nbrs)
-        if k > 0:
-            indices[pos : pos + k] = nbrs
-            pos += k
+    is_polar_h[bi[is_h[bi] & is_nos[bj]]] = True
+    is_polar_h[bj[is_h[bj] & is_nos[bi]]] = True
 
-    return indptr, indices, is_polar_h
+    rows = np.concatenate([bi, bj])
+    cols = np.concatenate([bj, bi])
+    adj = csr_matrix((np.ones(rows.size, dtype=np.int8), (rows, cols)), shape=(n, n))
+    reach = adj.copy()
+    cur = adj
+    for _ in range(max_hops - 1):
+        cur = cur @ adj
+        cur.data[:] = 1
+        reach = reach + cur
+
+    # Drop self-loops cleanly in COO/CSR without LIL conversion
+    coo = reach.tocoo()
+    off_diag = coo.row != coo.col
+    clean = csr_matrix(
+        (np.ones(int(np.count_nonzero(off_diag)), dtype=np.int8), (coo.row[off_diag], coo.col[off_diag])),
+        shape=(n, n),
+    )
+    clean.sum_duplicates()
+    clean.sort_indices()
+    return clean.indptr.astype(np.int32, copy=False), clean.indices.astype(np.int32, copy=False), is_polar_h
 
 
 def compute_clashscore(
@@ -241,14 +242,13 @@ def compute_clashscore(
     ``heavy_atoms_only=True`` to evaluate backbone/sidechain heavy-atom geometry
     without sensitivity to unrelaxed/built hydrogen placement.
     """
-    arr = pose.to_atom_array()
+    arr = pose._atom_array_readonly()
     if heavy_atoms_only:
-        el_upper = np.array([str(e).strip().upper() for e in arr.element])
-        arr = arr[~np.isin(el_upper, ["H", "D"])]
+        el_raw = arr.element
+        arr = arr[~np.isin(el_raw, ["H", "D", "h", "d"])]
     indptr, indices, is_polar_h = _build_covalent_exclusion_csr(arr, max_hops=3)
     vdw = assign_molprobity_radii(arr.res_name, arr.atom_name, arr.element, is_polar_h=is_polar_h)
-    elems = np.array([str(e).strip().upper() for e in arr.element])
-    is_acc = np.isin(elems, ["N", "O", "S"]).astype(np.uint8)
+    is_acc = np.isin(arr.element, ["N", "O", "S", "n", "o", "s"]).astype(np.uint8)
 
     res = compute_native_clashscore(
         arr.coord,
@@ -396,27 +396,29 @@ def _extract_atoms(
     selector: ResidueSelector | None,
     atom_names: Sequence[str] | None,
 ) -> np.ndarray:
-    arr = pose.to_atom_array()
-    res_mask = (
-        selector.apply(pose) if selector is not None else np.ones(pose.n_residues, dtype=bool)
-    )
-    res_lookup = {(r.chain_id, r.res_id, r.ins_code): r.index for r in pose.residues}
-    allowed = {a.strip().upper() for a in atom_names} if atom_names is not None else None
-    is_heavy = ~np.isin(arr.element, ["H", "D"])
+    arr = pose._atom_array_readonly()
+    if atom_names is not None:
+        allowed_list = [a.strip().upper() for a in atom_names]
+        atom_mask = np.isin(arr.atom_name, allowed_list)
+    else:
+        atom_mask = ~np.isin(arr.element, ["H", "D"])
 
-    pts: list[np.ndarray] = []
-    for i, (ch, rnum, ic, aname, xyz) in enumerate(
-        zip(arr.chain_id, arr.res_id, arr.ins_code, arr.atom_name, arr.coord, strict=True)
-    ):
-        if allowed is not None:
-            if str(aname).strip().upper() not in allowed:
-                continue
-        elif not is_heavy[i]:
-            continue
-        idx = res_lookup.get((str(ch).strip() or "A", int(rnum), str(ic).strip()))
+    if selector is None:
+        return np.asarray(arr.coord[atom_mask], dtype=np.float64).reshape(-1, 3)
+
+    res_mask = selector.apply(pose)
+    res_lookup = {(r.chain_id, r.res_id, r.ins_code): r.index for r in pose.residues}
+    starts = struc.get_residue_starts(arr, add_exclusive_stop=True)
+    sel_atom_mask = np.zeros(len(arr), dtype=bool)
+    ch_arr = arr.chain_id
+    rid_arr = arr.res_id
+    ic_arr = arr.ins_code
+    for k in range(len(starts) - 1):
+        s0, s1 = int(starts[k]), int(starts[k + 1])
+        idx = res_lookup.get((str(ch_arr[s0]).strip() or "A", int(rid_arr[s0]), str(ic_arr[s0]).strip()))
         if idx is not None and res_mask[idx]:
-            pts.append(xyz)
-    return np.asarray(pts, dtype=np.float64).reshape(-1, 3)
+            sel_atom_mask[s0:s1] = True
+    return np.asarray(arr.coord[atom_mask & sel_atom_mask], dtype=np.float64).reshape(-1, 3)
 
 
 def compute_rmsd(
@@ -527,23 +529,37 @@ def compute_lddt(
     if n < 2:
         raise ValueError(f"lDDT requires >= 2 atoms, got {n}.")
 
-    # Pairwise distance matrices
-    dq = np.linalg.norm(q[:, None, :] - q[None, :, :], axis=-1)
-    dp = np.linalg.norm(p[:, None, :] - p[None, :, :], axis=-1)
+    # Sparse cKDTree pair evaluation (O(N log N) time & O(N) memory instead of O(N^2) 3D tensors!)
+    pairs = cKDTree(q).query_pairs(r=float(inclusion_radius), output_type="ndarray")
+    if len(pairs) == 0:
+        return 0.0, np.ones(n, dtype=np.float64)
 
-    mask = (dq > 1e-6) & (dq <= inclusion_radius)
-    diff = np.abs(dp - dq)
+    i_idx = pairs[:, 0]
+    j_idx = pairs[:, 1]
+    dq_v = np.linalg.norm(q[i_idx] - q[j_idx], axis=-1)
+    valid_p = dq_v > 1e-6
+    if not np.any(valid_p):
+        return 0.0, np.ones(n, dtype=np.float64)
+    i_idx = i_idx[valid_p]
+    j_idx = j_idx[valid_p]
+    dq_v = dq_v[valid_p]
+    dp_v = np.linalg.norm(p[i_idx] - p[j_idx], axis=-1)
+    diff_v = np.abs(dp_v - dq_v)
 
-    preserved = np.zeros_like(diff, dtype=np.float64)
-    for thr in thresholds:
-        preserved += (diff < thr).astype(np.float64)
-    preserved /= float(len(thresholds))
+    thr_arr = np.asarray(thresholds, dtype=np.float64)
+    pres_v = np.mean(diff_v[:, None] < thr_arr[None, :], axis=1)
+
+    counts = np.zeros(n, dtype=np.int64)
+    sums = np.zeros(n, dtype=np.float64)
+    np.add.at(counts, i_idx, 1)
+    np.add.at(counts, j_idx, 1)
+    np.add.at(sums, i_idx, pres_v)
+    np.add.at(sums, j_idx, pres_v)
 
     per_atom = np.ones(n, dtype=np.float64)
-    counts = mask.sum(axis=1)
-    valid = counts > 0
-    per_atom[valid] = (preserved * mask).sum(axis=1)[valid] / counts[valid]
-    global_lddt = float((preserved * mask).sum() / max(int(mask.sum()), 1))
+    has_nbr = counts > 0
+    per_atom[has_nbr] = sums[has_nbr] / counts[has_nbr]
+    global_lddt = float(pres_v.mean())
     return global_lddt, per_atom
 
 
@@ -566,24 +582,33 @@ def compute_dockq(
     pa, pb = _parse_interface_spec(native, interface)
     _parse_interface_spec(model, interface)
 
-    # Helper to gather heavy atoms grouped by PDB residue label (chain, res_id, ins_code)
-    def _partner_residue_heavy_coords(
+    # Fast spatial-tree extraction for heavy atoms grouped by integer residue-key index
+    # (builds keys ONCE per residue via get_residue_starts instead of per-atom!)
+    def _partner_heavy_atoms(
         pose: Pose, chains: tuple[str, ...]
-    ) -> dict[tuple[str, int, str], np.ndarray]:
-        arr = pose.to_atom_array()
+    ) -> tuple[np.ndarray, np.ndarray, list[tuple[str, int, str]]]:
+        arr = pose._atom_array_readonly()
         heavy = arr[(~np.isin(arr.element, ["H", "D"])) & np.isin(arr.chain_id, list(chains))]
-        grouped: dict[tuple[str, int, str], list[np.ndarray]] = {}
-        for ch, rnum, ic, xyz in zip(
-            heavy.chain_id, heavy.res_id, heavy.ins_code, heavy.coord, strict=True
-        ):
-            key = (str(ch).strip() or "A", int(rnum), str(ic).strip())
-            grouped.setdefault(key, []).append(xyz)
-        return {k: np.asarray(v, dtype=np.float64) for k, v in grouped.items()}
+        if len(heavy) == 0:
+            return np.empty((0, 3), dtype=np.float64), np.empty(0, dtype=np.int64), []
+        coords_h = np.asarray(heavy.coord, dtype=np.float64)
+        starts = struc.get_residue_starts(heavy, add_exclusive_stop=True)
+        n_res_h = len(starts) - 1
+        ch_h = heavy.chain_id
+        rid_h = heavy.res_id
+        ic_h = heavy.ins_code
+        uniq_keys: list[tuple[str, int, str]] = [
+            (str(ch_h[int(starts[k])]).strip() or "A", int(rid_h[int(starts[k])]), str(ic_h[int(starts[k])]).strip())
+            for k in range(n_res_h)
+        ]
+        counts = np.diff(starts)
+        atom_res_id = np.repeat(np.arange(n_res_h, dtype=np.int64), counts)
+        return coords_h, atom_res_id, uniq_keys
 
     def _backbone_by_key(
         pose: Pose, chains: tuple[str, ...]
     ) -> dict[tuple[str, int, str, str], np.ndarray]:
-        arr = pose.to_atom_array()
+        arr = pose._atom_array_readonly()
         bb = arr[np.isin(arr.chain_id, list(chains)) & np.isin(arr.atom_name, ["N", "CA", "C", "O"])]
         out: dict[tuple[str, int, str, str], np.ndarray] = {}
         for ch, rnum, ic, aname, xyz in zip(
@@ -594,39 +619,56 @@ def compute_dockq(
             )
         return out
 
-    nat_a = _partner_residue_heavy_coords(native, pa)
-    nat_b = _partner_residue_heavy_coords(native, pb)
-    mod_a = _partner_residue_heavy_coords(model, pa)
-    mod_b = _partner_residue_heavy_coords(model, pb)
+    nat_a_xyz, nat_a_rid, nat_a_keys = _partner_heavy_atoms(native, pa)
+    nat_b_xyz, nat_b_rid, nat_b_keys = _partner_heavy_atoms(native, pb)
+    mod_a_xyz, mod_a_rid, mod_a_keys = _partner_heavy_atoms(model, pa)
+    mod_b_xyz, mod_b_rid, mod_b_keys = _partner_heavy_atoms(model, pb)
 
-    # 1. Native contacts (heavy atom <= 5.0 A) & native interface residues (<= 10.0 A)
+    # 1. Native contacts (heavy atom <= 5.0 A) & native interface residues (<= 10.0 A) via cKDTree
     native_contacts: set[tuple[tuple[str, int, str], tuple[str, int, str]]] = set()
     native_iface_a: set[tuple[str, int, str]] = set()
     native_iface_b: set[tuple[str, int, str]] = set()
 
-    for ka, ca in nat_a.items():
-        for kb, cb in nat_b.items():
-            dmin = float(np.min(np.linalg.norm(ca[:, None, :] - cb[None, :, :], axis=-1)))
-            if dmin <= interface_cutoff:
-                native_iface_a.add(ka)
-                native_iface_b.add(kb)
-                if dmin <= contact_cutoff:
-                    native_contacts.add((ka, kb))
+    if len(nat_a_xyz) > 0 and len(nat_b_xyz) > 0:
+        tree_na = cKDTree(nat_a_xyz)
+        tree_nb = cKDTree(nat_b_xyz)
+        if_hits = tree_na.query_ball_tree(tree_nb, r=float(interface_cutoff))
+        if_a_ids: set[int] = set()
+        if_b_ids: set[int] = set()
+        for ia, nbrs in enumerate(if_hits):
+            if nbrs:
+                if_a_ids.add(int(nat_a_rid[ia]))
+                for ib in nbrs:
+                    if_b_ids.add(int(nat_b_rid[ib]))
+        native_iface_a = {nat_a_keys[i] for i in if_a_ids}
+        native_iface_b = {nat_b_keys[j] for j in if_b_ids}
+
+        c_hits = tree_na.query_ball_tree(tree_nb, r=float(contact_cutoff))
+        c_pair_ids: set[tuple[int, int]] = set()
+        for ia, nbrs in enumerate(c_hits):
+            if nbrs:
+                ra = int(nat_a_rid[ia])
+                for ib in nbrs:
+                    c_pair_ids.add((ra, int(nat_b_rid[ib])))
+        native_contacts = {(nat_a_keys[ra], nat_b_keys[rb]) for ra, rb in c_pair_ids}
 
     if not native_contacts:
         raise ValueError(
             f"Native structure has zero interface contacts within {contact_cutoff} A for {interface}."
         )
 
-    recovered = 0
-    for ka, kb in native_contacts:
-        ca = mod_a.get(ka)
-        cb = mod_b.get(kb)
-        if ca is None or cb is None:
-            continue
-        dmin = float(np.min(np.linalg.norm(ca[:, None, :] - cb[None, :, :], axis=-1)))
-        if dmin <= contact_cutoff:
-            recovered += 1
+    # Model contacts within contact_cutoff via cKDTree
+    model_contacts: set[tuple[tuple[str, int, str], tuple[str, int, str]]] = set()
+    if len(mod_a_xyz) > 0 and len(mod_b_xyz) > 0:
+        m_hits = cKDTree(mod_a_xyz).query_ball_tree(cKDTree(mod_b_xyz), r=float(contact_cutoff))
+        m_pair_ids: set[tuple[int, int]] = set()
+        for ia, nbrs in enumerate(m_hits):
+            if nbrs:
+                ra = int(mod_a_rid[ia])
+                for ib in nbrs:
+                    m_pair_ids.add((ra, int(mod_b_rid[ib])))
+        model_contacts = {(mod_a_keys[ra], mod_b_keys[rb]) for ra, rb in m_pair_ids}
+    recovered = len(native_contacts & model_contacts)
     fnat = recovered / len(native_contacts)
 
     # 2. Interface RMSD (iRMSD) over shared backbone atoms (N, CA, C, O) of native interface residues

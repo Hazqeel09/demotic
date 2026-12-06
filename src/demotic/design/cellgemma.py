@@ -862,8 +862,10 @@ class PerGeneBMARKHSDecoder:
             b2 = np.sum(b * b, axis=1, keepdims=True).T
             d2 = np.maximum(0.0, a2 + b2 - 2.0 * (a @ b.T))
             return np.exp(-gamma * d2)
-        # Heavy-tailed Laplace kernel exp(-gamma * ||a - b||_1)
-        d1 = np.sum(np.abs(a[:, None, :] - b[None, :, :]), axis=-1)
+        # Heavy-tailed Laplace kernel exp(-gamma * ||a - b||_1) via C-level scipy cdist (zero 3D broadcast!)
+        from scipy.spatial.distance import cdist
+
+        d1 = cdist(a, b, metric="cityblock")
         return np.exp(-gamma * d1)
 
     def fit(
@@ -893,7 +895,9 @@ class PerGeneBMARKHSDecoder:
             med = float(np.median(d2[d2 > 1e-12])) if np.any(d2 > 1e-12) else 1.0
             gamma = 1.0 / max(med, 1e-6)
         elif self.kernel == "laplace":
-            d1 = np.sum(np.abs(xn[:, None, :] - xn[None, :, :]), axis=-1)
+            from scipy.spatial.distance import cdist
+
+            d1 = cdist(xn, xn, metric="cityblock")
             med = float(np.median(d1[d1 > 1e-12])) if np.any(d1 > 1e-12) else 1.0
             gamma = 1.0 / max(med, 1e-6)
         else:
@@ -902,6 +906,7 @@ class PerGeneBMARKHSDecoder:
         kmat = self._kernel_matrix(xn, xn, gamma)
         eigvals, eigvecs = np.linalg.eigh(kmat)
         eigvals = np.maximum(eigvals, 0.0)
+        eigvecs_sq = eigvecs * eigvecs  # (N, N) precomputed once
         qty = eigvecs.T @ yc  # (N, G)
 
         lams = (
@@ -911,20 +916,23 @@ class PerGeneBMARKHSDecoder:
         )
         m_grid = len(lams)
         loo_mse = np.zeros((m_grid, g), dtype=np.float64)
-        alphas_all = np.zeros((m_grid, n, g), dtype=np.float64)
-        loo_preds_all = np.zeros((m_grid, n, g), dtype=np.float64)
+        inv_s_mat = np.empty((m_grid, n), dtype=np.float64)
+        loo_scales: list[np.ndarray] = []
+        alphas_list: list[np.ndarray] = []
 
-        for idx_l, lam in enumerate(lams):
-            inv_s = 1.0 / (eigvals + float(lam))
+        # Exact spectral shortcut: residual y_c - H_lam y_c = lam * alpha_lam (halves all DGEMMs!)
+        for idx_l, lam_raw in enumerate(lams):
+            lam = float(lam_raw)
+            inv_s = 1.0 / (eigvals + lam)
+            inv_s_mat[idx_l] = inv_s
             filt = eigvals * inv_s  # eigenvalues of hat matrix H
-            h_diag = np.clip(np.sum((eigvecs * eigvecs) * filt[None, :], axis=1), 0.0, 1.0 - 1e-6)
+            h_diag = np.clip(eigvecs_sq @ filt, 0.0, 1.0 - 1e-6)
             alpha_l = eigvecs @ (inv_s[:, None] * qty)
-            pred_l = eigvecs @ (filt[:, None] * qty)
-            res_l = yc - pred_l
-            loo_err = res_l / (1.0 - h_diag[:, None])
+            scale_l = lam / (1.0 - h_diag)
+            loo_err = scale_l[:, None] * alpha_l
             loo_mse[idx_l] = np.mean(loo_err * loo_err, axis=0) + 1e-12
-            alphas_all[idx_l] = alpha_l
-            loo_preds_all[idx_l] = yc - loo_err
+            loo_scales.append(scale_l)
+            alphas_list.append(alpha_l)
 
         # Exact per-gene BMA posterior weights over lambda grid
         log_lik = -0.5 * float(n) * np.log(loo_mse) / max(self.bma_tau, 1e-3)
@@ -932,8 +940,15 @@ class PerGeneBMARKHSDecoder:
         weights = np.exp(log_lik)
         weights /= np.sum(weights, axis=0, keepdims=True)  # (M, G)
 
-        dual = np.einsum("mg,mng->ng", weights, alphas_all)
-        loo_pred = np.einsum("mg,mng->ng", weights, loo_preds_all)
+        # Single BLAS DGEMM for exact BMA dual weights across all M lambdas simultaneously!
+        eff_inv_s = inv_s_mat.T @ weights  # (N, G)
+        dual = eigvecs @ (eff_inv_s * qty)
+
+        # Cache-contiguous accumulation of BMA LOO predictions (zero 3D einsum overhead!)
+        loo_err_bma = np.zeros((n, g), dtype=np.float64)
+        for idx_l in range(m_grid):
+            loo_err_bma += (loo_scales[idx_l][:, None] * weights[idx_l][None, :]) * alphas_list[idx_l]
+        loo_pred = yc - loo_err_bma
 
         # Practice-LOO R^2 and Shen & Louis (1998) Constrained-Bayes variance restoration
         var_y = np.var(yc, axis=0) + 1e-12

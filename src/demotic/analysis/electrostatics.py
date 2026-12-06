@@ -172,14 +172,29 @@ def analyze_electrostatics(
         pa, pb = parse_interface_spec(pose, interface)
         partner_a, partner_b = set(pa), set(pb)
 
-    arr = pose.to_atom_array()
+    arr = pose._atom_array_readonly()
     # Counterions live in bulk solvent (eps_w = 78.5 at 298 K -> lambda_D = 3.04 / sqrt(I) A = 7.85 A at 150 mM),
     # NOT inside the low-dielectric protein interior!
     debye_const = 3.04 * math.sqrt(float(solvent_dielectric) / 78.5)
     lambda_d = debye_const / math.sqrt(float(ionic_strength_M))
     kappa = 1.0 / lambda_d
 
-    # Locate charged residue centers and their true atomic polarizabilities at specified pH
+    # Single O(N) residue-span scan to locate charged residue centers & atomic polarizabilities
+    # (eliminates O(R * N) full-array boolean masking per residue!)
+    import biotite.structure as struc
+
+    starts = struc.get_residue_starts(arr, add_exclusive_stop=True)
+    res_span_map: dict[tuple[str, int, str], tuple[int, int]] = {}
+    for k in range(len(starts) - 1):
+        s0, s1 = int(starts[k]), int(starts[k + 1])
+        key = (
+            str(arr.chain_id[s0]).strip() or "A",
+            int(arr.res_id[s0]),
+            str(arr.ins_code[s0]).strip(),
+        )
+        if key not in res_span_map:
+            res_span_map[key] = (s0, s1)
+
     site_labels: list[str] = []
     site_chains: list[str] = []
     site_coords: list[np.ndarray] = []
@@ -192,20 +207,16 @@ def analyze_electrostatics(
         net_q += q
         if abs(q) < 0.05:
             continue
-        mask = (
-            (arr.chain_id == res.chain_id)
-            & (arr.res_id == res.res_id)
-            & (arr.ins_code == res.ins_code)
-        )
-        pref_atom = _CHARGE_ATOM.get(res.res_name, "CA")
-        atom_idx = np.flatnonzero(mask & (arr.atom_name == pref_atom))
-        if atom_idx.size == 0:
-            atom_idx = np.flatnonzero(mask & (arr.atom_name == "CA"))
-        if atom_idx.size == 0:
-            atom_idx = np.flatnonzero(mask)
-        if atom_idx.size == 0:
+        span = res_span_map.get((res.chain_id, res.res_id, res.ins_code))
+        if span is None:
             continue
-        idx0 = int(atom_idx[0])
+        s0, s1 = span
+        pref_atom = _CHARGE_ATOM.get(res.res_name, "CA")
+        sub_names = arr.atom_name[s0:s1]
+        hit = np.flatnonzero(sub_names == pref_atom)
+        if hit.size == 0:
+            hit = np.flatnonzero(sub_names == "CA")
+        idx0 = s0 + int(hit[0]) if hit.size > 0 else s0
         elem_j = str(arr.element[idx0]).strip().upper()
         site_labels.append(f"{res.pdb_label}:{res.res_name}")
         site_chains.append(res.chain_id)
@@ -224,78 +235,83 @@ def analyze_electrostatics(
         diff = pts[:, None, :] - pts[None, :, :]
         dist_mat = np.linalg.norm(diff, axis=-1)
         pref = COULOMB_KCAL_A / float(dielectric_eff)
-        for i in range(n_sites):
-            for j in range(i + 1, n_sites):
-                r = float(dist_mat[i, j])
-                if r < 1.0 or r > cutoff_A:
-                    continue
-                e_ij = pref * float(qs[i] * qs[j]) * math.exp(-kappa * r) / r
-                total_e += e_ij
-                cross = (
-                    (site_chains[i] in partner_a and site_chains[j] in partner_b)
-                    or (site_chains[i] in partner_b and site_chains[j] in partner_a)
+        ui, uj = np.triu_indices(n_sites, k=1)
+        r_vec = dist_mat[ui, uj]
+        valid = (r_vec >= 1.0) & (r_vec <= cutoff_A)
+        vi = ui[valid]
+        vj = uj[valid]
+        vr = r_vec[valid]
+        if vr.size > 0:
+            e_vec = pref * (qs[vi] * qs[vj]) * np.exp(-kappa * vr) / vr
+            total_e = float(np.sum(e_vec))
+            in_a = np.fromiter((ch in partner_a for ch in site_chains), dtype=bool, count=n_sites)
+            in_b = np.fromiter((ch in partner_b for ch in site_chains), dtype=bool, count=n_sites)
+            cross_vec = (in_a[vi] & in_b[vj]) | (in_b[vi] & in_a[vj])
+            if iface_e is not None:
+                iface_e = float(np.sum(e_vec[cross_vec]))
+            pairs = [
+                ElectrostaticInteractionPair(
+                    res_a=site_labels[int(ii)],
+                    res_b=site_labels[int(jj)],
+                    charge_a=float(qs[int(ii)]),
+                    charge_b=float(qs[int(jj)]),
+                    distance_A=float(rv),
+                    screened_energy_kcal_mol=float(ev),
+                    cross_interface=bool(cv),
                 )
-                if cross and iface_e is not None:
-                    iface_e += e_ij
-                pairs.append(
-                    ElectrostaticInteractionPair(
-                        res_a=site_labels[i],
-                        res_b=site_labels[j],
-                        charge_a=float(qs[i]),
-                        charge_b=float(qs[j]),
-                        distance_A=r,
-                        screened_energy_kcal_mol=e_ij,
-                        cross_interface=cross,
-                    )
-                )
+                for ii, jj, rv, ev, cv in zip(vi, vj, vr, e_vec, cross_vec, strict=True)
+            ]
 
-    # Thole-damped isotropic induced-dipole polarization energy:
+    # Thole-damped isotropic induced-dipole polarization energy via sparse cKDTree pairs:
     # E_pol = -0.5 * (COULOMB_KCAL_A / eps^2) * sum_k alpha_k * |E_k|^2
-    # where E_k is the Thole-screened electric field at heavy atom k due to formal charge sites.
+    # Evaluates ONLY (heavy atom, charged site) pairs within cutoff_A (eliminating wasted O(H*S) exp/r^3 calls!)
     pol_energy = 0.0
     if n_sites >= 1:
-        heavy_mask = np.isin(np.char.upper(arr.element.astype(str)), list(ATOMIC_POLARIZABILITY_A3))
+        from scipy.spatial import cKDTree
+
+        el_arr = arr.element
+        heavy_mask = np.isin(el_arr, list(ATOMIC_POLARIZABILITY_A3))
         h_idx = np.flatnonzero(heavy_mask)
         if h_idx.size > 0:
-            h_coords = arr.coord[h_idx].astype(np.float64)
-            h_alphas = np.array(
-                [ATOMIC_POLARIZABILITY_A3[str(arr.element[k]).upper()] for k in h_idx],
+            h_coords = np.asarray(arr.coord[h_idx], dtype=np.float64)
+            h_elems = el_arr[h_idx]
+            h_alphas = np.fromiter(
+                (ATOMIC_POLARIZABILITY_A3[str(e)] for e in h_elems),
                 dtype=np.float64,
+                count=h_idx.size,
             )
             q_pts = np.vstack(site_coords)
             qs = np.array(site_charges, dtype=np.float64)
             q_alphas = np.array(site_alphas, dtype=np.float64)  # [S]
-            # Vectorized chunked field evaluation to keep memory small on large complexes
-            e_field = np.zeros_like(h_coords)
-            chunk = 512
-            for start in range(0, len(h_coords), chunk):
-                hc = h_coords[start : start + chunk]  # [M, 3]
-                dvec = hc[:, None, :] - q_pts[None, :, :]  # [M, S, 3]
-                r2 = np.sum(dvec * dvec, axis=-1)  # [M, S]
-                r = np.sqrt(np.maximum(r2, 1e-12))
-                valid = (r >= 2.2) & (r <= cutoff_A)
-                if not np.any(valid):
-                    continue
-                # True two-body Thole (1981) / AMOEBA (Ponder et al. 2010) reduced distance
-                # u_ij = r_ij / (alpha_i * alpha_j)^(1/6) and point-charge field damping
-                # lambda_3(u) = 1 - exp(-a * u_ij^3), v = a * u_ij^3
-                a_i = h_alphas[start : start + chunk, None]  # [M, 1]
-                a_j = q_alphas[None, :]                      # [1, S]
-                alpha_geom = np.sqrt(np.maximum(a_i * a_j, 1e-12))  # (alpha_i * alpha_j)^(1/2)
-                v_thole = float(thole_damping_a) * (r**3) / alpha_geom
-                damp = 1.0 - np.exp(-np.minimum(v_thole, 50.0))
-                # Screened Yukawa field magnitude: q * exp(-kappa*r) * (1 + kappa*r) / r^3 * damp
-                mag = np.where(
-                    valid,
-                    qs[None, :] * np.exp(-kappa * r) * (1.0 + kappa * r) * damp / np.maximum(r**3, 1e-9),
-                    0.0,
-                )
-                e_field[start : start + chunk] = np.einsum("ms,msd->md", mag, dvec)
-            field_sq = np.sum(e_field * e_field, axis=-1)
-            # First-order isotropic induction energy in uniform dielectric medium eps_eff
-            pol_energy = float(
-                -0.5 * (COULOMB_KCAL_A / (float(dielectric_eff) ** 2)) * np.sum(h_alphas * field_sq)
-            )
+
+            pair_arr = cKDTree(h_coords).query_ball_tree(cKDTree(q_pts), r=float(cutoff_A))
+            lens = np.fromiter((len(lst) for lst in pair_arr), dtype=np.int64, count=len(pair_arr))
+            total_pairs = int(lens.sum())
+            if total_pairs > 0:
+                hi_p = np.repeat(np.arange(len(pair_arr), dtype=np.int64), lens)
+                qi_p = np.fromiter((j for lst in pair_arr for j in lst), dtype=np.int64, count=total_pairs)
+                dvec = h_coords[hi_p] - q_pts[qi_p]
+                r2 = np.einsum("ij,ij->i", dvec, dvec)
+                valid = r2 >= (2.2 * 2.2)
+                if np.any(valid):
+                    hi_v = hi_p[valid]
+                    qi_v = qi_p[valid]
+                    dv_v = dvec[valid]
+                    r = np.sqrt(r2[valid])
+                    # True two-body Thole (1981) / AMOEBA (Ponder et al. 2010) reduced distance
+                    # u_ij = r_ij / (alpha_i * alpha_j)^(1/6) and point-charge field damping
+                    # lambda_3(u) = 1 - exp(-a * u_ij^3), v = a * u_ij^3
+                    alpha_geom = np.sqrt(np.maximum(h_alphas[hi_v] * q_alphas[qi_v], 1e-12))
+                    v_thole = float(thole_damping_a) * (r * r * r) / alpha_geom
+                    damp = 1.0 - np.exp(-np.minimum(v_thole, 50.0))
+                    mag = qs[qi_v] * np.exp(-kappa * r) * (1.0 + kappa * r) * damp / np.maximum(r * r * r, 1e-9)
+                    contrib = dv_v * mag[:, None]
+                    e_field = np.zeros_like(h_coords)
+                    np.add.at(e_field, hi_v, contrib)
+                    field_sq = np.einsum("ij,ij->i", e_field, e_field)
+                    pol_energy = float(
+                        -0.5 * (COULOMB_KCAL_A / (float(dielectric_eff) ** 2)) * np.sum(h_alphas * field_sq)
+                    )
 
     # Manning (1969) cylindrical polyelectrolyte counterion condensation when charge spacing b is provided
     manning_xi: float | None = None

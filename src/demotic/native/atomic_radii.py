@@ -180,34 +180,48 @@ def assign_molprobity_radii(
     elements: np.ndarray,
     is_polar_h: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Assign MolProbity/Probe (Word et al. 1999) all-atom vdW radii."""
+    """Assign MolProbity/Probe (Word et al. 1999) all-atom vdW radii (vectorized)."""
     n = len(res_names)
-    radii = np.empty(n, dtype=np.float64)
-    for i in range(n):
-        elem = str(elements[i]).strip().upper()
-        if elem in {"H", "D"}:
-            if is_polar_h is not None:
-                radii[i] = (
-                    MOLPROBITY_VDW_RADII["H_POLAR"]
-                    if is_polar_h[i]
-                    else MOLPROBITY_VDW_RADII["H_NONPOLAR"]
-                )
-            else:
-                atom = str(atom_names[i]).strip().upper()
-                # Heuristic fallback when explicit bond graph isn't passed
-                is_pol = atom in {"H", "HN", "H1", "H2", "H3", "HG", "HG1", "HH", "HE", "HE1"}
-                radii[i] = (
-                    MOLPROBITY_VDW_RADII["H_POLAR"]
-                    if is_pol
-                    else MOLPROBITY_VDW_RADII["H_NONPOLAR"]
-                )
-        elif elem == "C":
-            res = str(res_names[i]).strip().upper()
-            atom = str(atom_names[i]).strip().upper()
-            if (res, atom) in _AROMATIC_CARBONS or atom == "C":
-                radii[i] = 1.75
-            else:
-                radii[i] = 1.65
+    if n == 0:
+        return np.empty(0, dtype=np.float64)
+    elems = np.asarray(elements)
+    anames = np.asarray(atom_names)
+    rnames = np.asarray(res_names)
+
+    radii = np.full(n, 1.70, dtype=np.float64)
+    for sym, val in MOLPROBITY_VDW_RADII.items():
+        if sym in {"H_POLAR", "H_NONPOLAR", "C"}:
+            continue
+        m = elems == sym
+        if np.any(m):
+            radii[m] = val
+
+    # Hydrogens
+    is_h = (elems == "H") | (elems == "D")
+    if np.any(is_h):
+        if is_polar_h is not None:
+            pol_m = np.asarray(is_polar_h, dtype=bool)
+            radii[is_h & pol_m] = MOLPROBITY_VDW_RADII["H_POLAR"]
+            radii[is_h & ~pol_m] = MOLPROBITY_VDW_RADII["H_NONPOLAR"]
         else:
-            radii[i] = MOLPROBITY_VDW_RADII.get(elem, 1.70)
+            pol_h = is_h & np.isin(anames, ["H", "HN", "H1", "H2", "H3", "HG", "HG1", "HH", "HE", "HE1"])
+            radii[pol_h] = MOLPROBITY_VDW_RADII["H_POLAR"]
+            radii[is_h & ~pol_h] = MOLPROBITY_VDW_RADII["H_NONPOLAR"]
+
+    # Carbons: sp2/aromatic 1.75 A, sp3 aliphatic 1.65 A
+    is_c = elems == "C"
+    if np.any(is_c):
+        radii[is_c] = 1.65
+        c_idx = np.flatnonzero(is_c)
+        c_an = anames[c_idx]
+        c_rn = rnames[c_idx]
+        is_arom = c_an == "C"
+        # Check aromatic residues only (PHE/TYR/TRP/HIS/ASP/ASN/GLU/GLN/ARG)
+        arom_res_mask = np.isin(c_rn, ["PHE", "TYR", "TRP", "HIS", "ASP", "ASN", "GLU", "GLN", "ARG"])
+        if np.any(arom_res_mask):
+            sub_pos = np.flatnonzero(arom_res_mask)
+            for p in sub_pos:
+                if (str(c_rn[p]), str(c_an[p])) in _AROMATIC_CARBONS:
+                    is_arom[p] = True
+        radii[c_idx[is_arom]] = 1.75
     return radii

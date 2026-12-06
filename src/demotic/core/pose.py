@@ -818,18 +818,29 @@ class Pose:
     # ------------------------------------------------------------------
     # Export / Conversion
     # ------------------------------------------------------------------
+    def _atom_array_readonly(self) -> struc.AtomArray:
+        """Internal cached read-only ``AtomArray`` reference for fast zero-copy read-only analyzers."""
+        if self._cached_atom_array is None:
+            arr = tmol.atom_array_from_pose_stack(
+                self._pose_stack,
+                include_virtual_atoms=False,
+            )
+            if isinstance(arr, struc.AtomArrayStack):
+                arr = arr[0]
+            arr.coord.flags.writeable = False
+            self._cached_atom_array = arr
+        return self._cached_atom_array
+
     def to_atom_array(self, *, include_virtual_atoms: bool = False) -> struc.AtomArray:
         """Convert to a synchronized ``biotite.structure.AtomArray`` (cached)."""
-        if not include_virtual_atoms and self._cached_atom_array is not None:
-            return self._cached_atom_array.copy()
+        if not include_virtual_atoms:
+            return self._atom_array_readonly().copy()
         arr = tmol.atom_array_from_pose_stack(
             self._pose_stack,
-            include_virtual_atoms=include_virtual_atoms,
+            include_virtual_atoms=True,
         )
         if isinstance(arr, struc.AtomArrayStack):
             arr = arr[0]
-        if not include_virtual_atoms:
-            self._cached_atom_array = arr.copy()
         return arr
 
     def to_pdb_string(self) -> str:
