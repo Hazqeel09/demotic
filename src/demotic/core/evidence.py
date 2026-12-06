@@ -16,12 +16,16 @@ measurement can declare:
 
 from __future__ import annotations
 
+import dataclasses
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Literal
+from pathlib import Path
+from typing import Any, Literal
 
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
+from demotic.core.utils import sanitize_json_value
+from demotic.types import EpistemicTypeError, MethodFidelity, ValidationScope
 
 EvidenceKind = Literal[
     "geometric_descriptor",
@@ -30,13 +34,6 @@ EvidenceKind = Literal[
     "thermodynamic_estimate",
     "calibrated_assay_prediction",
     "experimental_observation",
-]
-
-ValidationScope = Literal[
-    "unvalidated",
-    "synthetic_decoys_only",
-    "retrospective_held_out",
-    "prospective_wet_lab",
 ]
 
 ClaimStatus = Literal[
@@ -319,8 +316,6 @@ def audit_evidence_claims(claims: Sequence[EvidenceClaim]) -> EvidenceAuditRepor
 # Self-Certifying Glass-Box Method Provenance Registry
 # ---------------------------------------------------------------------------
 
-MethodFidelity = Literal["faithful", "approximate", "inspired_by", "rank_ordinal"]
-
 
 @dataclass(frozen=True)
 class MethodProvenance:
@@ -486,10 +481,11 @@ METHOD_PROVENANCE_REGISTRY: dict[str, MethodProvenance] = {
         named_method="Two-Stage CellGemma + Fitted ExpressionDecoder (Linear / MLP / Per-Gene BMA RKHS)",
         citation="Google DeepMind CellGemma (google/cellgemma-e4b); Shen & Louis (1998) JRSS-B Constrained Bayes",
         fidelity="approximate",
-        validation_scope="retrospective_held_out",
+        validation_scope="unvalidated",
         known_approximations=(
             "Continuous LFC/TPM predictions require an explicitly fitted or loaded Stage-2 ExpressionDecoder "
-            "(linear/MLP/BMA-RKHS weights) calibrated on perturbation transcriptomics.",
+            "(linear/MLP/BMA-RKHS weights) calibrated on perturbation transcriptomics; defaults to "
+            "validation_scope='unvalidated' until verified on a held-out split.",
         ),
     ),
     "cellgemma_rank_ordinal": MethodProvenance(
@@ -754,3 +750,301 @@ def audit_demotic_self_provenance() -> SelfProvenanceAuditReport:
         methods=items,
         summary=summary,
     )
+
+
+# ---------------------------------------------------------------------------
+# MS-4: Epistemic Information-Flow Lattice (`EpistemicLabel`, `Evidence[T]`, `declassify`)
+#       & Field-Complete `DemoticReport` Base Class
+# ---------------------------------------------------------------------------
+
+FIDELITY_ORDER: dict[MethodFidelity, int] = {
+    "rank_ordinal": 0,
+    "inspired_by": 1,
+    "approximate": 2,
+    "faithful": 3,
+}
+_FIDELITY_BY_RANK: dict[int, MethodFidelity] = {v: k for k, v in FIDELITY_ORDER.items()}
+
+VALIDATION_SCOPE_ORDER: dict[ValidationScope, int] = {
+    "unvalidated": 0,
+    "synthetic_decoys_only": 1,
+    "retrospective_held_out": 2,
+    "prospective_wet_lab": 3,
+}
+_SCOPE_BY_RANK: dict[int, ValidationScope] = {v: k for k, v in VALIDATION_SCOPE_ORDER.items()}
+
+
+@dataclass(frozen=True)
+class EpistemicLabel:
+    """Product-lattice trust label for scientific evidence (Denning-style information-flow control).
+
+    Ordering on trust components (higher = stronger trust):
+      - ``fidelity``: ``rank_ordinal (0) < inspired_by (1) < approximate (2) < faithful (3)``
+      - ``validation_scope``: ``unvalidated (0) < synthetic_decoys_only (1) < retrospective_held_out (2) < prospective_wet_lab (3)``
+      - ``is_in_sample``: taint bit (``False`` is stronger than ``True``; join is logical OR)
+      - ``optimized_by_generator``: Goodhart taint bit (``False`` is stronger than ``True``; join is logical OR)
+
+    Combining two inputs propagates the **greatest lower bound (meet)** on trust so a derived
+    quantity can NEVER silently upgrade beyond its weakest input without an explicit, logged
+    ``declassify(...)`` certificate.
+    """
+
+    fidelity: MethodFidelity = "approximate"
+    validation_scope: ValidationScope = "unvalidated"
+    is_in_sample: bool = False
+    optimized_by_generator: bool = False
+    unit: str = ""
+    source_method: str = ""
+    declassification_log: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.fidelity not in FIDELITY_ORDER:
+            raise ValueError(f"Unknown fidelity {self.fidelity!r}; valid: {sorted(FIDELITY_ORDER)}.")
+        if self.validation_scope not in VALIDATION_SCOPE_ORDER:
+            raise ValueError(
+                f"Unknown validation_scope {self.validation_scope!r}; valid: {sorted(VALIDATION_SCOPE_ORDER)}."
+            )
+
+    @property
+    def is_certifiable_input(self) -> bool:
+        """True iff this label may enter a formal out-of-sample certification without downgrading it."""
+        return (
+            self.fidelity == "faithful"
+            and not self.is_in_sample
+            and not self.optimized_by_generator
+        )
+
+    def meet(self, other: EpistemicLabel) -> EpistemicLabel:
+        """Return the exact lattice meet (greatest lower bound on trust) of ``self`` and ``other``."""
+        if not isinstance(other, EpistemicLabel):
+            raise TypeError(f"Expected EpistemicLabel, got {type(other).__name__}.")
+        if self.unit and other.unit and self.unit != other.unit:
+            raise EpistemicTypeError(
+                f"Incompatible Evidence units in lattice meet: {self.unit!r} vs {other.unit!r}."
+            )
+        fid = _FIDELITY_BY_RANK[min(FIDELITY_ORDER[self.fidelity], FIDELITY_ORDER[other.fidelity])]
+        scope = _SCOPE_BY_RANK[
+            min(VALIDATION_SCOPE_ORDER[self.validation_scope], VALIDATION_SCOPE_ORDER[other.validation_scope])
+        ]
+        merged_unit = self.unit or other.unit
+        src_parts = [s for s in (self.source_method, other.source_method) if s]
+        merged_src = "+".join(dict.fromkeys(src_parts))
+        merged_log = tuple(dict.fromkeys((*self.declassification_log, *other.declassification_log)))
+        return EpistemicLabel(
+            fidelity=fid,
+            validation_scope=scope,
+            is_in_sample=(self.is_in_sample or other.is_in_sample),
+            optimized_by_generator=(self.optimized_by_generator or other.optimized_by_generator),
+            unit=merged_unit,
+            source_method=merged_src,
+            declassification_log=merged_log,
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "fidelity": self.fidelity,
+            "validation_scope": self.validation_scope,
+            "is_in_sample": self.is_in_sample,
+            "optimized_by_generator": self.optimized_by_generator,
+            "is_certifiable_input": self.is_certifiable_input,
+            "unit": self.unit,
+            "source_method": self.source_method,
+            "declassification_log": list(self.declassification_log),
+        }
+
+
+def lattice_meet(*labels: EpistemicLabel) -> EpistemicLabel:
+    """Compute the associative, commutative, idempotent lattice meet of one or more ``EpistemicLabel``s."""
+    if not labels:
+        raise ValueError("lattice_meet requires at least one EpistemicLabel.")
+    acc = labels[0]
+    for lbl in labels[1:]:
+        acc = acc.meet(lbl)
+    return acc
+
+
+@dataclass(frozen=True)
+class Evidence[T]:
+    """Type-safe carrier binding a scientific value ``value: T`` to its ``EpistemicLabel``.
+
+    Prevents silent epistemic promotion (e.g. exponentiating ``rank_ordinal`` scores into TPM,
+    or feeding ``in_sample`` / Goodhart-tainted numbers into formal certification gates).
+    """
+
+    value: T
+    label: EpistemicLabel
+
+    def require_fidelity(self, min_fidelity: MethodFidelity, *, context: str = "operation") -> Evidence[T]:
+        if FIDELITY_ORDER[self.label.fidelity] < FIDELITY_ORDER[min_fidelity]:
+            raise EpistemicTypeError(
+                f"Epistemic refusal in {context}: requires fidelity >= {min_fidelity!r}, "
+                f"got {self.label.fidelity!r} (source={self.label.source_method!r})."
+            )
+        return self
+
+    def require_scope(self, min_scope: ValidationScope, *, context: str = "operation") -> Evidence[T]:
+        if VALIDATION_SCOPE_ORDER[self.label.validation_scope] < VALIDATION_SCOPE_ORDER[min_scope]:
+            raise EpistemicTypeError(
+                f"Epistemic refusal in {context}: requires validation_scope >= {min_scope!r}, "
+                f"got {self.label.validation_scope!r} (source={self.label.source_method!r})."
+            )
+        return self
+
+    def require_out_of_sample(self, *, context: str = "operation") -> Evidence[T]:
+        if self.label.is_in_sample:
+            raise EpistemicTypeError(
+                f"Epistemic refusal in {context}: value is tainted as `is_in_sample=True` and cannot "
+                "support an out-of-sample guarantee without held-out validation."
+            )
+        return self
+
+    def require_unoptimized(self, *, context: str = "operation") -> Evidence[T]:
+        if self.label.optimized_by_generator:
+            raise EpistemicTypeError(
+                f"Epistemic refusal in {context}: value is tainted as `optimized_by_generator=True` "
+                "(Goodhart's Law bias; cannot serve as an independent evaluation metric)."
+            )
+        return self
+
+    def as_continuous_lfc(self, *, context: str = "continuous LFC conversion") -> float:
+        """Unwrap as continuous log2 fold-change; raises ``EpistemicTypeError`` on ``rank_ordinal``."""
+        if self.label.fidelity == "rank_ordinal":
+            raise EpistemicTypeError(
+                f"Epistemic refusal in {context}: `rank_ordinal` scores are dimensionless rank orderings, "
+                "NOT continuous log2 fold-changes. Attach a calibrated Stage-2 ExpressionDecoder first."
+            )
+        if not isinstance(self.value, (int, float)) or isinstance(self.value, bool):
+            raise EpistemicTypeError(f"Expected numeric value for {context}, got {type(self.value).__name__}.")
+        fv = float(self.value)
+        if not math.isfinite(fv):
+            raise EpistemicTypeError(f"Non-finite value {fv!r} cannot be used in {context}.")
+        return fv
+
+    def exp2_fold_change(self, base_expression_tpm: float) -> Evidence[float]:
+        """Compute ``base_expression_tpm * 2**lfc``; structurally refused for ``rank_ordinal`` evidence."""
+        lfc = self.as_continuous_lfc(context="exp2_fold_change (LFC -> TPM)")
+        base = float(base_expression_tpm)
+        if not math.isfinite(base) or base < 0.0:
+            raise ValueError(f"base_expression_tpm must be finite and >= 0, got {base_expression_tpm!r}.")
+        post = max(0.0, base * (2.0 ** max(-8.0, min(8.0, lfc))))
+        return Evidence(
+            value=post,
+            label=EpistemicLabel(
+                fidelity=self.label.fidelity,
+                validation_scope=self.label.validation_scope,
+                is_in_sample=self.label.is_in_sample,
+                optimized_by_generator=self.label.optimized_by_generator,
+                unit="TPM",
+                source_method=self.label.source_method,
+                declassification_log=self.label.declassification_log,
+            ),
+        )
+
+    def combine[U](self, other: Evidence[Any], fn: Callable[[T, Any], U], *, result_unit: str | None = None) -> Evidence[U]:
+        """Combine two ``Evidence`` values while automatically propagating ``lattice_meet``."""
+        if not isinstance(other, Evidence):
+            raise TypeError(f"Expected Evidence, got {type(other).__name__}.")
+        if self.label.fidelity == "rank_ordinal" or other.label.fidelity == "rank_ordinal":
+            raise EpistemicTypeError(
+                "Cannot combine `rank_ordinal` Evidence via continuous arithmetic; "
+                "use rank-based statistics or attach a calibrated continuous decoder."
+            )
+        joined = self.label.meet(other.label)
+        if result_unit is not None:
+            joined = dataclasses.replace(joined, unit=result_unit)
+        return Evidence(value=fn(self.value, other.value), label=joined)
+
+    def __add__(self, other: object) -> Evidence[float]:
+        if not isinstance(other, Evidence):
+            return NotImplemented
+        return self.combine(other, lambda a, b: float(a) + float(b))  # type: ignore[arg-type]
+
+    def __sub__(self, other: object) -> Evidence[float]:
+        if not isinstance(other, Evidence):
+            return NotImplemented
+        return self.combine(other, lambda a, b: float(a) - float(b))  # type: ignore[arg-type]
+
+    def __mul__(self, scalar: object) -> Evidence[float]:
+        if isinstance(scalar, (int, float)) and not isinstance(scalar, bool):
+            if self.label.fidelity == "rank_ordinal":
+                raise EpistemicTypeError("Cannot scale `rank_ordinal` Evidence as a continuous quantity.")
+            return Evidence(value=float(self.value) * float(scalar), label=self.label)  # type: ignore[arg-type]
+        return NotImplemented
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "value": _serialize_report_value(self.value),
+            "label": self.label.to_dict(),
+        }
+
+
+def declassify[T](
+    evidence: Evidence[T],
+    *,
+    certificate_id: str,
+    justification: str,
+    target_fidelity: MethodFidelity | None = None,
+    target_scope: ValidationScope | None = None,
+    clear_in_sample: bool = False,
+    clear_optimized: bool = False,
+) -> Evidence[T]:
+    """Explicitly upgrade an ``Evidence[T]`` label with a mandatory, logged audit trail."""
+    if not isinstance(evidence, Evidence):
+        raise TypeError(f"Expected Evidence, got {type(evidence).__name__}.")
+    cid = str(certificate_id).strip()
+    just = str(justification).strip()
+    if not cid or not just:
+        raise ValueError("declassify() requires non-empty `certificate_id` and `justification`.")
+    lbl = evidence.label
+    new_fid = target_fidelity if target_fidelity is not None else lbl.fidelity
+    new_scope = target_scope if target_scope is not None else lbl.validation_scope
+    new_in_sample = False if clear_in_sample else lbl.is_in_sample
+    new_opt = False if clear_optimized else lbl.optimized_by_generator
+    entry = f"[{cid}] {lbl.fidelity}/{lbl.validation_scope} -> {new_fid}/{new_scope}: {just}"
+    return Evidence(
+        value=evidence.value,
+        label=EpistemicLabel(
+            fidelity=new_fid,
+            validation_scope=new_scope,
+            is_in_sample=new_in_sample,
+            optimized_by_generator=new_opt,
+            unit=lbl.unit,
+            source_method=lbl.source_method,
+            declassification_log=(*lbl.declassification_log, entry),
+        ),
+    )
+
+
+def _serialize_report_value(val: Any) -> Any:
+    """Field-complete recursive JSON serializer for ``DemoticReport`` subclasses."""
+    if val is None or isinstance(val, (bool, int, str)):
+        return val
+    if isinstance(val, float):
+        return None if not math.isfinite(val) else val
+    if isinstance(val, Path):
+        return str(val)
+    if hasattr(val, "to_dict") and callable(val.to_dict):
+        return val.to_dict()
+    if dataclasses.is_dataclass(val) and not isinstance(val, type):
+        return {f.name: _serialize_report_value(getattr(val, f.name)) for f in dataclasses.fields(val)}
+    if isinstance(val, dict):
+        return {str(k): _serialize_report_value(v) for k, v in val.items()}
+    if isinstance(val, (list, tuple)):
+        return [_serialize_report_value(v) for v in val]
+    return sanitize_json_value(val)
+
+
+@dataclass(frozen=True)
+class DemoticReport:
+    """Field-complete base class for Demotic scientific reports.
+
+    Automatically serializes EVERY dataclass field via ``to_dict()`` so newly added fields
+    (like calibration statistics, attribution maps, or epistemic labels) can never be silently
+    dropped by a hand-written serializer.
+    """
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            f.name: _serialize_report_value(getattr(self, f.name))
+            for f in dataclasses.fields(self)
+        }

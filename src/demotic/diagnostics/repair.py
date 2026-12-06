@@ -21,7 +21,11 @@ from demotic.diagnostics.diagnosis import DesignDoctor, DiagnosticReport, Geomet
 from demotic.movers.packing import MutateResidueMover, _resolve_residue_index, _to_aa3
 from demotic.movers.relax import FastRelaxMover
 from demotic.scoring.score_function import ScoreFunction
-from demotic.theorems import TheoremCertificate, certify_epistasis
+from demotic.theorems import (
+    TheoremCertificate,
+    certify_epistasis,
+    tag_certificate_input_epistemics,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -466,7 +470,11 @@ class DesignRepairer:
                 f10 = round(-float(applied[0].ddg_mean), 4)
                 f01 = round(-float(applied[1].ddg_mean), 4)
                 f11 = round(-float(joint_delta), 4)
-                epistasis_cert = certify_epistasis([f00, f10, f01, f11])
+                epistasis_cert = tag_certificate_input_epistemics(
+                    certify_epistasis([f00, f10, f01, f11]),
+                    input_fidelity="approximate",
+                    reason="Computed from Rosetta beta2016 single/double REU deltas (uncalibrated computational energies, not wet-lab ddG).",
+                )
 
         final_geo: GeometrySource = "relaxed" if did_relax else eff_geo
         prov = capture_provenance(

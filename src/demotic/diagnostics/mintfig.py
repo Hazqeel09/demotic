@@ -1515,3 +1515,91 @@ def audit_manuscript_claims(
             parameters={"n_claims_checked": len(checked), "rel_tol": rel_tol, "abs_tol": abs_tol},
         ),
     )
+
+
+@dataclass(frozen=True)
+class LeaveOneTargetOutReport:
+    """MS-9 Single-target dominance & leave-one-target-out (LOTO) aggregate honesty audit."""
+
+    passed: bool
+    total_passes: int
+    total_evaluated: int
+    overall_pass_rate: float
+    dominant_target: str
+    dominant_target_pass_share: float
+    min_loto_pass_rate: float
+    loto_pass_rates: dict[str, float]
+    max_single_target_share: float
+    summary: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "passed": self.passed,
+            "total_passes": self.total_passes,
+            "total_evaluated": self.total_evaluated,
+            "overall_pass_rate": round(self.overall_pass_rate, 6),
+            "dominant_target": self.dominant_target,
+            "dominant_target_pass_share": round(self.dominant_target_pass_share, 6),
+            "min_loto_pass_rate": round(self.min_loto_pass_rate, 6),
+            "loto_pass_rates": {k: round(v, 6) for k, v in self.loto_pass_rates.items()},
+            "max_single_target_share": self.max_single_target_share,
+            "summary": self.summary,
+        }
+
+
+def audit_leave_one_target_out(
+    per_target_counts: Mapping[str, tuple[int, int]],
+    *,
+    max_single_target_share: float = 0.50,
+) -> LeaveOneTargetOutReport:
+    """Audit an aggregate multi-target pass rate for single-target concentration (MS-9).
+
+    Detects benchmark headlines dominated by one easy target (e.g. >50% of all passing designs
+    coming from a single receptor such as CXCR4) by computing leave-one-target-out pass rates.
+    """
+    if len(per_target_counts) < 2:
+        raise ValueError("audit_leave_one_target_out requires at least 2 distinct targets.")
+    if not (0.0 < float(max_single_target_share) <= 1.0):
+        raise ValueError(f"max_single_target_share must lie in (0, 1], got {max_single_target_share!r}.")
+
+    cleaned: dict[str, tuple[int, int]] = {}
+    for target, pair in per_target_counts.items():
+        n_pass, n_tot = int(pair[0]), int(pair[1])
+        if n_pass < 0 or n_tot <= 0 or n_pass > n_tot:
+            raise ValueError(
+                f"Invalid (n_pass, n_total)=({n_pass}, {n_tot}) for target {target!r}."
+            )
+        cleaned[str(target)] = (n_pass, n_tot)
+
+    tot_pass = sum(p for p, _ in cleaned.values())
+    tot_eval = sum(t for _, t in cleaned.values())
+    overall_rate = tot_pass / float(tot_eval)
+
+    dom_target, (dom_pass, _) = max(cleaned.items(), key=lambda kv: (kv[1][0], kv[0]))
+    dom_share = (dom_pass / float(tot_pass)) if tot_pass > 0 else 0.0
+
+    loto_rates: dict[str, float] = {}
+    for target, (p, t) in cleaned.items():
+        rem_t = tot_eval - t
+        loto_rates[target] = ((tot_pass - p) / float(rem_t)) if rem_t > 0 else 0.0
+
+    min_loto = min(loto_rates.values())
+    passed = (tot_pass == 0) or (dom_share <= float(max_single_target_share))
+    summary = (
+        f"Leave-one-target-out audit {'PASSED' if passed else 'FAILED (SINGLE-TARGET DOMINANCE)'}: "
+        f"overall={overall_rate:.1%} ({tot_pass}/{tot_eval}), dominant target `{dom_target}` "
+        f"accounts for {dom_share:.1%} of passes (cap={max_single_target_share:.0%}), "
+        f"min LOTO pass rate={min_loto:.1%}."
+    )
+    return LeaveOneTargetOutReport(
+        passed=passed,
+        total_passes=tot_pass,
+        total_evaluated=tot_eval,
+        overall_pass_rate=overall_rate,
+        dominant_target=dom_target,
+        dominant_target_pass_share=dom_share,
+        min_loto_pass_rate=min_loto,
+        loto_pass_rates=loto_rates,
+        max_single_target_share=float(max_single_target_share),
+        summary=summary,
+    )

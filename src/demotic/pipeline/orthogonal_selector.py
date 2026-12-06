@@ -40,6 +40,7 @@ from demotic.theorems import (
     TheoremCertificate,
     certify_ensemble_diversity,
     certify_portfolio_correlation,
+    tag_certificate_input_epistemics,
 )
 
 
@@ -370,13 +371,21 @@ def rerank_multimodel_candidates(
     # near-zero or negative correlation means physics provides orthogonal / error-cancelling signal.
     eff_rho = max(0.0, min(0.99, pearson_r if pearson_r is not None else 0.0))
     orthogonal = (pearson_r is None) or (pearson_r < 0.70)
-    corr_cert = certify_portfolio_correlation(
-        p_hit=0.5,
-        correlation_rho=round(eff_rho, 4),
-        k=2,
-        target_hit_prob=0.75,
+    corr_cert = tag_certificate_input_epistemics(
+        certify_portfolio_correlation(
+            p_hit=0.5,
+            correlation_rho=round(eff_rho, 4),
+            k=2,
+            target_hit_prob=0.75,
+        ),
+        input_fidelity="inspired_by",
+        reason="Illustrative sensitivity bound using placeholder marginal p_hit=0.5 and k=2, not empirical wet-lab hit probability.",
     )
-    div_cert = certify_ensemble_diversity([round(float(x), 5) for x in phys_scores])
+    div_cert = tag_certificate_input_epistemics(
+        certify_ensemble_diversity([round(float(x), 5) for x in phys_scores]),
+        input_fidelity="approximate",
+        reason="Evaluated on uncalibrated composite physics scores rather than held-out wet-lab targets.",
+    )
 
     n_feas = sum(1 for r in raw_rows if r["feasible"])
     overturned = (neural_top1_id is not None) and (neural_top1_id != win_id)

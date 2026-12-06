@@ -29,13 +29,13 @@ a structure-only protein designer or a cell-only foundation model alone:
      bypass receptors (``MET``, ``AXL``, ``ERBB3``, ``IGF1R``, ``CD274``/PD-L1) and intracellular
      survival buffers (``BCL2``, ``MCL1``, ``ABCB1``) triggered by primary target blockade/priming,
      certifies 2-locus synergy/antagonism with Lean-4 ``Epistasis.lean`` and escape suppression with
-     Lean-4 ``DrugResistance.lean``, and proposes a pre-emptive bispecific architecture BEFORE
+     Lean-4 ``DrugResist.lean``, and proposes a pre-emptive bispecific architecture BEFORE
      monotherapy resistance emerges.
    - **Priming-Amplified Immunogenicity & Acidic-TME Structural Coupling**: couples virtual-cell
      MHC-I antigen-presentation shifts (``HLA-A/B/B2M/TAP1/TAP2``) into Demotic's HLA-I/II T-cell
      epitope burden multiplier (``screen_hla_immunogenicity``), audits acidic-TME pH 6.5 vs 7.4
      electrostatic interface shift (``analyze_electrostatics``), and proves the minimal multivalent
-     avidity ``n_min`` needed to spare healthy vital organs (Lean-4 ``Selectivity.lean``).
+     avidity ``n_min`` needed to spare healthy vital organs (Lean-4 ``HopfieldBarrier.lean``).
 3. **CellGemma Pearson-Delta Benchmark Auditor (``evaluate_perturbation_benchmark``)**:
    - Evaluates perturbation predictors using DeepMind's exact **Pearson Delta** (correlation of
      treatment-specific residual shifts vs population-average baseline), cosine Delta, Top-k DEG
@@ -49,7 +49,7 @@ import json
 import math
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
@@ -58,6 +58,7 @@ import numpy as np
 
 from demotic.core.evidence import MethodProvenance, get_method_provenance
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
+from demotic.types import EpistemicTypeError, ValidationScope
 
 if TYPE_CHECKING:
     from demotic.core.pose import Pose
@@ -82,6 +83,7 @@ from demotic.theorems import (
     certify_selectivity_barrier,
     certify_split_leakage,
     certify_turing_fisher,
+    tag_certificate_input_epistemics,
 )
 
 PerturbationClass = Literal["small_molecule", "cytokine", "crispr", "clinical_treatment", "combination"]
@@ -402,6 +404,16 @@ class DifferentialExpressionShift:
     )
     provenance: ProvenanceStamp | None = None
 
+    def require_continuous_lfc(self, *, context: str = "quantitative LFC/TPM calculation") -> DifferentialExpressionShift:
+        """Fail loud with ``EpistemicTypeError`` if this shift carries only dimensionless ``rank_ordinal`` scores."""
+        if not self.is_continuous_lfc:
+            raise EpistemicTypeError(
+                f"Epistemic refusal in {context}: shift from backend `{self.backend_name}` has "
+                "is_continuous_lfc=False (Stage-1 rank_ordinal proxy only — NOT continuous log2 fold-changes). "
+                "Attach a calibrated Stage-2 ExpressionDecoder before computing TPM or biophysical coupling."
+            )
+        return self
+
     def to_dict(self) -> dict[str, object]:
         return {
             "perturbation_name": self.perturbation_name,
@@ -476,13 +488,14 @@ def _assemble_shift_report(
     post_tpm: dict[str, float] = {}
 
     for g in all_genes:
-        tot = float(residual_lfc.get(g, 0.0)) + float(baseline_mean_shift.get(g, 0.0))
+        tot = float(residual_lfc.get(g, 0.0)) + (float(baseline_mean_shift.get(g, 0.0)) if is_continuous_lfc else 0.0)
         if abs(tot) > 1e-6:
             total_lfc[g] = tot
-        pre = float(cell.expression_tpm.get(g, 0.0))
-        # For genes induced de novo from near-zero baseline, use 0.25 TPM pseudocount floor only on positive shift
-        base_expr = pre if pre > 0.0 else (0.25 if tot > 0.25 else 0.0)
-        post_tpm[g] = max(0.0, base_expr * (2.0 ** max(-8.0, min(8.0, tot))))
+        if is_continuous_lfc:
+            pre = float(cell.expression_tpm.get(g, 0.0))
+            # For genes induced de novo from near-zero baseline, use 0.25 TPM pseudocount floor only on positive shift
+            base_expr = pre if pre > 0.0 else (0.25 if tot > 0.25 else 0.0)
+            post_tpm[g] = max(0.0, base_expr * (2.0 ** max(-8.0, min(8.0, tot))))
 
     # Stage-1 ranked residual tokens (+GENE / -GENE ordered by |residual_lfc|)
     sig_items = [(g, v) for g, v in res_clean.items() if abs(v) >= float(min_token_abs_lfc)]
@@ -491,22 +504,28 @@ def _assemble_shift_report(
     up = tuple(sorted(((g, v) for g, v in res_clean.items() if v >= float(min_token_abs_lfc)), key=lambda kv: (-kv[1], kv[0])))
     down = tuple(sorted(((g, v) for g, v in res_clean.items() if v <= -float(min_token_abs_lfc)), key=lambda kv: (kv[1], kv[0])))
 
-    # Flag activated resistance & backup survival pathways
+    # Flag activated resistance & backup survival pathways with honest unit label
+    unit_tag = "LFC" if is_continuous_lfc else "rank_ordinal"
     res_paths: list[str] = []
     for g, v in up:
         if g in SURFACE_ESCAPE_RECEPTORS and v >= 0.45:
-            res_paths.append(f"surface_bypass:{g}(+{v:.2f}LFC)")
+            res_paths.append(f"surface_bypass:{g}(+{v:.2f} {unit_tag})")
         elif g in INTRACELLULAR_SURVIVAL_BUFFERS and v >= 0.45:
-            res_paths.append(f"survival_buffer:{g}(+{v:.2f}LFC)")
+            res_paths.append(f"survival_buffer:{g}(+{v:.2f} {unit_tag})")
 
     mhc_vals = [float(res_clean.get(g, 0.0)) for g in MHC1_PRESENTATION_GENES if g in res_clean]
     mhc_delta = float(np.mean(mhc_vals)) if mhc_vals else 0.0
 
     top_up_str = ", ".join(f"+{g}({v:+.2f})" for g, v in up[:4]) or "none"
     top_dn_str = ", ".join(f"-{g}({v:+.2f})" for g, v in down[:3]) or "none"
+    scale_note = (
+        f"MHC-I delta={mhc_delta:+.2f} LFC"
+        if is_continuous_lfc
+        else f"MHC-I ordinal_score={mhc_delta:+.2f} [RANK_ORDINAL ONLY — NO TPM/LFC DECODER]"
+    )
     summary = (
         f"Virtual-cell shift ({backend_name}, {cell.cell_type}, {perturbation.name}[{perturbation.perturbation_class}]): "
-        f"top_up=[{top_up_str}], top_down=[{top_dn_str}], MHC-I delta={mhc_delta:+.2f} LFC, "
+        f"top_up=[{top_up_str}], top_down=[{top_dn_str}], {scale_note}, "
         f"resistance_flags={len(res_paths)}."
     )
     return DifferentialExpressionShift(
@@ -759,6 +778,7 @@ class MLPExpressionDecoder:
         w2: np.ndarray,
         b2: np.ndarray,
         activation: Literal["gelu", "relu", "tanh"] = "gelu",
+        validation_scope: ValidationScope = "unvalidated",
     ) -> None:
         self._genes = tuple(str(g).strip().upper() for g in gene_names)
         self.w1 = np.asarray(w1, dtype=np.float64)
@@ -766,6 +786,7 @@ class MLPExpressionDecoder:
         self.w2 = np.asarray(w2, dtype=np.float64)
         self.b2 = np.asarray(b2, dtype=np.float64)
         self.activation = activation
+        self.validation_scope: ValidationScope = validation_scope
         if self.w1.ndim != 2 or self.w2.ndim != 2:
             raise ValueError("w1 and w2 must be 2D matrices.")
         if self.w1.shape[1] != self.b1.shape[0] or self.w1.shape[1] != self.w2.shape[0]:
@@ -829,6 +850,7 @@ class PerGeneBMARKHSDecoder:
         cb_step: float = 0.25,
         cb_max_scale: float = 2.0,
         scale_invariant: bool = True,
+        validation_scope: ValidationScope = "unvalidated",
     ) -> None:
         self.kernel = kernel
         self.bma_tau = float(bma_tau)
@@ -836,6 +858,7 @@ class PerGeneBMARKHSDecoder:
         self.cb_step = float(cb_step)
         self.cb_max_scale = float(cb_max_scale)
         self.scale_invariant = bool(scale_invariant)
+        self.validation_scope: ValidationScope = validation_scope
         self._genes: tuple[str, ...] = ()
         self._x_train: np.ndarray | None = None
         self._dual_coef: np.ndarray | None = None
@@ -1151,7 +1174,10 @@ class HuggingFaceCellGemmaBackend:
             for g, v in zip(self._decoder.gene_names, lfc_vec.tolist(), strict=True)
             if abs(float(v)) > 1e-6
         }
-        return res, True, get_method_provenance("cellgemma_expression_decoder")
+        base_prov = get_method_provenance("cellgemma_expression_decoder")
+        dec_scope: ValidationScope = getattr(self._decoder, "validation_scope", "unvalidated")
+        mprov = replace(base_prov, validation_scope=dec_scope)
+        return res, True, mprov
 
     def _ensure_loaded(self) -> None:
         if self._model is not None and self._tokenizer is not None:
@@ -1418,8 +1444,8 @@ def codesign_virtual_cell_to_structure(
     Couples CellGemma differential expression shifts across tumor and healthy vital organs directly into:
       1. Off-tumor Trojan-horse safety screening (``evaluate_cellular_tissue_context``),
       2. Antigen-sensitization vs. Krogh/Thiele Binding-Site Barrier modality selection (``TuringFisher.lean``),
-      3. Pre-emptive bispecific escape-receptor interception & combinatorial epistasis (``Epistasis.lean`` & ``DrugResistance.lean``),
-      4. Priming-amplified HLA-I/II immunogenicity, acidic-TME electrostatics, and Hopfield selectivity (``Selectivity.lean``).
+      3. Pre-emptive bispecific escape-receptor interception & combinatorial epistasis (``Epistasis.lean`` & ``DrugResist.lean``),
+      4. Priming-amplified HLA-I/II immunogenicity, acidic-TME electrostatics, and Hopfield selectivity (``HopfieldBarrier.lean``).
     """
     tg = target_gene.strip().upper()
     if not tg:
@@ -1447,10 +1473,14 @@ def codesign_virtual_cell_to_structure(
     priming_shift: DifferentialExpressionShift | None = None
     post_healthy_map: dict[str, float] = dict(pre_healthy_map)
     if priming_perturbation is not None:
-        priming_shift = vc.predict_shift(tumor_cell, priming_perturbation)
+        priming_shift = vc.predict_shift(tumor_cell, priming_perturbation).require_continuous_lfc(
+            context="codesign_virtual_cell_to_structure(priming_perturbation)"
+        )
         post_tumor_tpm = float(priming_shift.post_expression_tpm.get(tg, pre_tumor_tpm))
         for org, hcell in healthy_vital_cells.items():
-            h_shift = vc.predict_shift(hcell, priming_perturbation)
+            h_shift = vc.predict_shift(hcell, priming_perturbation).require_continuous_lfc(
+                context=f"codesign_virtual_cell_to_structure(healthy:{org})"
+            )
             post_healthy_map[org] = float(h_shift.post_expression_tpm.get(tg, hcell.tpm(tg)))
         post_tumor_cell = encode_cell_sentence(
             priming_shift.post_expression_tpm,
@@ -1554,7 +1584,15 @@ def codesign_virtual_cell_to_structure(
             edit_mode="inhibition",
         )
     )
-    blockade_shift = vc.predict_shift(post_tumor_cell, blockade_spec)
+    blockade_shift = vc.predict_shift(post_tumor_cell, blockade_spec).require_continuous_lfc(
+        context="codesign_virtual_cell_to_structure(blockade_shift)"
+    )
+    vc_input_fid = blockade_shift.method_provenance.fidelity
+    tf_cert = tag_certificate_input_epistemics(
+        tf_cert,
+        input_fidelity=vc_input_fid,
+        reason="Derived from virtual-cell predicted post-priming antigen density, not wet-lab receptor quantification.",
+    )
 
     # Aggregate upregulated escape genes from BOTH priming AND primary target blockade
     merged_escape: dict[str, float] = {}
@@ -1597,24 +1635,36 @@ def codesign_virtual_cell_to_structure(
         f01 = _kill_fitness(b_only.post_expression_tpm, b_only.residual_lfc)
         f10 = _kill_fitness(priming_shift.post_expression_tpm, priming_shift.residual_lfc)  # type: ignore[union-attr]
         f11 = _kill_fitness(combo_shift.post_expression_tpm, combo_shift.residual_lfc)
-        epistasis_cert = certify_epistasis([f00, f01, f10, f11], n_loci=2)
+        epistasis_cert = tag_certificate_input_epistemics(
+            certify_epistasis([f00, f10, f01, f11], n_loci=2),
+            input_fidelity=vc_input_fid,
+            reason="Evaluated on synthetic composite virtual-cell kill-readiness scores, not experimental 2x2 lethality.",
+        )
 
-    # Lean-4 DrugResistance.lean: monotherapy (1 arm) vs pre-emptive bispecific (2 orthogonal arms)
+    # Lean-4 DrugResist.lean: monotherapy (1 arm) vs pre-emptive bispecific (2 orthogonal arms)
     n_arms = 2 if bispecific_partners else 1
-    res_cert = certify_drug_resistance(
-        n_pop=10_000_000,
-        n_drugs=n_arms,
-        mutation_rate=Fraction(1, 100_000),
-        cross_resistance_rho=Fraction(1, 20) if n_arms >= 2 else Fraction(1, 2),
+    res_cert = tag_certificate_input_epistemics(
+        certify_drug_resistance(
+            n_pop=10_000_000,
+            n_drugs=n_arms,
+            mutation_rate=Fraction(1, 100_000),
+            cross_resistance_rho=Fraction(1, 20) if n_arms >= 2 else Fraction(1, 2),
+        ),
+        input_fidelity="inspired_by",
+        reason="Uses scenario default mutation_rate=1e-5 and n_pop=1e7 rather than measured clinical tumor parameters.",
     )
 
-    # 4. Hopfield Selectivity, Priming-Amplified HLA Immunogenicity & Acidic-TME Electrostatics
+    # 4. Hopfield Selectivity (HopfieldBarrier.lean), Priming-Amplified HLA Immunogenicity & Acidic-TME Electrostatics
     sel_ratio_for_lean = max(1.05, round(post_tissue.tumor_to_healthy_selectivity_ratio, 2))
-    sel_cert = certify_selectivity_barrier(
-        single_site_kd_ratio=sel_ratio_for_lean,
-        theta_on=Fraction(9, 10),
-        theta_off=Fraction(1, 20),
-        current_valency=1,
+    sel_cert = tag_certificate_input_epistemics(
+        certify_selectivity_barrier(
+            single_site_kd_ratio=sel_ratio_for_lean,
+            theta_on=Fraction(9, 10),
+            theta_off=Fraction(1, 20),
+            current_valency=1,
+        ),
+        input_fidelity=vc_input_fid,
+        reason="Uses virtual-cell predicted tumor/healthy TPM ratio as proxy for single-site effective selectivity.",
     )
 
     mhc_lift = (
@@ -1724,7 +1774,7 @@ def codesign_virtual_cell_to_structure(
         n_min_v = int(sel_cert.metrics["min_equilibrium_valency"])
         do_not_do.append(
             f"DO NOT rely on monovalent affinity alone for 90%/5% selectivity window at {post_tissue.tumor_to_healthy_selectivity_ratio:.2f}x "
-            f"expression ratio: Lean-4 Selectivity.lean requires multivalent avidity n_min >= {n_min_v} or AND-gate logic."
+            f"expression ratio: Lean-4 HopfieldBarrier.lean requires multivalent avidity n_min >= {n_min_v} or AND-gate logic."
         )
 
     summary = (
@@ -1916,6 +1966,14 @@ class PerturbationBenchmarkReport:
     pds_cosine: float | None = None
     global_residual_r2: float | None = None
     trans_only_excluded: bool = False
+    # MS-9 Mandatory baselines (Ahlmann-Eltze et al. Nature Methods 2025; Arc VCC 2025)
+    baseline_raw_pearson: dict[str, float] = field(default_factory=dict)
+    strongest_baseline_name: str = "population_mean_loo"
+    strongest_baseline_pearson: float = 0.0
+    lift_over_strongest_baseline: float = 0.0
+    lift_ci95_low: float | None = None
+    lift_ci95_high: float | None = None
+    beats_strongest_baseline: bool = False
     provenance: ProvenanceStamp | None = None
 
     def to_dict(self) -> dict[str, object]:
@@ -1925,6 +1983,13 @@ class PerturbationBenchmarkReport:
             "mean_pearson_delta": round(self.mean_pearson_delta, 4),
             "baseline_mean_pearson_delta": round(self.baseline_mean_pearson_delta, 4),
             "pearson_delta_lift": round(self.pearson_delta_lift, 4),
+            "baseline_raw_pearson": {k: round(v, 4) for k, v in self.baseline_raw_pearson.items()},
+            "strongest_baseline_name": self.strongest_baseline_name,
+            "strongest_baseline_pearson": round(self.strongest_baseline_pearson, 4),
+            "lift_over_strongest_baseline": round(self.lift_over_strongest_baseline, 4),
+            "lift_ci95_low": None if self.lift_ci95_low is None else round(self.lift_ci95_low, 4),
+            "lift_ci95_high": None if self.lift_ci95_high is None else round(self.lift_ci95_high, 4),
+            "beats_strongest_baseline": self.beats_strongest_baseline,
             "mean_cosine_delta": round(self.mean_cosine_delta, 4),
             "pds_l1": None if self.pds_l1 is None else round(self.pds_l1, 4),
             "pds_cosine": None if self.pds_cosine is None else round(self.pds_cosine, 4),
@@ -1984,16 +2049,23 @@ def evaluate_perturbation_benchmark_matrix(
     donor_or_cellline_cluster_sizes: Sequence[int] | None = None,
     top_k: int = 20,
     exclude_perturbed_gene: bool = False,
+    predicted_is_continuous_lfc: bool = True,
+    perturbation_features: np.ndarray | None = None,
 ) -> PerturbationBenchmarkReport:
     """Vectorized NumPy fast-path for genome-wide CellGemma / Virtual Cell Challenge benchmarks.
 
-    Evaluates ``(N_pert, G_genes)`` matrices in <0.2s without Python dict overhead, computing:
-      - Unbiased double-centered LOO **Residual Pearson Delta** & lift over population-average baseline,
-      - **VCC PDS-L1** and **PDS-Cosine** with exact mid-rank tie handling,
-      - **Global Residual R^2**, Top-k DEG sign accuracy & Jaccard,
-      - Optional ``exclude_perturbed_gene=True`` trans-only masking (zeroing self-target gene column),
-      - Lean-4 ``SplitLeakage.lean``, ``FanoLeCam.lean``, and ``ContrastiveInfo.lean`` certificates.
+    Enforces MS-9 mandatory baselines (Ahlmann-Eltze et al. Nature Methods 2025; Arc VCC 2025):
+    always evaluates LOO population-mean, zero-change, additive combination (when ``A+B`` pairs
+    are present), and LOO ridge-linear (when ``perturbation_features`` are supplied) baselines
+    alongside the model, reporting paired 95% CI lift over the strongest baseline, and refusing
+    ``predicted_is_continuous_lfc=False`` (``rank_ordinal``) inputs.
     """
+    if not predicted_is_continuous_lfc:
+        raise EpistemicTypeError(
+            "Epistemic refusal in evaluate_perturbation_benchmark_matrix: predicted_is_continuous_lfc=False "
+            "(rank_ordinal proxy) cannot be evaluated as continuous Pearson-Delta LFCs. "
+            "Attach a calibrated Stage-2 ExpressionDecoder or evaluate rank metrics explicitly."
+        )
     obs_mat = np.asarray(observed_matrix, dtype=np.float64)
     pred_mat = np.asarray(predicted_matrix, dtype=np.float64)
     if obs_mat.ndim != 2 or pred_mat.ndim != 2 or obs_mat.shape != pred_mat.shape:
@@ -2120,6 +2192,72 @@ def evaluate_perturbation_benchmark_matrix(
     raw_model_r = float(np.mean(raw_model_arr))
     lift = raw_model_r - mean_base_r
 
+    # MS-9 Mandatory Baselines: population-mean (LOO), zero-change, additive combination (for A+B),
+    # and LOO ridge-linear regression (when perturbation_features are provided).
+    baseline_arrays: dict[str, np.ndarray] = {
+        "population_mean_loo": base_arr,
+        "zero_change": np.zeros(n_p, dtype=np.float64),
+    }
+
+    # Additive combination baseline (A+B -> obs[A] + obs[B], fallback to LOO pop mean for singletons)
+    key_to_row = {pk: idx for idx, pk in enumerate(obs_keys)}
+    has_combo = False
+    add_pred = obs_pop_vecs.copy()
+    for i, pk in enumerate(obs_keys):
+        if "+" in pk:
+            parts = [p.strip() for p in pk.split("+") if p.strip()]
+            if len(parts) >= 2 and all(p in key_to_row for p in parts):
+                add_pred[i] = np.sum([obs_mat[key_to_row[p]] for p in parts], axis=0)
+                has_combo = True
+    if has_combo:
+        baseline_arrays["additive_combination"] = _row_pearson(obs_mat, add_pred, m_arg)
+
+    # Exact closed-form LOO Ridge-Linear baseline when perturbation features X (N_pert, D) are provided
+    if perturbation_features is not None:
+        x_feat = np.asarray(perturbation_features, dtype=np.float64)
+        if x_feat.ndim != 2 or x_feat.shape[0] != n_p:
+            raise ValueError(
+                f"perturbation_features must have shape ({n_p}, D), got {x_feat.shape}."
+            )
+        if not np.all(np.isfinite(x_feat)):
+            raise ValueError("perturbation_features must contain only finite numbers.")
+        if n_p >= 3:
+            xm = x_feat - np.mean(x_feat, axis=0, keepdims=True)
+            ym = obs_mat - np.mean(obs_mat, axis=0, keepdims=True)
+            kmat = xm @ xm.T
+            evals, evecs = np.linalg.eigh(kmat)
+            evals = np.maximum(evals, 0.0)
+            best_ridge_loo = obs_pop_vecs.copy()
+            best_mse = float("inf")
+            qty = evecs.T @ ym
+            ev2 = evecs * evecs
+            for lam in (1e-2, 1e-1, 1.0, 10.0, 100.0):
+                inv_s = 1.0 / (evals + lam)
+                h_diag = np.clip(ev2 @ (evals * inv_s), 0.0, 1.0 - 1e-6)
+                alpha_l = evecs @ (inv_s[:, None] * qty)
+                loo_err = (lam / (1.0 - h_diag))[:, None] * alpha_l
+                mse_l = float(np.mean(loo_err * loo_err))
+                if mse_l < best_mse:
+                    best_mse = mse_l
+                    best_ridge_loo = obs_mat - loo_err
+            baseline_arrays["ridge_linear_loo"] = _row_pearson(obs_mat, best_ridge_loo, m_arg)
+
+    baseline_means: dict[str, float] = {k: float(np.mean(v)) for k, v in baseline_arrays.items()}
+    strongest_name = max(baseline_means, key=lambda k: (baseline_means[k], k))
+    strongest_arr = baseline_arrays[strongest_name]
+    strongest_mean = baseline_means[strongest_name]
+    paired_lifts = raw_model_arr - strongest_arr
+    lift_strongest = float(np.mean(paired_lifts))
+    ci_lo: float | None = None
+    ci_hi: float | None = None
+    if n_p >= 2:
+        from scipy.stats import t as student_t
+
+        se = float(np.std(paired_lifts, ddof=1)) / math.sqrt(float(n_p))
+        t_crit = float(student_t.ppf(0.975, df=n_p - 1))
+        ci_lo = lift_strongest - t_crit * se
+        ci_hi = lift_strongest + t_crit * se
+
     leak_cert: TheoremCertificate | None = None
     if donor_or_cellline_cluster_sizes is not None and len(donor_or_cellline_cluster_sizes) > 0:
         leak_cert = certify_split_leakage([int(c) for c in donor_or_cellline_cluster_sizes])
@@ -2127,30 +2265,49 @@ def evaluate_perturbation_benchmark_matrix(
     r_std = max(float(np.std(r_arr, ddof=1)) if n_p > 1 else 0.25, 0.05)
     eff = max(abs(mean_r), 1e-4)
     kappa = 1.0 / max(2.0 * r_std * r_std, 1e-4)
-    minimax_cert = certify_minimax_indistinguishability(
-        effect_delta=round(eff, 5),
-        n_samples=n_p,
-        per_sample_kl_kappa=round(kappa, 4),
-        c0_const=Fraction(1, 2),
+    minimax_cert = tag_certificate_input_epistemics(
+        certify_minimax_indistinguishability(
+            effect_delta=round(eff, 5),
+            n_samples=n_p,
+            per_sample_kl_kappa=round(kappa, 4),
+            c0_const=Fraction(1, 2),
+        ),
+        input_fidelity="approximate",
+        input_is_in_sample=True,
+        reason="Plug-in effect_delta and empirical variance estimated from the evaluated benchmark vector itself (in-sample diagnostic).",
     )
 
     p_dist_raw = np.mean(np.abs(y_res_mat), axis=0) + 1e-6
     q_dist_raw = np.mean(np.abs(p_res_mat), axis=0) + 1e-6
     p_dist = (p_dist_raw / float(np.sum(p_dist_raw))).tolist()
     q_dist = (q_dist_raw / float(np.sum(q_dist_raw))).tolist()
-    fid_cert = certify_contrastive_and_quantum(dist_p=p_dist, dist_q=q_dist)
+    fid_cert = tag_certificate_input_epistemics(
+        certify_contrastive_and_quantum(dist_p=p_dist, dist_q=q_dist),
+        input_fidelity="approximate",
+        input_is_in_sample=True,
+        reason="Computed on empirical L1 magnitude profiles of the evaluated benchmark batch (in-sample diagnostic).",
+    )
 
-    beats = (
+    beats_strongest = bool(
+        lift_strongest > 0.0 and (ci_lo is None or ci_lo > 0.0)
+    )
+    beats = bool(
         mean_r > 0.15
         and lift > 0.0
-        and minimax_cert.verdict == "certified"
+        and lift_strongest > 0.0
         and (leak_cert is None or leak_cert.verdict == "certified")
+    )
+    ci_str = (
+        f" [95% CI {ci_lo:+.4f}..{ci_hi:+.4f}]"
+        if (ci_lo is not None and ci_hi is not None)
+        else ""
     )
     summary = (
         f"CellGemma Perturbation Benchmark (N={n_p} perturbations, G={n_g} genes): "
-        f"Pearson_Delta={mean_r:.4f} (raw={raw_model_r:.4f} vs pop-avg={mean_base_r:.4f}, lift={lift:+.4f}), "
-        f"PDS-L1={pds_l1:.4f}, PDS-Cos={pds_cos:.4f}, Global_R2={global_r2:.4f}, "
-        f"Top-{k_eff} sign_acc={100.0 * float(np.mean(sign_accs)):.1f}%, beats_baseline={beats}."
+        f"Pearson_Delta={mean_r:.4f} (raw={raw_model_r:.4f} vs strongest_baseline `{strongest_name}`={strongest_mean:.4f}, "
+        f"lift={lift_strongest:+.4f}{ci_str}), PDS-L1={pds_l1:.4f}, PDS-Cos={pds_cos:.4f}, "
+        f"Global_R2={global_r2:.4f}, Top-{k_eff} sign_acc={100.0 * float(np.mean(sign_accs)):.1f}%, "
+        f"beats_baseline={beats}."
     )
     return PerturbationBenchmarkReport(
         n_perturbations=n_p,
@@ -2171,6 +2328,13 @@ def evaluate_perturbation_benchmark_matrix(
         pds_cosine=pds_cos,
         global_residual_r2=global_r2,
         trans_only_excluded=bool(exclude_perturbed_gene),
+        baseline_raw_pearson=baseline_means,
+        strongest_baseline_name=strongest_name,
+        strongest_baseline_pearson=strongest_mean,
+        lift_over_strongest_baseline=lift_strongest,
+        lift_ci95_low=ci_lo,
+        lift_ci95_high=ci_hi,
+        beats_strongest_baseline=beats_strongest,
         provenance=capture_provenance(
             input_sha256=hash_payload({"n_p": n_p, "n_g": n_g, "trans": bool(exclude_perturbed_gene)}),
             parameters={"top_k": k_eff, "exclude_perturbed_gene": bool(exclude_perturbed_gene)},
@@ -2186,8 +2350,15 @@ def evaluate_perturbation_benchmark(
     donor_or_cellline_cluster_sizes: Sequence[int] | None = None,
     top_k: int = 20,
     exclude_perturbed_gene: bool = False,
+    predicted_is_continuous_lfc: bool = True,
+    perturbation_features: np.ndarray | None = None,
 ) -> PerturbationBenchmarkReport:
     """Evaluate dict-of-dicts perturbation predictions (delegates to vectorized ``evaluate_perturbation_benchmark_matrix``)."""
+    if not predicted_is_continuous_lfc:
+        raise EpistemicTypeError(
+            "Epistemic refusal in evaluate_perturbation_benchmark: predicted_is_continuous_lfc=False "
+            "(rank_ordinal proxy) cannot be evaluated as continuous Pearson-Delta LFCs."
+        )
     if not observed_deltas or not predicted_deltas:
         raise ValueError("observed_deltas and predicted_deltas must be non-empty.")
     obs_keys = sorted(observed_deltas.keys())
@@ -2223,6 +2394,8 @@ def evaluate_perturbation_benchmark(
         donor_or_cellline_cluster_sizes=donor_or_cellline_cluster_sizes,
         top_k=top_k,
         exclude_perturbed_gene=exclude_perturbed_gene,
+        predicted_is_continuous_lfc=predicted_is_continuous_lfc,
+        perturbation_features=perturbation_features,
     )
 
 

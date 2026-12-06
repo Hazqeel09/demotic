@@ -13,13 +13,17 @@ probabilities ``P(binder | score)`` using:
 
 from __future__ import annotations
 
+import json
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from pathlib import Path
+from typing import Any, Literal
 
 import numpy as np
 from scipy.optimize import minimize
+
+from demotic.core.utils import atomic_write_json
 
 CalibrationMethod = Literal["platt", "isotonic"]
 
@@ -114,6 +118,11 @@ class ScoreCalibrator:
     # Isotonic knots on oriented score
     iso_x: tuple[float, ...] = ()
     iso_p: tuple[float, ...] = ()
+    # Honest out-of-fold cross-validated calibration metrics (vs optimistic in-sample brier/ece)
+    cv_brier_score: float | None = None
+    cv_ece: float | None = None
+    cv_folds: int = 0
+    metrics_are_in_sample: bool = True
 
     def _raw_predict_oriented(self, s_ori: np.ndarray) -> np.ndarray:
         if self.method == "platt":
@@ -196,12 +205,135 @@ class ScoreCalibrator:
         return {
             "method": self.method,
             "higher_is_better": self.higher_is_better,
-            "calibration_prior": round(self.calibration_prior, 4),
-            "brier_score": round(self.brier_score, 4),
-            "ece": round(self.ece, 4),
-            "platt_slope": None if self.platt_slope is None else round(self.platt_slope, 6),
-            "platt_intercept": None if self.platt_intercept is None else round(self.platt_intercept, 6),
+            "calibration_prior": float(self.calibration_prior),
+            "brier_score": round(self.brier_score, 6),
+            "ece": round(self.ece, 6),
+            "brier_score_in_sample": round(self.brier_score, 6),
+            "ece_in_sample": round(self.ece, 6),
+            "cv_brier_score": None if self.cv_brier_score is None else round(self.cv_brier_score, 6),
+            "cv_ece": None if self.cv_ece is None else round(self.cv_ece, 6),
+            "cv_folds": int(self.cv_folds),
+            "metrics_are_in_sample": bool(self.metrics_are_in_sample),
+            "platt_slope": None if self.platt_slope is None else float(self.platt_slope),
+            "platt_intercept": None if self.platt_intercept is None else float(self.platt_intercept),
+            "score_mean": float(self.score_mean),
+            "score_std": float(self.score_std),
+            "iso_x": [float(v) for v in self.iso_x],
+            "iso_p": [float(v) for v in self.iso_p],
         }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> ScoreCalibrator:
+        """Reconstruct an exact, runnable ``ScoreCalibrator`` from ``to_dict()`` JSON."""
+        method = str(data["method"])
+        if method not in {"platt", "isotonic"}:
+            raise ValueError(f"Invalid calibration method {method!r}.")
+        return cls(
+            method=method,  # type: ignore[arg-type]
+            higher_is_better=bool(data["higher_is_better"]),
+            calibration_prior=float(data["calibration_prior"]),
+            brier_score=float(data["brier_score"]),
+            ece=float(data["ece"]),
+            platt_slope=None if data.get("platt_slope") is None else float(data["platt_slope"]),
+            platt_intercept=None if data.get("platt_intercept") is None else float(data["platt_intercept"]),
+            score_mean=float(data.get("score_mean", 0.0)),
+            score_std=float(data.get("score_std", 1.0)),
+            iso_x=tuple(float(v) for v in data.get("iso_x", ())),
+            iso_p=tuple(float(v) for v in data.get("iso_p", ())),
+            cv_brier_score=None if data.get("cv_brier_score") is None else float(data["cv_brier_score"]),
+            cv_ece=None if data.get("cv_ece") is None else float(data["cv_ece"]),
+            cv_folds=int(data.get("cv_folds", 0)),
+            metrics_are_in_sample=bool(data.get("metrics_are_in_sample", True)),
+        )
+
+    def save(self, path: str | Path) -> Path:
+        """Atomically persist this calibrator to JSON for lossless reload."""
+        return atomic_write_json(path, self.to_dict())
+
+    @classmethod
+    def load(cls, path: str | Path) -> ScoreCalibrator:
+        """Reload a persisted ``ScoreCalibrator`` from JSON."""
+        p = Path(path)
+        if not p.is_file():
+            raise FileNotFoundError(f"ScoreCalibrator file not found: {p}")
+        return cls.from_dict(json.loads(p.read_text(encoding="utf-8")))
+
+
+def _fit_platt_params(
+    s_ori: np.ndarray,
+    y: np.ndarray,
+    *,
+    l2_reg: float,
+) -> tuple[float, float, float, float]:
+    mean = float(np.mean(s_ori))
+    std = float(np.std(s_ori))
+    if std <= 1e-12:
+        std = 1.0
+    z = (s_ori - mean) / std
+    n_pos = float(np.sum(y > 0.5))
+    n_neg = float(np.sum(y <= 0.5))
+    prior = n_pos / max(float(len(y)), 1.0)
+    y_smooth = np.where(
+        y > 0.5,
+        (n_pos + 1.0) / (n_pos + 2.0),
+        1.0 / (n_neg + 2.0),
+    )
+
+    def _nll(params: np.ndarray) -> tuple[float, np.ndarray]:
+        a, b = float(params[0]), float(params[1])
+        lin = a * z + b
+        p = _sigmoid(lin)
+        loss = float(np.mean(np.logaddexp(0.0, lin) - y_smooth * lin) + 0.5 * l2_reg * (a * a))
+        diff = (p - y_smooth) / len(z)
+        grad_a = float(np.dot(diff, z) + l2_reg * a)
+        grad_b = float(np.sum(diff))
+        return loss, np.array([grad_a, grad_b], dtype=np.float64)
+
+    init_b = math.log(max(prior, 1e-6) / max(1.0 - prior, 1e-6))
+    res = minimize(
+        _nll,
+        x0=np.array([1.0, init_b], dtype=np.float64),
+        jac=True,
+        method="L-BFGS-B",
+        bounds=[(0.0, None), (None, None)],
+    )
+    return float(res.x[0]), float(res.x[1]), mean, std
+
+
+def _cross_validated_calibration(
+    s_ori: np.ndarray,
+    y: np.ndarray,
+    *,
+    method: CalibrationMethod,
+    l2_reg: float,
+    max_folds: int = 5,
+) -> tuple[float | None, float | None, int]:
+    """Stratified deterministic K-fold out-of-fold Brier score and ECE."""
+    pos_idx = np.flatnonzero(y > 0.5)
+    neg_idx = np.flatnonzero(y <= 0.5)
+    n_folds = min(int(max_folds), len(pos_idx), len(neg_idx))
+    if n_folds < 2:
+        return None, None, 0
+    # Deterministic stratified round-robin assignment on sorted indices
+    pos_ord = pos_idx[np.argsort(s_ori[pos_idx], kind="mergesort")]
+    neg_ord = neg_idx[np.argsort(s_ori[neg_idx], kind="mergesort")]
+    fold_ids = np.empty(len(y), dtype=np.int64)
+    for k, idx in enumerate(pos_ord):
+        fold_ids[idx] = k % n_folds
+    for k, idx in enumerate(neg_ord):
+        fold_ids[idx] = k % n_folds
+
+    oof_probs = np.empty(len(y), dtype=np.float64)
+    for f in range(n_folds):
+        val_m = fold_ids == f
+        tr_m = ~val_m
+        if method == "platt":
+            a, b, m, s = _fit_platt_params(s_ori[tr_m], y[tr_m], l2_reg=l2_reg)
+            oof_probs[val_m] = _sigmoid(a * ((s_ori[val_m] - m) / s) + b)
+        else:
+            kx, kp = _pava_isotonic(s_ori[tr_m], y[tr_m])
+            oof_probs[val_m] = np.interp(s_ori[val_m], kx, kp, left=float(kp[0]), right=float(kp[-1]))
+    return float(np.mean((oof_probs - y) ** 2)), _compute_ece(oof_probs, y), n_folds
 
 
 def fit_score_calibrator(
@@ -230,38 +362,11 @@ def fit_score_calibrator(
     if std <= 1e-12:
         std = 1.0
 
+    cv_brier, cv_ece, cv_folds = _cross_validated_calibration(s_ori, y, method=method, l2_reg=l2_reg)
+
     if method == "platt":
+        slope, intercept, mean, std = _fit_platt_params(s_ori, y, l2_reg=l2_reg)
         z = (s_ori - mean) / std
-        # Smooth Platt target smoothing (Platt 1999) prevents infinite slopes on separable small sets
-        y_smooth = np.where(
-            y > 0.5,
-            (len(pos) + 1.0) / (len(pos) + 2.0),
-            1.0 / (len(neg) + 2.0),
-        )
-
-        def _nll(params: np.ndarray) -> tuple[float, np.ndarray]:
-            a, b = float(params[0]), float(params[1])
-            lin = a * z + b
-            p = _sigmoid(lin)
-            # Numerically stable binary cross-entropy + L2 penalty on slope
-            loss = float(
-                np.mean(np.logaddexp(0.0, lin) - y_smooth * lin) + 0.5 * l2_reg * (a * a)
-            )
-            diff = (p - y_smooth) / len(z)
-            grad_a = float(np.dot(diff, z) + l2_reg * a)
-            grad_b = float(np.sum(diff))
-            return loss, np.array([grad_a, grad_b], dtype=np.float64)
-
-        init_b = math.log(prior / max(1.0 - prior, 1e-6))
-        res = minimize(
-            _nll,
-            x0=np.array([1.0, init_b], dtype=np.float64),
-            jac=True,
-            method="L-BFGS-B",
-            bounds=[(0.0, None), (None, None)],  # enforce monotone non-decreasing in oriented score
-        )
-        slope = float(res.x[0])
-        intercept = float(res.x[1])
         probs = _sigmoid(slope * z + intercept)
         brier = float(np.mean((probs - y) ** 2))
         ece = _compute_ece(probs, y)
@@ -275,6 +380,10 @@ def fit_score_calibrator(
             platt_intercept=intercept,
             score_mean=mean,
             score_std=std,
+            cv_brier_score=cv_brier,
+            cv_ece=cv_ece,
+            cv_folds=cv_folds,
+            metrics_are_in_sample=True,
         )
 
     kx, kp = _pava_isotonic(s_ori, y)
@@ -291,4 +400,8 @@ def fit_score_calibrator(
         score_std=std,
         iso_x=tuple(float(v) for v in kx),
         iso_p=tuple(float(v) for v in kp),
+        cv_brier_score=cv_brier,
+        cv_ece=cv_ece,
+        cv_folds=cv_folds,
+        metrics_are_in_sample=True,
     )

@@ -36,6 +36,15 @@ class SasaResult:
     per_residue: np.ndarray
     per_atom: np.ndarray
 
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "total_A2": round(float(self.total), 3),
+            "polar_A2": round(float(self.polar), 3),
+            "apolar_A2": round(float(self.apolar), 3),
+            "n_residues": int(len(self.per_residue)),
+            "n_atoms": int(len(self.per_atom)),
+        }
+
 
 @dataclass(frozen=True)
 class PackStatResult:
@@ -48,6 +57,14 @@ class PackStatResult:
     method_provenance: MethodProvenance = field(
         default_factory=lambda: get_method_provenance("void_packing_score")
     )
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "packstat": round(float(self.packstat), 4),
+            "mean_void_fraction": round(float(self.mean_void_fraction), 4),
+            "n_buried_atoms": int(self.n_buried_atoms),
+            "method_provenance": self.method_provenance.to_dict(),
+        }
 
 
 def compute_sasa(pose: Pose, *, probe_radius: float = 1.4) -> SasaResult:
@@ -243,8 +260,8 @@ def compute_void_packing_score(
 
     # Interstitial void exposure across r_p in {0.5, 0.7, 0.9, 1.1} A
     void_frac = fracs[:, _INTERSTITIAL_SLICE].mean(axis=1)
-    # Smooth exponential map calibrated so tight crystal cores score ~0.65-0.80
-    # while cavity-containing/expanded structures drop sharply toward 0.2-0.4.
+    # Smooth exponential void-exposure decay map in [0, 1] (higher = fewer interstitial micro-voids;
+    # native tightly packed crystal cores typically score near 0.9+ under this uncalibrated exponential map).
     atom_pack = np.exp(-5.0 * void_frac)
 
     if residue_mask is not None:

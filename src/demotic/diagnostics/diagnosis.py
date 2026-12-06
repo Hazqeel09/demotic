@@ -202,6 +202,13 @@ class DiagnosticReport:
             "defects": [d.to_dict() for d in self.defects],
             "recommendations": [r.to_dict() for r in self.recommendations],
             "score_breakdown": self.score_breakdown.to_dict(),
+            "clash_report": self.clash_report.to_dict(),
+            "rama_report": self.rama_report.to_dict(),
+            "packstat_report": self.packstat_report.to_dict(),
+            "residue_energy_attribution": {
+                res_k: {t_k: round(float(v), 4) for t_k, v in terms.items()}
+                for res_k, terms in self.residue_energy_attribution.items()
+            },
             "interface": self.interface_report.to_dict() if self.interface_report else None,
             "ligand": self.ligand_report.to_dict() if self.ligand_report else None,
             "confidence": self.confidence_report.to_dict() if self.confidence_report else None,

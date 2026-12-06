@@ -19,12 +19,14 @@ import os
 import re
 import shutil
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
+
+from demotic.types import MethodFidelity
 
 TheoremVerdict = Literal["certified", "warning", "refused", "impossible", "obstruction"]
 
@@ -599,6 +601,9 @@ class TheoremCertificate:
     lean_toolchain: str = ""
     lean_sha256: str = ""
     lean_theorem_names: tuple[str, ...] = ()
+    input_fidelity: MethodFidelity = "faithful"
+    input_is_in_sample: bool = False
+    epistemic_status: Literal["formal_bound", "heuristic_input_bound", "in_sample_diagnostic"] = "formal_bound"
 
     def __post_init__(self) -> None:
         if isinstance(self.assumptions, str):
@@ -619,6 +624,28 @@ class TheoremCertificate:
             object.__setattr__(self, "lean_sha256", str(entry["lean_sha256"]))
         if not self.lean_theorem_names and "theorem_names" in entry:
             object.__setattr__(self, "lean_theorem_names", tuple(entry["theorem_names"]))
+        # Structural anti-proof-laundering guard (MS-4): a certificate fed heuristic or in-sample
+        # inputs can NEVER report verdict='certified' as a formal guarantee!
+        if self.input_is_in_sample:
+            object.__setattr__(self, "epistemic_status", "in_sample_diagnostic")
+            if self.verdict == "certified":
+                object.__setattr__(self, "verdict", "warning")
+            if not self.summary.startswith("[IN-SAMPLE INPUT"):
+                object.__setattr__(
+                    self,
+                    "summary",
+                    f"[IN-SAMPLE INPUT — NOT OUT-OF-SAMPLE CERTIFIED] {self.summary}",
+                )
+        elif self.input_fidelity != "faithful":
+            object.__setattr__(self, "epistemic_status", "heuristic_input_bound")
+            if self.verdict == "certified":
+                object.__setattr__(self, "verdict", "warning")
+            if not self.summary.startswith("[HEURISTIC INPUT"):
+                object.__setattr__(
+                    self,
+                    "summary",
+                    f"[HEURISTIC INPUT ({self.input_fidelity}) — NOT FORMALLY CERTIFIED] {self.summary}",
+                )
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -629,6 +656,9 @@ class TheoremCertificate:
             "lean_sha256": self.lean_sha256,
             "lean_theorem_names": list(self.lean_theorem_names),
             "verdict": self.verdict,
+            "epistemic_status": self.epistemic_status,
+            "input_fidelity": self.input_fidelity,
+            "input_is_in_sample": self.input_is_in_sample,
             "headline_metric": self.headline_metric,
             "bound_value": round(float(self.bound_value), 6) if math.isfinite(float(self.bound_value)) else None,
             "exact_rational": self.exact_rational,
@@ -639,10 +669,32 @@ class TheoremCertificate:
         }
 
     def to_markdown(self) -> str:
+        tag = (
+            self.verdict.upper()
+            if self.epistemic_status == "formal_bound"
+            else f"{self.verdict.upper()} ({self.epistemic_status})"
+        )
         return (
-            f"**[{self.verdict.upper()}] `{self.theorem_id}`** (`{self.lean_module}`, "
+            f"**[{tag}] `{self.theorem_id}`** (`{self.lean_module}`, "
             f"`sha256:{self.lean_sha256[:12]}`): {self.summary} — *Action:* {self.actionable_fix}"
         )
+
+
+def tag_certificate_input_epistemics(
+    cert: TheoremCertificate,
+    *,
+    input_fidelity: MethodFidelity,
+    input_is_in_sample: bool = False,
+    reason: str = "",
+) -> TheoremCertificate:
+    """Propagate input epistemic fidelity/taint onto ``cert`` (downgrades heuristic/in-sample CERTIFIED -> WARNING)."""
+    new_assumptions = (*cert.assumptions, reason) if reason else cert.assumptions
+    return replace(
+        cert,
+        input_fidelity=input_fidelity,
+        input_is_in_sample=bool(input_is_in_sample),
+        assumptions=new_assumptions,
+    )
 
 
 def verify_theorem_certificate_provenance(cert: TheoremCertificate) -> bool:

@@ -182,6 +182,26 @@ class UnitMismatchError(DemoticError, TypeError):
     """Raised when attempting to compare, add, or convert incompatible energy units (e.g. REU vs kJ/mol)."""
 
 
+class EpistemicTypeError(DemoticError, TypeError):
+    """Raised when an operation violates Demotic's Epistemic Information-Flow Lattice.
+
+    Examples:
+    - Exponentiating a ``rank_ordinal`` score as a continuous log2 fold-change into TPM.
+    - Feeding an ``in_sample`` or ``rank_ordinal`` quantity into a formal out-of-sample guarantee.
+    - Attempting to combine ``Evidence[T]`` values with incompatible physical units.
+    """
+
+
+MethodFidelity = Literal["faithful", "approximate", "inspired_by", "rank_ordinal"]
+
+ValidationScope = Literal[
+    "unvalidated",
+    "synthetic_decoys_only",
+    "retrospective_held_out",
+    "prospective_wet_lab",
+]
+
+
 @dataclass(frozen=True, slots=True)
 class EnergyValue:
     """Units-typed energy value preventing silent conflation of Rosetta REU, kcal/mol, and kJ/mol.

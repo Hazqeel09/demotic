@@ -23,7 +23,11 @@ from demotic.analysis.interface import InterfaceAnalyzer
 from demotic.analysis.metrics import compute_clashscore
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload, hash_pose
-from demotic.theorems import TheoremCertificate, certify_docking_funnel
+from demotic.theorems import (
+    TheoremCertificate,
+    certify_docking_funnel,
+    tag_certificate_input_epistemics,
+)
 
 BindCraftPresetName = Literal[
     "miniprotein_default",
@@ -335,12 +339,17 @@ def evaluate_bindcraft_filters(
     next_tool = failed_req[0].suggested_tool if failed_req else None
 
     # Heuristic dimensionless scaling mapping Rosetta dG & polar/steric roughness into
-    # FunnelDocking.lean capture parameters (not calibrated physical free-energy-landscape slopes).
+    # FunnelDocking.lean capture parameters (tagged input_fidelity='inspired_by' so it
+    # NEVER self-reports as a formal CERTIFIED bound!).
     dg_mag = max(0.1, -eval_metrics.get("dG_separated", -10.0) / 10.0)
     roughness = max(0.05, 0.1 * eval_metrics.get("delta_unsat_hbonds", 1.0) + 0.02 * eval_metrics.get("clashscore", 0.0))
-    funnel_cert = certify_docking_funnel(
-        funnel_slope_tan_beta=round(dg_mag, 4),
-        roughness_friction_mu=round(roughness, 4),
+    funnel_cert = tag_certificate_input_epistemics(
+        certify_docking_funnel(
+            funnel_slope_tan_beta=round(dg_mag, 4),
+            roughness_friction_mu=round(roughness, 4),
+        ),
+        input_fidelity="inspired_by",
+        reason="Inputs dg_mag=-dG_separated/10 and roughness=0.1*dBUNS+0.02*clashscore are heuristic dimensionless proxies, not calibrated landscape slopes.",
     )
 
     summary = (
