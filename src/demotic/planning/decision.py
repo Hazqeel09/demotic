@@ -109,8 +109,8 @@ class CampaignDecisionOption:
 
 
 @dataclass(frozen=True)
-class CampaignDecisionReport:
-    """Structured strategic next-action recommendation with full Bayesian evidence & tool call."""
+class CampaignDecisionReport(DemoticReport):
+    """Structured strategic next-action recommendation with honest prior/posterior evidence & tool call."""
 
     campaign_name: str
     action: CampaignAction
@@ -119,43 +119,42 @@ class CampaignDecisionReport:
     estimated_cost_usd: float
     confidence: DecisionConfidence
     current_portfolio_hit_prob: float
-    posterior_cohort_yield_mean: float
-    posterior_cohort_yield_ci95: tuple[float, float]
+    evidence_basis: Literal["empirical_posterior", "prior_only"]
+    n_cohorts_completed: int
+    n_designs_evaluated: int
+    n_confirmed_pass: int
+    posterior_cohort_yield_mean: float | None = None
+    posterior_cohort_yield_ci95: tuple[float, float] | None = None
+    prior_cohort_yield_mean: float | None = None
+    prior_cohort_yield_ci95: tuple[float, float] | None = None
     blocking_evidence: tuple[str, ...] = ()
     ranked_alternatives: tuple[CampaignDecisionOption, ...] = ()
     next_tool_call: dict[str, object] = field(default_factory=dict)
     provenance: ProvenanceStamp | None = None
 
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "campaign_name": self.campaign_name,
-            "action": self.action,
-            "rationale": self.rationale,
-            "expected_gain": round(self.expected_gain, 5),
-            "estimated_cost_usd": round(self.estimated_cost_usd, 2),
-            "confidence": self.confidence,
-            "current_portfolio_hit_prob": round(self.current_portfolio_hit_prob, 4),
-            "posterior_cohort_yield_mean": round(self.posterior_cohort_yield_mean, 4),
-            "posterior_cohort_yield_ci95": [
-                round(self.posterior_cohort_yield_ci95[0], 4),
-                round(self.posterior_cohort_yield_ci95[1], 4),
-            ],
-            "blocking_evidence": list(self.blocking_evidence),
-            "ranked_alternatives": [o.to_dict() for o in self.ranked_alternatives],
-            "next_tool_call": dict(self.next_tool_call),
-            "provenance": self.provenance.to_dict() if self.provenance else None,
-        }
-
     def to_markdown(self) -> str:
+        if self.evidence_basis == "empirical_posterior" and self.posterior_cohort_yield_mean is not None:
+            ci = self.posterior_cohort_yield_ci95 or (0.0, 1.0)
+            yield_line = (
+                f"- **Posterior Cohort Yield Rate (n={self.n_designs_evaluated}):** "
+                f"`{self.posterior_cohort_yield_mean:.1%}` (95% CrI `[{ci[0]:.1%}, {ci[1]:.1%}]`)"
+            )
+        else:
+            p_mean = self.prior_cohort_yield_mean if self.prior_cohort_yield_mean is not None else 0.1
+            p_ci = self.prior_cohort_yield_ci95 or (0.0, 1.0)
+            yield_line = (
+                f"- **Prior-Only Cohort Yield Rate (n=0 observations — NO empirical posterior yet):** "
+                f"`{p_mean:.1%}` (95% prior interval `[{p_ci[0]:.1%}, {p_ci[1]:.1%}]`)"
+            )
         lines = [
             f"# Demotic Campaign Decision Engine (`{self.campaign_name}`)",
             "",
-            f"- **Recommended Action:** `{self.action.upper()}` (confidence=`{self.confidence}`)",
+            f"- **Recommended Action:** `{self.action.upper()}` (confidence=`{self.confidence}`, evidence_basis=`{self.evidence_basis}`)",
+            f"- **Observations:** cohorts=`{self.n_cohorts_completed}`, designs=`{self.n_designs_evaluated}`, confirmed_pass=`{self.n_confirmed_pass}`",
             f"- **Rationale:** {self.rationale}",
             f"- **Expected Portfolio Gain:** `{self.expected_gain:+.4f}` | **Est. Cost:** `${self.estimated_cost_usd:.2f}`",
             f"- **Current Confirmed Portfolio P(>=1 hit):** `{self.current_portfolio_hit_prob:.1%}`",
-            f"- **Posterior Cohort Yield Rate:** `{self.posterior_cohort_yield_mean:.1%}` "
-            f"(95% CrI `[{self.posterior_cohort_yield_ci95[0]:.1%}, {self.posterior_cohort_yield_ci95[1]:.1%}]`)",
+            yield_line,
         ]
         if self.blocking_evidence:
             lines.extend(["", "## Blocking Evidence", ""])
@@ -309,7 +308,8 @@ def recommend_campaign_action(state: CampaignDecisionState) -> CampaignDecisionR
     prob_headroom = max(1.0 - p_curr, 0.25 * count_shortfall)
     gap = max(0.0, float(state.target_portfolio_hit_prob) - p_curr)
 
-    # Exact Beta-Binomial yield posterior (weakly informative conservative Beta(1, 9) prior)
+    # Exact Beta-Binomial yield distribution (weakly informative conservative Beta(1, 9) prior).
+    # Never label a zero-observation Beta(1, 9) prior as an empirical posterior!
     if state.cohort_yield_history:
         tot_pass = sum(max(0, int(p)) for p, _t in state.cohort_yield_history)
         tot_eval = sum(max(0, int(t)) for _p, t in state.cohort_yield_history)
@@ -324,8 +324,21 @@ def recommend_campaign_action(state: CampaignDecisionState) -> CampaignDecisionR
         float(beta_dist.ppf(0.025, alpha_post, beta_post)),
         float(beta_dist.ppf(0.975, alpha_post, beta_post)),
     )
+    has_obs = tot_eval > 0
+    evidence_basis: Literal["empirical_posterior", "prior_only"] = (
+        "empirical_posterior" if has_obs else "prior_only"
+    )
+    post_mean: float | None = yield_mean if has_obs else None
+    post_ci95: tuple[float, float] | None = yield_ci95 if has_obs else None
+    prior_mean: float | None = None if has_obs else yield_mean
+    prior_ci95: tuple[float, float] | None = None if has_obs else yield_ci95
 
     blocking: list[str] = []
+    if not has_obs:
+        blocking.append(
+            "prior_only_no_observations: n_designs_evaluated=0 — yield estimate reflects the "
+            "uninformative Beta(1, 9) prior, NOT empirical cohort observations."
+        )
     options: list[CampaignDecisionOption] = []
 
     # 1. Pre-flight / systemic spec impossibility check (ALWAYS first — never burn GPU on impossible specs!)
@@ -368,8 +381,14 @@ def recommend_campaign_action(state: CampaignDecisionState) -> CampaignDecisionR
             estimated_cost_usd=opt_spec.estimated_cost_usd,
             confidence="high",
             current_portfolio_hit_prob=p_curr,
-            posterior_cohort_yield_mean=yield_mean,
-            posterior_cohort_yield_ci95=yield_ci95,
+            evidence_basis=evidence_basis,
+            n_cohorts_completed=int(state.n_cohorts_completed),
+            n_designs_evaluated=int(tot_eval),
+            n_confirmed_pass=int(state.n_confirmed_pass),
+            posterior_cohort_yield_mean=post_mean,
+            posterior_cohort_yield_ci95=post_ci95,
+            prior_cohort_yield_mean=prior_mean,
+            prior_cohort_yield_ci95=prior_ci95,
             blocking_evidence=tuple(blocking),
             ranked_alternatives=(opt_spec,),
             next_tool_call={
@@ -418,8 +437,14 @@ def recommend_campaign_action(state: CampaignDecisionState) -> CampaignDecisionR
             estimated_cost_usd=0.0,
             confidence="high",
             current_portfolio_hit_prob=p_curr,
-            posterior_cohort_yield_mean=yield_mean,
-            posterior_cohort_yield_ci95=yield_ci95,
+            evidence_basis=evidence_basis,
+            n_cohorts_completed=int(state.n_cohorts_completed),
+            n_designs_evaluated=int(tot_eval),
+            n_confirmed_pass=int(state.n_confirmed_pass),
+            posterior_cohort_yield_mean=post_mean,
+            posterior_cohort_yield_ci95=post_ci95,
+            prior_cohort_yield_mean=prior_mean,
+            prior_cohort_yield_ci95=prior_ci95,
             blocking_evidence=(),
             ranked_alternatives=(opt_adv,),
             next_tool_call={
@@ -500,6 +525,11 @@ def recommend_campaign_action(state: CampaignDecisionState) -> CampaignDecisionR
     )
     ceiling_hit = state.consecutive_zero_yield_cohorts >= state.max_zero_yield_cohorts
     if not ceiling_hit:
+        yield_desc = (
+            f"Bayesian yield posterior={yield_mean:.1%} (n={tot_eval})"
+            if has_obs
+            else f"Beta(1,9) prior={yield_mean:.1%} (n=0 observations, prior-only)"
+        )
         options.append(
             CampaignDecisionOption(
                 action="run_next_cohort",
@@ -510,7 +540,7 @@ def recommend_campaign_action(state: CampaignDecisionState) -> CampaignDecisionR
                 confidence="medium" if state.n_cohorts_completed >= 1 else "low",
                 rationale=(
                     f"Generate cohort #{state.n_cohorts_completed + 1} ({state.designs_per_cohort} designs, "
-                    f"est. ${cost_coh:.2f}): Bayesian yield posterior={yield_mean:.1%} projects "
+                    f"est. ${cost_coh:.2f}): {yield_desc} projects "
                     f"+{exp_gain_coh:.3f} portfolio P(>=1 hit) lift"
                     + (
                         f"; address dominant failure `{state.dominant_failure_cause}`."
@@ -583,8 +613,14 @@ def recommend_campaign_action(state: CampaignDecisionState) -> CampaignDecisionR
             estimated_cost_usd=chosen.estimated_cost_usd,
             confidence=chosen.confidence,
             current_portfolio_hit_prob=p_curr,
-            posterior_cohort_yield_mean=yield_mean,
-            posterior_cohort_yield_ci95=yield_ci95,
+            evidence_basis=evidence_basis,
+            n_cohorts_completed=int(state.n_cohorts_completed),
+            n_designs_evaluated=int(tot_eval),
+            n_confirmed_pass=int(state.n_confirmed_pass),
+            posterior_cohort_yield_mean=post_mean,
+            posterior_cohort_yield_ci95=post_ci95,
+            prior_cohort_yield_mean=prior_mean,
+            prior_cohort_yield_ci95=prior_ci95,
             blocking_evidence=tuple(blocking),
             ranked_alternatives=tuple(options),
             next_tool_call=next_call,
@@ -632,8 +668,14 @@ def recommend_campaign_action(state: CampaignDecisionState) -> CampaignDecisionR
             estimated_cost_usd=0.0,
             confidence="high",
             current_portfolio_hit_prob=p_curr,
-            posterior_cohort_yield_mean=yield_mean,
-            posterior_cohort_yield_ci95=yield_ci95,
+            evidence_basis=evidence_basis,
+            n_cohorts_completed=int(state.n_cohorts_completed),
+            n_designs_evaluated=int(tot_eval),
+            n_confirmed_pass=int(state.n_confirmed_pass),
+            posterior_cohort_yield_mean=post_mean,
+            posterior_cohort_yield_ci95=post_ci95,
+            prior_cohort_yield_mean=prior_mean,
+            prior_cohort_yield_ci95=prior_ci95,
             blocking_evidence=tuple(blocking),
             ranked_alternatives=tuple([esc_opt, *options]),
             next_tool_call={
@@ -669,8 +711,14 @@ def recommend_campaign_action(state: CampaignDecisionState) -> CampaignDecisionR
         estimated_cost_usd=0.0,
         confidence="high",
         current_portfolio_hit_prob=p_curr,
-        posterior_cohort_yield_mean=yield_mean,
-        posterior_cohort_yield_ci95=yield_ci95,
+        evidence_basis=evidence_basis,
+        n_cohorts_completed=int(state.n_cohorts_completed),
+        n_designs_evaluated=int(tot_eval),
+        n_confirmed_pass=int(state.n_confirmed_pass),
+        posterior_cohort_yield_mean=post_mean,
+        posterior_cohort_yield_ci95=post_ci95,
+        prior_cohort_yield_mean=prior_mean,
+        prior_cohort_yield_ci95=prior_ci95,
         blocking_evidence=tuple(blocking),
         ranked_alternatives=tuple([stop_opt, *options]),
         next_tool_call={

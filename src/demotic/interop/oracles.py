@@ -307,6 +307,21 @@ def _json_safe_for_digest(obj: Any) -> Any:
     return obj
 
 
+def _require_oracle_config_keys(
+    oracle_id: str,
+    cfg: Mapping[str, Any],
+    required_with_units: Mapping[str, str],
+) -> None:
+    """Validate required oracle ``config`` keys up front with uniform explicit ``ValueError`` diagnostics (§4.11)."""
+    missing = [k for k in required_with_units if k not in cfg or cfg[k] is None]
+    if missing:
+        spec_list = ", ".join(f"'{k}' ({desc})" for k, desc in required_with_units.items())
+        raise ValueError(
+            f"oracle {oracle_id!r} missing required config key(s) {missing}. "
+            f"Required in config: {spec_list}."
+        )
+
+
 def run_domain_oracle(
     oracle_id: OracleId,
     *,
@@ -514,6 +529,14 @@ def run_domain_oracle(
         summary = f"Oracle `icc_reliability` {verdict.upper()}: {erep.summary}"
 
     elif oracle_id == "generator_vs_selector":
+        _require_oracle_config_keys(
+            oracle_id,
+            cfg,
+            {
+                "mean_oracle_quality": "float, mean best-of-K true oracle quality (score units)",
+                "mean_selected_quality": "float, mean selector-chosen quality (score units)",
+            },
+        )
         cert = certify_generator_selector(
             mean_oracle_quality=cfg["mean_oracle_quality"],
             mean_selected_quality=cfg["mean_selected_quality"],
@@ -556,6 +579,18 @@ def run_domain_oracle(
         summary = f"Oracle `bindcraft_filters` {verdict.upper()}: {brep.summary}"
 
     elif oracle_id == "clinical_pk_window":
+        _require_oracle_config_keys(
+            oracle_id,
+            cfg,
+            {
+                "dose_mg": "float, administered dose (mg)",
+                "volume_L": "float, apparent volume of distribution (L)",
+                "half_life_h": "float, elimination half-life (h)",
+                "dosing_interval_h": "float, dosing interval tau (h)",
+                "c_eff_mg_L": "float, minimum effective concentration (mg/L)",
+                "c_tox_mg_L": "float, maximum safe/toxic concentration (mg/L)",
+            },
+        )
         pkrep = analyze_clinical_pk_window(
             dose_mg=float(cfg["dose_mg"]),
             volume_L=float(cfg["volume_L"]),
@@ -578,6 +613,13 @@ def run_domain_oracle(
         summary = f"Oracle `clinical_pk_window` {verdict.upper()}: {pkrep.summary}"
 
     elif oracle_id == "boltzmann_ensemble":
+        _require_oracle_config_keys(
+            oracle_id,
+            cfg,
+            {
+                "energies_kcal_mol": "Sequence[float], conformational state energies (kcal/mol)",
+            },
+        )
         brep_b = reweight_boltzmann_ensemble(
             energies_kcal_mol=cfg["energies_kcal_mol"],
             log_proposal_densities=cfg.get("log_proposal_densities"),
@@ -630,6 +672,18 @@ def run_domain_oracle(
         summary = f"Oracle `orthogonal_selector` {verdict.upper()}: {srep.summary}"
 
     elif oracle_id == "preregistered_comparison":
+        _require_oracle_config_keys(
+            oracle_id,
+            cfg,
+            {
+                "required_condition": "dict for BenchmarkRunCondition",
+                "baseline_condition": "dict for BenchmarkRunCondition",
+                "candidate_condition": "dict for BenchmarkRunCondition",
+                "case_ids": "Sequence[str], pre-registered panel case IDs",
+                "baseline_scores": "Mapping[str, float], baseline score per case_id",
+                "candidate_scores": "Mapping[str, float], candidate score per case_id",
+            },
+        )
         req_c = BenchmarkRunCondition(**cfg["required_condition"])
         base_c = BenchmarkRunCondition(**cfg["baseline_condition"])
         cand_c = BenchmarkRunCondition(**cfg["candidate_condition"])
@@ -727,6 +781,15 @@ def run_domain_oracle(
             )
             summary = f"Oracle `virtual_cell_codesign` {verdict.upper()}: {brep.summary}"
         else:
+            _require_oracle_config_keys(
+                oracle_id,
+                cfg,
+                {
+                    "target_gene": "str, target surface antigen gene symbol (or pass observed_deltas + predicted_deltas for benchmark mode)",
+                    "tumor_expression_tpm": "Mapping[str, float], tumor gene expression (TPM)",
+                    "healthy_vital_expression_tpm": "Mapping[str, Mapping[str, float]], organ -> gene expression (TPM)",
+                },
+            )
             tumor_cs = encode_cell_sentence(
                 cfg["tumor_expression_tpm"],
                 cell_type=str(cfg.get("tumor_cell_type", "solid_tumor")),

@@ -7,6 +7,7 @@ structured data, human-readable summary, ``next_suggested_tools``, and explicit
 
 from __future__ import annotations
 
+import difflib
 import logging
 import math
 from collections.abc import Callable, Sequence
@@ -31,7 +32,7 @@ from demotic.analysis.stability import analyze_bound_vs_unbound, analyze_monomer
 from demotic.analysis.surface import compute_shape_complementarity, compute_void_packing_score
 from demotic.core.pose import Pose
 from demotic.core.prep import prepare_structure
-from demotic.core.utils import atomic_write_text, parse_interface_spec
+from demotic.core.utils import atomic_write_text, parse_interface_spec, split_interface_chains
 from demotic.dbtl.active_learning import AcquisitionKind, ActiveLearningAdvisor
 from demotic.dbtl.imports import ColumnMapping, preview_experimental_csv
 from demotic.dbtl.ledger import CensoringKind, DBTLLedger, OutcomeStatus
@@ -539,6 +540,10 @@ class AnalyzeAntibodyInput(_StrictToolInput):
 class AnalyzeStabilityInput(_StrictToolInput):
     pose_id: str = Field(
         description="Pose handle to analyze for monomer stability (or bound complex)."
+    )
+    interface: str | None = Field(
+        default=None,
+        description="Optional '<target_chains>_<binder_chains>' interface spec (alternative to binder_chains).",
     )
     unbound_pose_id: str | None = Field(
         default=None,
@@ -1202,10 +1207,20 @@ class RecommendCampaignActionInput(_StrictToolInput):
     artifact_path: str | None = Field(
         default=None, description="Optional path to a saved CanonicalCampaignArtifact JSON."
     )
-    n_cohorts_completed: int = Field(
-        default=0, ge=0, description="Completed cohorts (ignored if artifact_path provided)."
+    n_cohorts_completed: int | None = Field(
+        default=None,
+        ge=0,
+        description="Completed cohorts (required unless artifact_path is provided).",
     )
-    n_designs_evaluated: int = Field(default=0, ge=0, description="Total designs evaluated.")
+    n_designs_evaluated: int | None = Field(
+        default=None,
+        ge=0,
+        description="Total designs evaluated (required unless artifact_path is provided).",
+    )
+    allow_prior_only: bool = Field(
+        default=False,
+        description="Explicitly opt into a prior-only recommendation when n_designs_evaluated == 0.",
+    )
     n_confirmed_pass: int = Field(
         default=0, ge=0, description="Designs passing all gates with >= min_confirm_draws."
     )
@@ -1305,6 +1320,10 @@ class ProofCarryingAuditInput(_StrictToolInput):
     complex_pose_id: str | None = Field(
         default=None,
         description="Optional complex pose handle for binder-vs-glycan-cone clash verification.",
+    )
+    interface: str | None = Field(
+        default=None,
+        description="Optional '<target_chains>_<binder_chains>' interface spec (e.g. 'C_AB' or 'E_I'); parsed as alternative to target_chains/binder_chains.",
     )
     target_chains: list[str] | None = Field(default=None, description="Target chain IDs.")
     binder_chains: list[str] | None = Field(
@@ -1472,6 +1491,10 @@ class ProofCarryingAuditInput(_StrictToolInput):
 
 class CheckGlycanShieldInput(_StrictToolInput):
     pose_id: str = Field(description="Target or complex pose handle in workspace.")
+    interface: str | None = Field(
+        default=None,
+        description="Optional '<target_chains>_<binder_chains>' interface spec (alternative to target_chains/binder_chains).",
+    )
     target_chains: list[str] | None = Field(
         default=None, description="Target chain IDs (default: all chains)."
     )
@@ -1588,6 +1611,10 @@ class CheckEpitopeReachabilityInput(_StrictToolInput):
     required_epitope: list[str] = Field(
         min_length=1, description="Required epitope residue labels/ranges (e.g. ['A:20-30'])."
     )
+    interface: str | None = Field(
+        default=None,
+        description="Optional '<target_chains>_<binder_chains>' interface spec (uses first partner as target_chains).",
+    )
     target_chains: list[str] | None = Field(default=None, description="Optional target chain IDs.")
     explicit_glycan_sites: list[str] = Field(
         default_factory=list, description="Optional explicit N-glycan residue labels."
@@ -1690,6 +1717,10 @@ class CertifyEpistasisAndResistanceInput(_StrictToolInput):
 
 class DiscoverEpitopesInput(_StrictToolInput):
     pose_id: str = Field(description="Target antigen/receptor pose handle in workspace.")
+    interface: str | None = Field(
+        default=None,
+        description="Optional '<target_chains>_<binder_chains>' interface spec (uses first partner as target_chains).",
+    )
     target_chains: list[str] | None = Field(
         default=None, description="Optional target chain IDs (default: all chains)."
     )
@@ -1738,6 +1769,10 @@ class DiscoverEpitopesInput(_StrictToolInput):
 class PlanDesignCampaignInput(_StrictToolInput):
     pose_id: str = Field(description="Target antigen/receptor pose handle in workspace.")
     target_id: str | None = Field(default=None, description="Optional human-readable target name.")
+    interface: str | None = Field(
+        default=None,
+        description="Optional '<target_chains>_<binder_chains>' interface spec (uses first partner as target_chains).",
+    )
     required_epitope: list[str] = Field(
         default_factory=list,
         description="Optional required epitope labels/ranges (auto-discovered if omitted).",
@@ -1808,8 +1843,16 @@ class OptimizeDrawScheduleInput(_StrictToolInput):
 
 class CheckSiteClearanceInput(_StrictToolInput):
     pose_id: str = Field(description="Complex pose handle in workspace.")
-    target_chains: list[str] = Field(min_length=1, description="Target chain IDs.")
-    binder_chains: list[str] = Field(min_length=1, description="Binder chain IDs.")
+    interface: str | None = Field(
+        default=None,
+        description="Optional '<target_chains>_<binder_chains>' interface spec (alternative to target_chains + binder_chains).",
+    )
+    target_chains: list[str] | None = Field(
+        default=None, description="Target chain IDs (or supply `interface`)."
+    )
+    binder_chains: list[str] | None = Field(
+        default=None, description="Binder chain IDs (or supply `interface`)."
+    )
     site_residues: list[str] = Field(
         default_factory=list,
         description="Optional target site/epitope residue labels/ranges (default: all target chains).",
@@ -2618,12 +2661,59 @@ class ToolSpec:
     preconditions: tuple[str, ...] = ()
 
 
+_INLINE_POSE_SOURCE_TOOLS: frozenset[str] = frozenset({"load_pose", "guided_triage"})
+_STATISTICAL_PRECONDITION_TOOLS: frozenset[str] = frozenset(
+    {
+        "evaluate_preregistered_comparison",
+        "plan_funnel",
+        "screen_and_confirm",
+        "certify_fwer_draws",
+        "optimize_draw_schedule",
+        "certify_anytime_sequential",
+    }
+)
+
+
+def _resolve_interface_or_chains(
+    pose: Pose | None,
+    interface: str | None,
+    target_chains: Sequence[str] | None,
+    binder_chains: Sequence[str] | None,
+    *,
+    require_both: bool = False,
+) -> tuple[list[str] | None, list[str] | None]:
+    """Resolve unified `interface='<target>_<binder>'` or explicit `target_chains`/`binder_chains` (§4.12)."""
+    eff_t = list(target_chains) if target_chains else None
+    eff_b = list(binder_chains) if binder_chains else None
+    if interface is not None and interface.strip():
+        pa, pb = split_interface_chains(interface.strip(), pose=pose)
+        if eff_t is not None and tuple(eff_t) != tuple(pa):
+            raise ValueError(
+                f"Conflicting interface={interface!r} (target={list(pa)}) and target_chains={eff_t!r}."
+            )
+        if eff_b is not None and tuple(eff_b) != tuple(pb):
+            raise ValueError(
+                f"Conflicting interface={interface!r} (binder={list(pb)}) and binder_chains={eff_b!r}."
+            )
+        eff_t = list(pa)
+        eff_b = list(pb)
+    if require_both and (not eff_t or not eff_b):
+        raise ValueError(
+            "Provide either `interface` (e.g. 'E_I' or 'C_AB') or both `target_chains` and `binder_chains`."
+        )
+    return eff_t, eff_b
+
+
 def _infer_tool_preconditions(name: str, model: type[BaseModel]) -> tuple[str, ...]:
     """MS-19: Derive declarative pre-dispatch preconditions from Pydantic schema + tool semantics."""
     fields = set(model.model_fields.keys())
     conds: list[str] = []
-    if "pose_id" in fields and name != "load_pose":
+    if "pose_id" in fields and name not in _INLINE_POSE_SOURCE_TOOLS:
         conds.append("pose_id must exist in workspace (call `load_pose` or `list_poses` first)")
+    elif name == "guided_triage":
+        conds.append(
+            "pose_id must exist in workspace unless an inline structure source (path/boltz_dir/alphafold_dir) is supplied"
+        )
     if "before_pose_id" in fields or "after_pose_id" in fields:
         conds.append("both before_pose_id and after_pose_id must exist in workspace")
     if "pose_ids" in fields:
@@ -2632,22 +2722,54 @@ def _infer_tool_preconditions(name: str, model: type[BaseModel]) -> tuple[str, .
         conds.append(
             "when interface is provided, it must use '<chains_A>_<chains_B>' format with chains present in pose"
         )
-    if name in (
-        "preregistered_audit",
-        "certify_attainability",
-        "plan_funnel",
-        "screen_and_confirm",
-    ):
+    if name in _STATISTICAL_PRECONDITION_TOOLS:
         conds.append(
-            "statistical threshold/effect parameters must be finite and satisfy attainability invariants"
+            "statistical threshold/effect/noise parameters must be finite and satisfy attainability invariants"
+        )
+    if name == "recommend_campaign_action":
+        conds.append(
+            "provide artifact_path OR explicit (n_cohorts_completed, n_designs_evaluated) with n_designs_evaluated > 0 (or set allow_prior_only=True)"
         )
     return tuple(conds)
 
 
-def _recovery_hint_for(exc: Exception, tool_name: str) -> str:
+def _format_description_with_preconditions(spec: ToolSpec) -> str:
+    """Append MS-19 preconditions directly to tool description so every provider/LLM sees them (§4.3)."""
+    if not spec.preconditions:
+        return spec.description
+    return f"{spec.description}\n\nPreconditions: " + "; ".join(spec.preconditions)
+
+
+def _suggest_extra_fields(exc: ValidationError, model: type[BaseModel] | None) -> dict[str, list[str]]:
+    """Suggest closest valid schema field names for Pydantic `extra_forbidden` typos (§5.9)."""
+    if model is None:
+        return {}
+    valid_fields = list(model.model_fields.keys())
+    suggestions: dict[str, list[str]] = {}
+    for err in exc.errors():
+        if err.get("type") == "extra_forbidden":
+            loc = err.get("loc", ())
+            if loc:
+                bad = str(loc[-1])
+                matches = difflib.get_close_matches(bad, valid_fields, n=2, cutoff=0.45)
+                if matches:
+                    suggestions[bad] = matches
+    return suggestions
+
+
+def _recovery_hint_for(
+    exc: Exception, tool_name: str, *, input_model: type[BaseModel] | None = None
+) -> str:
     msg = str(exc)
     low = msg.lower()
     if isinstance(exc, ValidationError):
+        sugg = _suggest_extra_fields(exc, input_model)
+        if sugg:
+            parts = [
+                f"unknown argument {k!r} — did you mean {', '.join(repr(m) for m in v)}?"
+                for k, v in sugg.items()
+            ]
+            return f"Fix invalid arguments for `{tool_name}`: " + "; ".join(parts)
         return f"Fix invalid arguments for `{tool_name}` according to its JSON schema."
     if isinstance(exc, PermissionError):
         return "Choose a path strictly inside `sandbox_root` (and never overwrite non-empty non-snapshot directories)."
@@ -2714,12 +2836,12 @@ class AgentToolbox:
         return spec.preconditions
 
     def _check_preconditions(self, spec: ToolSpec, parsed: BaseModel) -> ToolResponse | None:
-        """MS-19 Pre-Dispatch Gate: refuse unsatisfied workspace/chain/interface preconditions BEFORE execution."""
+        """MS-19 Pre-Dispatch Gate: refuse unsatisfied workspace/pose_ids/interface/statistical preconditions BEFORE execution."""
         avail_poses = [str(r["pose_id"]) for r in self.workspace.list_poses()]
         single_pid = getattr(parsed, "pose_id", None)
-        has_inline_source = any(
+        has_inline_source = spec.name in _INLINE_POSE_SOURCE_TOOLS and any(
             bool(getattr(parsed, src_f, None))
-            for src_f in ("path", "boltz_dir", "alphafold_dir", "chai_dir", "pdb_path", "cif_path")
+            for src_f in ("path", "boltz_dir", "alphafold_dir", "chai_dir", "sequence")
         )
         if (
             spec.name != "load_pose"
@@ -2748,6 +2870,8 @@ class AgentToolbox:
             "after_pose_id",
             "reference_pose_id",
             "target_pose_id",
+            "complex_pose_id",
+            "unbound_pose_id",
         ):
             pid = getattr(parsed, field_name, None)
             if isinstance(pid, str) and pid and pid not in avail_poses:
@@ -2765,6 +2889,28 @@ class AgentToolbox:
                     error_type="PreconditionViolation",
                     error_message=f"Pose {pid!r} for `{field_name}` is not loaded (available: {avail_poses}).",
                     recovery_hint="Call `load_pose` or `list_poses` to inspect valid pose handles.",
+                )
+
+        # Enforce plural `pose_ids` membership across all multi-pose tools (§4.3)
+        raw_pose_ids = getattr(parsed, "pose_ids", None)
+        if isinstance(raw_pose_ids, list) and raw_pose_ids:
+            missing_ids = [
+                str(pid) for pid in raw_pose_ids if isinstance(pid, str) and pid not in avail_poses
+            ]
+            if missing_ids:
+                return ToolResponse(
+                    ok=False,
+                    tool=spec.name,
+                    summary=f"Precondition failed for `{spec.name}`: pose_ids {missing_ids} not in workspace.",
+                    data={
+                        "error_category": "precondition_violation",
+                        "missing_pose_ids": missing_ids,
+                        "available_pose_ids": avail_poses,
+                        "preconditions": list(spec.preconditions),
+                    },
+                    error_type="PreconditionViolation",
+                    error_message=f"Pose(s) {missing_ids} in `pose_ids` are not loaded in workspace (available: {avail_poses}).",
+                    recovery_hint="Call `load_pose` for each missing structure or `list_poses` to inspect active pose handles.",
                 )
 
         # Pre-dispatch interface chain membership check when both pose_id and interface are supplied
@@ -2797,6 +2943,110 @@ class AgentToolbox:
                         f"Call `inspect_pose(pose_id={single_pid!r})` or choose an interface from {pose_chains}."
                     ),
                 )
+
+        # Enforce statistical parameter & attainability invariants BEFORE dispatch (§4.3)
+        if spec.name in _STATISTICAL_PRECONDITION_TOOLS:
+            for fname in type(parsed).model_fields:
+                fval = getattr(parsed, fname, None)
+                if isinstance(fval, float) and not math.isfinite(fval):
+                    return ToolResponse(
+                        ok=False,
+                        tool=spec.name,
+                        summary=f"Precondition failed for `{spec.name}`: non-finite parameter {fname}={fval!r}.",
+                        data={
+                            "error_category": "precondition_violation",
+                            "invalid_field": fname,
+                            "preconditions": list(spec.preconditions),
+                        },
+                        error_type="PreconditionViolation",
+                        error_message=f"Statistical parameter `{fname}` must be finite, got {fval!r}.",
+                        recovery_hint=f"Pass a finite numeric value for `{fname}`.",
+                    )
+            if spec.name == "evaluate_preregistered_comparison":
+                b_scores = getattr(parsed, "baseline_scores", None)
+                c_scores = getattr(parsed, "candidate_scores", None)
+                if (
+                    isinstance(b_scores, dict)
+                    and isinstance(c_scores, dict)
+                    and (not b_scores or not c_scores)
+                ):
+                        return ToolResponse(
+                            ok=False,
+                            tool=spec.name,
+                            summary=f"Precondition failed for `{spec.name}`: empty baseline_scores or candidate_scores.",
+                            data={
+                                "error_category": "precondition_violation",
+                                "preconditions": list(spec.preconditions),
+                            },
+                            error_type="PreconditionViolation",
+                            error_message="Both `baseline_scores` and `candidate_scores` must be non-empty.",
+                            recovery_hint="Supply paired baseline and candidate scores over the pre-registered case_ids.",
+                        )
+            if spec.name == "plan_funnel":
+                rungs = getattr(parsed, "rungs", None)
+                if isinstance(rungs, list) and len(rungs) >= 2:
+                    draws = [int(getattr(r, "n_draws", 0)) for r in rungs]
+                    if any(draws[i] > draws[i + 1] for i in range(len(draws) - 1)):
+                        return ToolResponse(
+                            ok=False,
+                            tool=spec.name,
+                            summary=f"Precondition failed for `{spec.name}`: rung n_draws must be non-decreasing ({draws}).",
+                            data={
+                                "error_category": "precondition_violation",
+                                "rung_draws": draws,
+                                "preconditions": list(spec.preconditions),
+                            },
+                            error_type="PreconditionViolation",
+                            error_message=f"Funnel rung draw counts must be non-decreasing across rungs, got {draws}.",
+                            recovery_hint="Order funnel rungs from lowest `n_draws` (screening) to highest `n_draws` (confirmation).",
+                        )
+
+        # Enforce evidence precondition on recommend_campaign_action (§4.4)
+        if spec.name == "recommend_campaign_action":
+            art_p = getattr(parsed, "artifact_path", None)
+            n_coh = getattr(parsed, "n_cohorts_completed", None)
+            n_des = getattr(parsed, "n_designs_evaluated", None)
+            allow_prior = bool(getattr(parsed, "allow_prior_only", False))
+            if not art_p:
+                if n_coh is None or n_des is None:
+                    return ToolResponse(
+                        ok=False,
+                        tool=spec.name,
+                        summary="Precondition failed for `recommend_campaign_action`: no campaign evidence supplied.",
+                        data={
+                            "error_category": "precondition_violation",
+                            "preconditions": list(spec.preconditions),
+                        },
+                        error_type="PreconditionViolation",
+                        error_message=(
+                            "Refusing to generate a priced campaign recommendation from default zeros: "
+                            "supply `artifact_path` OR both `n_cohorts_completed` and `n_designs_evaluated`."
+                        ),
+                        recovery_hint=(
+                            "Pass `artifact_path` to a CanonicalCampaignArtifact JSON, or provide explicit "
+                            "`n_cohorts_completed` and `n_designs_evaluated` (with `allow_prior_only=True` if 0)."
+                        ),
+                    )
+                if int(n_des) == 0 and not allow_prior and bool(getattr(parsed, "spec_satisfiable", True)):
+                    return ToolResponse(
+                        ok=False,
+                        tool=spec.name,
+                        summary="Precondition failed for `recommend_campaign_action`: n_designs_evaluated == 0 without allow_prior_only=True.",
+                        data={
+                            "error_category": "precondition_violation",
+                            "n_designs_evaluated": 0,
+                            "preconditions": list(spec.preconditions),
+                        },
+                        error_type="PreconditionViolation",
+                        error_message=(
+                            "Zero designs evaluated (`n_designs_evaluated=0`): Bayesian yield estimate would be "
+                            "purely the Beta(1, 9) prior, not an empirical posterior."
+                        ),
+                        recovery_hint=(
+                            "Evaluate an initial cohort (or run `plan_design_campaign` first), or pass `allow_prior_only=True` "
+                            "explicitly to request a prior-only cold-start recommendation."
+                        ),
+                    )
         return None
 
     @property
@@ -2807,7 +3057,7 @@ class AgentToolbox:
     # Multi-Provider Schema Exporters (OpenAI, Anthropic, Gemini, MCP)
     # ------------------------------------------------------------------
     def mcp_tools(self) -> list[dict[str, Any]]:
-        """Export tools in Model Context Protocol (MCP) ``tools/list`` format (with MS-19 x_preconditions)."""
+        """Export tools in Model Context Protocol (MCP) ``tools/list`` format (description + x_preconditions)."""
         out: list[dict[str, Any]] = []
         for s in self._specs.values():
             schema = s.input_model.model_json_schema()
@@ -2816,20 +3066,20 @@ class AgentToolbox:
             out.append(
                 {
                     "name": s.name,
-                    "description": s.description,
+                    "description": _format_description_with_preconditions(s),
                     "inputSchema": schema,
                 }
             )
         return out
 
     def openai_tools(self) -> list[dict[str, Any]]:
-        """Export tools in OpenAI / OpenRouter / vLLM function-calling format."""
+        """Export tools in OpenAI / OpenRouter / vLLM function-calling format (preconditions in description)."""
         return [
             {
                 "type": "function",
                 "function": {
                     "name": s.name,
-                    "description": s.description,
+                    "description": _format_description_with_preconditions(s),
                     "parameters": s.input_model.model_json_schema(),
                 },
             }
@@ -2837,22 +3087,22 @@ class AgentToolbox:
         ]
 
     def anthropic_tools(self) -> list[dict[str, Any]]:
-        """Export tools in Anthropic / Claude SDK ``tools`` format."""
+        """Export tools in Anthropic / Claude SDK ``tools`` format (preconditions in description)."""
         return [
             {
                 "name": s.name,
-                "description": s.description,
+                "description": _format_description_with_preconditions(s),
                 "input_schema": s.input_model.model_json_schema(),
             }
             for s in self._specs.values()
         ]
 
     def gemini_tools(self) -> list[dict[str, Any]]:
-        """Export tools in Google Gemini ``function_declarations`` format."""
+        """Export tools in Google Gemini ``function_declarations`` format (preconditions in description)."""
         return [
             {
                 "name": s.name,
-                "description": s.description,
+                "description": _format_description_with_preconditions(s),
                 "parameters": s.input_model.model_json_schema(),
             }
             for s in self._specs.values()
@@ -2865,33 +3115,47 @@ class AgentToolbox:
         """Validate arguments with Pydantic, invoke tool, and return structured ``ToolResponse``."""
         spec = self._specs.get(tool_name)
         if spec is None:
+            close_tools = difflib.get_close_matches(tool_name, self.tool_names, n=3, cutoff=0.45)
+            hint = (
+                f"Did you mean: {', '.join(repr(t) for t in close_tools)}?"
+                if close_tools
+                else "Choose one of the registered Demotic tool names."
+            )
             return ToolResponse(
                 ok=False,
                 tool=tool_name,
                 summary=f"Unknown tool {tool_name!r}.",
-                data={},
+                data={"suggested_tools": close_tools} if close_tools else {},
                 error_type="UnknownToolError",
                 error_message=f"Tool {tool_name!r} is not registered. Available: {self.tool_names}",
-                recovery_hint="Choose one of the registered Demotic tool names.",
+                recovery_hint=hint,
             )
         try:
             parsed = spec.input_model.model_validate(arguments or {})
             pre_fail = self._check_preconditions(spec, parsed)
             if pre_fail is not None:
                 return pre_fail
-            return spec.handler(parsed)
+            resp = spec.handler(parsed)
+            if resp.ok and resp.pose_id is not None and "pose_id" not in resp.data:
+                resp.data["pose_id"] = resp.pose_id
+            return resp
         except Exception as exc:
             err_cat = _classify_tool_error(exc)
             if err_cat == "internal_bug":
                 _LOGGER.exception("Unexpected internal error in AgentToolbox tool %r", tool_name)
+            err_data: dict[str, Any] = {"error_category": err_cat}
+            if isinstance(exc, ValidationError):
+                sugg = _suggest_extra_fields(exc, spec.input_model)
+                if sugg:
+                    err_data["field_suggestions"] = sugg
             return ToolResponse(
                 ok=False,
                 tool=tool_name,
                 summary=f"Tool `{tool_name}` failed with {type(exc).__name__}: {exc}",
-                data={"error_category": err_cat},
+                data=err_data,
                 error_type=type(exc).__name__,
                 error_message=str(exc),
-                recovery_hint=_recovery_hint_for(exc, tool_name),
+                recovery_hint=_recovery_hint_for(exc, tool_name, input_model=spec.input_model),
             )
 
     # ------------------------------------------------------------------
@@ -3586,6 +3850,7 @@ class AgentToolbox:
         )
         ligs = [f"{r.pdb_label}:{r.res_name}" for r in pose.ligand_residues]
         data: dict[str, Any] = {
+            "pose_id": entry.pose_id,
             "ledger_entry": entry.to_dict(),
             "ligands": ligs,
             "has_confidence_arrays": self.workspace.get_prediction(entry.pose_id) is not None,
@@ -3597,7 +3862,7 @@ class AgentToolbox:
             tool="load_pose",
             pose_id=entry.pose_id,
             summary=(
-                f"Loaded `{entry.pose_id}` ({pose.n_residues} residues, chains={pose.chains}, "
+                f"Loaded pose_id=`{entry.pose_id}` ({pose.n_residues} residues, chains={pose.chains}, "
                 f"ligands={ligs}, device={pose.device}, sha256={entry.sha256})."
             ),
             data=data,
@@ -4114,9 +4379,10 @@ class AgentToolbox:
 
     def _handle_analyze_stability(self, inp: AnalyzeStabilityInput) -> ToolResponse:
         pose = self.workspace.get(inp.pose_id)
+        _, eff_binder = _resolve_interface_or_chains(pose, inp.interface, None, inp.binder_chains)
         if inp.unbound_pose_id is not None:
             unbound = self.workspace.get(inp.unbound_pose_id)
-            b_chains = inp.binder_chains if inp.binder_chains else pose.chains
+            b_chains = eff_binder if eff_binder else pose.chains
             rep = analyze_bound_vs_unbound(pose, unbound, binder_chains=b_chains)
             return ToolResponse(
                 ok=True,
@@ -5192,8 +5458,8 @@ class AgentToolbox:
         else:
             state = CampaignDecisionState(
                 campaign_name=inp.campaign_name,
-                n_cohorts_completed=inp.n_cohorts_completed,
-                n_designs_evaluated=inp.n_designs_evaluated,
+                n_cohorts_completed=int(inp.n_cohorts_completed or 0),
+                n_designs_evaluated=int(inp.n_designs_evaluated or 0),
                 n_confirmed_pass=inp.n_confirmed_pass,
                 n_under_measured_pass_or_near=inp.n_under_measured_pass_or_near,
                 n_repairable_packing_or_dev=inp.n_repairable_packing_or_dev,
@@ -5298,6 +5564,7 @@ class AgentToolbox:
         rep = proof_carrying_audit(
             target_pose=t_pose,
             complex_pose=c_pose,
+            interface=inp.interface,
             target_chains=inp.target_chains,
             binder_chains=inp.binder_chains,
             required_epitope=inp.required_epitope,
@@ -5358,12 +5625,13 @@ class AgentToolbox:
 
     def _handle_check_glycan_shield(self, inp: CheckGlycanShieldInput) -> ToolResponse:
         pose = self.workspace.get(inp.pose_id)
+        eff_t_in, eff_b_in = _resolve_interface_or_chains(
+            pose, inp.interface, inp.target_chains, inp.binder_chains
+        )
         # Derive unbound target chains BEFORE computing glycan_shield so binder chains never occlude target SASA
         # or leak into masked_target_residues!
-        eff_t = inp.target_chains or (
-            [c for c in pose.chains if c not in set(inp.binder_chains)]
-            if inp.binder_chains
-            else None
+        eff_t = eff_t_in or (
+            [c for c in pose.chains if c not in set(eff_b_in)] if eff_b_in else None
         )
         shield = compute_glycan_cone_mask(
             pose,
@@ -5377,15 +5645,15 @@ class AgentToolbox:
         data: dict[str, Any] = {"glycan_shield": shield.to_dict()}
         summary = shield.summary
         guards: list[str] = []
-        if inp.sweep_radii_A and not inp.binder_chains:
+        if inp.sweep_radii_A and not eff_b_in:
             raise ValueError(
-                "`sweep_radii_A` requires `binder_chains` to run a binder-vs-glycan clash sensitivity sweep."
+                "`sweep_radii_A` requires `binder_chains` (or `interface`) to run a binder-vs-glycan clash sensitivity sweep."
             )
-        if inp.binder_chains:
+        if eff_b_in:
             clash = check_binder_glycan_clash(
                 pose,
                 target_chains=eff_t or [],
-                binder_chains=inp.binder_chains,
+                binder_chains=eff_b_in,
                 explicit_sites=inp.explicit_sites,
                 core_radius_A=inp.core_radius_A,
                 cone_length_A=inp.cone_length_A,
@@ -5400,7 +5668,7 @@ class AgentToolbox:
                 sens = sweep_glycan_cone_sensitivity(
                     pose,
                     target_chains=eff_t or [],
-                    binder_chains=inp.binder_chains,
+                    binder_chains=eff_b_in,
                     core_radii_A=inp.sweep_radii_A,
                     cone_length_A=inp.cone_length_A,
                     cone_half_angle_deg=inp.cone_half_angle_deg,
@@ -5492,10 +5760,11 @@ class AgentToolbox:
         self, inp: CheckEpitopeReachabilityInput
     ) -> ToolResponse:
         pose = self.workspace.get(inp.pose_id)
+        eff_t, _ = _resolve_interface_or_chains(pose, inp.interface, inp.target_chains, None)
         rep = check_epitope_reachability(
             pose,
             required_epitope=inp.required_epitope,
-            target_chains=inp.target_chains,
+            target_chains=eff_t,
             explicit_glycan_sites=inp.explicit_glycan_sites,
             contact_shell_A=inp.contact_shell_A,
             n_directions=inp.n_directions,
@@ -5628,9 +5897,10 @@ class AgentToolbox:
 
     def _handle_discover_epitopes(self, inp: DiscoverEpitopesInput) -> ToolResponse:
         pose = self.workspace.get(inp.pose_id)
+        eff_t, _ = _resolve_interface_or_chains(pose, inp.interface, inp.target_chains, None)
         rep = discover_designable_epitopes(
             pose,
-            target_chains=inp.target_chains,
+            target_chains=eff_t,
             hard_forbidden=inp.hard_forbidden,
             explicit_glycan_sites=inp.explicit_glycan_sites,
             min_rsa=inp.min_rsa,
@@ -5659,6 +5929,7 @@ class AgentToolbox:
 
     def _handle_plan_design_campaign(self, inp: PlanDesignCampaignInput) -> ToolResponse:
         pose = self.workspace.get(inp.pose_id)
+        eff_t, _ = _resolve_interface_or_chains(pose, inp.interface, inp.target_chains, None)
         plan = compile_campaign_plan(
             pose,
             target_id=inp.target_id,
@@ -5666,7 +5937,7 @@ class AgentToolbox:
             forbidden_patches=inp.forbidden_patches,
             hard_forbidden=inp.hard_forbidden,
             explicit_glycan_sites=inp.explicit_glycan_sites,
-            target_chains=inp.target_chains,
+            target_chains=eff_t,
             n_designs=inp.n_designs,
             sigma_w=inp.sigma_w,
             threshold=inp.threshold,
@@ -5719,10 +5990,13 @@ class AgentToolbox:
 
     def _handle_check_site_clearance(self, inp: CheckSiteClearanceInput) -> ToolResponse:
         pose = self.workspace.get(inp.pose_id)
+        eff_t, eff_b = _resolve_interface_or_chains(
+            pose, inp.interface, inp.target_chains, inp.binder_chains, require_both=True
+        )
         rep = check_site_steric_clearance(
             pose,
-            target_chains=inp.target_chains,
-            binder_chains=inp.binder_chains,
+            target_chains=eff_t or [],
+            binder_chains=eff_b or [],
             site_residues=inp.site_residues,
             forbidden_residues=inp.forbidden_residues,
             vdw_tolerance_A=inp.vdw_tolerance_A,
