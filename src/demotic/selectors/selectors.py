@@ -11,7 +11,6 @@ from abc import ABC, abstractmethod
 from collections.abc import Iterable, Sequence
 
 import biotite.structure as struc
-import freesasa
 import numpy as np
 from scipy.spatial import cKDTree
 
@@ -55,6 +54,12 @@ def _pdb_atom_name(atom_name: str) -> str:
 
 def _residue_sasa(pose: Pose, probe_radius: float = 1.4) -> np.ndarray:
     """Compute per-residue total SASA (A^2) via FreeSASA Lee-Richards."""
+    try:
+        import freesasa
+    except ImportError as exc:
+        raise ImportError(
+            "FreeSASA is required for SASA-based residue selection; install `freesasa>=2.2.1`."
+        ) from exc
     freesasa.setVerbosity(freesasa.nowarnings)
     arr = pose.to_atom_array()
     heavy = arr[~np.isin(arr.element, ["H", "D"])]

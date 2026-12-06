@@ -1,13 +1,13 @@
-"""Surface geometry analysis: FreeSASA Lee-Richards SASA, Connolly SC, and Sheffler-Baker PackStat."""
+"""Surface geometry analysis: FreeSASA Lee-Richards SASA, Connolly Sc, and multi-probe void packing."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-import freesasa
 import numpy as np
 
+from demotic.core.evidence import MethodProvenance, get_method_provenance
 from demotic.core.pose import Pose
 from demotic.native import (
     ShapeComplementarityResult,
@@ -39,16 +39,25 @@ class SasaResult:
 
 @dataclass(frozen=True)
 class PackStatResult:
-    """Multi-probe core/interface packing quality (Sheffler & Baker 2009 RosettaHoles-inspired)."""
+    """Multi-probe interstitial void packing quality (inspired by Sheffler & Baker 2009 PackStat)."""
 
     packstat: float
     mean_void_fraction: float
     n_buried_atoms: int
     per_residue_packstat: np.ndarray
+    method_provenance: MethodProvenance = field(
+        default_factory=lambda: get_method_provenance("void_packing_score")
+    )
 
 
 def compute_sasa(pose: Pose, *, probe_radius: float = 1.4) -> SasaResult:
     """Compute exact Lee-Richards SASA (total, polar, apolar, per-residue, per-atom) via FreeSASA."""
+    try:
+        import freesasa
+    except ImportError as exc:
+        raise ImportError(
+            "FreeSASA is required for compute_sasa(); install `freesasa>=2.2.1`."
+        ) from exc
     freesasa.setVerbosity(freesasa.nowarnings)
     arr = pose.to_atom_array()
     is_heavy = ~np.isin(arr.element, ["H", "D"])
@@ -196,18 +205,20 @@ def compute_shape_complementarity(
     )
 
 
-def compute_packstat(
+def compute_void_packing_score(
     pose: Pose,
     *,
     residue_mask: np.ndarray | None = None,
     n_sphere_pts: int = 162,
 ) -> PackStatResult:
-    """Compute Sheffler & Baker (2009) multi-probe cavity packing quality (``packstat`` in [0, 1]).
+    """Compute a multi-probe interstitial void packing score in ``[0, 1]`` (inspired by Sheffler & Baker 2009).
 
     Evaluates accessible surface fractions across 8 probe radii from 0.3 A to 3.0 A
     using our C++17+OpenMP spherical quadrature kernel. Atoms buried from bulk water
     (r_p = 1.4 A) yet accessible to small interstitial probes (0.5 - 1.1 A) indicate
-    internal underpacking / cavities.
+    internal underpacking / cavities, mapped via an analytical exponential transform
+    ``exp(-5 * void_frac)`` (distinct from Rosetta's 30-probe SVM-trained PackStat;
+    see ``result.method_provenance``).
     """
     arr = pose.to_atom_array()
     heavy = arr[~np.isin(arr.element, ["H", "D"])]
@@ -276,7 +287,18 @@ def compute_packstat(
         mean_void_fraction=mean_void,
         n_buried_atoms=n_buried,
         per_residue_packstat=per_res,
+        method_provenance=get_method_provenance("void_packing_score"),
     )
+
+
+def compute_packstat(
+    pose: Pose,
+    *,
+    residue_mask: np.ndarray | None = None,
+    n_sphere_pts: int = 162,
+) -> PackStatResult:
+    """Backward-compatible alias for :func:`compute_void_packing_score` (inspired by Sheffler & Baker 2009)."""
+    return compute_void_packing_score(pose, residue_mask=residue_mask, n_sphere_pts=n_sphere_pts)
 
 
 def _extract_sc_inputs(

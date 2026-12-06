@@ -313,3 +313,285 @@ def audit_evidence_claims(claims: Sequence[EvidenceClaim]) -> EvidenceAuditRepor
         claims=tuple(claims),
         provenance=prov,
     )
+
+
+# ---------------------------------------------------------------------------
+# Self-Certifying Glass-Box Method Provenance Registry
+# ---------------------------------------------------------------------------
+
+MethodFidelity = Literal["faithful", "approximate", "inspired_by", "rank_ordinal"]
+
+
+@dataclass(frozen=True)
+class MethodProvenance:
+    """Explicit fidelity, citation, approximation, and validation-anchor metadata carried by Demotic results.
+
+    Prevents any metric or heuristic proxy from overclaiming equivalence to a published software
+    package or experimental calibration:
+      - ``"faithful"``: implements the exact published algorithm/formula and is anchored against at least
+        one published quantitative reference value (``reference_anchors`` required).
+      - ``"approximate"``: physically derived closed-form approximation with explicit physical
+        assumptions documented in ``known_approximations``.
+      - ``"inspired_by"``: parametric/heuristic proxy inspired by a published concept; never claims
+        equivalence to the original software or trained model.
+      - ``"rank_ordinal"``: ordinal rank proxy with no continuous calibrated biological/physical unit.
+    """
+
+    method_id: str
+    named_method: str
+    citation: str
+    fidelity: MethodFidelity
+    validation_scope: ValidationScope
+    known_approximations: tuple[str, ...] = ()
+    reference_anchors: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not self.method_id or not self.method_id.strip():
+            raise ValueError("MethodProvenance.method_id must be non-empty.")
+        if self.fidelity == "faithful" and not self.reference_anchors:
+            raise ValueError(
+                f"MethodProvenance {self.method_id!r} claims fidelity='faithful' but declares no reference_anchors."
+            )
+        if self.fidelity in ("approximate", "inspired_by") and not self.known_approximations:
+            raise ValueError(
+                f"MethodProvenance {self.method_id!r} with fidelity={self.fidelity!r} must disclose known_approximations."
+            )
+        if self.fidelity == "rank_ordinal" and self.validation_scope == "prospective_wet_lab":
+            raise ValueError(
+                f"MethodProvenance {self.method_id!r} with fidelity='rank_ordinal' cannot claim prospective_wet_lab scope."
+            )
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "method_id": self.method_id,
+            "named_method": self.named_method,
+            "citation": self.citation,
+            "fidelity": self.fidelity,
+            "validation_scope": self.validation_scope,
+            "known_approximations": list(self.known_approximations),
+            "reference_anchors": list(self.reference_anchors),
+        }
+
+
+METHOD_PROVENANCE_REGISTRY: dict[str, MethodProvenance] = {
+    "connolly_sc": MethodProvenance(
+        method_id="connolly_sc",
+        named_method="Connolly Molecular-Surface Shape Complementarity (Sc)",
+        citation="Lawrence & Colman (1993) J. Mol. Biol. 234:946-950",
+        fidelity="faithful",
+        validation_scope="retrospective_held_out",
+        known_approximations=(
+            "Discrete Fibonacci dot density (default 15 dots/A^2) on Connolly probe radius 1.7 A.",
+        ),
+        reference_anchors=(
+            "2PTC trypsin-BPTI Sc=0.7657 vs Lawrence & Colman (1993) reference Sc=0.76",
+            "1STP streptavidin-biotin Sc=0.7892",
+        ),
+    ),
+    "void_packing_score": MethodProvenance(
+        method_id="void_packing_score",
+        named_method="Multi-Probe Interstitial Void Packing Score",
+        citation="Inspired by Sheffler & Baker (2009) Protein Sci. 18:229-239 (PackStat concept)",
+        fidelity="inspired_by",
+        validation_scope="synthetic_decoys_only",
+        known_approximations=(
+            "Uses an analytical exponential map exp(-5 * void_frac) over 8 spherical probe radii (0.3-3.0 A) "
+            "rather than Rosetta's 30-probe SVM-trained PackStat classifier.",
+            "Not numerically interchangeable with Rosetta PackStat; use for relative cavity ranking.",
+        ),
+    ),
+    "screened_debye_huckel_thole": MethodProvenance(
+        method_id="screened_debye_huckel_thole",
+        named_method="Solvent-Screened Debye-Huckel Electrostatics + Two-Body Thole-Damped First-Order Polarization",
+        citation="Debye & Huckel (1923); Thole (1981) Chem. Phys. 59:341-350; Manning (1969) J. Chem. Phys. 51:924",
+        fidelity="approximate",
+        validation_scope="retrospective_held_out",
+        known_approximations=(
+            "Uniform effective protein dielectric (default eps=16.0) for pair Coulomb scaling with bulk aqueous "
+            "solvent Debye screening length lambda_D = 3.04 / sqrt(I) A (7.85 A at 150 mM, 298 K).",
+            "First-order (non-self-consistent) isotropic induced-dipole polarization using two-body Thole "
+            "reduced distance u_ij = r_ij / (alpha_i * alpha_j)^(1/6); does not solve full coupled SCF dipole tensors.",
+            "Henderson-Hasselbalch residue-level formal charges at specified pH rather than continuum Poisson-Boltzmann pKa shifts.",
+        ),
+        reference_anchors=(
+            "Bulk aqueous Debye length lambda_D=7.849 A at I=0.15 M, T=298 K (textbook 7.85 A)",
+            "Manning critical condensation xi = l_B / b = 4.18 for B-DNA (b=1.7 A, l_B=7.1 A) -> 76% charge condensation",
+        ),
+    ),
+    "geometric_cavity_water": MethodProvenance(
+        method_id="geometric_cavity_water",
+        named_method="Wesson-Eisenberg ASP Desolvation + Geometric Interfacial Cavity Water Heuristic",
+        citation="Wesson & Eisenberg (1992) Protein Sci. 1:227; cavity heuristics inspired by inhomogeneous solvation concepts",
+        fidelity="inspired_by",
+        validation_scope="synthetic_decoys_only",
+        known_approximations=(
+            "ASP desolvation follows Wesson & Eisenberg (1992) atomic solvation parameters.",
+            "Enclosed interfacial cavity penalties (-1.25 bridging, -0.25 polar-satisfied, +1.85 apolar-frustrated kcal/mol/water) "
+            "are fast geometric H-bond-contact heuristics, NOT explicit-MD WaterMap/GIST inhomogeneous solvation thermodynamics.",
+        ),
+    ),
+    "rosetta_beta2016": MethodProvenance(
+        method_id="rosetta_beta2016",
+        named_method="Rosetta beta2016 All-Atom Score Function (tmol GPU implementation)",
+        citation="Alford et al. (2017) JCTC 13:3031; tmol differentiable Rosetta physics kernel",
+        fidelity="faithful",
+        validation_scope="retrospective_held_out",
+        known_approximations=("Statistical/physical Rosetta Energy Units (REU); not directly convertible to kcal/mol.",),
+        reference_anchors=(
+            "1BRS barnase-barstar top-5 alanine-scan hotspots match Schreiber & Fersht (1995) 5/5",
+        ),
+    ),
+    "interface_confidence_suite": MethodProvenance(
+        method_id="interface_confidence_suite",
+        named_method="Interface Confidence Suite (Dunbrack ipSAE v4, Zhu pDockQ2, Bryant pDockQ, Kim LIS)",
+        citation="Dunbrack (2025) ipSAE; Zhu et al. (2023) Bioinformatics 39:btad424; Bryant et al. (2022) Nat. Commun.; Kim et al. (2024) LIS",
+        fidelity="faithful",
+        validation_scope="retrospective_held_out",
+        known_approximations=(
+            "Evaluates the exact published analytical formulas over user-supplied PAE/pLDDT arrays; "
+            "accuracy on a novel target depends on the upstream structure predictor calibration.",
+        ),
+        reference_anchors=(
+            "pDockQ2 sigmoid L=1.31, x0=84.733, k=0.075, b=0.005, d0=10.0 A (Zhu et al. 2023)",
+            "pDockQ sigmoid L=0.724, x0=152.611, k=0.052, b=0.018 (Bryant et al. 2022)",
+        ),
+    ),
+    "hla_supertype_pssm": MethodProvenance(
+        method_id="hla_supertype_pssm",
+        named_method="11-Supertype Anchor-Pocket MHC-I/II PSSM Immunogenicity Screen",
+        citation="Inspired by Sidney et al. (2008) BMC Immunol. 9:1 & Zeng/Baker/Liu EPIC (bioRxiv 2026)",
+        fidelity="inspired_by",
+        validation_scope="synthetic_decoys_only",
+        known_approximations=(
+            "Built-in scorer uses calibrated anchor-pocket log-odds PSSMs over 11 global HLA supertypes "
+            "rather than a neural MHC presentation model (plug an EPICBackend for neural scoring).",
+        ),
+    ),
+    "krogh_thiele_tme": MethodProvenance(
+        method_id="krogh_thiele_tme",
+        named_method="Krogh/Thiele Binding-Site-Barrier Penetration & Spatial TME Graph",
+        citation="Thurber, Schmidt & Wittrup (2008) Adv. Drug Deliv. Rev. 60:1421; Fisher (1937) / KPP",
+        fidelity="approximate",
+        validation_scope="retrospective_held_out",
+        known_approximations=(
+            "Steady-state Krogh cylinder binding-site-barrier penetration depth R_pen = sqrt(2*D_eff*C_wall/(k_e*Ag)) "
+            "assuming homogeneous interstitial diffusivity D_eff and uniform perivascular capillary void fraction.",
+        ),
+        reference_anchors=(
+            "IgG ~100 um perivascular halo vs miniprotein >200 um tumor penetration at ~200 nM antigen (Thurber & Wittrup 2008)",
+        ),
+    ),
+    "cellgemma_expression_decoder": MethodProvenance(
+        method_id="cellgemma_expression_decoder",
+        named_method="Two-Stage CellGemma + Fitted ExpressionDecoder (Linear / MLP / Per-Gene BMA RKHS)",
+        citation="Google DeepMind CellGemma (google/cellgemma-e4b); Shen & Louis (1998) JRSS-B Constrained Bayes",
+        fidelity="approximate",
+        validation_scope="retrospective_held_out",
+        known_approximations=(
+            "Continuous LFC/TPM predictions require an explicitly fitted or loaded Stage-2 ExpressionDecoder "
+            "(linear/MLP/BMA-RKHS weights) calibrated on perturbation transcriptomics.",
+        ),
+    ),
+    "cellgemma_rank_ordinal": MethodProvenance(
+        method_id="cellgemma_rank_ordinal",
+        named_method="Stage-1 CellGemma Ranked Residual Token Ordinal Proxy (No Stage-2 Decoder Attached)",
+        citation="Google DeepMind CellGemma Stage-1 autoregressive residual tokens",
+        fidelity="rank_ordinal",
+        validation_scope="unvalidated",
+        known_approximations=(
+            "Converts discrete Stage-1 +GENE/-GENE token rank into bounded [-1, +1] ordinal scores without a "
+            "Stage-2 ExpressionDecoder; magnitudes are NOT continuous log2 fold-changes.",
+        ),
+    ),
+    "cellgemma_mechanistic_ppi": MethodProvenance(
+        method_id="cellgemma_mechanistic_ppi",
+        named_method="Cell-State-Gated 3-Hop Signed Regulatory & PPI Graph Propagator",
+        citation="Literature-curated MAPK/MITF/GPNMB, IFNG/JAK-STAT, EGFR/MET/AXL bypass circuits",
+        fidelity="inspired_by",
+        validation_scope="synthetic_decoys_only",
+        known_approximations=(
+            "Zero-dependency deterministic regulatory-graph prior over ~65 curated oncology/immune genes; "
+            "useful for rapid mechanistic hypothesis screening when google/cellgemma-e4b weights are absent.",
+        ),
+    ),
+    "preregistered_fgl_eprocess": MethodProvenance(
+        method_id="preregistered_fgl_eprocess",
+        named_method="Predictable One-Sided Self-Normalized / Bounded-Betting Paired E-Process",
+        citation="Howard, Ramdas, McAuliffe & Sekhon (2021) Ann. Stat. 49:1055; Waudby-Smith & Ramdas (2024) JRSS-B",
+        fidelity="faithful",
+        validation_scope="retrospective_held_out",
+        known_approximations=(
+            "Uses strictly predictable F_{i-1}-measurable betting weights on canonically ordered paired differences "
+            "with one-sided negative-tail variance control so heavy positive wins cannot collapse the e-value.",
+        ),
+        reference_anchors=(
+            "Exact supermartingale validity E[M_n] <= 1 under H0: E[d_i] <= 0 with Ville P(exists n: M_n >= 1/alpha) <= alpha",
+        ),
+    ),
+}
+
+
+def get_method_provenance(method_id: str) -> MethodProvenance:
+    """Look up a registered Demotic ``MethodProvenance`` entry (fails loud on unknown IDs)."""
+    if method_id not in METHOD_PROVENANCE_REGISTRY:
+        raise KeyError(
+            f"Unknown method_id {method_id!r}; registered methods: {sorted(METHOD_PROVENANCE_REGISTRY)}."
+        )
+    return METHOD_PROVENANCE_REGISTRY[method_id]
+
+
+@dataclass(frozen=True)
+class SelfProvenanceAuditReport:
+    """Self-audit report verifying that Demotic's own methods obey its Glass-Box epistemic rules."""
+
+    all_passed: bool
+    n_methods: int
+    by_fidelity: dict[str, int]
+    violations: tuple[str, ...]
+    methods: tuple[MethodProvenance, ...]
+    summary: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "all_passed": self.all_passed,
+            "n_methods": self.n_methods,
+            "by_fidelity": dict(self.by_fidelity),
+            "violations": list(self.violations),
+            "methods": [m.to_dict() for m in self.methods],
+            "summary": self.summary,
+        }
+
+
+def audit_demotic_self_provenance() -> SelfProvenanceAuditReport:
+    """Audit Demotic's own ``METHOD_PROVENANCE_REGISTRY`` against its Glass-Box epistemic invariants."""
+    violations: list[str] = []
+    counts: dict[str, int] = {"faithful": 0, "approximate": 0, "inspired_by": 0, "rank_ordinal": 0}
+    items = tuple(METHOD_PROVENANCE_REGISTRY[k] for k in sorted(METHOD_PROVENANCE_REGISTRY))
+    for mp in items:
+        counts[mp.fidelity] = counts.get(mp.fidelity, 0) + 1
+        if mp.fidelity == "faithful":
+            if not mp.reference_anchors:
+                violations.append(f"{mp.method_id}: fidelity='faithful' missing reference_anchors.")
+            if mp.validation_scope not in ("retrospective_held_out", "prospective_wet_lab"):
+                violations.append(
+                    f"{mp.method_id}: fidelity='faithful' requires held-out or wet-lab validation_scope, got {mp.validation_scope!r}."
+                )
+        if mp.fidelity in ("approximate", "inspired_by") and not mp.known_approximations:
+            violations.append(f"{mp.method_id}: fidelity={mp.fidelity!r} missing known_approximations.")
+        if mp.fidelity == "rank_ordinal" and mp.validation_scope != "unvalidated":
+            violations.append(f"{mp.method_id}: rank_ordinal proxy should declare validation_scope='unvalidated'.")
+
+    ok = len(violations) == 0
+    summary = (
+        f"Demotic Self-Provenance Audit {'PASSED' if ok else 'FAILED'}: "
+        f"{len(items)} methods ({counts['faithful']} faithful, {counts['approximate']} approximate, "
+        f"{counts['inspired_by']} inspired_by, {counts['rank_ordinal']} rank_ordinal), {len(violations)} violation(s)."
+    )
+    return SelfProvenanceAuditReport(
+        all_passed=ok,
+        n_methods=len(items),
+        by_fidelity=counts,
+        violations=tuple(violations),
+        methods=items,
+        summary=summary,
+    )

@@ -18,7 +18,7 @@ import math
 import os
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
@@ -26,6 +26,7 @@ import numpy as np
 
 from demotic.analysis.interface import _parse_interface_spec
 from demotic.core.adapters import PredictedComplex
+from demotic.core.evidence import MethodProvenance, get_method_provenance
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance
 from demotic.selectors.selectors import ChainSelector
@@ -185,6 +186,9 @@ class ConfidenceReport:
     asymmetry_gap: float = 0.0
     regime: ConfidenceRegime = "reliable"
     regime_explanation: str = ""
+    method_provenance: MethodProvenance = field(
+        default_factory=lambda: get_method_provenance("interface_confidence_suite")
+    )
     provenance: ProvenanceStamp | None = None
 
     def to_dict(self) -> dict[str, object]:
@@ -221,6 +225,7 @@ class ConfidenceReport:
             "regime_explanation": self.regime_explanation,
             "pae_cutoff": self.pae_cutoff,
             "contact_cutoff": self.contact_cutoff,
+            "method_provenance": self.method_provenance.to_dict(),
             "provenance": self.provenance.to_dict() if self.provenance else None,
         }
 

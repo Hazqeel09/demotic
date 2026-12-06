@@ -45,16 +45,19 @@ a structure-only protein designer or a cell-only foundation model alone:
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
+from pathlib import Path
 from typing import Any, Literal, Protocol, runtime_checkable
 
 import numpy as np
 
 from demotic.analysis.electrostatics import analyze_electrostatics
+from demotic.core.evidence import MethodProvenance, get_method_provenance
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
 from demotic.design.spatial_tme import (
@@ -392,6 +395,10 @@ class DifferentialExpressionShift:
     activated_resistance_pathways: tuple[str, ...]
     antigen_presentation_delta_lfc: float
     summary: str
+    is_continuous_lfc: bool = True
+    method_provenance: MethodProvenance = field(
+        default_factory=lambda: get_method_provenance("cellgemma_mechanistic_ppi")
+    )
     provenance: ProvenanceStamp | None = None
 
     def to_dict(self) -> dict[str, object]:
@@ -400,6 +407,7 @@ class DifferentialExpressionShift:
             "perturbation_class": self.perturbation_class,
             "cell_type": self.cell_type,
             "backend_name": self.backend_name,
+            "is_continuous_lfc": self.is_continuous_lfc,
             "ranked_residual_tokens": list(self.ranked_residual_tokens[:40]),
             "residual_lfc": {k: round(v, 4) for k, v in self.residual_lfc.items()},
             "total_lfc": {k: round(v, 4) for k, v in self.total_lfc.items()},
@@ -408,6 +416,7 @@ class DifferentialExpressionShift:
             "downregulated_genes": [[g, round(v, 4)] for g, v in self.downregulated_genes[:20]],
             "activated_resistance_pathways": list(self.activated_resistance_pathways),
             "antigen_presentation_delta_lfc": round(self.antigen_presentation_delta_lfc, 4),
+            "method_provenance": self.method_provenance.to_dict(),
             "is_prediction": True,
             "not_wet_lab_evidence": True,
             "summary": self.summary,
@@ -455,6 +464,8 @@ def _assemble_shift_report(
     residual_lfc: dict[str, float],
     baseline_mean_shift: Mapping[str, float],
     min_token_abs_lfc: float = 0.15,
+    is_continuous_lfc: bool = True,
+    method_provenance: MethodProvenance | None = None,
 ) -> DifferentialExpressionShift:
     """Build a canonical two-stage ``DifferentialExpressionShift`` from residual LFC values."""
     all_genes = sorted(set(cell.expression_tpm.keys()) | set(residual_lfc.keys()) | set(baseline_mean_shift.keys()))
@@ -512,6 +523,12 @@ def _assemble_shift_report(
         activated_resistance_pathways=tuple(res_paths),
         antigen_presentation_delta_lfc=mhc_delta,
         summary=summary,
+        is_continuous_lfc=is_continuous_lfc,
+        method_provenance=(
+            method_provenance
+            if method_provenance is not None
+            else get_method_provenance("cellgemma_mechanistic_ppi")
+        ),
         provenance=capture_provenance(
             input_sha256=hash_payload(
                 {"cell": cell.to_dict(), "pert": perturbation.to_dict(), "backend": backend_name}
@@ -708,30 +725,339 @@ class MechanisticPathwayVirtualCell:
         }
 
 
+# ---------------------------------------------------------------------------
+# Stage-2 ExpressionDecoders (MLP & Per-Gene BMA RKHS + Constrained Bayes)
+# ---------------------------------------------------------------------------
+
+
+@runtime_checkable
+class ExpressionDecoder(Protocol):
+    """Protocol for Stage-2 continuous gene-expression decoders mapping Stage-1 features to LFCs."""
+
+    @property
+    def gene_names(self) -> tuple[str, ...]: ...
+
+    def decode(self, features: np.ndarray) -> np.ndarray:
+        """Map 1D ``(D,)`` or 2D ``(N, D)`` feature matrix into continuous LFC vector(s) ``(G,)`` / ``(N, G)``."""
+        ...
+
+
+class MLPExpressionDecoder:
+    """Dataset-specific 2-layer GELU/ReLU MLP Stage-2 ExpressionDecoder loadable from ``.npz`` or ``.json``.
+
+    Implements Google DeepMind CellGemma's lightweight Stage-2 ``ExpressionDecoder`` forward pass in
+    pure NumPy (zero PyTorch dependency at inference time).
+    """
+
+    def __init__(
+        self,
+        *,
+        gene_names: Sequence[str],
+        w1: np.ndarray,
+        b1: np.ndarray,
+        w2: np.ndarray,
+        b2: np.ndarray,
+        activation: Literal["gelu", "relu", "tanh"] = "gelu",
+    ) -> None:
+        self._genes = tuple(str(g).strip().upper() for g in gene_names)
+        self.w1 = np.asarray(w1, dtype=np.float64)
+        self.b1 = np.asarray(b1, dtype=np.float64)
+        self.w2 = np.asarray(w2, dtype=np.float64)
+        self.b2 = np.asarray(b2, dtype=np.float64)
+        self.activation = activation
+        if self.w1.ndim != 2 or self.w2.ndim != 2:
+            raise ValueError("w1 and w2 must be 2D matrices.")
+        if self.w1.shape[1] != self.b1.shape[0] or self.w1.shape[1] != self.w2.shape[0]:
+            raise ValueError("Hidden dimension mismatch across w1, b1, w2.")
+        if self.w2.shape[1] != len(self._genes) or self.b2.shape[0] != len(self._genes):
+            raise ValueError("Output dimension of w2/b2 must match len(gene_names).")
+
+    @property
+    def gene_names(self) -> tuple[str, ...]:
+        return self._genes
+
+    def decode(self, features: np.ndarray) -> np.ndarray:
+        x = np.asarray(features, dtype=np.float64)
+        squeeze = x.ndim == 1
+        if squeeze:
+            x = x[None, :]
+        if x.shape[1] != self.w1.shape[0]:
+            raise ValueError(f"Expected feature dim {self.w1.shape[0]}, got {x.shape[1]}.")
+        h = x @ self.w1 + self.b1[None, :]
+        if self.activation == "relu":
+            h = np.maximum(0.0, h)
+        elif self.activation == "tanh":
+            h = np.tanh(h)
+        else:
+            # Exact Gaussian Error Linear Unit (GELU)
+            h = 0.5 * h * (1.0 + np.vectorize(math.erf)(h / math.sqrt(2.0)))
+        out = h @ self.w2 + self.b2[None, :]
+        return out[0] if squeeze else out
+
+    def save(self, path: str | Path) -> Path:
+        p = Path(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        np.savez(
+            p,
+            decoder_kind=np.array("mlp"),
+            activation=np.array(self.activation),
+            gene_names=np.array(self._genes, dtype=str),
+            w1=self.w1,
+            b1=self.b1,
+            w2=self.w2,
+            b2=self.b2,
+        )
+        return p
+
+
+class PerGeneBMARKHSDecoder:
+    """Zero-SGD analytical Stage-2 ExpressionDecoder: Per-Gene BMA RKHS + Shen-Louis (1998) Constrained Bayes.
+
+    Implements closed-form scale-invariant leave-one-out PRESS Bayesian Model Averaging over a
+    logarithmic regularization grid (``linear`` / ``rbf`` / ``laplace`` kernels) plus practice-LOO-gated
+    Shen & Louis (1998, JRSS-B) Constrained-Bayes variance restoration (zero shrinkage inflation on
+    unpredictable genes with LOO R^2 <= 0).
+    """
+
+    def __init__(
+        self,
+        *,
+        kernel: Literal["linear", "rbf", "laplace"] = "linear",
+        bma_tau: float = 0.25,
+        constrained_bayes: bool = True,
+        cb_step: float = 0.25,
+        cb_max_scale: float = 2.0,
+        scale_invariant: bool = True,
+    ) -> None:
+        self.kernel = kernel
+        self.bma_tau = float(bma_tau)
+        self.constrained_bayes = bool(constrained_bayes)
+        self.cb_step = float(cb_step)
+        self.cb_max_scale = float(cb_max_scale)
+        self.scale_invariant = bool(scale_invariant)
+        self._genes: tuple[str, ...] = ()
+        self._x_train: np.ndarray | None = None
+        self._dual_coef: np.ndarray | None = None
+        self._y_mean: np.ndarray | None = None
+        self._cb_factors: np.ndarray | None = None
+        self._gamma: float = 1.0
+        self.loo_r2_per_gene_: np.ndarray | None = None
+
+    @property
+    def gene_names(self) -> tuple[str, ...]:
+        return self._genes
+
+    def _normalize_rows(self, x: np.ndarray) -> np.ndarray:
+        if not self.scale_invariant:
+            return x
+        rms = np.sqrt(np.mean(x * x, axis=1, keepdims=True) + 1e-12)
+        return x / rms
+
+    def _kernel_matrix(self, a: np.ndarray, b: np.ndarray, gamma: float) -> np.ndarray:
+        if self.kernel == "linear":
+            return (a @ b.T) / max(float(a.shape[1]), 1.0)
+        if self.kernel == "rbf":
+            a2 = np.sum(a * a, axis=1, keepdims=True)
+            b2 = np.sum(b * b, axis=1, keepdims=True).T
+            d2 = np.maximum(0.0, a2 + b2 - 2.0 * (a @ b.T))
+            return np.exp(-gamma * d2)
+        # Heavy-tailed Laplace kernel exp(-gamma * ||a - b||_1)
+        d1 = np.sum(np.abs(a[:, None, :] - b[None, :, :]), axis=-1)
+        return np.exp(-gamma * d1)
+
+    def fit(
+        self,
+        x_train: np.ndarray,
+        y_train: np.ndarray,
+        *,
+        gene_names: Sequence[str],
+        lambda_grid: Sequence[float] | None = None,
+    ) -> PerGeneBMARKHSDecoder:
+        """Fit exact closed-form per-gene BMA RKHS dual weights and LOO-gated Constrained-Bayes factors."""
+        x = np.asarray(x_train, dtype=np.float64)
+        y = np.asarray(y_train, dtype=np.float64)
+        if x.ndim != 2 or y.ndim != 2 or x.shape[0] != y.shape[0] or x.shape[0] < 3:
+            raise ValueError("Require 2D x_train (N, D) and y_train (N, G) with matching N >= 3.")
+        if y.shape[1] != len(gene_names):
+            raise ValueError("len(gene_names) must match y_train.shape[1].")
+
+        n, g = y.shape
+        xn = self._normalize_rows(x)
+        y_mean = np.mean(y, axis=0)
+        yc = y - y_mean[None, :]
+
+        # Median-distance heuristic bandwidth for RBF/Laplace kernels
+        if self.kernel == "rbf":
+            d2 = np.maximum(0.0, np.sum(xn * xn, axis=1, keepdims=True) + np.sum(xn * xn, axis=1) - 2.0 * (xn @ xn.T))
+            med = float(np.median(d2[d2 > 1e-12])) if np.any(d2 > 1e-12) else 1.0
+            gamma = 1.0 / max(med, 1e-6)
+        elif self.kernel == "laplace":
+            d1 = np.sum(np.abs(xn[:, None, :] - xn[None, :, :]), axis=-1)
+            med = float(np.median(d1[d1 > 1e-12])) if np.any(d1 > 1e-12) else 1.0
+            gamma = 1.0 / max(med, 1e-6)
+        else:
+            gamma = 1.0
+
+        kmat = self._kernel_matrix(xn, xn, gamma)
+        eigvals, eigvecs = np.linalg.eigh(kmat)
+        eigvals = np.maximum(eigvals, 0.0)
+        qty = eigvecs.T @ yc  # (N, G)
+
+        lams = (
+            np.asarray(lambda_grid, dtype=np.float64)
+            if lambda_grid is not None
+            else np.logspace(-3, 3, 13)
+        )
+        m_grid = len(lams)
+        loo_mse = np.zeros((m_grid, g), dtype=np.float64)
+        alphas_all = np.zeros((m_grid, n, g), dtype=np.float64)
+        loo_preds_all = np.zeros((m_grid, n, g), dtype=np.float64)
+
+        for idx_l, lam in enumerate(lams):
+            inv_s = 1.0 / (eigvals + float(lam))
+            filt = eigvals * inv_s  # eigenvalues of hat matrix H
+            h_diag = np.clip(np.sum((eigvecs * eigvecs) * filt[None, :], axis=1), 0.0, 1.0 - 1e-6)
+            alpha_l = eigvecs @ (inv_s[:, None] * qty)
+            pred_l = eigvecs @ (filt[:, None] * qty)
+            res_l = yc - pred_l
+            loo_err = res_l / (1.0 - h_diag[:, None])
+            loo_mse[idx_l] = np.mean(loo_err * loo_err, axis=0) + 1e-12
+            alphas_all[idx_l] = alpha_l
+            loo_preds_all[idx_l] = yc - loo_err
+
+        # Exact per-gene BMA posterior weights over lambda grid
+        log_lik = -0.5 * float(n) * np.log(loo_mse) / max(self.bma_tau, 1e-3)
+        log_lik -= np.max(log_lik, axis=0, keepdims=True)
+        weights = np.exp(log_lik)
+        weights /= np.sum(weights, axis=0, keepdims=True)  # (M, G)
+
+        dual = np.einsum("mg,mng->ng", weights, alphas_all)
+        loo_pred = np.einsum("mg,mng->ng", weights, loo_preds_all)
+
+        # Practice-LOO R^2 and Shen & Louis (1998) Constrained-Bayes variance restoration
+        var_y = np.var(yc, axis=0) + 1e-12
+        var_err = np.mean((yc - loo_pred) ** 2, axis=0)
+        loo_r2 = 1.0 - var_err / var_y
+        cb_factors = np.ones(g, dtype=np.float64)
+        if self.constrained_bayes:
+            std_y = np.sqrt(var_y)
+            std_p = np.sqrt(np.var(loo_pred, axis=0) + 1e-12)
+            raw_ratio = np.clip(std_y / std_p, 1.0, self.cb_max_scale)
+            gate = np.sqrt(np.maximum(0.0, loo_r2))
+            cb_factors = 1.0 + self.cb_step * gate * (raw_ratio - 1.0)
+            cb_factors = np.where(loo_r2 > 0.0, np.clip(cb_factors, 1.0, self.cb_max_scale), 1.0)
+
+        self._genes = tuple(str(gn).strip().upper() for gn in gene_names)
+        self._x_train = xn
+        self._dual_coef = dual
+        self._y_mean = y_mean
+        self._cb_factors = cb_factors
+        self._gamma = gamma
+        self.loo_r2_per_gene_ = loo_r2
+        return self
+
+    def decode(self, features: np.ndarray) -> np.ndarray:
+        if self._x_train is None or self._dual_coef is None or self._y_mean is None or self._cb_factors is None:
+            raise RuntimeError("PerGeneBMARKHSDecoder must be fitted or loaded before decode().")
+        x = np.asarray(features, dtype=np.float64)
+        squeeze = x.ndim == 1
+        if squeeze:
+            x = x[None, :]
+        xn = self._normalize_rows(x)
+        k_test = self._kernel_matrix(xn, self._x_train, self._gamma)
+        raw = (k_test @ self._dual_coef) * self._cb_factors[None, :] + self._y_mean[None, :]
+        return raw[0] if squeeze else raw
+
+    def save(self, path: str | Path) -> Path:
+        if self._x_train is None or self._dual_coef is None or self._y_mean is None or self._cb_factors is None:
+            raise RuntimeError("Cannot save an unfitted PerGeneBMARKHSDecoder.")
+        p = Path(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        np.savez(
+            p,
+            decoder_kind=np.array("bma_rkhs"),
+            kernel=np.array(self.kernel),
+            scale_invariant=np.array(self.scale_invariant),
+            gamma=np.array(self._gamma, dtype=np.float64),
+            gene_names=np.array(self._genes, dtype=str),
+            x_train=self._x_train,
+            dual_coef=self._dual_coef,
+            y_mean=self._y_mean,
+            cb_factors=self._cb_factors,
+        )
+        return p
+
+
+def load_expression_decoder(path: str | Path) -> ExpressionDecoder:
+    """Load a persisted Stage-2 ``ExpressionDecoder`` (``MLPExpressionDecoder`` or ``PerGeneBMARKHSDecoder``)."""
+    p = Path(path)
+    if not p.is_file():
+        raise FileNotFoundError(f"Stage-2 ExpressionDecoder checkpoint not found: {p}")
+    if p.suffix.lower() == ".json":
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        return MLPExpressionDecoder(
+            gene_names=raw["gene_names"],
+            w1=np.asarray(raw["w1"], dtype=np.float64),
+            b1=np.asarray(raw["b1"], dtype=np.float64),
+            w2=np.asarray(raw["w2"], dtype=np.float64),
+            b2=np.asarray(raw["b2"], dtype=np.float64),
+            activation=raw.get("activation", "gelu"),
+        )
+    data = np.load(p, allow_pickle=False)
+    kind = str(data["decoder_kind"].item()) if "decoder_kind" in data else "mlp"
+    genes = [str(g) for g in data["gene_names"].tolist()]
+    if kind == "bma_rkhs":
+        dec = PerGeneBMARKHSDecoder(
+            kernel=str(data["kernel"].item()),  # type: ignore[arg-type]
+            scale_invariant=bool(data["scale_invariant"].item()),
+        )
+        dec._genes = tuple(genes)
+        dec._gamma = float(data["gamma"].item())
+        dec._x_train = np.asarray(data["x_train"], dtype=np.float64)
+        dec._dual_coef = np.asarray(data["dual_coef"], dtype=np.float64)
+        dec._y_mean = np.asarray(data["y_mean"], dtype=np.float64)
+        dec._cb_factors = np.asarray(data["cb_factors"], dtype=np.float64)
+        return dec
+    return MLPExpressionDecoder(
+        gene_names=genes,
+        w1=np.asarray(data["w1"], dtype=np.float64),
+        b1=np.asarray(data["b1"], dtype=np.float64),
+        w2=np.asarray(data["w2"], dtype=np.float64),
+        b2=np.asarray(data["b2"], dtype=np.float64),
+        activation=str(data["activation"].item()) if "activation" in data else "gelu",  # type: ignore[arg-type]
+    )
+
+
 class HuggingFaceCellGemmaBackend:
     """Production local-GPU/CPU Hugging Face backend for Google DeepMind ``google/cellgemma-e4b``.
 
-    Implements CellGemma's two-stage architecture:
+    Implements CellGemma's two-stage architecture honestly:
       - Stage 1: Gemma 4 E4B autoregressive prediction of compact ranked residual tokens (``+GENE`` / ``-GENE``)
         conditioned on the whole-gene ``CellSentence`` and perturbation metadata (SMILES / CRISPR / cytokine / PPI).
-      - Stage 2: Optional dataset-specific ``ExpressionDecoder`` MLP mapping ranked tokens to continuous LFCs,
-        with calibrated rank-decay fallback when no dataset decoder checkpoint is attached.
-
-    Lazy-imports ``transformers`` and ``torch`` only at inference time; fails loud with exact setup
-    instructions if weights or libraries are absent.
+      - Stage 2: When ``decoder_weights_path`` (or an in-memory ``expression_decoder``) is provided, loads and
+        executes the fitted ``MLPExpressionDecoder`` or ``PerGeneBMARKHSDecoder`` to produce continuous LFCs
+        tagged ``fidelity='approximate'``. When NO Stage-2 decoder is attached, returns explicit bounded
+        ``rank_ordinal_residual`` scores in ``[-1, +1]`` tagged ``is_continuous_lfc=False`` and
+        ``fidelity='rank_ordinal'`` (NEVER fabricates continuous log-fold-changes from rank decay!).
     """
 
     def __init__(
         self,
         *,
         model_id: str = "google/cellgemma-e4b",
-        decoder_weights_path: str | None = None,
+        decoder_weights_path: str | Path | None = None,
+        expression_decoder: ExpressionDecoder | None = None,
         device: str = "auto",
         max_new_tokens: int = 256,
         local_files_only: bool = False,
     ) -> None:
         self.model_id = model_id
-        self.decoder_weights_path = decoder_weights_path
+        self.decoder_weights_path = str(decoder_weights_path) if decoder_weights_path is not None else None
+        self._decoder: ExpressionDecoder | None = (
+            expression_decoder
+            if expression_decoder is not None
+            else (load_expression_decoder(decoder_weights_path) if decoder_weights_path is not None else None)
+        )
         self.device = device
         self.max_new_tokens = int(max_new_tokens)
         self.local_files_only = bool(local_files_only)
@@ -740,7 +1066,8 @@ class HuggingFaceCellGemmaBackend:
 
     @property
     def name(self) -> str:
-        return f"cellgemma_hf:{self.model_id}"
+        stage2 = "+stage2_decoder" if self._decoder is not None else "+stage1_rank_ordinal"
+        return f"cellgemma_hf:{self.model_id}{stage2}"
 
     @staticmethod
     def format_prompt(cell: CellSentence, perturbation: PerturbationSpec, *, max_genes: int = 512) -> str:
@@ -772,19 +1099,41 @@ class HuggingFaceCellGemmaBackend:
 
     @staticmethod
     def parse_residual_tokens(raw_text: str) -> dict[str, float]:
-        """Parse Stage-1 ranked ``+GENE`` / ``-GENE`` tokens into calibrated residual LFC estimates."""
+        """Parse Stage-1 ranked ``+GENE`` / ``-GENE`` tokens into bounded ``[-1, +1]`` ordinal rank scores.
+
+        These values represent **rank-ordered directionality only** (NOT continuous biological log2 fold-changes;
+        attach a Stage-2 ``ExpressionDecoder`` via ``decoder_weights_path`` for continuous LFC decoding).
+        """
         matches = re.findall(r"([+-])([A-Za-z0-9][A-Za-z0-9._-]{1,20})", raw_text)
-        residual: dict[str, float] = {}
-        rank = 0
+        unique: list[tuple[str, str]] = []
+        seen: set[str] = set()
         for sign, raw_gene in matches:
             g = raw_gene.upper()
-            if g in residual:
-                continue
-            # Monotonic rank-calibrated continuous LFC decoding (Stage-2 fallback when MLP decoder absent)
-            mag = 2.6 * math.exp(-0.045 * float(rank))
-            residual[g] = mag if sign == "+" else -mag
-            rank += 1
-        return residual
+            if g not in seen:
+                seen.add(g)
+                unique.append((sign, g))
+        n = len(unique)
+        if n == 0:
+            return {}
+        # Honest normalized ordinal rank score in (0, 1] (signed): rank 0 -> +/-1.0, last -> +/-(1/n)
+        return {
+            g: ((n - idx) / float(n)) if sign == "+" else -((n - idx) / float(n))
+            for idx, (sign, g) in enumerate(unique)
+        }
+
+    def decode_stage2_from_tokens(self, raw_text: str) -> tuple[dict[str, float], bool, MethodProvenance]:
+        """Decode Stage-1 token output through an attached Stage-2 ``ExpressionDecoder`` if available."""
+        ordinal = self.parse_residual_tokens(raw_text)
+        if self._decoder is None:
+            return ordinal, False, get_method_provenance("cellgemma_rank_ordinal")
+        feat = np.array([float(ordinal.get(g, 0.0)) for g in self._decoder.gene_names], dtype=np.float64)
+        lfc_vec = self._decoder.decode(feat)
+        res = {
+            g: float(v)
+            for g, v in zip(self._decoder.gene_names, lfc_vec.tolist(), strict=True)
+            if abs(float(v)) > 1e-6
+        }
+        return res, True, get_method_provenance("cellgemma_expression_decoder")
 
     def _ensure_loaded(self) -> None:
         if self._model is not None and self._tokenizer is not None:
@@ -840,7 +1189,7 @@ class HuggingFaceCellGemmaBackend:
             )
         gen_tokens = out_ids[0][inputs["input_ids"].shape[1] :]
         decoded = str(self._tokenizer.decode(gen_tokens, skip_special_tokens=True))
-        residual = self.parse_residual_tokens(decoded)
+        residual, is_cont, mprov = self.decode_stage2_from_tokens(decoded)
         base_shift = (
             dict(DEFAULT_POPULATION_MEAN_SHIFT)
             if baseline_mean_shift is None
@@ -852,6 +1201,8 @@ class HuggingFaceCellGemmaBackend:
             backend_name=self.name,
             residual_lfc=residual,
             baseline_mean_shift=base_shift,
+            is_continuous_lfc=is_cont,
+            method_provenance=mprov,
         )
 
 
@@ -1529,6 +1880,10 @@ class PerturbationBenchmarkReport:
     minimax_certificate: TheoremCertificate
     fidelity_certificate: TheoremCertificate
     summary: str
+    pds_l1: float | None = None
+    pds_cosine: float | None = None
+    global_residual_r2: float | None = None
+    trans_only_excluded: bool = False
     provenance: ProvenanceStamp | None = None
 
     def to_dict(self) -> dict[str, object]:
@@ -1539,6 +1894,10 @@ class PerturbationBenchmarkReport:
             "baseline_mean_pearson_delta": round(self.baseline_mean_pearson_delta, 4),
             "pearson_delta_lift": round(self.pearson_delta_lift, 4),
             "mean_cosine_delta": round(self.mean_cosine_delta, 4),
+            "pds_l1": None if self.pds_l1 is None else round(self.pds_l1, 4),
+            "pds_cosine": None if self.pds_cosine is None else round(self.pds_cosine, 4),
+            "global_residual_r2": None if self.global_residual_r2 is None else round(self.global_residual_r2, 4),
+            "trans_only_excluded": self.trans_only_excluded,
             "topk_sign_accuracy": round(self.topk_sign_accuracy, 4),
             "topk_jaccard": round(self.topk_jaccard, 4),
             "per_perturbation_pearson_delta": {k: round(v, 4) for k, v in self.per_perturbation_pearson_delta.items()},
@@ -1569,6 +1928,209 @@ def _safe_cosine(a: np.ndarray, b: np.ndarray) -> float:
     return c if math.isfinite(c) else 0.0
 
 
+def _pds_from_distance_matrix(dist_mat: np.ndarray) -> float:
+    """Compute exact Virtual Cell Challenge Perturbation Discrimination Score with mid-rank ties."""
+    n = int(dist_mat.shape[0])
+    if n < 2:
+        return 0.5
+    diag = np.diag(dist_mat)[:, None]
+    # Mask self-comparison off diagonal
+    off = ~np.eye(n, dtype=bool)
+    n_less = np.sum((dist_mat < diag - 1e-12) & off, axis=1)
+    n_tie = np.sum((np.abs(dist_mat - diag) <= 1e-12) & off, axis=1)
+    scores = 1.0 - (n_less + 0.5 * n_tie) / float(n - 1)
+    return float(np.mean(scores))
+
+
+def evaluate_perturbation_benchmark_matrix(
+    *,
+    observed_matrix: np.ndarray,
+    predicted_matrix: np.ndarray,
+    perturbation_names: Sequence[str] | None = None,
+    gene_names: Sequence[str] | None = None,
+    population_mean_vector: np.ndarray | None = None,
+    donor_or_cellline_cluster_sizes: Sequence[int] | None = None,
+    top_k: int = 20,
+    exclude_perturbed_gene: bool = False,
+) -> PerturbationBenchmarkReport:
+    """Vectorized NumPy fast-path for genome-wide CellGemma / Virtual Cell Challenge benchmarks.
+
+    Evaluates ``(N_pert, G_genes)`` matrices in <0.2s without Python dict overhead, computing:
+      - Unbiased double-centered LOO **Residual Pearson Delta** & lift over population-average baseline,
+      - **VCC PDS-L1** and **PDS-Cosine** with exact mid-rank tie handling,
+      - **Global Residual R^2**, Top-k DEG sign accuracy & Jaccard,
+      - Optional ``exclude_perturbed_gene=True`` trans-only masking (zeroing self-target gene column),
+      - Lean-4 ``SplitLeakage.lean``, ``FanoLeCam.lean``, and ``ContrastiveInfo.lean`` certificates.
+    """
+    obs_mat = np.asarray(observed_matrix, dtype=np.float64)
+    pred_mat = np.asarray(predicted_matrix, dtype=np.float64)
+    if obs_mat.ndim != 2 or pred_mat.ndim != 2 or obs_mat.shape != pred_mat.shape:
+        raise ValueError(f"observed_matrix {obs_mat.shape} and predicted_matrix {pred_mat.shape} must be equal 2D arrays.")
+    n_p, n_g = obs_mat.shape
+    if n_p < 1 or n_g < 3:
+        raise ValueError(f"Benchmark requires N >= 1 perturbations and G >= 3 genes, got ({n_p}, {n_g}).")
+    if not (np.all(np.isfinite(obs_mat)) and np.all(np.isfinite(pred_mat))):
+        raise ValueError("observed_matrix and predicted_matrix must contain only finite numbers.")
+
+    obs_keys = (
+        [str(k) for k in perturbation_names]
+        if perturbation_names is not None
+        else [f"pert_{i}" for i in range(n_p)]
+    )
+    if len(obs_keys) != n_p:
+        raise ValueError("len(perturbation_names) must match observed_matrix.shape[0].")
+    g_names = (
+        [str(g).strip().upper() for g in gene_names]
+        if gene_names is not None
+        else [f"G{j}" for j in range(n_g)]
+    )
+    if len(g_names) != n_g:
+        raise ValueError("len(gene_names) must match observed_matrix.shape[1].")
+
+    if population_mean_vector is not None:
+        fixed_pop = np.asarray(population_mean_vector, dtype=np.float64)
+        if fixed_pop.shape != (n_g,):
+            raise ValueError(f"population_mean_vector must have shape ({n_g},), got {fixed_pop.shape}.")
+        obs_pop_vecs = np.repeat(fixed_pop[None, :], n_p, axis=0)
+        pred_pop_vecs = obs_pop_vecs
+    elif n_p >= 2:
+        obs_pop_vecs = (np.sum(obs_mat, axis=0, keepdims=True) - obs_mat) / float(n_p - 1)
+        pred_pop_vecs = (np.sum(pred_mat, axis=0, keepdims=True) - pred_mat) / float(n_p - 1)
+    else:
+        obs_pop_vecs = np.zeros_like(obs_mat)
+        pred_pop_vecs = np.zeros_like(pred_mat)
+
+    y_res_mat = obs_mat - obs_pop_vecs
+    p_res_mat = pred_mat - pred_pop_vecs
+
+    # Optional trans-only evaluation: zero out self-target gene column when perturbation name matches gene symbol
+    if exclude_perturbed_gene:
+        g_lookup = {g: j for j, g in enumerate(g_names)}
+        for i, pk in enumerate(obs_keys):
+            target_sym = pk.strip().upper().split("_", 1)[0]
+            j_self = g_lookup.get(pk.strip().upper(), g_lookup.get(target_sym))
+            if j_self is not None:
+                y_res_mat[i, j_self] = 0.0
+                p_res_mat[i, j_self] = 0.0
+
+    # Vectorized per-row Pearson & Cosine over residuals
+    def _row_pearson(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+        ac = a - np.mean(a, axis=1, keepdims=True)
+        bc = b - np.mean(b, axis=1, keepdims=True)
+        num = np.sum(ac * bc, axis=1)
+        den = np.sqrt(np.sum(ac * ac, axis=1) * np.sum(bc * bc, axis=1))
+        return np.where(den > 1e-12, num / np.maximum(den, 1e-12), 0.0)
+
+    def _row_cosine(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+        num = np.sum(a * b, axis=1)
+        den = np.linalg.norm(a, axis=1) * np.linalg.norm(b, axis=1)
+        return np.where(den > 1e-12, num / np.maximum(den, 1e-12), 0.0)
+
+    r_arr = _row_pearson(y_res_mat, p_res_mat)
+    cos_arr = _row_cosine(y_res_mat, p_res_mat)
+    base_arr = _row_pearson(obs_mat, obs_pop_vecs)
+    raw_model_arr = _row_pearson(obs_mat, pred_mat)
+
+    # Global Residual R^2 = 1 - ||Y_res - P_res||_F^2 / ||Y_res||_F^2
+    ss_res = float(np.sum((y_res_mat - p_res_mat) ** 2))
+    ss_tot = float(np.sum(y_res_mat * y_res_mat))
+    global_r2 = (1.0 - ss_res / ss_tot) if ss_tot > 1e-12 else 0.0
+
+    # VCC PDS-L1 and PDS-Cosine (chunked L1 for RAM safety on large N x G)
+    if n_p >= 2:
+        p_norm = np.linalg.norm(p_res_mat, axis=1, keepdims=True)
+        y_norm = np.linalg.norm(y_res_mat, axis=1, keepdims=True)
+        p_unit = np.where(p_norm > 1e-12, p_res_mat / np.maximum(p_norm, 1e-12), 0.0)
+        y_unit = np.where(y_norm > 1e-12, y_res_mat / np.maximum(y_norm, 1e-12), 0.0)
+        cos_dist = 1.0 - np.clip(p_unit @ y_unit.T, -1.0, 1.0)
+        pds_cos = _pds_from_distance_matrix(cos_dist)
+
+        l1_dist = np.empty((n_p, n_p), dtype=np.float64)
+        chunk = 64
+        for s in range(0, n_p, chunk):
+            e = min(n_p, s + chunk)
+            l1_dist[s:e] = np.sum(np.abs(p_res_mat[s:e, None, :] - y_res_mat[None, :, :]), axis=-1)
+        pds_l1 = _pds_from_distance_matrix(l1_dist)
+    else:
+        pds_l1, pds_cos = 0.5, 0.5
+
+    k_eff = min(max(1, int(top_k)), n_g)
+    sign_accs: list[float] = []
+    jaccards: list[float] = []
+    for i in range(n_p):
+        yr = y_res_mat[i]
+        pr = p_res_mat[i]
+        top_true = np.argpartition(-np.abs(yr), k_eff - 1)[:k_eff] if k_eff < n_g else np.arange(n_g)
+        top_pred = np.argpartition(-np.abs(pr), k_eff - 1)[:k_eff] if k_eff < n_g else np.arange(n_g)
+        st, sp = set(top_true.tolist()), set(top_pred.tolist())
+        union = len(st | sp)
+        jaccards.append(len(st & sp) / float(union) if union > 0 else 0.0)
+        sign_accs.append(float(np.mean((yr[top_true] * pr[top_true]) > 0.0)))
+
+    per_r = {pk: float(r_arr[i]) for i, pk in enumerate(obs_keys)}
+    mean_r = float(np.mean(r_arr))
+    mean_base_r = float(np.mean(base_arr))
+    raw_model_r = float(np.mean(raw_model_arr))
+    lift = raw_model_r - mean_base_r
+
+    leak_cert: TheoremCertificate | None = None
+    if donor_or_cellline_cluster_sizes is not None and len(donor_or_cellline_cluster_sizes) > 0:
+        leak_cert = certify_split_leakage([int(c) for c in donor_or_cellline_cluster_sizes])
+
+    r_std = max(float(np.std(r_arr, ddof=1)) if n_p > 1 else 0.25, 0.05)
+    eff = max(abs(mean_r), 1e-4)
+    kappa = 1.0 / max(2.0 * r_std * r_std, 1e-4)
+    minimax_cert = certify_minimax_indistinguishability(
+        effect_delta=round(eff, 5),
+        n_samples=n_p,
+        per_sample_kl_kappa=round(kappa, 4),
+        c0_const=Fraction(1, 2),
+    )
+
+    p_dist_raw = np.mean(np.abs(y_res_mat), axis=0) + 1e-6
+    q_dist_raw = np.mean(np.abs(p_res_mat), axis=0) + 1e-6
+    p_dist = (p_dist_raw / float(np.sum(p_dist_raw))).tolist()
+    q_dist = (q_dist_raw / float(np.sum(q_dist_raw))).tolist()
+    fid_cert = certify_contrastive_and_quantum(dist_p=p_dist, dist_q=q_dist)
+
+    beats = (
+        mean_r > 0.15
+        and lift > 0.0
+        and minimax_cert.verdict == "certified"
+        and (leak_cert is None or leak_cert.verdict == "certified")
+    )
+    summary = (
+        f"CellGemma Perturbation Benchmark (N={n_p} perturbations, G={n_g} genes): "
+        f"Pearson_Delta={mean_r:.4f} (raw={raw_model_r:.4f} vs pop-avg={mean_base_r:.4f}, lift={lift:+.4f}), "
+        f"PDS-L1={pds_l1:.4f}, PDS-Cos={pds_cos:.4f}, Global_R2={global_r2:.4f}, "
+        f"Top-{k_eff} sign_acc={100.0 * float(np.mean(sign_accs)):.1f}%, beats_baseline={beats}."
+    )
+    return PerturbationBenchmarkReport(
+        n_perturbations=n_p,
+        n_genes=n_g,
+        mean_pearson_delta=mean_r,
+        baseline_mean_pearson_delta=mean_base_r,
+        pearson_delta_lift=lift,
+        mean_cosine_delta=float(np.mean(cos_arr)),
+        topk_sign_accuracy=float(np.mean(sign_accs)),
+        topk_jaccard=float(np.mean(jaccards)),
+        per_perturbation_pearson_delta=per_r,
+        beats_population_baseline=beats,
+        split_leakage_certificate=leak_cert,
+        minimax_certificate=minimax_cert,
+        fidelity_certificate=fid_cert,
+        summary=summary,
+        pds_l1=pds_l1,
+        pds_cosine=pds_cos,
+        global_residual_r2=global_r2,
+        trans_only_excluded=bool(exclude_perturbed_gene),
+        provenance=capture_provenance(
+            input_sha256=hash_payload({"n_p": n_p, "n_g": n_g, "trans": bool(exclude_perturbed_gene)}),
+            parameters={"top_k": k_eff, "exclude_perturbed_gene": bool(exclude_perturbed_gene)},
+        ),
+    )
+
+
 def evaluate_perturbation_benchmark(
     *,
     observed_deltas: Mapping[str, Mapping[str, float]],
@@ -1576,14 +2138,9 @@ def evaluate_perturbation_benchmark(
     population_mean_delta: Mapping[str, float] | None = None,
     donor_or_cellline_cluster_sizes: Sequence[int] | None = None,
     top_k: int = 20,
+    exclude_perturbed_gene: bool = False,
 ) -> PerturbationBenchmarkReport:
-    """Evaluate perturbation predictions using CellGemma's Pearson-Delta benchmark vs population-average baseline.
-
-    Subtracts ``population_mean_delta`` (or the empirical leave-one-out / cohort mean across perturbations
-    if omitted) to measure true treatment-specific residual generalization, then certifies split leakage
-    (``SplitLeakage.lean``), statistical distinguishability (``FanoLeCam.lean``), and DEG distribution
-    fidelity (``ContrastiveInfo.lean`` / ``QuantumBounds.lean``).
-    """
+    """Evaluate dict-of-dicts perturbation predictions (delegates to vectorized ``evaluate_perturbation_benchmark_matrix``)."""
     if not observed_deltas or not predicted_deltas:
         raise ValueError("observed_deltas and predicted_deltas must be non-empty.")
     obs_keys = sorted(observed_deltas.keys())
@@ -1599,112 +2156,26 @@ def evaluate_perturbation_benchmark(
     obs_mat = np.zeros((n_p, len(genes)), dtype=np.float64)
     pred_mat = np.zeros((n_p, len(genes)), dtype=np.float64)
     g_idx = {g: i for i, g in enumerate(genes)}
-
     for r_i, pk in enumerate(obs_keys):
         for g, v in observed_deltas[pk].items():
             obs_mat[r_i, g_idx[g.upper()]] = float(v)
         for g, v in predicted_deltas[pk].items():
             pred_mat[r_i, g_idx[g.upper()]] = float(v)
 
-    # Compute unbiased treatment-specific residuals:
-    # - When an independent external population_mean_delta is provided, subtract it from both obs and pred.
-    # - Otherwise, use double-centered leave-one-out means (obs_loo for obs, pred_loo for pred) when N >= 2
-    #   so constant / population-average-only predictors incur ZERO spurious +1/sqrt(N) LOO-sharing bias!
-    if population_mean_delta is not None:
-        fixed_pop = np.array([float(population_mean_delta.get(g, 0.0)) for g in genes], dtype=np.float64)
-        obs_pop_vecs = np.repeat(fixed_pop[None, :], n_p, axis=0)
-        pred_pop_vecs = obs_pop_vecs
-    elif n_p >= 2:
-        obs_pop_vecs = (np.sum(obs_mat, axis=0, keepdims=True) - obs_mat) / float(n_p - 1)
-        pred_pop_vecs = (np.sum(pred_mat, axis=0, keepdims=True) - pred_mat) / float(n_p - 1)
-    else:
-        obs_pop_vecs = np.zeros_like(obs_mat)
-        pred_pop_vecs = np.zeros_like(pred_mat)
-
-    k_eff = min(max(1, int(top_k)), len(genes))
-    per_r: dict[str, float] = {}
-    base_rs: list[float] = []
-    cos_vals: list[float] = []
-    sign_accs: list[float] = []
-    jaccards: list[float] = []
-
-    for i, pk in enumerate(obs_keys):
-        # Treatment-specific residuals relative to unbiased baseline (CellGemma Pearson Delta!)
-        y_res = obs_mat[i] - obs_pop_vecs[i]
-        p_res = pred_mat[i] - pred_pop_vecs[i]
-        per_r[pk] = _safe_pearson(y_res, p_res)
-        # Compare raw observed delta against unbiased population-average baseline
-        base_rs.append(_safe_pearson(obs_mat[i], obs_pop_vecs[i]) if float(np.std(obs_pop_vecs[i])) > 1e-12 else 0.0)
-        cos_vals.append(_safe_cosine(y_res, p_res))
-
-        top_true = set(np.argsort(-np.abs(y_res))[:k_eff].tolist())
-        top_pred = set(np.argsort(-np.abs(p_res))[:k_eff].tolist())
-        union = len(top_true | top_pred)
-        jaccards.append(len(top_true & top_pred) / float(union) if union > 0 else 0.0)
-        sign_hits = sum(1 for j in top_true if (y_res[j] * p_res[j]) > 0.0)
-        sign_accs.append(sign_hits / float(len(top_true)))
-
-    r_arr = np.array([per_r[k] for k in obs_keys], dtype=np.float64)
-    mean_r = float(np.mean(r_arr))
-    mean_base_r = float(np.mean(base_rs))
-    # Compare model's raw Pearson vs population-average baseline on raw deltas too, while primary metric is residual Pearson Delta
-    raw_model_r = float(np.mean([_safe_pearson(obs_mat[i], pred_mat[i]) for i in range(n_p)]))
-    lift = raw_model_r - mean_base_r
-
-    # Lean-4 SplitLeakage.lean audit when donor/cell-line cluster sizes are provided
-    leak_cert: TheoremCertificate | None = None
-    if donor_or_cellline_cluster_sizes is not None and len(donor_or_cellline_cluster_sizes) > 0:
-        leak_cert = certify_split_leakage([int(c) for c in donor_or_cellline_cluster_sizes])
-
-    # Lean-4 FanoLeCam.lean minimax distinguishability of Pearson Delta lift over 0
-    r_std = max(float(np.std(r_arr, ddof=1)) if n_p > 1 else 0.25, 0.05)
-    eff = max(abs(mean_r), 1e-4)
-    kappa = 1.0 / max(2.0 * r_std * r_std, 1e-4)
-    minimax_cert = certify_minimax_indistinguishability(
-        effect_delta=round(eff, 5),
-        n_samples=n_p,
-        per_sample_kl_kappa=round(kappa, 4),
-        c0_const=Fraction(1, 2),
+    pop_vec = (
+        np.array([float(population_mean_delta.get(g, 0.0)) for g in genes], dtype=np.float64)
+        if population_mean_delta is not None
+        else None
     )
-
-    # Lean-4 Fuchs-van de Graaf fidelity sandwich between mean absolute residual DEG distributions
-    p_dist_raw = np.mean(np.abs(obs_mat - obs_pop_vecs), axis=0) + 1e-6
-    q_dist_raw = np.mean(np.abs(pred_mat - pred_pop_vecs), axis=0) + 1e-6
-    p_dist = (p_dist_raw / float(np.sum(p_dist_raw))).tolist()
-    q_dist = (q_dist_raw / float(np.sum(q_dist_raw))).tolist()
-    fid_cert = certify_contrastive_and_quantum(dist_p=p_dist, dist_q=q_dist)
-
-    beats = (
-        mean_r > 0.15
-        and lift > 0.0
-        and minimax_cert.verdict == "certified"
-        and (leak_cert is None or leak_cert.verdict == "certified")
-    )
-    summary = (
-        f"CellGemma Perturbation Benchmark (N={n_p} perturbations, G={len(genes)} genes): "
-        f"Pearson_Delta={mean_r:.4f} (raw={raw_model_r:.4f} vs pop-avg={mean_base_r:.4f}, lift={lift:+.4f}), "
-        f"Cosine_Delta={float(np.mean(cos_vals)):.4f}, Top-{k_eff} sign_acc={100.0 * float(np.mean(sign_accs)):.1f}%, "
-        f"beats_baseline={beats}."
-    )
-    return PerturbationBenchmarkReport(
-        n_perturbations=n_p,
-        n_genes=len(genes),
-        mean_pearson_delta=mean_r,
-        baseline_mean_pearson_delta=mean_base_r,
-        pearson_delta_lift=lift,
-        mean_cosine_delta=float(np.mean(cos_vals)),
-        topk_sign_accuracy=float(np.mean(sign_accs)),
-        topk_jaccard=float(np.mean(jaccards)),
-        per_perturbation_pearson_delta=per_r,
-        beats_population_baseline=beats,
-        split_leakage_certificate=leak_cert,
-        minimax_certificate=minimax_cert,
-        fidelity_certificate=fid_cert,
-        summary=summary,
-        provenance=capture_provenance(
-            input_sha256=hash_payload({"n_p": n_p, "n_g": len(genes), "keys": obs_keys}),
-            parameters={"top_k": k_eff},
-        ),
+    return evaluate_perturbation_benchmark_matrix(
+        observed_matrix=obs_mat,
+        predicted_matrix=pred_mat,
+        perturbation_names=obs_keys,
+        gene_names=genes,
+        population_mean_vector=pop_vec,
+        donor_or_cellline_cluster_sizes=donor_or_cellline_cluster_sizes,
+        top_k=top_k,
+        exclude_perturbed_gene=exclude_perturbed_gene,
     )
 
 
@@ -1720,8 +2191,11 @@ __all__ = [
     "CombinatorialScreenCandidate",
     "DifferentialExpressionShift",
     "EditMode",
+    "ExpressionDecoder",
     "HuggingFaceCellGemmaBackend",
+    "MLPExpressionDecoder",
     "MechanisticPathwayVirtualCell",
+    "PerGeneBMARKHSDecoder",
     "PerturbationBenchmarkReport",
     "PerturbationClass",
     "PerturbationSpec",
@@ -1732,5 +2206,7 @@ __all__ = [
     "discover_cellgemma_backend",
     "encode_cell_sentence",
     "evaluate_perturbation_benchmark",
+    "evaluate_perturbation_benchmark_matrix",
+    "load_expression_decoder",
     "screen_combinatorial_perturbations",
 ]

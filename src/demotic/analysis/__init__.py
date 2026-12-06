@@ -89,6 +89,7 @@ from .surface import (
     compute_packstat,
     compute_sasa,
     compute_shape_complementarity,
+    compute_void_packing_score,
     packstat_batch,
     shape_complementarity_batch,
 )
@@ -155,6 +156,7 @@ __all__ = [
     "compute_sasa",
     "compute_secondary_structure",
     "compute_shape_complementarity",
+    "compute_void_packing_score",
     "compute_specificity_margin",
     "compute_tm_score",
     "find_buried_unsatisfied_hbonds",

@@ -19,10 +19,11 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
+from demotic.core.evidence import MethodProvenance, get_method_provenance
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_pose
 from demotic.core.utils import parse_interface_spec, residue_charge_at_ph
@@ -103,6 +104,12 @@ class ElectrostaticsReport:
     top_repulsive_pairs: tuple[ElectrostaticInteractionPair, ...]
     debye_certificate: TheoremCertificate
     summary: str
+    manning_xi: float | None = None
+    manning_condensed_fraction: float | None = None
+    manning_effective_charge_fraction: float | None = None
+    method_provenance: MethodProvenance = field(
+        default_factory=lambda: get_method_provenance("screened_debye_huckel_thole")
+    )
     provenance: ProvenanceStamp | None = None
 
     def to_dict(self) -> dict[str, object]:
@@ -120,9 +127,17 @@ class ElectrostaticsReport:
             else round(self.interface_screened_coulomb_kcal_mol, 4),
             "thole_polarization_energy_kcal_mol": round(self.thole_polarization_energy_kcal_mol, 4),
             "n_repulsive_hotspots": self.n_repulsive_hotspots,
+            "manning_xi": None if self.manning_xi is None else round(self.manning_xi, 4),
+            "manning_condensed_fraction": None
+            if self.manning_condensed_fraction is None
+            else round(self.manning_condensed_fraction, 4),
+            "manning_effective_charge_fraction": None
+            if self.manning_effective_charge_fraction is None
+            else round(self.manning_effective_charge_fraction, 4),
             "top_stabilizing_pairs": [p.to_dict() for p in self.top_stabilizing_pairs],
             "top_repulsive_pairs": [p.to_dict() for p in self.top_repulsive_pairs],
             "debye_certificate": self.debye_certificate.to_dict(),
+            "method_provenance": self.method_provenance.to_dict(),
             "summary": self.summary,
             "provenance": self.provenance.to_dict() if self.provenance else None,
         }
@@ -135,16 +150,19 @@ def analyze_electrostatics(
     ph: float = 7.4,
     ionic_strength_M: float = 0.15,
     dielectric_eff: float = 16.0,
+    solvent_dielectric: float = 78.5,
     cutoff_A: float = 14.0,
     thole_damping_a: float = 0.39,
     polyelectrolyte_charge_spacing_A: float | None = None,
     top_k: int = 8,
 ) -> ElectrostaticsReport:
-    """Compute Debye-Huckel screened electrostatics and Thole-damped polarization energy for ``pose``."""
+    """Compute solvent-screened Debye-Huckel electrostatics, two-body Thole-damped polarization, and Manning condensation."""
     if ionic_strength_M <= 0.0 or not math.isfinite(ionic_strength_M):
         raise ValueError(f"ionic_strength_M must be > 0, got {ionic_strength_M}.")
     if dielectric_eff <= 0.0 or not math.isfinite(dielectric_eff):
         raise ValueError(f"dielectric_eff must be > 0, got {dielectric_eff}.")
+    if solvent_dielectric <= 0.0 or not math.isfinite(solvent_dielectric):
+        raise ValueError(f"solvent_dielectric must be > 0, got {solvent_dielectric}.")
     if cutoff_A <= 2.0 or not math.isfinite(cutoff_A):
         raise ValueError(f"cutoff_A must be > 2.0 A, got {cutoff_A}.")
 
@@ -155,16 +173,18 @@ def analyze_electrostatics(
         partner_a, partner_b = set(pa), set(pb)
 
     arr = pose.to_atom_array()
-    # Debye screening length scaled by dielectric: lambda_D = 3.04 * sqrt(eps / 78.5) / sqrt(I)
-    debye_const = 3.04 * math.sqrt(float(dielectric_eff) / 78.5)
+    # Counterions live in bulk solvent (eps_w = 78.5 at 298 K -> lambda_D = 3.04 / sqrt(I) A = 7.85 A at 150 mM),
+    # NOT inside the low-dielectric protein interior!
+    debye_const = 3.04 * math.sqrt(float(solvent_dielectric) / 78.5)
     lambda_d = debye_const / math.sqrt(float(ionic_strength_M))
     kappa = 1.0 / lambda_d
 
-    # Locate charged residue centers at specified pH
+    # Locate charged residue centers and their true atomic polarizabilities at specified pH
     site_labels: list[str] = []
     site_chains: list[str] = []
     site_coords: list[np.ndarray] = []
     site_charges: list[float] = []
+    site_alphas: list[float] = []
     net_q = 0.0
 
     for res in pose.residues:
@@ -185,10 +205,13 @@ def analyze_electrostatics(
             atom_idx = np.flatnonzero(mask)
         if atom_idx.size == 0:
             continue
+        idx0 = int(atom_idx[0])
+        elem_j = str(arr.element[idx0]).strip().upper()
         site_labels.append(f"{res.pdb_label}:{res.res_name}")
         site_chains.append(res.chain_id)
-        site_coords.append(arr.coord[int(atom_idx[0])].astype(np.float64))
+        site_coords.append(arr.coord[idx0].astype(np.float64))
         site_charges.append(q)
+        site_alphas.append(float(ATOMIC_POLARIZABILITY_A3.get(elem_j, 1.334)))
 
     n_sites = len(site_coords)
     total_e = 0.0
@@ -241,6 +264,7 @@ def analyze_electrostatics(
             )
             q_pts = np.vstack(site_coords)
             qs = np.array(site_charges, dtype=np.float64)
+            q_alphas = np.array(site_alphas, dtype=np.float64)  # [S]
             # Vectorized chunked field evaluation to keep memory small on large complexes
             e_field = np.zeros_like(h_coords)
             chunk = 512
@@ -252,10 +276,13 @@ def analyze_electrostatics(
                 valid = (r >= 2.2) & (r <= cutoff_A)
                 if not np.any(valid):
                     continue
-                # Thole exponential damping f_e(u) = 1 - (1 + u + 0.5 u^2) exp(-u) with u = a * r / alpha^(1/3)
-                a_site = h_alphas[start : start + chunk, None]
-                u = float(thole_damping_a) * (r / np.cbrt(np.maximum(a_site * 1.2, 1e-6))) ** 3
-                damp = 1.0 - (1.0 + u) * np.exp(-np.minimum(u, 50.0))
+                # True two-body Thole (1981) mutual reduced distance u_ij = r_ij / (alpha_i * alpha_j)^(1/6)
+                # and AMOEBA/Thole field damping f_e(v) = 1 - (1 + v) * exp(-v), v = a * u_ij^3
+                a_i = h_alphas[start : start + chunk, None]  # [M, 1]
+                a_j = q_alphas[None, :]                      # [1, S]
+                alpha_geom = np.sqrt(np.maximum(a_i * a_j, 1e-12))  # (alpha_i * alpha_j)^(1/2)
+                v_thole = float(thole_damping_a) * (r**3) / alpha_geom
+                damp = 1.0 - (1.0 + v_thole) * np.exp(-np.minimum(v_thole, 50.0))
                 # Screened Yukawa field magnitude: q * exp(-kappa*r) * (1 + kappa*r) / r^3 * damp
                 mag = np.where(
                     valid,
@@ -264,10 +291,28 @@ def analyze_electrostatics(
                 )
                 e_field[start : start + chunk] = np.einsum("ms,msd->md", mag, dvec)
             field_sq = np.sum(e_field * e_field, axis=-1)
-            # Local dielectric around induced dipole scales field by 1/eps_eff
+            # First-order isotropic induction energy in uniform dielectric medium eps_eff
             pol_energy = float(
                 -0.5 * (COULOMB_KCAL_A / (float(dielectric_eff) ** 2)) * np.sum(h_alphas * field_sq)
             )
+
+    # Manning (1969) cylindrical polyelectrolyte counterion condensation when charge spacing b is provided
+    manning_xi: float | None = None
+    manning_cond: float | None = None
+    manning_eff: float | None = None
+    if polyelectrolyte_charge_spacing_A is not None:
+        b_sp = float(polyelectrolyte_charge_spacing_A)
+        if b_sp <= 0.0 or not math.isfinite(b_sp):
+            raise ValueError(f"polyelectrolyte_charge_spacing_A must be > 0, got {polyelectrolyte_charge_spacing_A}.")
+        # Bjerrum length in solvent at 298 K: l_B = 7.1 * (78.5 / eps_solvent) A
+        l_bjerrum = 7.1 * (78.5 / float(solvent_dielectric))
+        manning_xi = l_bjerrum / b_sp
+        if manning_xi > 1.0:
+            manning_eff = 1.0 / manning_xi
+            manning_cond = 1.0 - manning_eff
+        else:
+            manning_eff = 1.0
+            manning_cond = 0.0
 
     stab = tuple(sorted([p for p in pairs if p.screened_energy_kcal_mol < 0.0], key=lambda p: p.screened_energy_kcal_mol)[:top_k])
     repul = tuple(sorted([p for p in pairs if p.screened_energy_kcal_mol > 0.0], key=lambda p: -p.screened_energy_kcal_mol)[:top_k])
@@ -285,7 +330,8 @@ def analyze_electrostatics(
         f"Electrostatics `{pose.name}` (pH={ph:.1f}, I={ionic_strength_M:.2f} M, lambda_D={lambda_d:.2f} A): "
         f"net_q={net_q:+.2f}e, E_coulomb={total_e:+.2f} kcal/mol"
         + (f" (interface={iface_e:+.2f})" if iface_e is not None else "")
-        + f", E_pol(Thole)={pol_energy:+.3f} kcal/mol, repulsive_hotspots={n_repul_hot}."
+        + f", E_pol(Thole)={pol_energy:+.3f} kcal/mol, repulsive_hotspots={n_repul_hot}"
+        + (f", Manning xi={manning_xi:.2f} ({100.0 * (manning_cond or 0.0):.0f}% condensed)." if manning_xi is not None else ".")
     )
     return ElectrostaticsReport(
         pose_name=pose.name,
@@ -303,8 +349,17 @@ def analyze_electrostatics(
         top_repulsive_pairs=repul,
         debye_certificate=debye_cert,
         summary=summary,
+        manning_xi=manning_xi,
+        manning_condensed_fraction=manning_cond,
+        manning_effective_charge_fraction=manning_eff,
+        method_provenance=get_method_provenance("screened_debye_huckel_thole"),
         provenance=capture_provenance(
             input_sha256=hash_pose(pose),
-            parameters={"ph": ph, "ionic_strength_M": ionic_strength_M, "dielectric_eff": dielectric_eff},
+            parameters={
+                "ph": ph,
+                "ionic_strength_M": ionic_strength_M,
+                "dielectric_eff": dielectric_eff,
+                "solvent_dielectric": solvent_dielectric,
+            },
         ),
     )

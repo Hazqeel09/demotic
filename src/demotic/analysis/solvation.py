@@ -9,10 +9,11 @@ structure predictors:
    - **Polar & Charged Desolvation Penalty** (unfavorable ``> 0`` when polar N/O or charged
      Asp/Glu/Lys/Arg atoms lose water without full compensation)
    - **Per-Residue Desolvation Hotspots** pinpointing exact residues paying the highest cost.
-2. **3D Grid Interfacial Cavity & Trapped-Water Classifier** (Young et al. 2007 *PNAS* WaterMap):
+2. **3D Grid Interfacial Cavity & Trapped-Water Heuristic Classifier** (inspired by Young et al. 2007 *PNAS*):
    Scans the interface slab on a 3D grid to detect water-sized interfacial voids enclosed by
    BOTH binding partners, clusters contiguous void voxels into discrete ``InterfacialWaterSite``s,
-   and classifies each site as:
+   and classifies each site via fast geometric polar H-bond-contact heuristics (distinct from
+   explicit-MD WaterMap/GIST inhomogeneous solvation thermodynamics; see ``method_provenance``):
    - ``bridging_favorable``: forms H-bond contacts with BOTH partners A and B (structural water bridge)
    - ``polar_satisfied``: >= 2 polar H-bond partners on one side
    - ``frustrated_apolar_cavity``: trapped in a hydrophobic/polar-poor cavity (<= 1 polar contact)
@@ -32,11 +33,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
-import freesasa
 import numpy as np
 from scipy.spatial import cKDTree
 
 from demotic.core.adapters import PredictedComplex
+from demotic.core.evidence import MethodProvenance, get_method_provenance
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_pose
 from demotic.core.utils import parse_interface_spec
@@ -107,6 +108,12 @@ def _pdb_atom_fmt(name: str) -> str:
 
 def _per_heavy_atom_sasa(pose: Pose, probe_radius: float = 1.4) -> tuple[np.ndarray, list[tuple[str, str, str, str, np.ndarray]]]:
     """Return ``(sasa [M], meta[(pdb_label, res_name, atom_name, element, xyz)])`` for heavy atoms."""
+    try:
+        import freesasa
+    except ImportError as exc:
+        raise ImportError(
+            "FreeSASA is required for analyze_interface_solvation(); install `freesasa>=2.2.1`."
+        ) from exc
     freesasa.setVerbosity(freesasa.nowarnings)
     arr = pose.to_atom_array()
     heavy = arr[~np.isin(arr.element, ["H", "D"])]
@@ -193,6 +200,9 @@ class SolvationReport:
     n_frustrated_cavity_waters: int = 0
     total_cavity_volume_A3: float = 0.0
     estimated_water_network_kcal_mol: float = 0.0
+    method_provenance: MethodProvenance = field(
+        default_factory=lambda: get_method_provenance("geometric_cavity_water")
+    )
     provenance: ProvenanceStamp | None = None
 
     def to_dict(self) -> dict[str, object]:
@@ -213,6 +223,7 @@ class SolvationReport:
             "total_cavity_volume_A3": round(self.total_cavity_volume_A3, 2),
             "estimated_water_network_kcal_mol": round(self.estimated_water_network_kcal_mol, 3),
             "water_sites": [w.to_dict() for w in self.water_sites],
+            "method_provenance": self.method_provenance.to_dict(),
             "provenance": self.provenance.to_dict() if self.provenance else None,
         }
 
@@ -446,7 +457,7 @@ def analyze_interface_solvation(
                         pen = -0.25 * min(n_waters_est, 3)
                     else:
                         wclass = "frustrated_apolar_cavity"
-                        pen = +1.85 * min(n_waters_est, 4)  # WaterMap-style frustrated hydrophobic enclosure penalty
+                        pen = +1.85 * min(n_waters_est, 4)  # geometric heuristic penalty for apolar enclosed cavity
                     water_sites.append(
                         InterfacialWaterSite(
                             site_id=site_id,
