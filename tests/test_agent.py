@@ -167,7 +167,7 @@ def test_toolbox_multi_turn_glass_box_agent_workflow(tmp_path: Path) -> None:
     )
     assert r_mut.ok and r_mut.pose_id == "ubq_r42a"
 
-    r_diff = tb.call("explain_diff", {"pose_before": "ubq", "pose_after": "ubq_r42a"})
+    r_diff = tb.call("explain_diff", {"before_pose_id": "ubq", "after_pose_id": "ubq_r42a"})
     assert r_diff.ok
     assert any("A:42" in m for m in r_diff.data["mutated_residues"])
 

@@ -347,8 +347,8 @@ class DiagnosePoseInput(_StrictToolInput):
 
 
 class ExplainDiffInput(_StrictToolInput):
-    pose_before: str = Field(description="Baseline pose handle.")
-    pose_after: str = Field(description="Modified pose handle.")
+    before_pose_id: str = Field(description="Baseline pose handle in workspace.")
+    after_pose_id: str = Field(description="Modified pose handle in workspace.")
 
 
 class RepairPoseInput(_StrictToolInput):
@@ -1862,11 +1862,17 @@ class CheckSiteClearanceInput(_StrictToolInput):
     )
     site_residues: list[str] = Field(
         default_factory=list,
-        description="Optional target site/epitope residue labels/ranges (default: all target chains).",
+        description=(
+            "Optional target site/epitope residue labels/ranges in 'Chain:ResNum' format "
+            "(e.g. ['A:30', 'A:35-42']; default: all target chains)."
+        ),
     )
     forbidden_residues: list[str] = Field(
         default_factory=list,
-        description="Optional forbidden/protected residue labels/ranges to check for heavy-atom contacts.",
+        description=(
+            "Optional forbidden/protected residue labels/ranges in 'Chain:ResNum' format "
+            "(e.g. ['A:57', 'A:102']) to check for heavy-atom contacts."
+        ),
     )
     vdw_tolerance_A: float = Field(
         default=0.40,
@@ -2718,6 +2724,23 @@ def _resolve_interface_or_chains(
     return eff_t, eff_b
 
 
+_SINGLE_POSE_HANDLE_FIELDS: tuple[str, ...] = (
+    "before_pose_id",
+    "after_pose_id",
+    "reference_pose_id",
+    "query_pose_id",
+    "target_pose_id",
+    "complex_pose_id",
+    "unbound_pose_id",
+)
+_PLURAL_POSE_HANDLE_FIELDS: tuple[str, ...] = (
+    "pose_ids",
+    "control_pose_ids",
+    "decoy_pose_ids",
+    "candidate_pose_ids",
+)
+
+
 def _infer_tool_preconditions(name: str, model: type[BaseModel]) -> tuple[str, ...]:
     """MS-19: Derive declarative pre-dispatch preconditions from Pydantic schema + tool semantics."""
     fields = set(model.model_fields.keys())
@@ -2728,10 +2751,14 @@ def _infer_tool_preconditions(name: str, model: type[BaseModel]) -> tuple[str, .
         conds.append(
             "pose_id must exist in workspace unless an inline structure source (path/boltz_dir/alphafold_dir) is supplied"
         )
-    if "before_pose_id" in fields or "after_pose_id" in fields:
-        conds.append("both before_pose_id and after_pose_id must exist in workspace")
-    if "pose_ids" in fields:
-        conds.append("every pose_id in pose_ids must exist in workspace")
+    present_single = [f for f in _SINGLE_POSE_HANDLE_FIELDS if f in fields]
+    if present_single:
+        joined = ", ".join(present_single)
+        conds.append(f"every supplied pose handle ({joined}) must exist in workspace")
+    present_plural = [f for f in _PLURAL_POSE_HANDLE_FIELDS if f in fields]
+    if present_plural:
+        joined_p = ", ".join(present_plural)
+        conds.append(f"every pose handle in {joined_p} must exist in workspace")
     if "interface" in fields:
         conds.append(
             "when interface is provided, it must use '<chains_A>_<chains_B>' format with chains present in pose"
@@ -2881,14 +2908,7 @@ class AgentToolbox:
                 recovery_hint="Call `list_poses` to inspect active pose handles, or `load_pose(path=...)` first.",
             )
 
-        for field_name in (
-            "before_pose_id",
-            "after_pose_id",
-            "reference_pose_id",
-            "target_pose_id",
-            "complex_pose_id",
-            "unbound_pose_id",
-        ):
+        for field_name in _SINGLE_POSE_HANDLE_FIELDS:
             pid = getattr(parsed, field_name, None)
             if isinstance(pid, str) and pid and pid not in avail_poses:
                 return ToolResponse(
@@ -2907,27 +2927,33 @@ class AgentToolbox:
                     recovery_hint="Call `load_pose` or `list_poses` to inspect valid pose handles.",
                 )
 
-        # Enforce plural `pose_ids` membership across all multi-pose tools (§4.3)
-        raw_pose_ids = getattr(parsed, "pose_ids", None)
-        if isinstance(raw_pose_ids, list) and raw_pose_ids:
-            missing_ids = [
-                str(pid) for pid in raw_pose_ids if isinstance(pid, str) and pid not in avail_poses
-            ]
-            if missing_ids:
-                return ToolResponse(
-                    ok=False,
-                    tool=spec.name,
-                    summary=f"Precondition failed for `{spec.name}`: pose_ids {missing_ids} not in workspace.",
-                    data={
-                        "error_category": "precondition_violation",
-                        "missing_pose_ids": missing_ids,
-                        "available_pose_ids": avail_poses,
-                        "preconditions": list(spec.preconditions),
-                    },
-                    error_type="PreconditionViolation",
-                    error_message=f"Pose(s) {missing_ids} in `pose_ids` are not loaded in workspace (available: {avail_poses}).",
-                    recovery_hint="Call `load_pose` for each missing structure or `list_poses` to inspect active pose handles.",
-                )
+        # Enforce plural pose-handle membership across all multi-pose tools (lists & label->pose_id dicts)
+        for plural_field in _PLURAL_POSE_HANDLE_FIELDS:
+            raw_plural = getattr(parsed, plural_field, None)
+            if isinstance(raw_plural, list) and raw_plural:
+                handles = [str(pid) for pid in raw_plural if isinstance(pid, str)]
+            elif isinstance(raw_plural, dict) and raw_plural:
+                handles = [str(pid) for pid in raw_plural.values() if isinstance(pid, str)]
+            else:
+                handles = []
+            if handles:
+                missing_ids = [pid for pid in handles if pid not in avail_poses]
+                if missing_ids:
+                    return ToolResponse(
+                        ok=False,
+                        tool=spec.name,
+                        summary=f"Precondition failed for `{spec.name}`: {plural_field} {missing_ids} not in workspace.",
+                        data={
+                            "error_category": "precondition_violation",
+                            "missing_field": plural_field,
+                            "missing_pose_ids": missing_ids,
+                            "available_pose_ids": avail_poses,
+                            "preconditions": list(spec.preconditions),
+                        },
+                        error_type="PreconditionViolation",
+                        error_message=f"Pose(s) {missing_ids} in `{plural_field}` are not loaded in workspace (available: {avail_poses}).",
+                        recovery_hint="Call `load_pose` for each missing structure or `list_poses` to inspect active pose handles.",
+                    )
 
         # Pre-dispatch interface chain membership check when both pose_id and interface are supplied
         iface = getattr(parsed, "interface", None)
@@ -4009,15 +4035,15 @@ class AgentToolbox:
         )
 
     def _handle_explain_diff(self, inp: ExplainDiffInput) -> ToolResponse:
-        p0 = self.workspace.get(inp.pose_before)
-        p1 = self.workspace.get(inp.pose_after)
+        p0 = self.workspace.get(inp.before_pose_id)
+        p1 = self.workspace.get(inp.after_pose_id)
         rep = explain_diff(p0, p1)
         return ToolResponse(
             ok=True,
             tool="explain_diff",
-            pose_id=inp.pose_after,
+            pose_id=inp.after_pose_id,
             summary=(
-                f"Diff `{inp.pose_before}` -> `{inp.pose_after}`: "
+                f"Diff `{inp.before_pose_id}` -> `{inp.after_pose_id}`: "
                 f"dE={rep.delta_total_score:+.2f} REU, clashes={rep.delta_clashes:+d}, "
                 f"H-bonds={rep.n_hbonds_before}->{rep.n_hbonds_after}, "
                 f"mutations={rep.mutated_residues}."
@@ -5003,7 +5029,7 @@ class AgentToolbox:
                 {
                     "step": len(action_plan) + 1,
                     "tool": "explain_diff",
-                    "args": {"pose_before": pid, "pose_after": f"{pid}_repaired"},
+                    "args": {"before_pose_id": pid, "after_pose_id": f"{pid}_repaired"},
                     "why": "Verify causal energy, clash, and H-bond improvements after repair.",
                 }
             )
