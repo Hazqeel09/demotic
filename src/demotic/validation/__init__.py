@@ -73,6 +73,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "MetricTier": ("demotic.validation.metrics_registry", "MetricTier"),
     "MutantPanelItem": ("demotic.validation.decoy_generator", "MutantPanelItem"),
     "MutantPanelKind": ("demotic.validation.decoy_generator", "MutantPanelKind"),
+    "NegativeResultCertificate": ("demotic.validation.exposure_ledger", "NegativeResultCertificate"),
     "NucleicAcidEvalReport": ("demotic.validation.multimodal", "NucleicAcidEvalReport"),
     "OneWayVarianceReport": ("demotic.validation.reproducibility", "OneWayVarianceReport"),
     "PerDecoyKindMetrics": ("demotic.validation.certification", "PerDecoyKindMetrics"),
@@ -107,6 +108,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "ceiling_probe": ("demotic.validation.bench", "ceiling_probe"),
     "certify": ("demotic.validation.certification", "certify"),
     "certify_metric": ("demotic.validation.metrics_registry", "certify_metric"),
+    "certify_negative_result": ("demotic.validation.exposure_ledger", "certify_negative_result"),
     "check_confidence_reference_agreement": ("demotic.validation.reference", "check_confidence_reference_agreement"),
     "check_dockq_reference_agreement": ("demotic.validation.reference", "check_dockq_reference_agreement"),
     "check_geometry_reference_agreement": ("demotic.validation.reference", "check_geometry_reference_agreement"),
@@ -114,6 +116,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "check_stats_reference_agreement": ("demotic.validation.reference", "check_stats_reference_agreement"),
     "compare_descriptors": ("demotic.validation.certification", "compare_descriptors"),
     "compute_variance_components": ("demotic.validation.reproducibility", "compute_variance_components"),
+    "cosign_tree_head": ("demotic.validation.exposure_ledger", "cosign_tree_head"),
     "evaluate_ion_coordination": ("demotic.validation.multimodal", "evaluate_ion_coordination"),
     "evaluate_ligand_posebusters": ("demotic.validation.multimodal", "evaluate_ligand_posebusters"),
     "evaluate_nucleic_acid_structure": ("demotic.validation.multimodal", "evaluate_nucleic_acid_structure"),
@@ -141,6 +144,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "target_z_score": ("demotic.validation.target_calibration", "target_z_score"),
     "verify_merkle_consistency_proof": ("demotic.validation.exposure_ledger", "verify_merkle_consistency_proof"),
     "verify_merkle_inclusion_proof": ("demotic.validation.exposure_ledger", "verify_merkle_inclusion_proof"),
+    "verify_sth_lineage": ("demotic.validation.exposure_ledger", "verify_sth_lineage"),
 }
 
 __all__ = [
@@ -194,6 +198,7 @@ __all__ = [
     "MetricTier",
     "MutantPanelItem",
     "MutantPanelKind",
+    "NegativeResultCertificate",
     "NucleicAcidEvalReport",
     "OneWayVarianceReport",
     "PerDecoyKindMetrics",
@@ -228,6 +233,7 @@ __all__ = [
     "ceiling_probe",
     "certify",
     "certify_metric",
+    "certify_negative_result",
     "check_confidence_reference_agreement",
     "check_dockq_reference_agreement",
     "check_geometry_reference_agreement",
@@ -235,6 +241,7 @@ __all__ = [
     "check_stats_reference_agreement",
     "compare_descriptors",
     "compute_variance_components",
+    "cosign_tree_head",
     "evaluate_ion_coordination",
     "evaluate_ligand_posebusters",
     "evaluate_nucleic_acid_structure",
@@ -262,6 +269,7 @@ __all__ = [
     "target_z_score",
     "verify_merkle_consistency_proof",
     "verify_merkle_inclusion_proof",
+    "verify_sth_lineage",
 ]
 
 

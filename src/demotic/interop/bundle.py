@@ -26,7 +26,7 @@ from demotic.core.crypto import (
 )
 from demotic.core.provenance import ProvenanceStamp, capture_provenance
 from demotic.core.utils import atomic_write_json
-from demotic.theorems import TheoremCertificate
+from demotic.theorems import TheoremCertificate, verify_theorem_certificate_provenance
 
 from .arch import ProteinArchSpec
 from .donors import DonorProvenanceRecord
@@ -181,6 +181,11 @@ def export_proven_claim_bundle(
         )
 
     if theorem_certificates:
+        for cert in theorem_certificates:
+            if not verify_theorem_certificate_provenance(cert):
+                raise ValueError(
+                    f"Refusing to seal tampered TheoremCertificate {cert.theorem_id!r} in proven claim bundle."
+                )
         _write("certificates/lean4_certificates.json", [c.to_dict() for c in theorem_certificates])
     if theorem_recipes:
         _write("recipes/theorem_recipes.json", [r.to_dict() for r in theorem_recipes])
@@ -386,11 +391,14 @@ def verify_proven_claim_bundle(
 
     verified = manifest_ok and not missing and not mismatched and not oracle_failures
     v_status = compute_verification_status(verified, integrity_mode)
-    status_label = (
-        "ATTESTED"
-        if v_status == "attested"
-        else ("INTEGRITY_ONLY (unkeyed SHA-256 — NOT cryptographically attested)" if v_status == "integrity_only" else "FAILED")
-    )
+    if v_status == "attested_asymmetric":
+        status_label = "ATTESTED_ASYMMETRIC (Ed25519 DSSE)"
+    elif v_status == "authenticated_symmetric":
+        status_label = "AUTHENTICATED_SYMMETRIC (shared-secret HMAC — NOT third-party Ed25519)"
+    elif v_status == "integrity_only":
+        status_label = "INTEGRITY_ONLY (unkeyed SHA-256 — NOT cryptographically attested)"
+    else:
+        status_label = "FAILED"
     summary = (
         f"Bundle verification {status_label} ({integrity_mode}): "
         f"manifest_ok={manifest_ok}, checked={len(files_sha)}, "
@@ -407,5 +415,5 @@ def verify_proven_claim_bundle(
         summary=summary,
         integrity_mode=integrity_mode,
         verification_status=v_status,
-        cryptographically_attested=(v_status == "attested"),
+        cryptographically_attested=(v_status == "attested_asymmetric"),
     )

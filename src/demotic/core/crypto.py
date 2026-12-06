@@ -1,9 +1,10 @@
 """Cryptographic integrity, keyed HMAC-SHA256, and RFC 8032 Ed25519 DSSE/in-toto attestation (`demotic.core.crypto`).
 
-Provides three explicit, non-conflated trust modes (``IntegrityMode``) and a tri-state
-``VerificationStatus`` (``"attested"`` / ``"integrity_only"`` / ``"failed"``) so consumers
-and AI agents can never mistake an unkeyed bit-rot checksum for third-party-verifiable
-cryptographic attestation:
+Provides three explicit, non-conflated trust modes (``IntegrityMode``) and a 4-state
+``VerificationStatus`` (``"attested_asymmetric"`` / ``"authenticated_symmetric"`` /
+``"integrity_only"`` / ``"failed"``) so consumers and AI agents never conflate third-party
+verifiable asymmetric Ed25519 signatures with shared-secret symmetric HMAC tags or unkeyed
+bit-rot checksums:
 
 - ``attested_ed25519``: Asymmetric RFC 8032 Ed25519 signature over a Dead Simple Signing
   Envelope (DSSE) wrapping an ``in-toto`` v1 statement with per-artifact-type domain
@@ -14,7 +15,8 @@ cryptographic attestation:
   domain-separated subkeys, verified in constant time via ``hmac.compare_digest``.
 - ``integrity_only_unkeyed_sha256``: Unkeyed SHA-256 content digest. Detects accidental
   bit-rot, NOT forgery by an actor with write access to the artifact directory. Always yields
-  ``verification_status="integrity_only"`` (never ``"attested"``).
+  ``verification_status="integrity_only"`` (never ``"attested_asymmetric"`` or
+  ``"authenticated_symmetric"``).
 """
 
 from __future__ import annotations
@@ -34,7 +36,12 @@ IntegrityMode = Literal[
     "authenticated_hmac_sha256",
     "attested_ed25519",
 ]
-VerificationStatus = Literal["attested", "integrity_only", "failed"]
+VerificationStatus = Literal[
+    "attested_asymmetric",
+    "authenticated_symmetric",
+    "integrity_only",
+    "failed",
+]
 
 SIGNING_KEY_ENV_VAR = "DEMOTIC_SIGNING_KEY"
 ED25519_PRIVATE_KEY_ENV_VAR = "DEMOTIC_ED25519_PRIVATE_KEY"
@@ -443,11 +450,19 @@ def verify_hmac_sha256(
 
 
 def compute_verification_status(checks_ok: bool, integrity_mode: IntegrityMode) -> VerificationStatus:
-    """Derive explicit tri-state verification status: ``attested``, ``integrity_only``, or ``failed``."""
+    """Derive explicit 4-state verification status separating asymmetric Ed25519 from symmetric HMAC.
+
+    - ``attested_asymmetric``: third-party verifiable RFC 8032 Ed25519 DSSE signature (verifier cannot forge).
+    - ``authenticated_symmetric``: shared-secret domain-separated HMAC-SHA256 (origin-authenticated only to keyholders).
+    - ``integrity_only``: unkeyed SHA-256 digest (accidental-corruption detection only).
+    - ``failed``: any cryptographic, hash, or structural check failed.
+    """
     if not checks_ok:
         return "failed"
-    if integrity_mode in ("attested_ed25519", "authenticated_hmac_sha256"):
-        return "attested"
+    if integrity_mode == "attested_ed25519":
+        return "attested_asymmetric"
+    if integrity_mode == "authenticated_hmac_sha256":
+        return "authenticated_symmetric"
     return "integrity_only"
 
 

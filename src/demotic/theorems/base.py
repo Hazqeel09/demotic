@@ -20,7 +20,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from pathlib import Path
@@ -28,9 +28,12 @@ from typing import Any, Literal
 
 import numpy as np
 
+from demotic._version import __version__ as _DEMOTIC_VERSION
+from demotic.core.crypto import sign_dsse_envelope, verify_dsse_envelope
 from demotic.types import MethodFidelity
 
-TheoremVerdict = Literal["certified", "warning", "refused", "impossible", "obstruction"]
+TheoremVerdict = Literal["certified", "warning", "underpowered", "refused", "impossible", "obstruction"]
+THEOREM_CERT_CRYPTO_DOMAIN = "demotic.theorem_certificate.v1"
 
 # Hard-pinned SHA-256 of `lean_manifest.json` bytes (prevents local manifest + proof rewrite forgery)
 LEAN_MANIFEST_SHA256: str = "9a435f43562be4d0f7a6897349cabc2ce14b85b251d5f5f1f1d896f9744a3ea4"
@@ -719,9 +722,18 @@ def _compute_certificate_content_sha256(cert: TheoremCertificate) -> str:
         "actionable_fix": cert.actionable_fix,
         "assumptions": list(cert.assumptions),
         "metrics": cert.metrics,
+        "computation_context": dict(cert.computation_context),
     }
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
+
+
+def _resolve_uv_lock_sha256() -> str | None:
+    """Return SHA-256 of repo `uv.lock` when running from a source checkout, else None."""
+    lock_p = Path(__file__).resolve().parents[3] / "uv.lock"
+    if lock_p.is_file():
+        return hashlib.sha256(lock_p.read_bytes()).hexdigest()
+    return None
 
 
 @dataclass(frozen=True)
@@ -746,6 +758,8 @@ class TheoremCertificate:
     input_is_in_sample: bool = False
     epistemic_status: Literal["formal_bound", "heuristic_input_bound", "in_sample_diagnostic"] = "formal_bound"
     certificate_content_sha256: str = ""
+    computation_context: dict[str, Any] = field(default_factory=dict)
+    dsse_envelope: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
         if isinstance(self.assumptions, str):
@@ -798,6 +812,19 @@ class TheoremCertificate:
         if not self.certificate_content_sha256:
             object.__setattr__(self, "certificate_content_sha256", _compute_certificate_content_sha256(self))
 
+    def verify_integrity(
+        self,
+        *,
+        ed25519_public_key: str | bytes | None = None,
+        require_attested: bool = False,
+    ) -> bool:
+        """Trust-boundary integrity check (called automatically by ``DemoticReport.to_dict()``)."""
+        return verify_theorem_certificate_provenance(
+            self,
+            ed25519_public_key=ed25519_public_key,
+            require_attested=require_attested,
+        )
+
     def to_dict(self) -> dict[str, object]:
         return {
             "theorem_id": self.theorem_id,
@@ -818,18 +845,81 @@ class TheoremCertificate:
             "assumptions": list(self.assumptions),
             "metrics": dict(self.metrics),
             "certificate_content_sha256": self.certificate_content_sha256,
+            "computation_context": dict(self.computation_context),
+            "dsse_envelope": dict(self.dsse_envelope) if self.dsse_envelope is not None else None,
+            "attested_asymmetric": self.dsse_envelope is not None,
         }
 
     def to_markdown(self) -> str:
+        att_tag = "Ed25519-attested" if self.dsse_envelope is not None else "unattested"
         tag = (
-            self.verdict.upper()
+            f"{self.verdict.upper()} · {att_tag}"
             if self.epistemic_status == "formal_bound"
-            else f"{self.verdict.upper()} ({self.epistemic_status})"
+            else f"{self.verdict.upper()} ({self.epistemic_status}, {att_tag})"
         )
         return (
             f"**[{tag}] `{self.theorem_id}`** (`{self.lean_module}`, "
             f"`sha256:{self.lean_sha256[:12]}`): {self.summary} — *Action:* {self.actionable_fix}"
         )
+
+
+def attest_theorem_certificate(
+    cert: TheoremCertificate,
+    *,
+    ed25519_private_key: str | bytes,
+    input_sha256: str = "",
+    metric_id: str = "",
+    seed: int | None = None,
+    extra_context: Mapping[str, Any] | None = None,
+) -> TheoremCertificate:
+    """MS-13 Computation-Bound Attestation: bind ``cert`` to its computation context and sign with Ed25519 DSSE.
+
+    Binds the certificate digest to ``demotic_version``, ``lean_manifest_sha256``, optional
+    ``input_sha256``, ``metric_id``, ``seed``, and ``uv_lock_sha256`` inside an RFC 8032 Ed25519
+    DSSE in-toto v1 envelope so third parties can distinguish genuine attested computations from
+    freshly minted self-consistent dicts.
+    """
+    ctx: dict[str, Any] = {
+        **dict(cert.computation_context),
+        "demotic_version": _DEMOTIC_VERSION,
+        "lean_manifest_sha256": LEAN_MANIFEST_SHA256,
+    }
+    if input_sha256:
+        ctx["input_sha256"] = str(input_sha256)
+    if metric_id:
+        ctx["metric_id"] = str(metric_id)
+    if seed is not None:
+        ctx["seed"] = int(seed)
+    lock_sha = _resolve_uv_lock_sha256()
+    if lock_sha is not None:
+        ctx["uv_lock_sha256"] = lock_sha
+    if extra_context:
+        for k, v in extra_context.items():
+            ctx[str(k)] = v
+
+    rebound = replace(
+        cert,
+        computation_context=ctx,
+        certificate_content_sha256="",
+        dsse_envelope=None,
+    )
+    stmt_bytes = json.dumps(
+        {
+            "theorem_id": rebound.theorem_id,
+            "certificate_content_sha256": rebound.certificate_content_sha256,
+            "lean_sha256": rebound.lean_sha256,
+            "computation_context": rebound.computation_context,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    ).encode("utf-8")
+    env = sign_dsse_envelope(
+        stmt_bytes,
+        private_key=ed25519_private_key,
+        artifact_domain=THEOREM_CERT_CRYPTO_DOMAIN,
+    )
+    return replace(rebound, dsse_envelope=dict(env))
 
 
 def tag_certificate_input_epistemics(
@@ -847,11 +937,21 @@ def tag_certificate_input_epistemics(
         input_is_in_sample=bool(input_is_in_sample),
         assumptions=new_assumptions,
         certificate_content_sha256="",
+        dsse_envelope=None,
     )
 
 
-def verify_theorem_certificate_provenance(cert: TheoremCertificate) -> bool:
-    """Verify manifest pin, live vendored Lean 4.34.1 proof SHA-256/tokens, AND certificate content binding."""
+def verify_theorem_certificate_provenance(
+    cert: TheoremCertificate,
+    *,
+    ed25519_public_key: str | bytes | None = None,
+    require_attested: bool = False,
+) -> bool:
+    """Verify manifest pin, vendored Lean 4.34.1 SHA-256/tokens, content digest, and optional Ed25519 DSSE attestation.
+
+    When ``ed25519_public_key`` is supplied or ``require_attested=True``, rejects any unattested
+    self-minted ``TheoremCertificate`` (closing the self-consistency vs. provenance gap, MS-13).
+    """
     if not _manifest_file_pinned_ok():
         return False
     if cert.theorem_id not in THEOREM_REGISTRY or cert.theorem_id not in LEAN_MANIFEST:
@@ -885,7 +985,32 @@ def verify_theorem_certificate_provenance(cert: TheoremCertificate) -> bool:
         if len(live_hashes) == 1
         else hashlib.sha256("|".join(live_hashes).encode("utf-8")).hexdigest()
     )
-    return live_combined == cert.lean_sha256
+    if live_combined != cert.lean_sha256:
+        return False
+
+    # MS-13: Asymmetric computation-bound attestation check
+    if require_attested or ed25519_public_key is not None:
+        if cert.dsse_envelope is None or ed25519_public_key is None:
+            return False
+        ok, payload, _reason = verify_dsse_envelope(
+            cert.dsse_envelope,
+            public_key=ed25519_public_key,
+            expected_artifact_domain=THEOREM_CERT_CRYPTO_DOMAIN,
+        )
+        if not ok or payload is None:
+            return False
+        try:
+            body = json.loads(payload.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return False
+        if (
+            body.get("theorem_id") != cert.theorem_id
+            or body.get("certificate_content_sha256") != cert.certificate_content_sha256
+            or body.get("lean_sha256") != cert.lean_sha256
+            or body.get("computation_context") != cert.computation_context
+        ):
+            return False
+    return True
 
 
 def verify_all_vendored_lean_proofs() -> dict[str, object]:

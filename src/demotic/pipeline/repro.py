@@ -698,6 +698,6 @@ def verify_reproduction_package(
         hardware_summary=hw,
         integrity_mode=integrity_mode,
         verification_status=v_status,
-        cryptographically_attested=(v_status == "attested"),
+        cryptographically_attested=(v_status == "attested_asymmetric"),
         provenance=prov,
     )

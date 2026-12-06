@@ -52,6 +52,7 @@ from demotic.core.crypto import (
 )
 from demotic.core.provenance import ProvenanceStamp, capture_provenance
 from demotic.core.utils import atomic_write_bytes, atomic_write_json, atomic_write_text
+from demotic.theorems import TheoremCertificate, verify_theorem_certificate_provenance
 
 _SAFE_FIGURE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 
@@ -139,8 +140,29 @@ def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _normalize_for_json_hash(obj: Any) -> Any:
+    """Recursively normalize embedded dataclasses/reports (e.g. TheoremCertificate) for canonical hashing."""
+    if obj is None or isinstance(obj, (bool, int, float, str)):
+        return obj
+    if isinstance(obj, Path):
+        return str(obj)
+    if hasattr(obj, "to_dict") and callable(obj.to_dict):
+        return _normalize_for_json_hash(obj.to_dict())
+    if isinstance(obj, Mapping):
+        return {str(k): _normalize_for_json_hash(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_normalize_for_json_hash(v) for v in obj]
+    return obj
+
+
 def _sha256_json(obj: Any) -> str:
-    txt = json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
+    txt = json.dumps(
+        _normalize_for_json_hash(obj),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    )
     return hashlib.sha256(txt.encode("utf-8")).hexdigest()
 
 
@@ -807,6 +829,21 @@ def _render_svg_and_png(
     return svg_text, img
 
 
+def _verify_embedded_certificates(obj: Any) -> None:
+    """MS-13 trust boundary: reject any tampered TheoremCertificate inside minted figure source data."""
+    if isinstance(obj, TheoremCertificate):
+        if not verify_theorem_certificate_provenance(obj):
+            raise ValueError(
+                f"Refusing to mint figure from tampered TheoremCertificate {obj.theorem_id!r}."
+            )
+    elif isinstance(obj, Mapping):
+        for v in obj.values():
+            _verify_embedded_certificates(v)
+    elif isinstance(obj, (list, tuple)):
+        for v in obj:
+            _verify_embedded_certificates(v)
+
+
 def mint_publication_figure(
     data: Mapping[str, Any],
     output_dir: str | Path,
@@ -825,6 +862,7 @@ def mint_publication_figure(
     """Mint a journal-grade SVG + PNG figure bound to source data & verified claims (Ed25519 DSSE / HMAC-SHA256)."""
     figure_id = _validate_figure_id(figure_id)
     claim_tolerance = _validate_claim_tolerance(claim_tolerance)
+    _verify_embedded_certificates(data)
     if journal_style not in JOURNAL_DIMENSIONS_PX:
         raise ValueError(f"Unknown journal_style {journal_style!r}; valid: {sorted(JOURNAL_DIMENSIONS_PX)}.")
 
@@ -836,7 +874,8 @@ def mint_publication_figure(
 
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
-    source_sha = _sha256_json(dict(data))
+    source_data_json = _normalize_for_json_hash(dict(data))
+    source_sha = _sha256_json(source_data_json)
     w, h = JOURNAL_DIMENSIONS_PX[journal_style]
     meta_stub = json.dumps(
         {"schema": MINTFIG_SCHEMA_VERSION, "figure_id": figure_id, "kind": kind, "source_data_sha256": source_sha},
@@ -887,7 +926,7 @@ def mint_publication_figure(
         "png_sha256": png_sha,
         "source_data_sha256": source_sha,
         "source_artifact_path": str(source_artifact_path) if source_artifact_path is not None else None,
-        "source_data": dict(data),
+        "source_data": source_data_json,
         "plotted_series": {"x": xs, "y": ys, "labels": labels, "bands": bands, "yerr": yerr},
         "caption_claims": claims_map,
         "claim_tolerance": float(claim_tolerance),
@@ -966,6 +1005,7 @@ def seal_publication_figure(
     """Seal an externally rendered figure (e.g. matplotlib SVG/PNG) into a ``*.mint.json`` sidecar."""
     figure_id = _validate_figure_id(figure_id)
     claim_tolerance = _validate_claim_tolerance(claim_tolerance)
+    _verify_embedded_certificates(data)
     if svg_path is None and png_path is None:
         raise ValueError("seal_publication_figure requires at least one of svg_path or png_path.")
 
@@ -986,7 +1026,8 @@ def seal_publication_figure(
 
     svg_sha = _sha256_bytes(svg_p.read_bytes()) if svg_p is not None else ""
     png_sha = _sha256_bytes(png_p.read_bytes()) if png_p is not None else ""
-    source_sha = _sha256_json(dict(data))
+    source_data_json = _normalize_for_json_hash(dict(data))
+    source_sha = _sha256_json(source_data_json)
 
     def _rel_inside(p: Path | None) -> str | None:
         if p is None:
@@ -1012,7 +1053,7 @@ def seal_publication_figure(
         "png_sha256": png_sha,
         "source_data_sha256": source_sha,
         "source_artifact_path": str(source_artifact_path) if source_artifact_path is not None else None,
-        "source_data": dict(data),
+        "source_data": source_data_json,
         "plotted_series": {"x": [], "y": [], "labels": [], "bands": {}},
         "caption_claims": claims_map,
         "claim_tolerance": float(claim_tolerance),
@@ -1179,9 +1220,14 @@ def verify_minted_figure(
 
     verified = len(failures) == 0
     v_status = compute_verification_status(verified, integrity_mode)
-    attested = v_status == "attested"
-    if v_status == "attested":
-        summary = f"Minted figure `{sp.name}` ATTESTED ({integrity_mode}; {len(claims_map)} claims intact)."
+    attested = v_status == "attested_asymmetric"
+    if v_status == "attested_asymmetric":
+        summary = f"Minted figure `{sp.name}` ATTESTED_ASYMMETRIC ({integrity_mode}; {len(claims_map)} claims intact)."
+    elif v_status == "authenticated_symmetric":
+        summary = (
+            f"Minted figure `{sp.name}` AUTHENTICATED_SYMMETRIC ({integrity_mode}; {len(claims_map)} claims intact — "
+            "shared-secret HMAC verified, NOT third-party non-repudiable Ed25519 attestation)."
+        )
     elif v_status == "integrity_only":
         summary = (
             f"Minted figure `{sp.name}` INTEGRITY_ONLY ({integrity_mode}; {len(claims_map)} claims intact — "

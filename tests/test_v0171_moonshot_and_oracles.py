@@ -453,7 +453,7 @@ class TestEpistemicAttestationAndCellGemma:
         )
         pkg_dir = Path(pkg.package_dir)
         ver_ok = dm.verify_reproduction_package(pkg_dir, ed25519_public_key=pub)
-        assert ver_ok.verification_status == "attested" and ver_ok.reproduced is True
+        assert ver_ok.verification_status == "attested_asymmetric" and ver_ok.reproduced is True
         # Inject unrecorded extra file -> MUST fail verification!
         (pkg_dir / "evil.sh").write_text("echo pwn", encoding="utf-8")
         ver_bad = dm.verify_reproduction_package(pkg_dir, ed25519_public_key=pub)
@@ -513,7 +513,7 @@ class TestLean68AndStatisticalMoonshots:
             ledger.record_exposure(panel_name="fresh59", query_id=f"q{i}", observed_delta=0.002 * i)
         sth9 = ledger.signed_tree_head(ed25519_private_key=priv)
         ok_sth, status_sth = sth9.verify_signature(pub)
-        assert ok_sth is True and status_sth == "attested"
+        assert ok_sth is True and status_sth == "attested_asymmetric"
         for idx in range(9):
             assert dm.verify_merkle_inclusion_proof(ledger.inclusion_proof(idx)) is True
         ledger.record_exposure(panel_name="fresh59", query_id="q10", observed_delta=0.02)

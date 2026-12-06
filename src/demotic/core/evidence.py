@@ -1025,13 +1025,24 @@ def declassify[T](
 
 
 def _serialize_report_value(val: Any) -> Any:
-    """Field-complete recursive JSON serializer for ``DemoticReport`` subclasses."""
+    """Field-complete recursive JSON serializer for ``DemoticReport`` subclasses.
+
+    Enforces MS-13 trust-boundary integrity: any embedded ``TheoremCertificate`` (detected via
+    duck-typed ``verify_integrity`` without creating a Layer-1 cycle) is verified live before
+    serialization so mutated or tampered certificates can never silently serialize.
+    """
     if val is None or isinstance(val, (bool, int, str)):
         return val
     if isinstance(val, float):
         return None if not math.isfinite(val) else val
     if isinstance(val, Path):
         return str(val)
+    verify_fn = getattr(val, "verify_integrity", None)
+    if callable(verify_fn) and hasattr(val, "certificate_content_sha256") and not verify_fn():
+        raise ValueError(
+            f"Refusing to serialize tampered TheoremCertificate {getattr(val, 'theorem_id', '?')!r}: "
+            "certificate_content_sha256 or vendored Lean proof provenance check failed."
+        )
     if hasattr(val, "to_dict") and callable(val.to_dict):
         return val.to_dict()
     if dataclasses.is_dataclass(val) and not isinstance(val, type):

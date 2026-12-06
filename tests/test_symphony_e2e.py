@@ -106,7 +106,12 @@ def test_strict_acyclic_layered_dag_and_report_harmony() -> None:
                         _record_edge(rel, pkg, tgt, f"import_module({mod_arg!r})")
             elif isinstance(node, ast.ClassDef) and node.name.endswith("Report"):
                 methods = {n.name for n in node.body if isinstance(n, ast.FunctionDef)}
-                if "to_dict" not in methods:
+                inherits_report_base = any(
+                    (isinstance(b, ast.Name) and b.id == "DemoticReport")
+                    or (isinstance(b, ast.Attribute) and b.attr == "DemoticReport")
+                    for b in node.bases
+                )
+                if "to_dict" not in methods and not inherits_report_base:
                     missing_to_dict.append(f"{rel}:{node.name}")
 
     assert not unmapped, f"Packages missing from canonical demotic.types.PACKAGE_LAYERS: {sorted(unmapped)}"

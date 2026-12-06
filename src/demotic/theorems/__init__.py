@@ -37,6 +37,7 @@ from .base import (
     RationalLike,
     TheoremCertificate,
     TheoremVerdict,
+    attest_theorem_certificate,
     exact_clopper_pearson_upper,
     tag_certificate_input_epistemics,
     to_fraction,
@@ -108,6 +109,7 @@ from .moonshot_v171 import (
     certify_potts_gauge,
     certify_surrogate_paradox_gate,
     e_bh_discoveries,
+    min_detectable_effect_size,
 )
 from .statistics import (
     certify_d_optimal_batch,
@@ -137,6 +139,7 @@ __all__ = [
     "RationalLike",
     "TheoremCertificate",
     "TheoremVerdict",
+    "attest_theorem_certificate",
     "certify_allosteric_coupling",
     "certify_anytime_lockstep",
     "certify_attainability",
@@ -199,6 +202,7 @@ __all__ = [
     "certify_wyman_ph_switch",
     "e_bh_discoveries",
     "exact_clopper_pearson_upper",
+    "min_detectable_effect_size",
     "tag_certificate_input_epistemics",
     "to_fraction",
     "verify_all_vendored_lean_proofs",

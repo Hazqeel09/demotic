@@ -326,14 +326,23 @@ def certify_attainability(
     t_margin_sigma = (crit_t / math.sqrt(n)) if math.isfinite(crit_t) else float("inf")
     eproc_attainable = n >= n_min_eprocess
     power_attainable = achieved_power >= pwr_target
+    mathematically_impossible = (
+        n < 2
+        or achieved_power <= alpha_eff
+        or (bounded_zero_var_min_n is not None and n < bounded_zero_var_min_n)
+    )
 
-    if not eproc_attainable:
+    if mathematically_impossible:
         verdict: TheoremVerdict = "impossible"
-        bound_note = f" (bounded M={m_bound:g} caps per-sample growth at g={g_effective:.4g})" if m_bound is not None else ""
+        bound_note = (
+            f" (bounded M={m_bound:g} zero-variance ceiling requires n>={bounded_zero_var_min_n})"
+            if (m_bound is not None and bounded_zero_var_min_n is not None and n < bounded_zero_var_min_n)
+            else ""
+        )
         summary = (
-            f"ATTAINABILITY IMPOSSIBLE (e-process floor): n={n} < n_min_eprocess={n_min_eprocess} "
-            f"required to cross barrier M/alpha={float(barrier_f):.1f} at delta={delta:.4g}, sigma={sd:.4g}"
-            f"{bound_note}; Student-t power={achieved_power:.3f} (needs n>={n_min_t_power} for {pwr_target:.0%})."
+            f"ATTAINABILITY IMPOSSIBLE: n={n} cannot cross barrier M/alpha={float(barrier_f):.1f} "
+            f"at delta={delta:.4g}, sigma={sd:.4g}{bound_note}; "
+            f"Student-t power={achieved_power:.3f} (needs n>={n_min_t_power} for {pwr_target:.0%})."
         )
         fix = (
             f"Increase sample size to n >= {max(n_min_eprocess, n_min_t_power)}"
@@ -343,14 +352,22 @@ def certify_attainability(
                 else f" (or target a larger effect size; current t-wall at n={n} is {t_margin_sigma:.2f}*sigma)."
             )
         )
-    elif not power_attainable:
-        verdict = "warning"
-        summary = (
-            f"UNDERPOWERED STUDY: n={n} clears e-process expectation floor (n_min={n_min_eprocess}), "
-            f"but exact one-sided Student-t power is {achieved_power:.3f} < target {pwr_target:.2f} "
-            f"(needs n >= {n_min_t_power} at alpha_eff={alpha_eff:.4g})."
+    elif not eproc_attainable or not power_attainable:
+        verdict = "underpowered"
+        route_note = (
+            f"n={n} < n_min_eprocess={n_min_eprocess} (anytime e-process floor)"
+            if not eproc_attainable
+            else f"n={n} clears e-process floor ({n_min_eprocess}) but misses fixed-n target power"
         )
-        fix = f"Expand panel/replicates from n={n} to n >= {n_min_t_power} to achieve >= {pwr_target:.0%} power."
+        summary = (
+            f"UNDERPOWERED STUDY ({route_note}): exact one-sided Student-t power is {achieved_power:.3f} "
+            f"< target {pwr_target:.2f} at alpha_eff={alpha_eff:.4g} "
+            f"(needs n >= {n_min_t_power} for fixed-n {pwr_target:.0%} power; n_min_eprocess={n_min_eprocess})."
+        )
+        fix = (
+            f"Expand panel/replicates from n={n} to n >= {max(n_min_eprocess, n_min_t_power)} "
+            f"(or widen the pre-registered minimum detectable effect size above {t_margin_sigma * sd:.4g})."
+        )
     else:
         verdict = "certified"
         summary = (
@@ -396,8 +413,46 @@ def certify_attainability(
             "achieved_power": round(achieved_power, 6),
             "target_power": pwr_target,
             "attainable": bool(eproc_attainable and power_attainable),
+            "eprocess_attainable": bool(eproc_attainable),
+            "fixed_n_power_attainable": bool(power_attainable),
         },
     )
+
+
+def min_detectable_effect_size(
+    *,
+    sigma: float,
+    n_samples: int,
+    alpha: RationalLike = "0.05",
+    target_power: float = 0.80,
+    n_exposures: int = 1,
+) -> float:
+    """Exact minimum detectable one-sided paired effect size ``delta_min`` achieving ``target_power``.
+
+    Inverts exact non-central Student-t power ``P(T_{n-1}(sqrt(n)*delta/sigma) > t_{1-alpha/M, n-1})``
+    via bisection (zero external dependencies; matches SciPy ``nct`` to <1e-6).
+    """
+    sd = check_finite_float("sigma", sigma, low=0.0, strict_low=True)
+    n = check_int("n_samples", n_samples, low=2)
+    a_f = check_unit_open("alpha", alpha)
+    pwr_target = check_finite_float("target_power", target_power, low=0.0, high=1.0, strict_low=True, strict_high=True)
+    m_exp = check_int("n_exposures", n_exposures, low=1)
+    alpha_eff = float(a_f / Fraction(m_exp, 1))
+    crit_t = _student_t_ppf_upper(alpha_eff, n - 1)
+    lo = 0.0
+    hi = max(1.0, crit_t + 3.0)
+    while _noncentral_t_power(hi, n - 1, crit_t) < pwr_target and hi < 1e4:
+        hi *= 2.0
+    for _ in range(70):
+        mid = 0.5 * (lo + hi)
+        if _noncentral_t_power(mid, n - 1, crit_t) < pwr_target:
+            lo = mid
+        else:
+            hi = mid
+        if hi - lo <= 1e-9 * max(1.0, hi):
+            break
+    ncp_req = 0.5 * (lo + hi)
+    return float(ncp_req * sd / math.sqrt(float(n)))
 
 
 # ---------------------------------------------------------------------------
