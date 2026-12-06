@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import ClassVar, Literal
 
 import numpy as np
@@ -243,7 +243,7 @@ def differentiable_buns_loss(
         p_eye = eye[:, sub_p, :]
         nbr_w = torch.sigmoid((float(burial_cutoff) - p_dists) / 0.8)
         nbr_w = torch.where(p_eye, torch.zeros_like(nbr_w), nbr_w)
-        n_nbrs = torch.sum(nbr_w, dim=-1)
+        n_nbrs = torch.sum(nbr_w, dim=-1, dtype=torch.float64).to(sub_x.dtype)
         burial = torch.sigmoid((n_nbrs - float(burial_n0)) / 4.0)
 
         pp_dists = dists[:, sub_p, :][:, :, sub_p]
@@ -262,8 +262,10 @@ def differentiable_buns_loss(
 
         hb_prob = torch.sigmoid((float(hbond_cutoff) - pp_dists) / 0.35)
         hb_prob = torch.where(pp_excl, torch.zeros_like(hb_prob), hb_prob)
-        unsat = torch.exp(torch.sum(torch.log(torch.clamp(1.0 - hb_prob, min=1e-6)), dim=-1))
-        return torch.sum(burial * unsat, dim=1)
+        unsat = torch.exp(
+            torch.sum(torch.log(torch.clamp(1.0 - hb_prob, min=1e-6)), dim=-1, dtype=torch.float64)
+        ).to(sub_x.dtype)
+        return torch.sum(burial * unsat, dim=1, dtype=torch.float64).to(sub_x.dtype)
 
     if partner_a_mask is not None and partner_b_mask is not None:
         ma = partner_a_mask.to(device=x.device, dtype=torch.bool)
@@ -325,18 +327,25 @@ def differentiable_sap_loss(
 
     nbr_w = torch.sigmoid((float(burial_cutoff) - dists) / 0.8)
     nbr_w = torch.where(eye, torch.zeros_like(nbr_w), nbr_w)
-    exposure = 1.0 - torch.sigmoid((torch.sum(nbr_w, dim=-1) - float(burial_n0)) / 4.0)  # (B, N)
+    exposure = 1.0 - torch.sigmoid(
+        (torch.sum(nbr_w, dim=-1, dtype=torch.float64).to(x.dtype) - float(burial_n0)) / 4.0
+    )  # (B, N)
 
-    # Smooth 5 A patch sum of exposure-weighted hydrophobicity
+    # Smooth 5 A patch sum of exposure-weighted hydrophobicity (float64 accumulation for bit-exact batch determinism)
     patch_w = torch.sigmoid((float(patch_radius) - dists) / 0.6)
     atom_contrib = exposure * hw.unsqueeze(0)  # (B, N)
-    patch_sap = torch.bmm(patch_w, atom_contrib.unsqueeze(-1)).squeeze(-1) / (
-        torch.sum(patch_w, dim=-1) + 1e-6
-    )
+    patch_sap = (
+        torch.sum(patch_w * atom_contrib.unsqueeze(1), dim=-1, dtype=torch.float64)
+        / (torch.sum(patch_w, dim=-1, dtype=torch.float64) + 1e-6)
+    ).to(x.dtype)
     # Subtract the exact softplus(0, beta=6) = ln(2)/6 pedestal and clamp at 0 so hydrophilic
     # atoms (patch_sap <= 0) contribute strictly 0.0 instead of O(N * 0.1155) baseline drift!
     pedestal = math.log(2.0) / 6.0
-    return torch.sum(torch.clamp(F.softplus(patch_sap, beta=6.0) - pedestal, min=0.0), dim=1)
+    return torch.sum(
+        torch.clamp(F.softplus(patch_sap, beta=6.0) - pedestal, min=0.0),
+        dim=1,
+        dtype=torch.float64,
+    ).to(x.dtype)
 
 
 @dataclass(frozen=True)
@@ -351,19 +360,37 @@ class SteeringWeights:
 
 @dataclass(frozen=True)
 class SteeringStepReport(DemoticReport):
-    """Output of a single differentiable physics steering step (compatible with SMC / FK / diffusion)."""
+    """Output of a single differentiable physics steering step (compatible with SMC / FK / diffusion).
+
+    Scalar summary fields (``total_loss``, ``term_losses``, ``fk_log_weight``, ``grad_norm``,
+    ``grad_norm_share_outside_scope``) are always plain Python ``float``s (exact values at
+    ``batch_size == 1``; batch means at ``batch_size > 1``, except ``grad_norm_share_outside_scope``
+    which reports the conservative batch maximum) so ``float(r.total_loss)``, boolean comparisons,
+    and JSON serialization work cleanly without NumPy-2 1-element array errors. Per-item batch
+    vectors live under explicitly plural ``per_item_*`` fields.
+    """
 
     _NON_SERIALIZED_FIELDS: ClassVar[frozenset[str]] = frozenset({"coords_grad"})
 
-    total_loss: np.ndarray  # shape (B,)
-    term_losses: dict[str, np.ndarray]  # name -> shape (B,)
-    fk_log_weight: np.ndarray  # Feynman-Kac / SMC log potential = -beta * total_loss, shape (B,)
-    grad_norm: np.ndarray  # per-batch L2 gradient norm before clipping, shape (B,)
+    total_loss: float
+    term_losses: dict[str, float]
+    fk_log_weight: float
+    grad_norm: float
     coords_grad: torch.Tensor  # clipped dL/d(coords), shape matching input coords
-    smc_certificate: TheoremCertificate | None = None
-    grad_norm_share_outside_scope: np.ndarray | None = (
-        None  # shape (B,), fraction of ||grad||^2 outside declared scope
+    batch_size: int = 1
+    per_item_total_losses: np.ndarray = field(
+        default_factory=lambda: np.zeros(0, dtype=np.float64)
     )
+    per_item_term_losses: dict[str, np.ndarray] = field(default_factory=dict)
+    per_item_fk_log_weights: np.ndarray = field(
+        default_factory=lambda: np.zeros(0, dtype=np.float64)
+    )
+    per_item_grad_norms: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.float64))
+    per_item_out_of_scope_shares: np.ndarray = field(
+        default_factory=lambda: np.zeros(0, dtype=np.float64)
+    )
+    smc_certificate: TheoremCertificate | None = None
+    grad_norm_share_outside_scope: float = 0.0
     out_of_scope_chains: tuple[str, ...] = ()
     gradient_epistemic_label: EpistemicLabel | None = (
         None  # MS-11 Lean-proven lattice_meet of active term labels
@@ -374,12 +401,12 @@ class SteeringStepReport(DemoticReport):
             raise AttributeError(
                 f"SteeringStepReport has no attribute {name!r}; coordinate gradients live in `coords_grad`."
             )
-        raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
+        return super().__getattr__(name)
 
 
 @dataclass(frozen=True)
 class GradientPrecisionReport(DemoticReport):
-    """MS-17 float32-vs-float64 precision audit of a differentiable steering gradient."""
+    """MS-17 float32-vs-float64 precision & batch-determinism audit of a differentiable steering gradient."""
 
     verdict: Literal["certified_descent", "indeterminate_at_this_precision"]
     cosine_similarity: float
@@ -392,6 +419,8 @@ class GradientPrecisionReport(DemoticReport):
     n_atoms: int
     precision_certificate: TheoremCertificate
     summary: str
+    batch_row_max_loss_spread: float = 0.0
+    batch_row_deterministic: bool = True
 
 
 @dataclass(frozen=True)
@@ -767,7 +796,9 @@ class PhysicsSteeringGuide:
         total_np = total.detach().cpu().numpy().astype(np.float64)
         terms_np = {k: v.detach().cpu().numpy().astype(np.float64) for k, v in terms.items()}
         fk_np = -float(beta) * total_np
+        g_norms_np = g_norms.detach().cpu().numpy().astype(np.float64)
         out_grad = grad_clipped.squeeze(0) if was_unbatched else grad_clipped
+        batch_sz = int(total_np.shape[0])
 
         smc_cert: TheoremCertificate | None = None
         if len(fk_np) >= 2 and np.all(np.isfinite(fk_np)):
@@ -777,14 +808,28 @@ class PhysicsSteeringGuide:
                 target_beta=max(0.0, float(beta)),
             )
 
+        scalar_total = float(total_np[0]) if batch_sz == 1 else float(np.mean(total_np))
+        scalar_terms = {
+            k: (float(v[0]) if batch_sz == 1 else float(np.mean(v))) for k, v in terms_np.items()
+        }
+        scalar_fk = float(fk_np[0]) if batch_sz == 1 else float(np.mean(fk_np))
+        scalar_gnorm = float(g_norms_np[0]) if batch_sz == 1 else float(np.mean(g_norms_np))
+        scalar_out_share = float(out_share_np[0]) if batch_sz == 1 else float(np.max(out_share_np))
+
         return SteeringStepReport(
-            total_loss=total_np,
-            term_losses=terms_np,
-            fk_log_weight=fk_np,
-            grad_norm=g_norms.detach().cpu().numpy().astype(np.float64),
+            total_loss=scalar_total,
+            term_losses=scalar_terms,
+            fk_log_weight=scalar_fk,
+            grad_norm=scalar_gnorm,
             coords_grad=out_grad.detach().to(in_device),
+            batch_size=batch_sz,
+            per_item_total_losses=total_np,
+            per_item_term_losses=terms_np,
+            per_item_fk_log_weights=fk_np,
+            per_item_grad_norms=g_norms_np,
+            per_item_out_of_scope_shares=out_share_np,
             smc_certificate=smc_cert,
-            grad_norm_share_outside_scope=out_share_np,
+            grad_norm_share_outside_scope=scalar_out_share,
             out_of_scope_chains=out_chains,
             gradient_epistemic_label=grad_label,
         )
@@ -813,13 +858,9 @@ class PhysicsSteeringGuide:
             max_out_of_scope_grad_share=max_out_of_scope_grad_share,
             enforce_scope_gate=True,
         )
-        init_loss = float(first_step.total_loss[0])
-        init_terms = {k: float(v[0]) for k, v in first_step.term_losses.items()}
-        max_out_share = (
-            float(np.max(first_step.grad_norm_share_outside_scope))
-            if first_step.grad_norm_share_outside_scope is not None
-            else 0.0
-        )
+        init_loss = float(first_step.total_loss)
+        init_terms = {k: float(v) for k, v in first_step.term_losses.items()}
+        max_out_share = float(first_step.grad_norm_share_outside_scope)
 
         cur_step = first_step
         for _ in range(int(n_steps)):
@@ -831,13 +872,10 @@ class PhysicsSteeringGuide:
                 max_out_of_scope_grad_share=max_out_of_scope_grad_share,
                 enforce_scope_gate=True,
             )
-            if cur_step.grad_norm_share_outside_scope is not None:
-                max_out_share = max(
-                    max_out_share, float(np.max(cur_step.grad_norm_share_outside_scope))
-                )
+            max_out_share = max(max_out_share, float(cur_step.grad_norm_share_outside_scope))
 
-        final_loss = float(cur_step.total_loss[0])
-        final_terms = {k: float(v[0]) for k, v in cur_step.term_losses.items()}
+        final_loss = float(cur_step.total_loss)
+        final_terms = {k: float(v) for k, v in cur_step.term_losses.items()}
         x_np = x.detach().cpu().numpy()
         heavy_delta = x_np - orig_heavy
         max_disp = float(np.max(np.linalg.norm(heavy_delta, axis=1))) if len(heavy_delta) else 0.0
@@ -922,19 +960,32 @@ def certify_steering_gradient_precision(
 
     loss32 = float(l32.detach().cpu().item())
     loss64 = float(l64.detach().cpu().item())
+
+    # Batch-row determinism check across 4 identical stacked copies (catches BLAS/SIMD batch drift)
+    with torch.no_grad():
+        x_b4 = x32.detach().repeat(4, 1, 1)
+        l_b4, _, _ = guide._compute_terms(x_b4)
+        l_b4_np = l_b4.detach().cpu().numpy().astype(np.float64)
+        batch_spread = float(np.max(l_b4_np) - np.min(l_b4_np)) if l_b4_np.size else 0.0
+        batch_det = batch_spread <= 1e-6 * max(1.0, abs(loss32))
+
     p_cert = certify_precision_drift(
         unit_roundoff=2.0**-24,
         n_ops=max(64, n_expected),
         max_tolerable_drift=max(1e-3, float(max_relative_l2_diff)),
     )
-    ok = cos_sim >= float(min_cosine_similarity) and rel_l2 <= float(max_relative_l2_diff)
+    ok = (
+        cos_sim >= float(min_cosine_similarity)
+        and rel_l2 <= float(max_relative_l2_diff)
+        and batch_det
+    )
     verdict: Literal["certified_descent", "indeterminate_at_this_precision"] = (
         "certified_descent" if ok else "indeterminate_at_this_precision"
     )
     summary = (
         f"Steering gradient precision [{verdict}]: f32-vs-f64 cos={cos_sim:.6f}, "
-        f"rel_L2={rel_l2:.3e}, max_diff={max_diff:.3e}, sign_agree={100.0 * sign_agree:.2f}% "
-        f"(N={n_expected} heavy atoms)."
+        f"rel_L2={rel_l2:.3e}, max_diff={max_diff:.3e}, sign_agree={100.0 * sign_agree:.2f}%, "
+        f"batch4_spread={batch_spread:.3e} (N={n_expected} heavy atoms)."
     )
     return GradientPrecisionReport(
         verdict=verdict,
@@ -948,4 +999,6 @@ def certify_steering_gradient_precision(
         n_atoms=n_expected,
         precision_certificate=p_cert,
         summary=summary,
+        batch_row_max_loss_spread=batch_spread,
+        batch_row_deterministic=batch_det,
     )

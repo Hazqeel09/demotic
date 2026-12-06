@@ -668,7 +668,7 @@ class TestPhysicsAndAnalysisFixes:
         arr = ptc.to_atom_array()
         heavy_xyz = torch.tensor(arr.coord[~np.isin(arr.element, ["H", "D"])], dtype=torch.float32)
         step = guide.step(heavy_xyz)
-        assert float(step.term_losses["buns"][0]) < 20.0
+        assert float(step.term_losses["buns"]) < 20.0
         assert float(differentiable_sap_loss(heavy_xyz, torch.zeros(heavy_xyz.shape[0]))[0]) == 0.0
 
         el = dm.analyze_electrostatics(ptc, interface="E_I")

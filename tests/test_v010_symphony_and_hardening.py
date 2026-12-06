@@ -333,7 +333,7 @@ class TestPhysicsAndCoreHardening:
         arr = ubq.to_atom_array()
         heavy = arr[~np.isin(arr.element, ["H", "D"])]
         step = guide.step(torch.tensor(heavy.coord, dtype=torch.float32))
-        assert float(step.total_loss[0]) == 0.0 and float(step.grad_norm[0]) == 0.0
+        assert float(step.total_loss) == 0.0 and float(step.grad_norm) == 0.0
 
     def test_solvation_spectator_isolation_and_wyman_ph_additivity_and_kj_kt(self) -> None:
         # 1BRS 6-chain ASU: A_D solvation must match isolated A+D (zero spectator contamination!)

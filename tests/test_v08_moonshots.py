@@ -114,8 +114,11 @@ class TestDifferentiablePhysicsSteering:
         assert step_rep.coords_grad.shape == batch.shape
         assert torch.all(torch.isfinite(step_rep.coords_grad))
         # Clashing trajectory MUST have strictly higher clash loss and strictly lower FK log-weight!
-        assert step_rep.term_losses["clash"][1] > step_rep.term_losses["clash"][0] + 1.0
-        assert step_rep.fk_log_weight[0] > step_rep.fk_log_weight[1]
+        assert (
+            step_rep.per_item_term_losses["clash"][1]
+            > step_rep.per_item_term_losses["clash"][0] + 1.0
+        )
+        assert step_rep.per_item_fk_log_weights[0] > step_rep.per_item_fk_log_weights[1]
 
         # Steer a perturbed sidechain clash directly via guide.steer_pose() -> total loss MUST strictly decrease!
         sabotaged_arr = arr.copy()
