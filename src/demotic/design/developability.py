@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 import numpy as np
-from scipy.spatial import cKDTree
+from scipy.spatial import KDTree
 
 from demotic.analysis.interactions import find_disulfides
 from demotic.analysis.surface import compute_sasa
@@ -245,8 +245,8 @@ def compute_developability(
             heavy_hydro_term[local_i] = frac * BLACK_MOULD_GLY_ZERO.get(rname, 0.0)
             heavy_charge_term[local_i] = frac * res_charge[r_idx]
 
-    # Exact Chennamsetty et al. (2009) atomic SAP at R=5 A and R=10 A via cKDTree
-    tree = cKDTree(heavy_coords)
+    # Exact Chennamsetty et al. (2009) atomic SAP at R=5 A and R=10 A via KDTree
+    tree = KDTree(heavy_coords)
     atom_sap_5 = np.zeros(len(heavy_idx), dtype=np.float64)
     atom_sap_10 = np.zeros(len(heavy_idx), dtype=np.float64)
     atom_pos_10 = np.zeros(len(heavy_idx), dtype=np.float64)

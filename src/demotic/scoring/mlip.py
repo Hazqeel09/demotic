@@ -26,7 +26,7 @@ from typing import Any, Literal, Protocol, runtime_checkable
 
 import numpy as np
 import torch
-from scipy.spatial import cKDTree
+from scipy.spatial import KDTree
 
 from demotic.core.evidence import DemoticReport
 from demotic.core.pose import Pose
@@ -294,7 +294,7 @@ def _pose_exclusion_pairs(pose: Pose) -> set[tuple[int, int]]:
         dtype=np.float64,
     )
     anames = [str(a).strip().upper() for a in arr.atom_name]
-    tree = cKDTree(coords)
+    tree = KDTree(coords)
     # Candidate covalent pairs within 2.55 A (covers S-S ~2.05 A and C-S ~1.82 A)
     cand = tree.query_pairs(r=2.55)
     adj: list[list[int]] = [[] for _ in range(n)]
@@ -462,7 +462,7 @@ class AnalyticalNonbondedBackend:
                 forces_kcal_mol_A=np.zeros((n, 3), dtype=np.float64),
             )
         coords_np = np.asarray(coords_A, dtype=np.float64)
-        tree = cKDTree(coords_np)
+        tree = KDTree(coords_np)
         raw_pairs = tree.query_pairs(r=self.cutoff_A)
         if not raw_pairs:
             return MLIPRawOutput(
@@ -621,7 +621,7 @@ def _infer_pose_formal_charge(pose: Pose, ph: float = 7.4) -> int:
             (str(arr.chain_id[i]).strip() or "A", int(arr.res_id[i]), str(arr.ins_code[i]).strip())
             for i in sg_idxs
         ]
-        for a, b in cKDTree(sg_coords).query_pairs(r=2.6):
+        for a, b in KDTree(sg_coords).query_pairs(r=2.6):
             if sg_keys[a] != sg_keys[b]:
                 disulfide_keys.add(sg_keys[a])
                 disulfide_keys.add(sg_keys[b])
@@ -868,7 +868,7 @@ def audit_conservative_forces(
     frozen_excl: set[tuple[int, int]] | None = None
     if isinstance(backend, AnalyticalNonbondedBackend):
         n_at = len(zs)
-        tree = cKDTree(xyz)
+        tree = KDTree(xyz)
         raw_pairs = tree.query_pairs(r=backend.cutoff_A)
         r_cov = np.array([_COV_R_BY_Z.get(int(z), 0.76) for z in zs], dtype=np.float64)
         adj: list[list[int]] = [[] for _ in range(n_at)]

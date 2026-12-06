@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 import numpy as np
-from scipy.spatial import cKDTree
+from scipy.spatial import KDTree
 
 from demotic.analysis.interactions import find_disulfides, find_hbonds, find_salt_bridges
 from demotic.analysis.metrics import BONDI_VDW_RADII_A
@@ -193,8 +193,8 @@ def probe_interface_counterfactuals(
     if len(xyz_a) == 0 or len(xyz_b) == 0:
         raise ValueError("One interface partner has zero heavy atoms.")
 
-    tree_a = cKDTree(xyz_a)
-    tree_b = cKDTree(xyz_b)
+    tree_a = KDTree(xyz_a)
+    tree_b = KDTree(xyz_b)
     pair_lists = tree_a.query_ball_tree(tree_b, r=float(contact_cutoff_A))
 
     contact_counts: dict[str, int] = {}

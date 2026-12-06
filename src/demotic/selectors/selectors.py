@@ -12,7 +12,7 @@ from collections.abc import Iterable, Sequence
 
 import biotite.structure as struc
 import numpy as np
-from scipy.spatial import cKDTree
+from scipy.spatial import KDTree
 
 from demotic.core.pose import Pose
 from demotic.core.utils import canonicalize_se3_coords
@@ -301,8 +301,8 @@ class InterfaceSelector(ResidueSelector):
         if not np.any(a_atoms) or not np.any(b_atoms):
             return out
 
-        tree_a = cKDTree(coords[a_atoms])
-        tree_b = cKDTree(coords[b_atoms])
+        tree_a = KDTree(coords[a_atoms])
+        tree_b = KDTree(coords[b_atoms])
         pairs = tree_a.query_ball_tree(tree_b, r=self.cutoff)
 
         res_a = atom_res[a_atoms]
@@ -343,8 +343,8 @@ class NeighborhoodSelector(ResidueSelector):
         if not np.any(focus_atoms):
             return out
 
-        tree_focus = cKDTree(coords[focus_atoms])
-        tree_all = cKDTree(coords)
+        tree_focus = KDTree(coords[focus_atoms])
+        tree_all = KDTree(coords)
         hits = tree_focus.query_ball_tree(tree_all, r=self.radius)
         for nbrs in hits:
             if nbrs:
@@ -454,8 +454,8 @@ class EpitopeSelector(ResidueSelector):
         seed_atoms = seed_mask[atom_res]
         if not np.any(seed_atoms):
             return seed_mask
-        tree_seed = cKDTree(coords[seed_atoms])
-        tree_all = cKDTree(coords)
+        tree_seed = KDTree(coords[seed_atoms])
+        tree_all = KDTree(coords)
         hits = tree_seed.query_ball_tree(tree_all, r=self.patch_radius)
         out = seed_mask.copy()
         for nbrs in hits:

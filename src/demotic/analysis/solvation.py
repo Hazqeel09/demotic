@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 import numpy as np
-from scipy.spatial import cKDTree
+from scipy.spatial import KDTree
 
 from demotic.core.adapters import PredictedComplex
 from demotic.core.evidence import (
@@ -283,10 +283,10 @@ class SolvationReport(DemoticReport):
 
 
 def _cluster_void_points(pts: np.ndarray, cluster_cutoff: float) -> list[np.ndarray]:
-    """Connected-component clustering of 3D grid void voxels via cKDTree."""
+    """Connected-component clustering of 3D grid void voxels via KDTree."""
     if len(pts) == 0:
         return []
-    tree = cKDTree(pts)
+    tree = KDTree(pts)
     adj = tree.query_ball_point(pts, r=cluster_cutoff)
     visited = np.zeros(len(pts), dtype=bool)
     clusters: list[np.ndarray] = []
@@ -404,9 +404,9 @@ def analyze_interface_solvation(
     if coords_a_list and coords_b_list and len(all_pts) > 0:
         pts_a = np.asarray(coords_a_list, dtype=np.float64)
         pts_b = np.asarray(coords_b_list, dtype=np.float64)
-        tree_a = cKDTree(pts_a)
-        tree_b = cKDTree(pts_b)
-        tree_all = cKDTree(all_pts)
+        tree_a = KDTree(pts_a)
+        tree_b = KDTree(pts_b)
+        tree_all = KDTree(all_pts)
 
         # Restrict grid strictly to the interface contact slab (atoms within 7.5 A of partner)
         da_to_b, _ = tree_b.query(pts_a, k=1)
@@ -466,8 +466,8 @@ def analyze_interface_solvation(
                     void_pts = void_cand
 
                 clusters = _cluster_void_points(void_pts, cluster_cutoff=step * 1.85)
-                tree_pol_a = cKDTree(np.asarray(polar_a_list)) if polar_a_list else None
-                tree_pol_b = cKDTree(np.asarray(polar_b_list)) if polar_b_list else None
+                tree_pol_a = KDTree(np.asarray(polar_a_list)) if polar_a_list else None
+                tree_pol_b = KDTree(np.asarray(polar_b_list)) if polar_b_list else None
                 voxel_vol = step**3
 
                 site_id = 0

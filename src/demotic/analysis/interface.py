@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import ClassVar, Literal
 
 import numpy as np
 
@@ -502,8 +502,10 @@ class InterfaceEnsembleMetric:
 
 
 @dataclass(frozen=True)
-class EnsembleInterfaceReport:
+class EnsembleInterfaceReport(DemoticReport):
     """Multi-draw interface scoring distribution with median, IQR, and joint convergence rate."""
+
+    _NON_SERIALIZED_FIELDS: ClassVar[frozenset[str]] = frozenset({"draws"})
 
     pose_name: str
     partner_a: tuple[str, ...]
@@ -529,20 +531,14 @@ class EnsembleInterfaceReport:
         return self.joint_convergence_rate
 
     def to_dict(self) -> dict[str, object]:
-        return {
-            "pose_name": self.pose_name,
-            "partner_a": list(self.partner_a),
-            "partner_b": list(self.partner_b),
-            "n_draws": self.n_draws,
-            "joint_convergence_rate": round(self.joint_convergence_rate, 4),
-            "joint_convergence_ci95": [
-                round(self.joint_convergence_ci95[0], 4),
-                round(self.joint_convergence_ci95[1], 4),
-            ],
-            "floors": {k: f"{d} {v}" for k, (d, v) in self.floors.items()},
-            "metrics": {k: m.to_dict() for k, m in self.metrics.items()},
-            "provenance": self.provenance.to_dict() if self.provenance else None,
-        }
+        d = super().to_dict()
+        d["joint_convergence_rate"] = round(self.joint_convergence_rate, 4)
+        d["joint_convergence_ci95"] = [
+            round(self.joint_convergence_ci95[0], 4),
+            round(self.joint_convergence_ci95[1], 4),
+        ]
+        d["floors"] = {k: f"{dir_s} {val}" for k, (dir_s, val) in self.floors.items()}
+        return d
 
     def to_markdown(self) -> str:
         lines = [

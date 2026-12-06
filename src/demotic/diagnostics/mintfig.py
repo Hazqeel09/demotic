@@ -1548,7 +1548,11 @@ def _resolve_metric_unit_for_claim(claim_key: str, matched_path: str) -> tuple[s
     k_low = leaf.lower()
     if k_low in _BOUNDED_SCORE_KEYS or claim_key.lower() in _BOUNDED_SCORE_KEYS:
         return "score", k_low
-    if k_low in _PERCENT_SCORE_KEYS or claim_key.lower() in _PERCENT_SCORE_KEYS or k_low.endswith("_pct"):
+    if (
+        k_low in _PERCENT_SCORE_KEYS
+        or claim_key.lower() in _PERCENT_SCORE_KEYS
+        or k_low.endswith("_pct")
+    ):
         return "percent", k_low
     return None, k_low
 
@@ -1825,7 +1829,7 @@ def audit_manuscript_claims(
 
 
 @dataclass(frozen=True)
-class LeaveOneTargetOutReport:
+class LeaveOneTargetOutReport(DemoticReport):
     """MS-9 Single-target dominance & leave-one-target-out (LOTO) aggregate honesty audit."""
 
     passed: bool
@@ -1840,18 +1844,12 @@ class LeaveOneTargetOutReport:
     summary: str
 
     def to_dict(self) -> dict[str, object]:
-        return {
-            "passed": self.passed,
-            "total_passes": self.total_passes,
-            "total_evaluated": self.total_evaluated,
-            "overall_pass_rate": round(self.overall_pass_rate, 6),
-            "dominant_target": self.dominant_target,
-            "dominant_target_pass_share": round(self.dominant_target_pass_share, 6),
-            "min_loto_pass_rate": round(self.min_loto_pass_rate, 6),
-            "loto_pass_rates": {k: round(v, 6) for k, v in self.loto_pass_rates.items()},
-            "max_single_target_share": self.max_single_target_share,
-            "summary": self.summary,
-        }
+        d = super().to_dict()
+        d["overall_pass_rate"] = round(self.overall_pass_rate, 6)
+        d["dominant_target_pass_share"] = round(self.dominant_target_pass_share, 6)
+        d["min_loto_pass_rate"] = round(self.min_loto_pass_rate, 6)
+        d["loto_pass_rates"] = {k: round(v, 6) for k, v in self.loto_pass_rates.items()}
+        return d
 
 
 def audit_leave_one_target_out(

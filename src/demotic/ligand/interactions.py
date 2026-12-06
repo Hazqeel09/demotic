@@ -17,7 +17,7 @@ from typing import Literal
 
 import networkx as nx
 import numpy as np
-from scipy.spatial import cKDTree
+from scipy.spatial import KDTree
 
 from demotic.analysis.interactions import HydrogenBond, _atom_to_res_index, find_hbonds
 from demotic.core.pose import Pose
@@ -180,7 +180,7 @@ def _detect_ligand_planar_rings(
     if len(lig_heavy_indices) < 5:
         return []
     sub_coords = coords[lig_heavy_indices]
-    tree = cKDTree(sub_coords)
+    tree = KDTree(sub_coords)
     pairs = tree.query_pairs(r=1.85)
 
     g = nx.Graph()
@@ -363,7 +363,7 @@ def profile_ligand_interactions(
             [int(i) for i in prot_heavy if elems[i] in {"O", "N", "S"}], dtype=np.int64
         )
         if len(prot_acc) > 0:
-            acc_tree = cKDTree(coords[prot_acc])
+            acc_tree = KDTree(coords[prot_acc])
             for x_idx in lig_halogens:
                 # Find covalently attached carbon in ligand (closest C within 2.25 A)
                 lig_carbons = [int(c) for c in lig_heavy if elems[c] == "C"]
@@ -413,8 +413,8 @@ def profile_ligand_interactions(
     )
     hydrophobic: list[HydrophobicContact] = []
     if len(lig_c) > 0 and len(prot_c) > 0:
-        tree_lc = cKDTree(coords[lig_c])
-        tree_pc = cKDTree(coords[prot_c])
+        tree_lc = KDTree(coords[lig_c])
+        tree_pc = KDTree(coords[prot_c])
         best_per_res: dict[int, HydrophobicContact] = {}
         for li_local, p_locals in enumerate(tree_lc.query_ball_tree(tree_pc, r=hydrophobic_cutoff)):
             l_idx = int(lig_c[li_local])

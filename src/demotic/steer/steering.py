@@ -29,7 +29,7 @@ from typing import ClassVar, Literal
 import numpy as np
 import torch
 import torch.nn.functional as F
-from scipy.spatial import cKDTree
+from scipy.spatial import KDTree
 
 from demotic.core.evidence import DemoticReport, EpistemicLabel, lattice_meet
 from demotic.core.pose import Pose
@@ -378,9 +378,7 @@ class SteeringStepReport(DemoticReport):
     grad_norm: float
     coords_grad: torch.Tensor  # clipped dL/d(coords), shape matching input coords
     batch_size: int = 1
-    per_item_total_losses: np.ndarray = field(
-        default_factory=lambda: np.zeros(0, dtype=np.float64)
-    )
+    per_item_total_losses: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.float64))
     per_item_term_losses: dict[str, np.ndarray] = field(default_factory=dict)
     per_item_fk_log_weights: np.ndarray = field(
         default_factory=lambda: np.zeros(0, dtype=np.float64)
@@ -574,7 +572,7 @@ class PhysicsSteeringGuide:
 
         hydro_np = np.array([_HYDRO_BY_RES.get(rn, 0.0) for rn in rnames], dtype=np.float32)
 
-        # Build true topological covalent exclusions via O(N) cKDTree (never masks inter-chain <2.2 A clashes
+        # Build true topological covalent exclusions via O(N) KDTree (never masks inter-chain <2.2 A clashes
         # or chain-break gaps!).
         same_res = atom_res_idx[:, None] == atom_res_idx[None, :]
         chains_arr = np.array([str(c).strip() or "A" for c in heavy.chain_id])
@@ -582,7 +580,7 @@ class PhysicsSteeringGuide:
 
         # Detect covalently linked peptide neighbors (C(i)-N(i+1) < 2.0 A on same chain)
         bonded_adj_res: set[tuple[int, int]] = set()
-        tree0 = cKDTree(xyz0)
+        tree0 = KDTree(xyz0)
         for i, j in tree0.query_pairs(r=2.5):
             ri, rj = int(atom_res_idx[i]), int(atom_res_idx[j])
             if ri == rj:
@@ -882,7 +880,7 @@ class PhysicsSteeringGuide:
 
         # Co-move each hydrogen atom by its nearest parent heavy atom's displacement so X-H bonds stay intact
         if np.any(h_mask) and len(orig_heavy) > 0:
-            tree_orig = cKDTree(orig_heavy)
+            tree_orig = KDTree(orig_heavy)
             _, parent_idx = tree_orig.query(arr.coord[h_mask], k=1)
             arr.coord[h_mask] = arr.coord[h_mask] + heavy_delta[parent_idx]
 

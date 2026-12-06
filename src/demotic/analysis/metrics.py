@@ -9,7 +9,7 @@ from typing import Literal
 import biotite.structure as struc
 import numpy as np
 from scipy.sparse import csr_matrix
-from scipy.spatial import cKDTree
+from scipy.spatial import KDTree
 
 from demotic.analysis.interface import _parse_interface_spec
 from demotic.core.evidence import DemoticReport, Evidence, evidence_from_method
@@ -172,7 +172,7 @@ def _build_covalent_exclusion_csr(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Build sorted CSR exclusion graph for all 1-2, 1-3, 1-4 covalent pairs (up to ``max_hops``).
 
-    Vectorized via ``cKDTree.query_pairs`` + sparse CSR adjacency powers ``A + A^2 + ... + A^k``,
+    Vectorized via ``KDTree.query_pairs`` + sparse CSR adjacency powers ``A + A^2 + ... + A^k``,
     eliminating Python per-atom BFS overhead while remaining bit-identical to explicit BFS.
     Also returns ``is_polar_h`` boolean mask identifying hydrogens covalently bonded to N, O, or S.
     """
@@ -188,7 +188,7 @@ def _build_covalent_exclusion_csr(
     is_nos = np.fromiter((e in {"N", "O", "S"} for e in elems_list), dtype=bool, count=n)
 
     search_r = max(2.60, float(np.max(radii) * 2.0 + 0.45))
-    pairs = cKDTree(coords).query_pairs(r=search_r, output_type="ndarray")
+    pairs = KDTree(coords).query_pairs(r=search_r, output_type="ndarray")
     is_polar_h = np.zeros(n, dtype=bool)
     if len(pairs) == 0:
         return np.zeros(n + 1, dtype=np.int32), np.zeros(0, dtype=np.int32), is_polar_h
@@ -679,8 +679,8 @@ def compute_lddt(
     if n < 2:
         raise ValueError(f"lDDT requires >= 2 atoms, got {n}.")
 
-    # Sparse cKDTree pair evaluation (O(N log N) time & O(N) memory instead of O(N^2) 3D tensors!)
-    pairs = cKDTree(q).query_pairs(r=float(inclusion_radius), output_type="ndarray")
+    # Sparse KDTree pair evaluation (O(N log N) time & O(N) memory instead of O(N^2) 3D tensors!)
+    pairs = KDTree(q).query_pairs(r=float(inclusion_radius), output_type="ndarray")
     if len(pairs) == 0:
         return 0.0, np.ones(n, dtype=np.float64)
 
@@ -780,14 +780,14 @@ def compute_dockq(
     mod_a_xyz, mod_a_rid, mod_a_keys = _partner_heavy_atoms(model, pa)
     mod_b_xyz, mod_b_rid, mod_b_keys = _partner_heavy_atoms(model, pb)
 
-    # 1. Native contacts (heavy atom <= 5.0 A) & native interface residues (<= 10.0 A) via cKDTree
+    # 1. Native contacts (heavy atom <= 5.0 A) & native interface residues (<= 10.0 A) via KDTree
     native_contacts: set[tuple[tuple[str, int, str], tuple[str, int, str]]] = set()
     native_iface_a: set[tuple[str, int, str]] = set()
     native_iface_b: set[tuple[str, int, str]] = set()
 
     if len(nat_a_xyz) > 0 and len(nat_b_xyz) > 0:
-        tree_na = cKDTree(nat_a_xyz)
-        tree_nb = cKDTree(nat_b_xyz)
+        tree_na = KDTree(nat_a_xyz)
+        tree_nb = KDTree(nat_b_xyz)
         if_hits = tree_na.query_ball_tree(tree_nb, r=float(interface_cutoff))
         if_a_ids: set[int] = set()
         if_b_ids: set[int] = set()
@@ -813,10 +813,10 @@ def compute_dockq(
             f"Native structure has zero interface contacts within {contact_cutoff} A for {interface}."
         )
 
-    # Model contacts within contact_cutoff via cKDTree
+    # Model contacts within contact_cutoff via KDTree
     model_contacts: set[tuple[tuple[str, int, str], tuple[str, int, str]]] = set()
     if len(mod_a_xyz) > 0 and len(mod_b_xyz) > 0:
-        m_hits = cKDTree(mod_a_xyz).query_ball_tree(cKDTree(mod_b_xyz), r=float(contact_cutoff))
+        m_hits = KDTree(mod_a_xyz).query_ball_tree(KDTree(mod_b_xyz), r=float(contact_cutoff))
         m_pair_ids: set[tuple[int, int]] = set()
         for ia, nbrs in enumerate(m_hits):
             if nbrs:
@@ -1220,7 +1220,7 @@ def check_site_steric_clearance(
     if len(bind_xyz) == 0:
         raise ValueError(f"Binder chains {list(b_chains)} contain zero heavy atoms.")
 
-    tree_bind = cKDTree(bind_xyz)
+    tree_bind = KDTree(bind_xyz)
 
     # Exact minimum heavy-atom distance between site and binder
     nn_dists, nn_idx = tree_bind.query(site_xyz, k=1)
@@ -1228,7 +1228,7 @@ def check_site_steric_clearance(
 
     # Candidate pairs for VDW overlap check: max possible sum of radii is 2 * max(BONDI_VDW_RADII_A) = 3.96 A
     max_search_r = max(float(np.max(site_r) + np.max(bind_r)), hard_overlap_A) + 0.05
-    tree_site = cKDTree(site_xyz)
+    tree_site = KDTree(site_xyz)
     pair_lists = tree_site.query_ball_tree(tree_bind, r=max_search_r)
 
     max_interpen = 0.0
@@ -1278,7 +1278,7 @@ def check_site_steric_clearance(
         if len(forb_xyz) > 0:
             forb_nn, _ = tree_bind.query(forb_xyz, k=1)
             min_forb_dist = float(np.min(forb_nn))
-            tree_forb = cKDTree(forb_xyz)
+            tree_forb = KDTree(forb_xyz)
             forb_pairs = tree_forb.query_ball_tree(tree_bind, r=contact_cutoff_A)
             for i_f, b_indices in enumerate(forb_pairs):
                 if b_indices:

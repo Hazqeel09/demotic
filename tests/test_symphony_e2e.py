@@ -239,34 +239,136 @@ def test_end_to_end_binder_campaign_symphony(tmp_path: Path) -> None:
 
 
 def test_architectural_adoption_zero_field_drop_and_version_parity() -> None:
-    """CI v0.17.2 guards: DemoticReport adoption, 0 field drops, Evidence adoption, trust boundaries, 0 type-ignores, CITATION parity."""
+    """Strict AST CI guards (§4.5/§5.1/§5.4): exact ratchets, real AST call-site/field checks, 0 ignores, count & version parity."""
+    import io
     import re
+    import tokenize
 
     repo = Path(__file__).resolve().parents[1]
     src_root = repo / "src" / "demotic"
 
     demotic_report_subclasses: list[str] = []
     field_dropping_classes: list[str] = []
-    evidence_prod_files: set[str] = set()
-    cert_boundary_files: set[str] = set()
+    evidence_call_files: set[str] = set()
+    strict_trust_boundaries: set[str] = set()
     type_ignore_hits: list[str] = []
+    any_annotation_count = 0
+
+    def _scan_to_dict(
+        td_node: ast.FunctionDef,
+        methods_map: dict[str, ast.FunctionDef],
+    ) -> tuple[bool, set[str]]:
+        uses_gen = False
+        reads: set[str] = set()
+
+        def _visit(fn_node: ast.FunctionDef, depth: int = 0) -> None:
+            nonlocal uses_gen
+            for sub in ast.walk(fn_node):
+                if isinstance(sub, ast.Call):
+                    cfunc = sub.func
+                    if isinstance(cfunc, ast.Attribute) and cfunc.attr in (
+                        "to_dict",
+                        "canonical_payload",
+                        "fields",
+                    ):
+                        is_super = (
+                            isinstance(cfunc.value, ast.Call)
+                            and isinstance(cfunc.value.func, ast.Name)
+                            and cfunc.value.func.id == "super"
+                        )
+                        is_known_owner = isinstance(cfunc.value, ast.Name) and cfunc.value.id in (
+                            "self",
+                            "dataclasses",
+                        )
+                        if is_super or is_known_owner:
+                            uses_gen = True
+                    elif isinstance(cfunc, ast.Name) and cfunc.id in ("asdict", "fields"):
+                        uses_gen = True
+                if (
+                    isinstance(sub, ast.Attribute)
+                    and isinstance(sub.value, ast.Name)
+                    and sub.value.id == "self"
+                ):
+                    attr_name = sub.attr
+                    reads.add(attr_name)
+                    if depth == 0 and attr_name in methods_map and attr_name != "to_dict":
+                        _visit(methods_map[attr_name], depth=1)
+
+        _visit(td_node)
+        return uses_gen, reads
 
     for py in sorted(src_root.rglob("*.py")):
         rel = str(py.relative_to(src_root))
         src = py.read_text(encoding="utf-8")
-        if "# type: ignore" in src:
-            type_ignore_hits.append(rel)
-        if rel not in ("core/evidence.py", "core/__init__.py", "__init__.py") and (
-            "lattice_meet" in src or "evidence_from_method" in src
-        ):
-            evidence_prod_files.add(rel)
-        if rel != "theorems/base.py" and (
-            "verify_theorem_certificate_provenance" in src or "verify_integrity" in src
-        ):
-            cert_boundary_files.add(rel)
+
+        # 1. Token-level comment check for ANY type-suppression dialect (# type: ignore, # ty: ignore, # pyrefly: ignore)
+        for tok in tokenize.generate_tokens(io.StringIO(src).readline):
+            if tok.type == tokenize.COMMENT:
+                low_c = tok.string.lower()
+                if any(
+                    marker in low_c for marker in ("type: ignore", "ty: ignore", "pyrefly: ignore")
+                ):
+                    type_ignore_hits.append(f"{rel}:{tok.start[0]}:{tok.string.strip()}")
 
         tree = ast.parse(src)
+
+        # 2. AST call-site check for Evidence/lattice_meet adoption (never substring/import mentions)
         for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                fn = node.func
+                fname = (
+                    fn.id
+                    if isinstance(fn, ast.Name)
+                    else (fn.attr if isinstance(fn, ast.Attribute) else "")
+                )
+                if fname in ("lattice_meet", "evidence_from_method") and rel not in (
+                    "core/evidence.py",
+                    "core/__init__.py",
+                    "__init__.py",
+                ):
+                    evidence_call_files.add(rel)
+
+            # 3. Count Any annotations across src/demotic (ratchet against uncounted Any creep)
+            ann_expr: ast.AST | None = None
+            if isinstance(node, (ast.arg, ast.AnnAssign)):
+                ann_expr = node.annotation
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                ann_expr = node.returns
+            if ann_expr is not None:
+                any_annotation_count += sum(
+                    1 for n in ast.walk(ann_expr) if isinstance(n, ast.Name) and n.id == "Any"
+                )
+
+            # 4. Strict MS-13 trust boundary AST verification: must CALL verify_theorem_certificate_provenance(..., require_attested=True) AND attest_theorem_certificate(...)
+            if (
+                isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and rel != "theorems/base.py"
+            ):
+                has_strict_verify = False
+                has_auto_attest = False
+                for sub in ast.walk(node):
+                    if not isinstance(sub, ast.Call):
+                        continue
+                    fn = sub.func
+                    fname = (
+                        fn.id
+                        if isinstance(fn, ast.Name)
+                        else (fn.attr if isinstance(fn, ast.Attribute) else "")
+                    )
+                    if fname == "verify_theorem_certificate_provenance":
+                        for kw in sub.keywords:
+                            if (
+                                kw.arg == "require_attested"
+                                and isinstance(kw.value, ast.Constant)
+                                and kw.value.value is True
+                            ):
+                                has_strict_verify = True
+                    elif fname == "attest_theorem_certificate":
+                        has_auto_attest = True
+                if has_strict_verify and has_auto_attest:
+                    strict_trust_boundaries.add(f"{rel}:{node.name}")
+
+            # 5. Strict AST DemoticReport adoption & real AST field-drop detection (zero substring escape hatches!)
             if not isinstance(node, ast.ClassDef):
                 continue
             inherits_dr = any(
@@ -295,43 +397,54 @@ def test_architectural_adoption_zero_field_drop_and_version_parity() -> None:
                 and isinstance(stmt.target, ast.Name)
                 and "ClassVar" not in ast.unparse(stmt.annotation)
             ]
-            td = next(
-                (n for n in node.body if isinstance(n, ast.FunctionDef) and n.name == "to_dict"),
-                None,
-            )
+            methods_by_name = {n.name: n for n in node.body if isinstance(n, ast.FunctionDef)}
+            td = methods_by_name.get("to_dict")
             if td is None:
                 continue
-            td_src = ast.get_source_segment(src, td) or ""
-            if any(
-                tok in td_src
-                for tok in (
-                    "super().to_dict",
-                    "dataclasses.fields(",
-                    "asdict(",
-                    "fields(self)",
-                    "canonical_payload(",
-                )
-            ):
+
+            # Check genuine AST delegation calls (super().to_dict(), dataclasses.fields(), asdict(), self.canonical_payload())
+            uses_generic, accessed_self_attrs = _scan_to_dict(td, methods_by_name)
+            if uses_generic:
                 continue
-            missing = [f for f in fields if f not in td_src]
+            missing = [f for f in fields if f not in accessed_self_attrs]
             if missing:
                 field_dropping_classes.append(f"{rel}:{node.name} drops {missing}")
 
     assert not type_ignore_hits, (
-        f"Stale # type: ignore comments in src/demotic/: {type_ignore_hits}"
+        f"Type-suppression comments detected in src/demotic/: {type_ignore_hits}"
     )
     assert not field_dropping_classes, (
-        f"Hand-written to_dict() silently drops fields: {field_dropping_classes}"
+        f"Hand-written to_dict() silently drops fields (AST check): {field_dropping_classes}"
     )
-    assert len(demotic_report_subclasses) >= 35, (
-        f"Expected >=35 DemoticReport subclasses, got {len(demotic_report_subclasses)}"
+    # Exact zero-slack ratchets (§4.5): any drop fails immediately; adding classes requires an explicit bump.
+    assert len(demotic_report_subclasses) == 57, (
+        f"DemoticReport subclass ratchet mismatch: expected ==57, got {len(demotic_report_subclasses)}"
     )
-    assert len(evidence_prod_files) >= 7, (
-        f"Expected >=7 production files using Evidence/lattice_meet, got {sorted(evidence_prod_files)}"
+    assert len(evidence_call_files) == 9, (
+        f"Evidence/lattice_meet AST call-site ratchet mismatch: expected ==9, got {len(evidence_call_files)}: {sorted(evidence_call_files)}"
     )
-    assert len(cert_boundary_files) >= 3, (
-        f"Expected >=3 trust-boundary callers verifying TheoremCertificate, got {sorted(cert_boundary_files)}"
+    assert {
+        "interop/bundle.py:_verify_and_attest_certificates",
+        "diagnostics/mintfig.py:_verify_embedded_certificates",
+    }.issubset(strict_trust_boundaries), (
+        f"Missing strict MS-13 trust boundary (require_attested=True + attest_theorem_certificate): {sorted(strict_trust_boundaries)}"
     )
+    assert any_annotation_count <= 266, (
+        f"Any annotation ratchet exceeded ({any_annotation_count} > 266); prefer concrete types or `object`."
+    )
+
+    # Theorem count parity across CLI, proof_audit, and THEOREM_REGISTRY (§5.1)
+    n_theorems = len(dm.THEOREM_REGISTRY)
+    assert n_theorems == 68
+    cli_src = (src_root / "cli.py").read_text(encoding="utf-8")
+    audit_src = (src_root / "planning" / "proof_audit.py").read_text(encoding="utf-8")
+    assert f"{n_theorems}-Family Proof-Carrying Causal Design Audit" in cli_src, (
+        f"cli.py proof-audit help text out of sync with len(THEOREM_REGISTRY)={n_theorems}"
+    )
+    assert f"{n_theorems}-Family Proof-Carrying Causal Autopilot" in audit_src, (
+        f"proof_audit.py docstring out of sync with len(THEOREM_REGISTRY)={n_theorems}"
+    )
+    assert "56-Theorem" not in cli_src and "23 theorem families" not in audit_src
 
     # CITATION.cff version must stay strictly synchronized with demotic.__version__
     citation_text = (repo / "CITATION.cff").read_text(encoding="utf-8")

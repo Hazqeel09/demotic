@@ -209,9 +209,9 @@ def analyze_electrostatics(
                     cys_sg_coords.append(arr.coord[s0 + int(sg_hit[0])].astype(np.float64))
                     cys_sg_keys.append(key)
     if len(cys_sg_coords) >= 2:
-        from scipy.spatial import cKDTree
+        from scipy.spatial import KDTree
 
-        sg_tree = cKDTree(np.vstack(cys_sg_coords))
+        sg_tree = KDTree(np.vstack(cys_sg_coords))
         for si, sj in sg_tree.query_pairs(r=2.6):
             if cys_sg_keys[si] != cys_sg_keys[sj]:
                 disulfide_cys_keys.add(cys_sg_keys[si])
@@ -287,12 +287,12 @@ def analyze_electrostatics(
                 for ii, jj, rv, ev, cv in zip(vi, vj, vr, e_vec, cross_vec, strict=True)
             ]
 
-    # Thole-damped isotropic induced-dipole polarization energy via sparse cKDTree pairs:
+    # Thole-damped isotropic induced-dipole polarization energy via sparse KDTree pairs:
     # E_pol = -0.5 * (COULOMB_KCAL_A / eps^2) * sum_k alpha_k * |E_k|^2
     # Evaluates ONLY (heavy atom, charged site) pairs within cutoff_A (eliminating wasted O(H*S) exp/r^3 calls!)
     pol_energy = 0.0
     if n_sites >= 1:
-        from scipy.spatial import cKDTree
+        from scipy.spatial import KDTree
 
         el_arr = arr.element
         heavy_mask = np.isin(el_arr, list(ATOMIC_POLARIZABILITY_A3))
@@ -311,7 +311,7 @@ def analyze_electrostatics(
             h_res_idx = atom_res_key_idx[h_idx]
             q_res_idx = np.asarray(site_res_ints, dtype=np.int64)
 
-            pair_arr = cKDTree(h_coords).query_ball_tree(cKDTree(q_pts), r=float(cutoff_A))
+            pair_arr = KDTree(h_coords).query_ball_tree(KDTree(q_pts), r=float(cutoff_A))
             lens = np.fromiter((len(lst) for lst in pair_arr), dtype=np.int64, count=len(pair_arr))
             total_pairs = int(lens.sum())
             if total_pairs > 0:

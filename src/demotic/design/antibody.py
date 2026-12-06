@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 import numpy as np
-from scipy.spatial import cKDTree
+from scipy.spatial import KDTree
 
 from demotic.analysis.interactions import find_disulfides, find_salt_bridges
 from demotic.analysis.metrics import compute_per_residue_secondary_structure
@@ -560,8 +560,8 @@ def analyze_epitope_targeting(
             f"No heavy atoms found for binder_chains={b_chains} or target_chains={t_chains}."
         )
 
-    tree_b = cKDTree(coords[b_mask])
-    tree_t = cKDTree(coords[t_mask])
+    tree_b = KDTree(coords[b_mask])
+    tree_t = KDTree(coords[t_mask])
     t_atom_res = atom_res[t_mask]
     hits = tree_b.query_ball_tree(tree_t, r=float(contact_cutoff))
     contacted_t_idx: set[int] = set()
@@ -857,7 +857,7 @@ def _compute_tap_profile(
     cdr_heavy_pts = [heavy_by_res[i] for i in sorted(cdr_ab_indices) if i in heavy_by_res]
     vicinity_set: set[int] = set(cdr_ab_indices)
     if cdr_heavy_pts:
-        tree_cdr = cKDTree(np.vstack(cdr_heavy_pts))
+        tree_cdr = KDTree(np.vstack(cdr_heavy_pts))
         for idx in exposed_indices:
             if idx in vicinity_set:
                 continue
@@ -894,7 +894,7 @@ def _compute_tap_profile(
     ppc = 0.0
     pnc = 0.0
     exp_list = sorted(exposed_indices)
-    trees_by_res = {idx: cKDTree(heavy_by_res[idx]) for idx in exp_list}
+    trees_by_res = {idx: KDTree(heavy_by_res[idx]) for idx in exp_list}
 
     for i_pos, r1 in enumerate(exp_list):
         in_vic1 = r1 in vicinity_set
@@ -1093,8 +1093,8 @@ def analyze_antibody_interface(
             [res_by_idx[int(i)].chain_id in ag_set for i in atom_res], dtype=bool
         )
         if np.any(ab_atom_mask) and np.any(ag_atom_mask):
-            tree_ab = cKDTree(coords[ab_atom_mask])
-            tree_ag = cKDTree(coords[ag_atom_mask])
+            tree_ab = KDTree(coords[ab_atom_mask])
+            tree_ag = KDTree(coords[ag_atom_mask])
             ab_res_arr = atom_res[ab_atom_mask]
             hits = tree_ab.query_ball_tree(tree_ag, r=float(contact_cutoff))
             contacted_ab_res: set[int] = set()

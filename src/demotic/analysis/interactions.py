@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.spatial import cKDTree
+from scipy.spatial import KDTree
 
 from demotic.analysis.surface import compute_sasa
 from demotic.core.pose import Pose
@@ -130,7 +130,7 @@ def find_hbonds(
         return []
 
     # Map each hydrogen to its covalently bonded heavy polar donor (within 1.25 A, same residue)
-    polar_tree = cKDTree(coords[polar_indices])
+    polar_tree = KDTree(coords[polar_indices])
     d_dists, d_pos = polar_tree.query(coords[h_indices], k=1, distance_upper_bound=1.25)
     valid_dh = np.isfinite(d_dists) & (d_pos < len(polar_indices))
     if not np.any(valid_dh):
@@ -171,8 +171,8 @@ def find_hbonds(
         return []
 
     donor_h_coords = coords[h_don]
-    dh_tree = cKDTree(donor_h_coords)
-    acc_tree = cKDTree(coords[acc_indices])
+    dh_tree = KDTree(donor_h_coords)
+    acc_tree = KDTree(coords[acc_indices])
     cand_lists = dh_tree.query_ball_tree(acc_tree, r=max_ha_distance)
 
     # Batch-vectorize all candidate (D, H, A) geometry checks in one NumPy pass
@@ -314,8 +314,8 @@ def find_salt_bridges(
     coords = np.asarray(arr.coord, dtype=np.float64)
     p_coords = coords[pos_idx]
     n_coords = coords[neg_idx]
-    tree_p = cKDTree(p_coords)
-    tree_n = cKDTree(n_coords)
+    tree_p = KDTree(p_coords)
+    tree_n = KDTree(n_coords)
     hits = tree_p.query_ball_tree(tree_n, r=cutoff)
 
     best_by_pair: dict[tuple[int, int], SaltBridge] = {}
@@ -507,7 +507,7 @@ def buns_batch(
 ) -> list[BuriedUnsatResult | DeltaBunsResult]:
     """High-throughput parallel BUNS / interface dBUNS evaluation across a batch of poses.
 
-    Leverages GIL-releasing C/C++ FreeSASA and cKDTree kernels across worker threads.
+    Leverages GIL-releasing C/C++ FreeSASA and KDTree kernels across worker threads.
     When ``interface`` is provided (e.g. ``'E_I'``), returns exact interface ``DeltaBunsResult``
     objects (newly buried unsatisfied polar atoms upon binding); otherwise returns whole-pose
     ``BuriedUnsatResult`` objects.
