@@ -757,6 +757,11 @@ class TheoremCertificate:
             raise TypeError(
                 f"TheoremCertificate.lean_theorem_names must be a tuple[str, ...], not a bare str ({self.lean_theorem_names!r})."
             )
+        if self.input_fidelity not in ("faithful", "approximate", "inspired_by", "rank_ordinal"):
+            raise ValueError(
+                f"Invalid TheoremCertificate.input_fidelity={self.input_fidelity!r}; "
+                "must be one of 'faithful', 'approximate', 'inspired_by', 'rank_ordinal'."
+            )
         entry = LEAN_MANIFEST.get(self.theorem_id, {})
         if not self.lean_commit:
             object.__setattr__(self, "lean_commit", LEAN_PROVENANCE_COMMIT)

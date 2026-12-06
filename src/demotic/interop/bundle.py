@@ -235,7 +235,6 @@ def export_proven_claim_bundle(
     manifest: dict[str, Any] = dict(manifest_core)
     manifest["bundle_sha256"] = bundle_sha
     manifest["integrity_mode"] = integrity_mode
-    manifest["domain_separated"] = True
     if bundle_hmac is not None:
         manifest["bundle_hmac_sha256"] = bundle_hmac
     if dsse_env is not None:
@@ -287,11 +286,10 @@ def verify_proven_claim_bundle(
     expected_sha = str(manifest.get("bundle_sha256", ""))
     expected_hmac = manifest.get("bundle_hmac_sha256")
     dsse_env = manifest.get("dsse_envelope")
-    dom_sep = bool(manifest.get("domain_separated", False))
     core = {
         k: v
         for k, v in manifest.items()
-        if k not in ("bundle_sha256", "bundle_hmac_sha256", "integrity_mode", "domain_separated", "dsse_envelope", "provenance")
+        if k not in ("bundle_sha256", "bundle_hmac_sha256", "integrity_mode", "dsse_envelope", "provenance")
     }
     manifest_ok, integrity_mode, _seal_err = verify_sealed_bytes(
         canonical_json_bytes(core),
@@ -300,7 +298,6 @@ def verify_proven_claim_bundle(
         signing_key=signing_key,
         require_authenticated=require_authenticated,
         domain=CLAIM_BUNDLE_CRYPTO_DOMAIN,
-        domain_separated=dom_sep,
         dsse_envelope=dsse_env if isinstance(dsse_env, Mapping) else None,
         ed25519_public_key=ed25519_public_key,
     )

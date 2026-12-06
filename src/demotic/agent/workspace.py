@@ -442,8 +442,12 @@ class AgentWorkspace:
             ws._poses[pid] = pose
             if row.get("has_prediction"):
                 pmeta_path = _contained_snap_path(f"predictions/{pid}.json", "prediction_meta")
-                if verify_hashes and "prediction_meta_sha256" in row:
-                    exp_pm = str(row["prediction_meta_sha256"])
+                if verify_hashes:
+                    exp_pm = row.get("prediction_meta_sha256")
+                    if not isinstance(exp_pm, str) or len(exp_pm) != 64:
+                        raise ValueError(
+                            f"Snapshot integrity failure for pose {pid!r}: missing or invalid 64-hex 'prediction_meta_sha256'."
+                        )
                     act_pm = hash_file(pmeta_path, length=None)
                     if act_pm != exp_pm:
                         raise ValueError(
@@ -454,8 +458,12 @@ class AgentWorkspace:
                 plddt = None
                 npz_path = _contained_snap_path(f"predictions/{pid}.npz", "prediction_npz")
                 if pmeta.get("has_arrays") and npz_path.is_file():
-                    if verify_hashes and "prediction_npz_sha256" in row:
-                        exp_npz = str(row["prediction_npz_sha256"])
+                    if verify_hashes:
+                        exp_npz = row.get("prediction_npz_sha256")
+                        if not isinstance(exp_npz, str) or len(exp_npz) != 64:
+                            raise ValueError(
+                                f"Snapshot integrity failure for pose {pid!r}: missing or invalid 64-hex 'prediction_npz_sha256'."
+                            )
                         act_npz = hash_file(npz_path, length=None)
                         if act_npz != exp_npz:
                             raise ValueError(
@@ -479,16 +487,20 @@ class AgentWorkspace:
                 )
 
         raw_ledger = manifest.get("ledger", [])
-        if verify_hashes and "ledger_head_sha256" in manifest:
-            exp_head = str(manifest["ledger_head_sha256"])
+        if verify_hashes:
+            exp_head = manifest.get("ledger_head_sha256")
+            if not isinstance(exp_head, str) or len(exp_head) != 64:
+                raise ValueError(
+                    "Snapshot integrity failure: missing or invalid required 64-hex 'ledger_head_sha256'."
+                )
             act_head, act_chain = _compute_ledger_chain(raw_ledger)
             if act_head != exp_head:
                 raise ValueError(
                     f"Snapshot ledger hash-chain mismatch (expected head {exp_head[:12]}, got {act_head[:12]})."
                 )
             declared_chain = manifest.get("ledger_chain_sha256")
-            if declared_chain is not None and list(declared_chain) != act_chain:
-                raise ValueError("Snapshot ledger_chain_sha256 does not match recomputed entry hash chain.")
+            if not isinstance(declared_chain, list) or declared_chain != act_chain:
+                raise ValueError("Snapshot ledger_chain_sha256 missing or does not match recomputed entry hash chain.")
 
         latest_ledger_sha_by_pose: dict[str, str] = {}
         for le in raw_ledger:

@@ -911,7 +911,6 @@ def mint_publication_figure(
     sidecar_full = dict(sidecar_core)
     sidecar_full["sidecar_sha256"] = sidecar_sha
     sidecar_full["integrity_mode"] = integrity_mode
-    sidecar_full["domain_separated"] = True
     if sidecar_hmac is not None:
         sidecar_full["sidecar_hmac_sha256"] = sidecar_hmac
     if dsse_env is not None:
@@ -1037,7 +1036,6 @@ def seal_publication_figure(
     sidecar_full = dict(sidecar_core)
     sidecar_full["sidecar_sha256"] = sidecar_sha
     sidecar_full["integrity_mode"] = integrity_mode
-    sidecar_full["domain_separated"] = True
     if sidecar_hmac is not None:
         sidecar_full["sidecar_hmac_sha256"] = sidecar_hmac
     if dsse_env is not None:
@@ -1089,11 +1087,10 @@ def verify_minted_figure(
     expected_sidecar_sha = str(raw.get("sidecar_sha256", ""))
     expected_hmac = raw.get("sidecar_hmac_sha256")
     dsse_env = raw.get("dsse_envelope")
-    dom_sep = bool(raw.get("domain_separated", False))
     core = {
         k: v
         for k, v in raw.items()
-        if k not in ("sidecar_sha256", "sidecar_hmac_sha256", "integrity_mode", "domain_separated", "dsse_envelope")
+        if k not in ("sidecar_sha256", "sidecar_hmac_sha256", "integrity_mode", "dsse_envelope")
     }
     seal_ok, integrity_mode, seal_err = verify_sealed_bytes(
         canonical_json_bytes(core),
@@ -1102,7 +1099,6 @@ def verify_minted_figure(
         signing_key=signing_key,
         require_authenticated=require_authenticated,
         domain=MINTFIG_CRYPTO_DOMAIN,
-        domain_separated=dom_sep,
         dsse_envelope=dsse_env if isinstance(dsse_env, Mapping) else None,
         ed25519_public_key=ed25519_public_key,
     )
@@ -1261,12 +1257,6 @@ class ManuscriptClaimAuditReport:
             "summary": self.summary,
             "provenance": self.provenance.to_dict() if self.provenance else None,
         }
-
-
-def _flatten_numeric_facts(obj: Any, prefix: str = "") -> dict[str, float]:
-    """Return canonical full dotted-path numeric facts (backward-compatible helper)."""
-    full_facts, _ = _collect_artifact_facts(obj, prefix)
-    return full_facts
 
 
 # Same-line whitespace only ([ \t]*), supports equality (= / :) AND inequalities (<, <=, >, >=),

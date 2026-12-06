@@ -473,7 +473,6 @@ def verify_sealed_bytes(
     signing_key: str | bytes | None = None,
     require_authenticated: bool = False,
     domain: str | None = None,
-    domain_separated: bool = False,
     dsse_envelope: Mapping[str, Any] | None = None,
     ed25519_public_key: str | bytes | None = None,
 ) -> tuple[bool, IntegrityMode, str | None]:
@@ -523,8 +522,7 @@ def verify_sealed_bytes(
                     "Artifact carries an HMAC seal and require_authenticated=True, but no signing_key / DEMOTIC_SIGNING_KEY was provided.",
                 )
             return True, "integrity_only_unkeyed_sha256", None
-        hmac_domain = domain if domain_separated else None
-        if not verify_hmac_sha256(payload_bytes, expected_hmac, key, domain=hmac_domain):
+        if not verify_hmac_sha256(payload_bytes, expected_hmac, key, domain=domain):
             return False, "authenticated_hmac_sha256", "HMAC-SHA256 authentication tag mismatch (forged, wrong domain, or wrong signing key)."
         return True, "authenticated_hmac_sha256", None
 

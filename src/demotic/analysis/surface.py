@@ -312,16 +312,6 @@ def compute_void_packing_score(
     )
 
 
-def compute_packstat(
-    pose: Pose,
-    *,
-    residue_mask: np.ndarray | None = None,
-    n_sphere_pts: int = 162,
-) -> PackStatResult:
-    """Backward-compatible alias for :func:`compute_void_packing_score` (inspired by Sheffler & Baker 2009)."""
-    return compute_void_packing_score(pose, residue_mask=residue_mask, n_sphere_pts=n_sphere_pts)
-
-
 def _extract_sc_inputs(
     pose: Pose,
     partner_a: str | Sequence[str] | ResidueSelector,

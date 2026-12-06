@@ -90,7 +90,7 @@ class TestAdversarialEdgeCases:
             q = dm.validate_structure(p)
             assert np.isfinite(q.clashscore)
             assert np.isfinite(dm.compute_sasa(p).total)
-            assert 0.0 <= dm.compute_packstat(p).packstat <= 1.0
+            assert 0.0 <= dm.compute_void_packing_score(p).packstat <= 1.0
             buns = dm.find_buried_unsatisfied_hbonds(p)
             assert buns.n_unsat >= 0
 
@@ -124,8 +124,8 @@ class TestAdversarialEdgeCases:
         rama2 = dm.compute_ramachandran(ubq_rot)
         assert np.isclose(rama1.favored_pct, rama2.favored_pct, atol=1e-6)
 
-        ps1 = dm.compute_packstat(ubq)
-        ps2 = dm.compute_packstat(ubq_rot)
+        ps1 = dm.compute_void_packing_score(ubq)
+        ps2 = dm.compute_void_packing_score(ubq_rot)
         assert abs(ps1.packstat - ps2.packstat) < 0.02
 
     def test_determinism_and_mover_immutability(self):

@@ -323,10 +323,11 @@ class TestPublishedLiteratureAnchors:
 
     def test_void_packing_and_solvation_honest_provenance(self, ptc_pose) -> None:
         vp = dm.compute_void_packing_score(ptc_pose)
-        ps = dm.compute_packstat(ptc_pose)
-        assert abs(vp.packstat - ps.packstat) < 1e-9
+        assert not hasattr(dm, "compute_packstat")
+        assert 0.5 <= vp.packstat <= 1.0
         assert vp.method_provenance.method_id == "void_packing_score"
         assert vp.method_provenance.fidelity == "inspired_by"
+        assert "method_provenance" in vp.to_dict()
 
         solv = dm.analyze_interface_solvation(ptc_pose, "E_I")
         assert solv.method_provenance.method_id == "geometric_cavity_water"

@@ -26,9 +26,9 @@ from demotic.analysis.interactions import (
     find_salt_bridges,
 )
 from demotic.analysis.surface import (
-    compute_packstat,
     compute_sasa,
     compute_shape_complementarity,
+    compute_void_packing_score,
 )
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance
@@ -335,8 +335,8 @@ class InterfaceAnalyzer:
 
         # 6. Exact C++17+OpenMP Multi-Probe PackStat (whole & interface) on `scored_pose`
         if self.compute_packstat_metric:
-            ps_full = compute_packstat(scored_pose)
-            ps_iface = compute_packstat(scored_pose, residue_mask=iface_mask)
+            ps_full = compute_void_packing_score(scored_pose)
+            ps_iface = compute_void_packing_score(scored_pose, residue_mask=iface_mask)
             packstat_val = ps_full.packstat
             iface_packstat_val = ps_iface.packstat
         else:

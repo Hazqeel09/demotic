@@ -28,7 +28,7 @@ from demotic.analysis.metrics import (
 from demotic.analysis.solvation import analyze_interface_solvation
 from demotic.analysis.specificity import compute_specificity_margin
 from demotic.analysis.stability import analyze_bound_vs_unbound, analyze_monomer_stability
-from demotic.analysis.surface import compute_packstat, compute_shape_complementarity
+from demotic.analysis.surface import compute_shape_complementarity, compute_void_packing_score
 from demotic.core.pose import Pose
 from demotic.core.prep import prepare_structure
 from demotic.core.utils import atomic_write_text, parse_interface_spec
@@ -101,13 +101,6 @@ from demotic.landscape.multistate import analyze_ph_switch
 from demotic.ligand.analyzer import LigandInterfaceAnalyzer
 from demotic.movers.packing import MutateResidueMover
 from demotic.movers.relax import FastRelaxMover, OpenMMRelaxMover
-from demotic.pipeline.funnel import (
-    AcceptanceMode,
-    FunnelRung,
-    expected_max_inflation,
-    plan_funnel,
-    screen_and_confirm,
-)
 from demotic.pipeline.orthogonal_selector import rerank_multimodel_candidates
 from demotic.pipeline.portfolio_refine import PortfolioArmName, refine_structure_portfolio
 from demotic.pipeline.repro import verify_reproduction_package
@@ -185,6 +178,13 @@ from demotic.theorems import (
 from demotic.validation.bench import evaluate_bench_power
 from demotic.validation.certification import certify
 from demotic.validation.decoy_generator import DecoyKind, make_decoys
+from demotic.validation.funnel import (
+    AcceptanceMode,
+    FunnelRung,
+    expected_max_inflation,
+    plan_funnel,
+    screen_and_confirm,
+)
 from demotic.validation.multimodal import (
     evaluate_ligand_posebusters,
     evaluate_nucleic_acid_structure,
@@ -2597,7 +2597,7 @@ class AgentToolbox:
             if m == "clashscore":
                 return compute_clashscore(p).clashscore
             if m == "packstat":
-                return compute_packstat(p).packstat
+                return compute_void_packing_score(p).packstat
             if inp.interface is None:
                 raise ValueError(f"Metric {m!r} requires `interface` to be specified.")
             if m == "sc_value":

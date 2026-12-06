@@ -30,7 +30,7 @@ from demotic.analysis.metrics import (
 )
 from demotic.analysis.solvation import SolvationReport, analyze_interface_solvation
 from demotic.analysis.stability import MonomerStabilityReport, analyze_monomer_stability
-from demotic.analysis.surface import PackStatResult, compute_packstat
+from demotic.analysis.surface import PackStatResult, compute_void_packing_score
 from demotic.core.adapters import PredictedComplex
 from demotic.core.evidence import EvidenceClaim
 from demotic.core.pose import Pose
@@ -386,7 +386,7 @@ class DesignDoctor:
         term_mats = sfxn.residue_pair_energies_by_term(pose)
         clash_rep = compute_clashscore(pose)
         rama_rep = compute_ramachandran(pose)
-        pack_rep = compute_packstat(pose)
+        pack_rep = compute_void_packing_score(pose)
         dev_rep = compute_developability(pose, ph=self.ph)
         ss_info = compute_secondary_structure(pose)
 

@@ -89,8 +89,8 @@ class TestBatchedGeometry:
 
         # 2. Batched PackStat matches single-pose exact
         ps_batch = dm.packstat_batch(poses)
-        ps_ref_0 = dm.compute_packstat(ptc)
-        ps_ref_1 = dm.compute_packstat(mut1)
+        ps_ref_0 = dm.compute_void_packing_score(ptc)
+        ps_ref_1 = dm.compute_void_packing_score(mut1)
         assert ps_batch[0].packstat == pytest.approx(ps_ref_0.packstat, abs=1e-12)
         assert ps_batch[1].packstat == pytest.approx(ps_ref_1.packstat, abs=1e-12)
 

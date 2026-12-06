@@ -9,8 +9,8 @@ import torch
 
 from demotic.analysis import (
     InterfaceAnalyzer,
-    compute_packstat,
     compute_sasa,
+    compute_void_packing_score,
     find_disulfides,
     find_hbonds,
     find_salt_bridges,
@@ -37,13 +37,13 @@ class TestSurfaceAndInteractions:
         assert len(hbs) >= 35
 
         # PackStat: native Ubiquitin crystal core vs radially expanded decoy
-        ps_native = compute_packstat(ubq)
+        ps_native = compute_void_packing_score(ubq)
         assert 0.50 <= ps_native.packstat <= 0.95
         assert ps_native.n_buried_atoms > 50
 
         center = ubq.coords.mean(dim=0, keepdim=True)
         expanded = ubq.with_coords(center + 1.25 * (ubq.coords - center))
-        ps_expanded = compute_packstat(expanded)
+        ps_expanded = compute_void_packing_score(expanded)
         assert ps_expanded.packstat < ps_native.packstat - 0.15
 
         # BPTI in 2PTC has 3 classic conserved disulfide bridges (5-55, 14-38, 30-51)

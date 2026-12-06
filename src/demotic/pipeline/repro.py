@@ -457,7 +457,6 @@ def export_reproduction_package(
         **manifest_core,
         "package_sha256": pkg_sha,
         "integrity_mode": integrity_mode,
-        "domain_separated": True,
     }
     if pkg_hmac is not None:
         manifest["package_hmac_sha256"] = pkg_hmac
@@ -545,11 +544,10 @@ def verify_reproduction_package(
         core_check = {
             k: v
             for k, v in manifest.items()
-            if k not in ("package_sha256", "package_hmac_sha256", "integrity_mode", "domain_separated", "dsse_envelope")
+            if k not in ("package_sha256", "package_hmac_sha256", "integrity_mode", "dsse_envelope")
         }
         pkg_hmac_exp = manifest.get("package_hmac_sha256")
         dsse_env = manifest.get("dsse_envelope")
-        dom_sep = bool(manifest.get("domain_separated", False))
         seal_ok, integrity_mode, seal_err = verify_sealed_bytes(
             canonical_json_bytes(core_check),
             expected_sha256=pkg_sha_exp,
@@ -557,21 +555,11 @@ def verify_reproduction_package(
             signing_key=signing_key,
             require_authenticated=require_authenticated,
             domain=REPRO_CRYPTO_DOMAIN,
-            domain_separated=dom_sep,
             dsse_envelope=dsse_env if isinstance(dsse_env, Mapping) else None,
             ed25519_public_key=ed25519_public_key,
         )
         if not seal_ok:
-            legacy_ok = (
-                pkg_hmac_exp is None
-                and dsse_env is None
-                and signing_key is None
-                and ed25519_public_key is None
-                and not require_authenticated
-                and hash_payload(core_check, length=None) == pkg_sha_exp
-            )
-            if not legacy_ok:
-                mismatches.append(f"manifest.json package seal verification failed: {seal_err}")
+            mismatches.append(f"manifest.json package seal verification failed: {seal_err}")
 
     exp_out_sha = manifest.get("expected_outputs_sha256")
     if not isinstance(exp_out_sha, str) or len(exp_out_sha) != 64:
@@ -590,11 +578,10 @@ def verify_reproduction_package(
             mismatches.append("replay.py SHA-256 mismatch (replay script tampered).")
 
     ro_crate_sha_exp = manifest.get("ro_crate_sha256")
-    if ro_crate_sha_exp is not None:
-        if not isinstance(ro_crate_sha_exp, str) or len(ro_crate_sha_exp) != 64:
-            mismatches.append("Invalid ro_crate_sha256 in manifest.")
-        elif crate_obj is None or hash_payload(crate_obj, length=None) != ro_crate_sha_exp:
-            mismatches.append("ro-crate-metadata.json SHA-256 mismatch (RO-Crate metadata tampered).")
+    if not isinstance(ro_crate_sha_exp, str) or len(ro_crate_sha_exp) != 64:
+        mismatches.append("Missing or invalid required ro_crate_sha256 in manifest.")
+    elif crate_obj is None or hash_payload(crate_obj, length=None) != ro_crate_sha_exp:
+        mismatches.append("ro-crate-metadata.json SHA-256 mismatch (RO-Crate metadata tampered).")
 
     # 3. Verify every bundled input file & block unexpected extra files ANYWHERE in package_dir
     input_shas = dict(manifest.get("input_files_sha256", {}))

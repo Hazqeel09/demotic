@@ -25,7 +25,7 @@ from demotic.analysis.metrics import (
     compute_rmsd,
     compute_tm_score,
 )
-from demotic.analysis.surface import compute_packstat
+from demotic.analysis.surface import compute_void_packing_score
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance
 from demotic.scoring.openmm_scoring import OpenMMScoreFunction
@@ -152,7 +152,7 @@ def analyze_monomer_stability(
     clash = compute_clashscore(pose)
     heavy_clash = compute_clashscore(pose, heavy_atoms_only=True)
     rama = compute_ramachandran(pose)
-    ps = compute_packstat(pose)
+    ps = compute_void_packing_score(pose)
     ss = compute_per_residue_secondary_structure(pose)
     n_ss = max(len(ss), 1)
     h_pct = 100.0 * sum(1 for c in ss if c == "H") / n_ss
@@ -316,7 +316,7 @@ def analyze_bound_vs_unbound(
     if not relaxed:
         preorg_cert = tag_certificate_input_epistemics(
             preorg_cert,
-            input_fidelity="heuristic",
+            input_fidelity="approximate",
             reason="Unrelaxed Rosetta REU difference used to estimate 2-state Boltzmann reorganization strain.",
         )
 
