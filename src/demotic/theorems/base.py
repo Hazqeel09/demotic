@@ -19,6 +19,8 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from pathlib import Path
@@ -31,7 +33,7 @@ from demotic.types import MethodFidelity
 TheoremVerdict = Literal["certified", "warning", "refused", "impossible", "obstruction"]
 
 # Hard-pinned SHA-256 of `lean_manifest.json` bytes (prevents local manifest + proof rewrite forgery)
-LEAN_MANIFEST_SHA256: str = "9aff3f5545a77b4a72cb6fb65c04f6c1b1e82d059c5fe993e4581da84c90dc3f"
+LEAN_MANIFEST_SHA256: str = "9a435f43562be4d0f7a6897349cabc2ce14b85b251d5f5f1f1d896f9744a3ea4"
 LEAN_UPSTREAM_URL: str = "https://github.com/Hazqeel09/solved"
 
 _THEOREMS_DIR = Path(__file__).resolve().parent
@@ -48,17 +50,46 @@ LEAN_MANIFEST: dict[str, dict[str, Any]] = dict(_MANIFEST_RAW.get("families", {}
 LEAN_SUPPORT_FILES: dict[str, str] = dict(_MANIFEST_RAW.get("support_files_sha256", {}))
 
 _FORBIDDEN_LEAN_TOKENS_RE = re.compile(
-    r"\b(sorry|admit|axiom|native_decide|unsafe|implemented_by|sorryAx)\b"
+    r"(?:\b(?:sorry|admit|axiom|native_decide|unsafe|implemented_by|sorryAx"
+    r"|opaque|partial|ofReduceBool|reduceBool|run_cmd|addDecl|skipKernelTC)\b"
+    r"|decide\s*\+\s*native"
+    r"|@\[[^\]]*\bextern\b"
+    r"|^\s*import\s+Lean\b)",
+    re.MULTILINE,
+)
+
+_ALLOWED_LEAN_STANDARD_AXIOMS: frozenset[str] = frozenset(
+    {"propext", "Quot.sound", "Classical.choice"}
 )
 
 
 def _strip_lean_comments(src: str) -> str:
-    """Strip both ``--`` line comments and nested ``/- ... -/`` block comments from Lean 4 source."""
+    """Strip Lean 4 ``--`` line and nested ``/- ... -/`` block comments while respecting string literals.
+
+    Raises ``ValueError`` if a block comment is left unterminated (preventing comment-smuggling escapes).
+    """
     out: list[str] = []
     i = 0
     n = len(src)
     depth = 0
+    in_str = False
     while i < n:
+        ch = src[i]
+        if depth == 0 and in_str:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(src[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if depth == 0 and ch == '"':
+            in_str = True
+            out.append(ch)
+            i += 1
+            continue
         if depth == 0 and src[i : i + 2] == "--":
             while i < n and src[i] != "\n":
                 i += 1
@@ -70,9 +101,20 @@ def _strip_lean_comments(src: str) -> str:
             i += 2
         else:
             if depth == 0:
-                out.append(src[i])
+                out.append(ch)
             i += 1
+    if depth != 0:
+        raise ValueError("Unterminated Lean 4 block comment (`/-` without matching `-/`) detected.")
     return "".join(out)
+
+
+def _lean_source_is_clean(src: str) -> bool:
+    """Return True iff Lean source parses without unterminated comments and contains zero forbidden escape tokens."""
+    try:
+        code = _strip_lean_comments(src)
+    except ValueError:
+        return False
+    return _FORBIDDEN_LEAN_TOKENS_RE.search(code) is None
 
 
 def _manifest_file_pinned_ok() -> bool:
@@ -580,7 +622,106 @@ THEOREM_REGISTRY: dict[str, LeanTheoremRef] = {
         title="InfoNCE log-K mutual-information cap, EWC Pareto optimum, KV-cache logit drift, Schrodinger-Robertson uncertainty, and Fuchs-van de Graaf bounds",
         domain="statistics",
     ),
+    "surrogate_paradox_barriers": LeanTheoremRef(
+        theorem_id="surrogate_paradox_barriers",
+        lean_module="Formal/Stats/SurrogateParadox.lean",
+        title="Exact Surrogate-Paradox sign-preservation cone (rho_TS^2 + rho_SY^2 > 1), 4-point reversal witness, Prentice mediation, Simpson reversal, and Manski partial-ID bounds",
+        domain="statistics",
+    ),
+    "distance_geometry_gram_barriers": LeanTheoremRef(
+        theorem_id="distance_geometry_gram_barriers",
+        lean_module="Formal/Geometry/DistGeom.lean",
+        title="Schoenberg Gram PSD realizability, triangle-repair floor, simplex dimension wall, TM-score RMSD envelope, and Rg superposition floor",
+        domain="geometry",
+    ),
+    "chernoff_stein_barriers": LeanTheoremRef(
+        theorem_id="chernoff_stein_barriers",
+        lean_module="Formal/Stats/ChernoffStein.lean",
+        title="Neyman-Pearson optimality, Chernoff-t ceiling, product exponential decay, minimum length floor, and multiclass union exponent",
+        domain="statistics",
+    ),
+    "quantum_fidelity_barriers": LeanTheoremRef(
+        theorem_id="quantum_fidelity_barriers",
+        lean_module="Formal/Physics/QuantumBounds.lean",
+        title="Schrodinger-Robertson uncertainty, Fuchs-van de Graaf fidelity sandwich, Heisenberg vs SQL scaling, no-cloning overlap, and depolarizing channel fidelity",
+        domain="physics",
+    ),
+    "anytime_evalue_barriers": LeanTheoremRef(
+        theorem_id="anytime_evalue_barriers",
+        lean_module="Formal/Stats/AnytimeEValue.lean",
+        title="Arbitrary-dependence e-value mixture validity, Wang-Ramdas e-BH FDR control, e-Bonferroni dominance, selection variance ceiling, and sub-Gaussian max ceiling",
+        domain="statistics",
+    ),
+    "noisy_bisect_barriers": LeanTheoremRef(
+        theorem_id="noisy_bisect_barriers",
+        lean_module="Formal/Stats/NoisyBisect.lean",
+        title="Noisy bisection query/union bounds, betting log-wealth quadratic floor, e-process sample lower bound ln(1/alpha)/g, and exposure Bonferroni barrier M/alpha",
+        domain="statistics",
+    ),
+    "leaderboard_overfit_barriers": LeanTheoremRef(
+        theorem_id="leaderboard_overfit_barriers",
+        lean_module="Formal/Stats/LeaderboardFit.lean",
+        title="Inverse-variance CV/public fusion, public-private shakeup variance, adaptive probe bias sigma*sqrt(2*ln(M)/n), OOF leakage bias floor, and ladder budget",
+        domain="statistics",
+    ),
+    "online_elond_barriers": LeanTheoremRef(
+        theorem_id="online_elond_barriers",
+        lean_module="Formal/Stats/OnlineELOND.lean",
+        title="Online e-LOND sequential FDR control under arbitrary dependence, e-LOND dominance over Bonferroni, Amdahl speedup ceiling, roofline latency floor, and successive halving budget",
+        domain="statistics",
+    ),
+    "kalman_fusion_barriers": LeanTheoremRef(
+        theorem_id="kalman_fusion_barriers",
+        lean_module="Formal/Stats/KalmanFusion.lean",
+        title="Optimal Kalman gain variance, exact steady-state DARE, information-form multi-sensor fusion ceiling, delayed measurement inflation, and NIS Mahalanobis gate",
+        domain="statistics",
+    ),
+    "distillation_corpus_barriers": LeanTheoremRef(
+        theorem_id="distillation_corpus_barriers",
+        lean_module="Formal/Stats/DistillCorpus.lean",
+        title="Knowledge-distillation KL risk decomposition, finite-corpus OOD generalization floor (1 - p_seen)*R_ood, retrieval variance reduction, temperature softmax entropy, and rate-distortion",
+        domain="statistics",
+    ),
+    "avidity_hook_barriers": LeanTheoremRef(
+        theorem_id="avidity_hook_barriers",
+        lean_module="Formal/Biophysics/AvidityHook.lean",
+        title="Ternary PROTAC/glue hook-effect peak L* = sqrt(K1*K2) & log-symmetry, bivalent chelate avidity beta = 2 + C_eff/Kd, selectivity amplification ceiling, and multivalent threshold",
+        domain="biophysics",
+    ),
+    "potts_gauge_barriers": LeanTheoremRef(
+        theorem_id="potts_gauge_barriers",
+        lean_module="Formal/Physics/PottsGauge.lean",
+        title="Zero-sum Potts gauge Frobenius optimality, gauge-invariant Boltzmann law, multi-information independence floor, Chow-Liu tree optimality, and log-Z convexity",
+        domain="physics",
+    ),
 }
+
+
+def _compute_certificate_content_sha256(cert: TheoremCertificate) -> str:
+    """Compute canonical SHA-256 digest binding every claim/verdict/metric field of ``TheoremCertificate``."""
+    bv = float(cert.bound_value)
+    bv_norm: float | str = round(bv, 12) if math.isfinite(bv) else ("nan" if math.isnan(bv) else str(bv))
+    payload = {
+        "theorem_id": cert.theorem_id,
+        "lean_module": cert.lean_module,
+        "lean_commit": cert.lean_commit,
+        "lean_toolchain": cert.lean_toolchain,
+        "lean_sha256": cert.lean_sha256,
+        "lean_theorem_names": list(cert.lean_theorem_names),
+        "verdict": cert.verdict,
+        "epistemic_status": cert.epistemic_status,
+        "input_fidelity": cert.input_fidelity,
+        "input_is_in_sample": bool(cert.input_is_in_sample),
+        "headline_metric": cert.headline_metric,
+        "bound_value": bv_norm,
+        "exact_rational": cert.exact_rational,
+        "summary": cert.summary,
+        "actionable_fix": cert.actionable_fix,
+        "assumptions": list(cert.assumptions),
+        "metrics": cert.metrics,
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -604,6 +745,7 @@ class TheoremCertificate:
     input_fidelity: MethodFidelity = "faithful"
     input_is_in_sample: bool = False
     epistemic_status: Literal["formal_bound", "heuristic_input_bound", "in_sample_diagnostic"] = "formal_bound"
+    certificate_content_sha256: str = ""
 
     def __post_init__(self) -> None:
         if isinstance(self.assumptions, str):
@@ -646,6 +788,10 @@ class TheoremCertificate:
                     "summary",
                     f"[HEURISTIC INPUT ({self.input_fidelity}) — NOT FORMALLY CERTIFIED] {self.summary}",
                 )
+        # Bind content digest only when unset at construction; dataclasses.replace() keeps the
+        # old digest so mutating verdict/bound_value/metrics is caught by provenance verification!
+        if not self.certificate_content_sha256:
+            object.__setattr__(self, "certificate_content_sha256", _compute_certificate_content_sha256(self))
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -666,6 +812,7 @@ class TheoremCertificate:
             "actionable_fix": self.actionable_fix,
             "assumptions": list(self.assumptions),
             "metrics": dict(self.metrics),
+            "certificate_content_sha256": self.certificate_content_sha256,
         }
 
     def to_markdown(self) -> str:
@@ -694,14 +841,19 @@ def tag_certificate_input_epistemics(
         input_fidelity=input_fidelity,
         input_is_in_sample=bool(input_is_in_sample),
         assumptions=new_assumptions,
+        certificate_content_sha256="",
     )
 
 
 def verify_theorem_certificate_provenance(cert: TheoremCertificate) -> bool:
-    """Verify that ``cert`` matches the code-pinned manifest AND live SHA-256 of its vendored Lean 4.34.1 proof."""
+    """Verify manifest pin, live vendored Lean 4.34.1 proof SHA-256/tokens, AND certificate content binding."""
     if not _manifest_file_pinned_ok():
         return False
     if cert.theorem_id not in THEOREM_REGISTRY or cert.theorem_id not in LEAN_MANIFEST:
+        return False
+    if not cert.certificate_content_sha256:
+        return False
+    if cert.certificate_content_sha256 != _compute_certificate_content_sha256(cert):
         return False
     entry = LEAN_MANIFEST[cert.theorem_id]
     if entry.get("has_sorry_or_admit") or entry.get("has_forbidden_axiom_or_escape"):
@@ -721,8 +873,7 @@ def verify_theorem_certificate_provenance(cert: TheoremCertificate) -> bool:
             return False
         raw = p.read_bytes()
         live_hashes.append(hashlib.sha256(raw).hexdigest())
-        code = _strip_lean_comments(raw.decode("utf-8"))
-        if _FORBIDDEN_LEAN_TOKENS_RE.search(code):
+        if not _lean_source_is_clean(raw.decode("utf-8")):
             return False
     live_combined = (
         live_hashes[0]
@@ -733,7 +884,7 @@ def verify_theorem_certificate_provenance(cert: TheoremCertificate) -> bool:
 
 
 def verify_all_vendored_lean_proofs() -> dict[str, object]:
-    """Audit ``lean_manifest.json`` against ``LEAN_MANIFEST_SHA256`` and all 56+ vendored Lean 4.34.1 files."""
+    """Audit ``lean_manifest.json`` against ``LEAN_MANIFEST_SHA256`` and all 68+ vendored Lean 4.34.1 files."""
     checked = 0
     failed: list[str] = []
     total_theorems = 0
@@ -775,8 +926,8 @@ def verify_all_vendored_lean_proofs() -> dict[str, object]:
         if hashlib.sha256(raw).hexdigest() != expected_sha:
             failed.append(f"support:{srel}: SHA-256 mismatch")
             continue
-        if srel.endswith(".lean") and _FORBIDDEN_LEAN_TOKENS_RE.search(_strip_lean_comments(raw.decode("utf-8"))):
-            failed.append(f"support:{srel}: forbidden Lean token detected")
+        if srel.endswith(".lean") and not _lean_source_is_clean(raw.decode("utf-8")):
+            failed.append(f"support:{srel}: forbidden Lean token or unterminated comment detected")
             continue
         support_checked += 1
 
@@ -809,8 +960,37 @@ def _find_lean_binary() -> str | None:
     return None
 
 
+def _parse_print_axioms_output(stdout: str, expected_qualified: Sequence[str]) -> tuple[bool, dict[str, list[str]], list[str]]:
+    """Parse Lean 4 ``#print axioms`` output; return ``(axioms_ok, axioms_by_thm, errors)``."""
+    axioms_by_thm: dict[str, list[str]] = {}
+    errors: list[str] = []
+    dep_re = re.compile(r"^'([^']+)'\s+depends on axioms:\s*\[([^\]]*)\]\s*$")
+    none_re = re.compile(r"^'([^']+)'\s+does not depend on any axioms\s*$")
+    for raw_line in stdout.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        m_dep = dep_re.match(line)
+        if m_dep:
+            name = m_dep.group(1)
+            ax_list = [a.strip() for a in m_dep.group(2).split(",") if a.strip()]
+            axioms_by_thm[name] = ax_list
+            disallowed = [a for a in ax_list if a not in _ALLOWED_LEAN_STANDARD_AXIOMS]
+            if disallowed:
+                errors.append(f"{name}: disallowed axiom(s) {disallowed}")
+            continue
+        m_none = none_re.match(line)
+        if m_none:
+            axioms_by_thm[m_none.group(1)] = []
+            continue
+    for qname in expected_qualified:
+        if qname not in axioms_by_thm:
+            errors.append(f"Missing #print axioms output for {qname}")
+    return len(errors) == 0 and len(axioms_by_thm) >= len(expected_qualified), axioms_by_thm, errors
+
+
 def verify_local_lean_invariants(*, require_lean: bool = False, timeout_s: float = 60.0) -> dict[str, object]:
-    """Live kernel-check ``DemoticInvariants.lean`` with the local Lean 4.34.1 binary when available."""
+    """Live kernel-check ``DemoticInvariants.lean`` (SHA-256 + tokens BEFORE execution + ``#print axioms``)."""
     inv_path = _LEAN_PROOFS_DIR / "DemoticInvariants.lean"
     if not inv_path.is_file():
         return {
@@ -819,10 +999,29 @@ def verify_local_lean_invariants(*, require_lean: bool = False, timeout_s: float
             "error": f"Missing {inv_path}",
         }
     raw = inv_path.read_bytes()
+    src = raw.decode("utf-8")
     sha = hashlib.sha256(raw).hexdigest()
     expected_sha = LEAN_SUPPORT_FILES.get("DemoticInvariants.lean", "")
     sha_ok = bool(expected_sha) and (sha == expected_sha) and _manifest_file_pinned_ok()
-    clean_tokens = not bool(_FORBIDDEN_LEAN_TOKENS_RE.search(_strip_lean_comments(raw.decode("utf-8"))))
+    clean_tokens = _lean_source_is_clean(src)
+
+    # CRITICAL SECURITY GATE: verify pinned SHA-256 and clean tokens BEFORE invoking the Lean subprocess!
+    if not sha_ok or not clean_tokens:
+        return {
+            "checked_by_lean_kernel": False,
+            "lean_available": _find_lean_binary() is not None,
+            "sha256_ok": sha_ok,
+            "clean_tokens": clean_tokens,
+            "axioms_ok": False,
+            "version_ok": False,
+            "verified": False,
+            "file": str(inv_path),
+            "sha256": sha,
+            "error": (
+                "Refused to execute Lean on DemoticInvariants.lean: "
+                f"sha256_ok={sha_ok}, clean_tokens={clean_tokens}."
+            ),
+        }
 
     lean_bin = _find_lean_binary()
     if lean_bin is None:
@@ -833,41 +1032,97 @@ def verify_local_lean_invariants(*, require_lean: bool = False, timeout_s: float
             "lean_available": False,
             "sha256_ok": sha_ok,
             "clean_tokens": clean_tokens,
+            "axioms_ok": False,
+            "version_ok": False,
             "verified": False,
             "file": str(inv_path),
             "sha256": sha,
             "note": "Lean 4 binary not installed locally; SHA-256 and forbidden-token checks ran only.",
         }
 
-    proc = subprocess.run(
-        [lean_bin, "DemoticInvariants.lean"],
-        cwd=str(_LEAN_PROOFS_DIR),
-        capture_output=True,
-        text=True,
-        timeout=timeout_s,
-        check=False,
-    )
-    ver_proc = subprocess.run(
-        [lean_bin, "--version"],
-        cwd=str(_LEAN_PROOFS_DIR),
-        capture_output=True,
-        text=True,
-        timeout=10.0,
-        check=False,
-    )
+    try:
+        ver_proc = subprocess.run(
+            [lean_bin, "--version"],
+            cwd=str(_LEAN_PROOFS_DIR),
+            capture_output=True,
+            text=True,
+            timeout=10.0,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return {
+            "checked_by_lean_kernel": False,
+            "lean_available": True,
+            "lean_binary": lean_bin,
+            "sha256_ok": sha_ok,
+            "clean_tokens": clean_tokens,
+            "axioms_ok": False,
+            "version_ok": False,
+            "verified": False,
+            "file": str(inv_path),
+            "sha256": sha,
+            "error": "Timed out querying `lean --version`.",
+        }
+
+    lean_version = ver_proc.stdout.strip()
+    expected_ver_tag = LEAN_TOOLCHAIN.split(":v")[-1] if ":v" in LEAN_TOOLCHAIN else "4.34.1"
+    version_ok = ver_proc.returncode == 0 and expected_ver_tag in lean_version
+
+    ns_match = re.search(r"^\s*namespace\s+([A-Za-z0-9_.]+)", src, re.MULTILINE)
+    ns = ns_match.group(1) if ns_match else ""
+    expected_thms = list(_MANIFEST_RAW.get("local_invariants_theorems", []))
+    if not expected_thms:
+        expected_thms = re.findall(r"^(?:theorem|lemma)\s+([A-Za-z0-9_']+)\b", src, re.MULTILINE)
+    qualified = [f"{ns}.{t}" if ns else t for t in expected_thms]
+    check_src = src + "\n\n" + "\n".join(f"#print axioms {q}" for q in qualified) + "\n"
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="demotic_lean_check_") as td:
+            check_file = Path(td) / "CheckDemoticInvariants.lean"
+            check_file.write_text(check_src, encoding="utf-8")
+            proc = subprocess.run(
+                [lean_bin, str(check_file)],
+                cwd=str(_LEAN_PROOFS_DIR),
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+                check=False,
+            )
+    except subprocess.TimeoutExpired:
+        return {
+            "checked_by_lean_kernel": False,
+            "lean_available": True,
+            "lean_binary": lean_bin,
+            "lean_version": lean_version,
+            "sha256_ok": sha_ok,
+            "clean_tokens": clean_tokens,
+            "axioms_ok": False,
+            "version_ok": version_ok,
+            "verified": False,
+            "file": str(inv_path),
+            "sha256": sha,
+            "error": f"Lean kernel check timed out after {timeout_s}s.",
+        }
+
     kernel_ok = proc.returncode == 0
+    axioms_ok, axioms_by_thm, axiom_errors = _parse_print_axioms_output(proc.stdout, qualified)
+    unique_axioms = sorted({a for axs in axioms_by_thm.values() for a in axs})
     return {
         "checked_by_lean_kernel": True,
         "lean_available": True,
         "lean_binary": lean_bin,
-        "lean_version": ver_proc.stdout.strip(),
+        "lean_version": lean_version,
+        "version_ok": version_ok,
         "sha256_ok": sha_ok,
         "clean_tokens": clean_tokens,
+        "axioms_ok": axioms_ok,
+        "axioms_used": unique_axioms,
+        "axiom_errors": axiom_errors,
         "kernel_exit_code": proc.returncode,
         "kernel_stdout": proc.stdout.strip(),
         "kernel_stderr": proc.stderr.strip(),
-        "verified": bool(kernel_ok and sha_ok and clean_tokens),
+        "verified": bool(kernel_ok and sha_ok and clean_tokens and axioms_ok and version_ok),
         "file": str(inv_path),
         "sha256": sha,
-        "n_invariants": len(_MANIFEST_RAW.get("local_invariants_theorems", [])),
+        "n_invariants": len(expected_thms),
     }

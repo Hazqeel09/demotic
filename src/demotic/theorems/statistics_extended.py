@@ -280,6 +280,7 @@ def certify_reliability_and_evalue(
     observed_replicates: int | None = None,
     observed_model_r2: float | None = None,
     e_values: Sequence[float] | None = None,
+    e_values_are_conditional_increments: bool = True,
     alpha: RationalLike = "0.05",
     n_peeks: int | None = None,
 ) -> TheoremCertificate:
@@ -361,15 +362,27 @@ def certify_reliability_and_evalue(
         if not e_values:
             raise ValueError("e_values must be non-empty when provided.")
         evs = [check_finite_float(f"e_values[{i}]", e, low=0.0) for i, e in enumerate(e_values)]
-        # Cumulative e-process M_t = prod_{s<=t} E_s (nonnegative supermartingale under H0 with E[M_0]=1)
-        m_proc: list[float] = []
-        running = 1.0
-        for e in evs:
-            running *= e
-            m_proc.append(running)
-        max_m = max(m_proc)
-        final_m = m_proc[-1]
+        if not isinstance(e_values_are_conditional_increments, bool):
+            raise TypeError("e_values_are_conditional_increments must be a bool.")
         ville_thr = float(Fraction(1, 1) / a_f)
+        if e_values_are_conditional_increments or len(evs) == 1:
+            # Cumulative e-process M_t = prod_{s<=t} E_s (ONLY valid when E_{H0}[E_s | F_{s-1}] <= 1!)
+            m_proc: list[float] = []
+            running = 1.0
+            for e in evs:
+                running *= e
+                m_proc.append(running)
+            max_m = max(m_proc)
+            final_m = m_proc[-1]
+            comb_mode = "conditional_product_martingale"
+        else:
+            # Non-conditional / dependent e-values MUST NOT be multiplied (would destroy Ville validity!).
+            # By Formal/Stats/AnytimeEValue.lean (`evalue_markov_and_mixture`), their arithmetic mean is
+            # a valid e-value under arbitrary unknown dependence.
+            mean_e = float(sum(evs) / len(evs))
+            max_m = mean_e
+            final_m = mean_e
+            comb_mode = "arbitrary_dependence_mixture_mean"
         anytime_reject = max_m >= ville_thr
         if single_draw_icc is None:
             headline_metric = "max_e_process"
@@ -377,6 +390,8 @@ def certify_reliability_and_evalue(
         metrics.update(
             {
                 "n_sequential_steps": len(evs),
+                "combination_mode": comb_mode,
+                "e_values_are_conditional_increments": e_values_are_conditional_increments,
                 "final_e_process": round(final_m, 6),
                 "max_e_process": round(max_m, 6),
                 "ville_rejection_threshold": round(ville_thr, 4),
@@ -391,7 +406,7 @@ def certify_reliability_and_evalue(
         if not anytime_reject and verdict == "certified":
             verdict = "warning"
             issues.append(
-                f"Anytime-valid e-process max M_t={max_m:.3f} has not yet crossed Ville threshold 1/alpha={ville_thr:.1f}."
+                f"Anytime-valid e-value ({comb_mode})={max_m:.3f} has not yet crossed Ville threshold 1/alpha={ville_thr:.1f}."
             )
 
     if verdict == "certified":

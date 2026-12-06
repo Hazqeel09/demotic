@@ -1,31 +1,39 @@
 /-!
-# Demotic Core Implicit Invariants (Standalone Kernel-Checked Lean 4.34.1 Proofs)
+# Demotic Core Algebraic & Epistemic Invariants (Standalone Kernel-Checked Lean 4.34.1 Proofs)
 
 Zero external dependencies (pure Lean 4.34.1 core kernel), zero `sorry`, zero `admit`,
-zero `axiom`, zero `native_decide`. Machine-verified directly by `lean` in Demotic's local CI
-gate (`scripts/verify_ci_local.py`) and via `demotic.theorems.verify_local_lean_invariants()`.
+zero `axiom`, zero `native_decide`. Machine-verified directly by `lean` (plus `#print axioms`
+verification) in Demotic's local CI gate (`scripts/verify_ci_local.py`) and via
+`demotic.theorems.verify_local_lean_invariants()`.
 
-Formally proves 12 load-bearing algebraic, statistical, physical, and memory-safety invariants
-discovered and hardened across Demotic v0.10–v0.17:
-  1. Bounded betting factor positivity (`betting_factor_pos`) — Waudby-Smith–Ramdas e-process
-  2. Exact mixture e-process order/permutation invariance (`betting_prod_comm`)
-  3. Exact martingale expectation under arbitrarily skewed zero-mean nulls (`skewed_null_exact_martingale`)
-  4. Boltzmann same-temperature zero double-counting identity (`boltzmann_same_temp_zero_shift`)
-  5. Strict sub-unit claim-audit tolerance scaling (`audit_tol_zero_floor_free`, `audit_tol_monotone`)
-  6. Cis-Proline peptide bond target-residue bounds safety (`cis_pro_target_in_bounds`)
-  7. Bonferroni FWER budget conservation (`bonferroni_fwer_budget`)
-  8. Kish Effective Sample Size AM-QM ceiling & equality (`kish_ess_two_state_bound`)
-  9. Tie-safe midrank sum conservation (`tie_midrank_sum_conserved`)
- 10. Clone correlation upper-bound separation (`clone_indep_overestimates_hit_prob`)
- 11. CSR exclusion-graph bounds safety for native C++ clashscore (`csr_slice_bounds_safe`)
- 12. Strict acyclic layer ordering transitivity (`layered_dag_irreflexive_trans`)
+Formally proves 20 public integer-arithmetic, combinatorics, and epistemic-lattice invariants
+(21 declarations including private helper `int_sq_nonneg`):
+  1.  `betting_factor_pos` — bounded betting factor positivity (`|d| ≤ M`, `0 ≤ λ < D`)
+  2.  `betting_prod_comm` — commutativity of pairwise integer betting factors
+  3.  `listProd_swap_head` — list-product invariance under adjacent swaps (generators of S_n)
+  4.  `skewed_null_exact_martingale` — zero-mean two-point exact multiplier expectation identity
+  5.  `boltzmann_same_temp_zero_shift` — zero log-weight shift when target β equals proposal β₀
+  6.  `audit_tol_zero_floor_free` — sub-unit tolerance has zero artificial floor when `abs_tol = 0`
+  7.  `audit_tol_monotone` — additive-relative tolerance is monotone in `|actual|`
+  8.  `cis_pro_target_in_bounds` — `i < n - 1` implies `i + 1 < n` for cis-Pro target indexing
+  9.  `bonferroni_fwer_budget` — integer division Bonferroni budget `m * (α / m) ≤ α`
+  10. `kish_ess_two_state_bound` — two-state Cauchy–Schwarz `(w₁ + w₂)² ≤ 2(w₁² + w₂²)` over `Int`
+  11. `tie_midrank_sum_conserved` — tie-averaged midranks preserve total rank sum
+  12. `clone_indep_overestimates_hit_prob` — independence strictly overestimates 2-clone hit prob
+  13. `csr_slice_bounds_safe` — CSR slice indices stay strictly within `n_excl`
+  14. `layered_dag_no_3cycle` — strict layer ordering forbids 3-cycles
+  15. `epistemic_meet_comm` — MS-4 epistemic trust lattice meet is commutative
+  16. `epistemic_meet_assoc` — MS-4 epistemic trust lattice meet is associative
+  17. `epistemic_meet_idem` — MS-4 epistemic trust lattice meet is idempotent
+  18. `epistemic_meet_le_left` — MS-4 lattice meet never upgrades fidelity or validation scope
+  19. `exposure_ledger_monotone` — MS-2 M-peek exposure barrier `M * B ≥ B` for `M ≥ 1`
+  20. `surrogate_paradox_zero_feasible` — MS-5 `ρ_TS² + ρ_SY² ≤ D²` makes `ρ_TY = 0` feasible
 -/
 
 namespace DemoticInvariants
 
 /-- 1. Bounded betting factor positivity: if `|d| ≤ M`, `M > 0`, `0 ≤ lam < denom`,
-then the integer-scaled betting factor `denom * M + lam * d` is strictly positive,
-guaranteeing the exact mixture capital e-process never goes non-positive. -/
+then the integer-scaled betting factor `denom * M + lam * d` is strictly positive. -/
 theorem betting_factor_pos (M d lam denom : Int)
     (hM : 0 < M) (hd_lo : -M ≤ d) (hlam_lo : 0 ≤ lam) (hlam_hi : lam < denom) :
     0 < denom * M + lam * d := by
@@ -35,12 +43,11 @@ theorem betting_factor_pos (M d lam denom : Int)
   have h4 : lam * (-M) = -(lam * M) := Int.mul_neg lam M
   omega
 
-/-- 2. Permutation invariance of multiplicative betting capital factors:
-swapping any two adjacent observations leaves the product identical. -/
+/-- 2. Pairwise commutativity of integer betting factors. -/
 theorem betting_prod_comm (a b : Int) : a * b = b * a :=
   Int.mul_comm a b
 
-/-- 2b. Full list-product invariance under adjacent swaps (generators of S_n). -/
+/-- 3. Full list-product invariance under adjacent swaps (generators of S_n). -/
 def listProd : List Int → Int
   | [] => 1
   | x :: xs => x * listProd xs
@@ -50,9 +57,8 @@ theorem listProd_swap_head (a b : Int) (rest : List Int) :
   simp only [listProd]
   rw [← Int.mul_assoc, Int.mul_comm a b, Int.mul_assoc]
 
-/-- 3. Exact martingale property under arbitrarily skewed mean-zero two-point nulls
-(such as the audit counterexample `+0.01 (98%) / -0.49 (2%)`):
-whenever `p * a = q * b`, the expected betting multiplier equals `1` identically. -/
+/-- 4. Exact two-point zero-mean multiplier expectation identity:
+whenever `p * a = q * b`, the weighted sum of betting multipliers equals `(p + q) * (D * M)`. -/
 theorem skewed_null_exact_martingale (p q a b M D lam : Int)
     (hzero : p * a = q * b) :
     p * (D * M + lam * a) + q * (D * M - lam * b) = (p + q) * (D * M) := by
@@ -63,31 +69,27 @@ theorem skewed_null_exact_martingale (p q a b M D lam : Int)
   rw [Int.mul_add, Int.mul_sub, hpa, hqb, hzero, Int.add_mul]
   omega
 
-/-- 4. Ferrenberg–Swendsen same-temperature reweighting invariant:
-when target temperature equals proposal temperature (`β = β₀`), the log-weight
-exponent `(β - β₀) * E` is identically zero, eliminating Boltzmann double-counting. -/
+/-- 5. Same-temperature zero shift: when `beta = beta0`, `(beta - beta0) * E = 0`. -/
 theorem boltzmann_same_temp_zero_shift (beta beta0 E : Int) (hT : beta = beta0) :
     (beta - beta0) * E = 0 := by
   subst hT
   simp
 
-/-- 5a. Strict sub-unit tolerance has zero artificial floor when `abs_tol = 0`. -/
+/-- 6. Strict sub-unit tolerance has zero artificial floor when `abs_tol = 0`. -/
 theorem audit_tol_zero_floor_free (rel_tol actual_abs : Nat) :
     0 + rel_tol * actual_abs = rel_tol * actual_abs :=
   Nat.zero_add _
 
-/-- 5b. Additive-relative claim-audit tolerance is monotone in `|actual|`. -/
+/-- 7. Additive-relative claim-audit tolerance is monotone in `|actual|`. -/
 theorem audit_tol_monotone (abs_tol rel_tol x y : Nat) (hxy : x ≤ y) :
     abs_tol + rel_tol * x ≤ abs_tol + rel_tol * y :=
   Nat.add_le_add_left (Nat.mul_le_mul_left rel_tol hxy) abs_tol
 
-/-- 6. Cis-Proline peptide-bond indexing invariant: Biotite's `omega[i]` measures
-peptide bond `i → i+1`, so testing `residues[i+1]` is always in bounds for `i + 1 < n`. -/
+/-- 8. Cis-Proline peptide-bond indexing invariant: `i < n - 1` implies `i + 1 < n`. -/
 theorem cis_pro_target_in_bounds (i n : Nat) (hi : i < n - 1) : i + 1 < n := by
   omega
 
-/-- 7. Bonferroni FWER union-bound budget invariant: if `m` hypotheses each receive
-effective level `α_eff` with `m * α_eff ≤ α`, then the family-wise union bound holds. -/
+/-- 9. Bonferroni FWER integer budget conservation: `m * (alpha / m) ≤ alpha`. -/
 theorem bonferroni_fwer_budget (m alpha_eff alpha : Nat)
     (hdiv : alpha_eff = alpha / m) :
     m * alpha_eff ≤ alpha := by
@@ -102,8 +104,8 @@ private theorem int_sq_nonneg (x : Int) : 0 ≤ x * x := by
     rw [← hmul]
     exact Int.mul_nonneg hnx hnx
 
-/-- 8. Kish ESS two-state Cauchy–Schwarz / AM-QM bound:
-for any non-negative weights `w₁, w₂`, `(w₁ + w₂)² ≤ 2 (w₁² + w₂²)`, with equality iff `w₁ = w₂`. -/
+/-- 10. Two-state Cauchy–Schwarz / AM-QM inequality over `Int`:
+`(w₁ + w₂)² ≤ 2 (w₁² + w₂²)`. -/
 theorem kish_ess_two_state_bound (w1 w2 : Int) :
     (w1 + w2) * (w1 + w2) ≤ 2 * (w1 * w1 + w2 * w2) := by
   have hsq : 0 ≤ (w1 - w2) * (w1 - w2) := int_sq_nonneg (w1 - w2)
@@ -118,8 +120,7 @@ theorem kish_ess_two_state_bound (w1 w2 : Int) :
     omega
   omega
 
-/-- 9. Tie-safe midrank conservation: the twice-sum of `k` consecutive integer ranks
-starting at `r` equals `k * (2 * r + k - 1)`, proving tie-averaged midranks preserve total rank sum. -/
+/-- 11. Tie-safe midrank sum conservation: `twiceRankSum r k = k * (2 * r + k - 1)`. -/
 def twiceRankSum (r : Nat) : Nat → Nat
   | 0 => 0
   | k + 1 => 2 * (r + k) + twiceRankSum r k
@@ -144,9 +145,8 @@ theorem tie_midrank_sum_conserved (r k : Nat) :
         rw [Nat.add_mul, Nat.mul_add, Nat.mul_add, Nat.mul_one]
       omega
 
-/-- 10. Clone correlation strict overestimation lemma: for any non-trivial per-candidate hit
-probability `0 < p < D`, assuming independence for `2` identical clones strictly overestimates
-the true joint hit probability (`1 - (1 - p/D)² > p/D`, integer form `D² - (D - p)² > p * D`). -/
+/-- 12. Clone correlation strict overestimation lemma (`0 < p < D`):
+`p * D < D * D - (D - p) * (D - p)`. -/
 theorem clone_indep_overestimates_hit_prob (p D : Nat) (hp : 0 < p) (hD : p < D) :
     p * D < D * D - (D - p) * (D - p) := by
   have hq : 0 < D - p := Nat.sub_pos_of_lt hD
@@ -158,17 +158,93 @@ theorem clone_indep_overestimates_hit_prob (p D : Nat) (hp : 0 < p) (hD : p < D)
   have hcomm : p * D = D * p := Nat.mul_comm p D
   omega
 
-/-- 11. C++ CSR exclusion-graph bounds safety invariant:
-if `0 ≤ ptr_i ≤ ptr_next ≤ n_excl`, every index `k` in `[ptr_i, ptr_next)` is strictly `< n_excl`. -/
+/-- 13. C++ CSR exclusion-graph slice bounds safety: `k < ptr_next ≤ n_excl → k < n_excl`. -/
 theorem csr_slice_bounds_safe (ptr_i ptr_next n_excl k : Nat)
     (_hmono : ptr_i ≤ ptr_next) (hbound : ptr_next ≤ n_excl)
     (_hk_lo : ptr_i ≤ k) (hk_hi : k < ptr_next) :
     k < n_excl :=
   Nat.lt_of_lt_of_le hk_hi hbound
 
-/-- 12. Acyclic layered DAG invariant: strict layer monotonicity prevents 2-cycles and 3-cycles. -/
+/-- 14. Strict layer ordering prevents 3-cycles. -/
 theorem layered_dag_no_3cycle (l1 l2 l3 : Nat)
     (h12 : l1 < l2) (h23 : l2 < l3) : ¬ (l3 < l1) := by
+  omega
+
+/-- MS-4 Epistemic Product Lattice carrier: `(fidelityRank, scopeRank, isInSample, isOptimized)`. -/
+structure EpistemicTag where
+  fidelityRank : Nat
+  scopeRank : Nat
+  isInSample : Bool
+  isOptimized : Bool
+  deriving DecidableEq
+
+/-- Exact greatest-lower-bound (meet) on Demotic's MS-4 Epistemic Information-Flow Lattice. -/
+def epistemicMeet (a b : EpistemicTag) : EpistemicTag :=
+  { fidelityRank := Nat.min a.fidelityRank b.fidelityRank
+    scopeRank := Nat.min a.scopeRank b.scopeRank
+    isInSample := a.isInSample || b.isInSample
+    isOptimized := a.isOptimized || b.isOptimized }
+
+/-- 15. MS-4 Epistemic lattice meet is commutative. -/
+theorem epistemic_meet_comm (a b : EpistemicTag) :
+    epistemicMeet a b = epistemicMeet b a := by
+  cases a; cases b
+  simp only [epistemicMeet, Nat.min_comm, Bool.or_comm]
+
+/-- 16. MS-4 Epistemic lattice meet is associative. -/
+theorem epistemic_meet_assoc (a b c : EpistemicTag) :
+    epistemicMeet (epistemicMeet a b) c = epistemicMeet a (epistemicMeet b c) := by
+  cases a; cases b; cases c
+  simp only [epistemicMeet, Nat.min_assoc, Bool.or_assoc]
+
+/-- 17. MS-4 Epistemic lattice meet is idempotent. -/
+theorem epistemic_meet_idem (a : EpistemicTag) :
+    epistemicMeet a a = a := by
+  cases a
+  simp only [epistemicMeet, Nat.min_self, Bool.or_self]
+
+/-- 18. MS-4 Non-upgrading soundness: combining any two evidence inputs can never upgrade
+fidelity or validation scope above the left (or by commutativity, right) input. -/
+theorem epistemic_meet_le_left (a b : EpistemicTag) :
+    (epistemicMeet a b).fidelityRank ≤ a.fidelityRank ∧
+    (epistemicMeet a b).scopeRank ≤ a.scopeRank := by
+  exact ⟨Nat.min_le_left _ _, Nat.min_le_left _ _⟩
+
+/-- 19. MS-2 Exposure Ledger monotonicity: logging `M ≥ 1` peeks inflates the rejection barrier
+`B` to `M * B ≥ B`. -/
+theorem exposure_ledger_monotone (M B : Nat) (hM : 1 ≤ M) :
+    B ≤ M * B := by
+  have h1 : 1 * B ≤ M * B := Nat.mul_le_mul_right B hM
+  simpa using h1
+
+/-- 20. MS-5 Surrogate Paradox exact feasibility cone:
+for integer-scaled correlations `r_TS, r_SY` with denominator `D > 0`, whenever
+`r_TS² + r_SY² ≤ D²`, the zero-correlation point `r_TY = 0` lies inside the valid
+3×3 PSD correlation cone `(0 - r_TS * r_SY)² ≤ (D² - r_TS²) * (D² - r_SY²)`, proving
+the surrogate cannot guarantee positive target correlation `r_TY > 0`. -/
+theorem surrogate_paradox_zero_feasible (D r_TS r_SY : Int)
+    (hweak : r_TS * r_TS + r_SY * r_SY ≤ D * D) :
+    (r_TS * r_SY) * (r_TS * r_SY) ≤ (D * D - r_TS * r_TS) * (D * D - r_SY * r_SY) := by
+  have hD2 : 0 ≤ D * D := int_sq_nonneg D
+  have hdiff : 0 ≤ D * D - r_TS * r_TS - r_SY * r_SY := by omega
+  have hprod : 0 ≤ (D * D) * (D * D - r_TS * r_TS - r_SY * r_SY) := Int.mul_nonneg hD2 hdiff
+  have hexp :
+      (D * D - r_TS * r_TS) * (D * D - r_SY * r_SY) - (r_TS * r_SY) * (r_TS * r_SY) =
+      (D * D) * (D * D - r_TS * r_TS - r_SY * r_SY) := by
+    have ha : (D * D - r_TS * r_TS) * (D * D - r_SY * r_SY) =
+        (D * D) * (D * D) - (D * D) * (r_SY * r_SY) -
+        ((r_TS * r_TS) * (D * D) - (r_TS * r_TS) * (r_SY * r_SY)) := by
+      rw [Int.sub_mul, Int.mul_sub, Int.mul_sub]
+    have hb : (r_TS * r_SY) * (r_TS * r_SY) = (r_TS * r_TS) * (r_SY * r_SY) := by
+      have s1 : (r_TS * r_SY) * (r_TS * r_SY) = r_TS * (r_SY * (r_TS * r_SY)) := Int.mul_assoc _ _ _
+      have s2 : r_SY * (r_TS * r_SY) = r_TS * (r_SY * r_SY) := by
+        rw [← Int.mul_assoc, Int.mul_comm r_SY r_TS, Int.mul_assoc]
+      rw [s1, s2, ← Int.mul_assoc]
+    have hc : (r_TS * r_TS) * (D * D) = (D * D) * (r_TS * r_TS) := Int.mul_comm _ _
+    have hd : (D * D) * (D * D - r_TS * r_TS - r_SY * r_SY) =
+        (D * D) * (D * D) - (D * D) * (r_TS * r_TS) - (D * D) * (r_SY * r_SY) := by
+      rw [Int.mul_sub, Int.mul_sub]
+    omega
   omega
 
 end DemoticInvariants

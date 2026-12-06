@@ -468,8 +468,12 @@ def assess_target_designability(
     binder_length_range: tuple[int, int] | None = (50, 64),
     auto_discover_fallback: bool = True,
     n_directions: int = 48,
+    min_epitope_coverage: float = 0.50,
+    allow_subset_rescue: bool = False,
 ) -> TargetDesignabilityReport:
     """Audit target designability BEFORE spending GPU hours (satisfiability + reachability + hotspots)."""
+    if not math.isfinite(float(min_epitope_coverage)) or not (0.0 < float(min_epitope_coverage) <= 1.0):
+        raise ValueError(f"min_epitope_coverage must lie in (0, 1], got {min_epitope_coverage!r}.")
     tid = str(target_id or target_pose.name)
     req_list = [required_epitope] if isinstance(required_epitope, str) else list(required_epitope)
     forb_list = [forbidden_patches] if isinstance(forbidden_patches, str) else list(forbidden_patches)
@@ -579,11 +583,17 @@ def assess_target_designability(
         else 0.0
     )
 
-    # Determine eligibility and composite designability score
-    is_eligible = bool(spec.satisfiable and reach.verdict == "feasible" and reach_frac >= 0.99)
+    # Determine eligibility and composite designability score.
+    # Guard against vacuous subset reconciliation (e.g. dropping 3/4 catalytic residues and marking the
+    # remaining 1 residue "100% reachable -> eligible"!): require surviving fraction >= min_epitope_coverage
+    # unless the caller explicitly opts into allow_subset_rescue=True.
+    n_orig_req = max(len(spec.required_resolved), 1)
+    epitope_coverage = len(eval_lbls) / n_orig_req
+    coverage_ok = bool(allow_subset_rescue or epitope_coverage + 1e-9 >= float(min_epitope_coverage))
+    is_eligible = bool(spec.satisfiable and reach.verdict == "feasible" and reach_frac >= 0.99 and coverage_ok)
     if is_eligible:
         verdict: DesignabilityVerdict = "eligible"
-    elif spec.satisfiable and reach.n_reachable >= 3:
+    elif spec.satisfiable and (reach.n_reachable >= 3 or (not coverage_ok and reach.n_reachable >= 1)):
         verdict = "rescuable"
     else:
         verdict = "blocked"
@@ -613,11 +623,18 @@ def assess_target_designability(
     )
 
     rescue_note = " (rescued by separating volumetric glycan cone from contact prohibition)" if rescued_from_blanket else ""
+    cov_note = (
+        f" [COVERAGE WARNING: only {len(eval_lbls)}/{n_orig_req} ({epitope_coverage:.0%}) required epitope "
+        f"residues survived reconciliation < min_epitope_coverage={float(min_epitope_coverage):.0%}]"
+        if not coverage_ok
+        else ""
+    )
     summary = (
         f"{verdict.upper()} `{tid}` (score={designability_score:.3f}, source={ep_source}{rescue_note}): "
         f"spec={spec.verdict}, reachable={reach.n_reachable}/{reach.n_required} ({reach_frac:.0%}), "
+        f"epitope_coverage={epitope_coverage:.0%}, "
         f"span={spec.required_span_A:.1f} A, mean_RSA={mean_rsa:.2f}, hotspots={hp_frac:.0%}, "
-        f"glycan_sites={len(shield.sites)}."
+        f"glycan_sites={len(shield.sites)}.{cov_note}"
     )
     return TargetDesignabilityReport(
         target_id=tid,

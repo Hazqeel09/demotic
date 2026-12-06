@@ -563,23 +563,25 @@ class TestStatisticalAndDecisionInvariants:
 
 class TestFormalLeanAndProvenanceInvariants:
     def test_vendored_lean_56_families_pinned_manifest_and_live_kernel_check(self) -> None:
-        """§7: 56/56 vendored proofs match pinned LEAN_MANIFEST_SHA256; local Lean 4.34.1 kernel checks DemoticInvariants.lean."""
+        """§7: 68/68 vendored proofs match pinned LEAN_MANIFEST_SHA256; local Lean 4.34.1 kernel checks DemoticInvariants.lean."""
         lp = dm.verify_all_vendored_lean_proofs()
         assert lp["all_verified"] is True
         assert lp["manifest_sha256_pinned"] is True
-        assert lp["n_families_verified"] == 56
-        assert lp["total_theorems_verified"] == 351
-        assert lp["total_declarations_verified"] >= 467
+        assert lp["n_families_verified"] == 68
+        assert lp["total_theorems_verified"] == 411
+        assert lp["total_declarations_verified"] >= 557
         assert lp["lean_toolchain"] == "leanprover/lean4:v4.34.1"
 
         lk = dm.verify_local_lean_invariants()
         assert lk["sha256_ok"] is True
         assert lk["clean_tokens"] is True
-        assert lk["n_invariants"] == 15
+        assert lk["n_invariants"] == 20
         has_lean = bool(shutil.which("lean") or (Path.home() / ".elan" / "bin" / "lean").is_file())
         if has_lean:
             assert lk["checked_by_lean_kernel"] is True
             assert lk["kernel_exit_code"] == 0
+            assert lk["axioms_ok"] is True
+            assert lk["version_ok"] is True
             assert lk["verified"] is True
 
         sp = dm.audit_demotic_self_provenance()

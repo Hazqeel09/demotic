@@ -71,6 +71,11 @@ class CampaignDecisionState:
     cross_family_required: bool = True
     cohort_yield_history: tuple[tuple[int, int], ...] = ()  # ((n_pass, n_total), ...)
     min_gain_per_100usd: float = 0.02
+    confirmed_similarity: float = 0.50
+    confirmed_sequences: tuple[str, ...] = ()
+    confirmed_similarity_matrix: tuple[tuple[float, ...], ...] | None = None
+    estimated_true_positive_mean: float | None = None
+    estimated_sigma_w: float | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -82,6 +87,8 @@ class CampaignDecisionState:
             "n_repairable_packing_or_dev": self.n_repairable_packing_or_dev,
             "n_cross_family_verified": self.n_cross_family_verified,
             "confirmed_hit_probs": [round(float(p), 4) for p in self.confirmed_hit_probs],
+            "confirmed_similarity": round(float(self.confirmed_similarity), 4),
+            "n_confirmed_sequences": len(self.confirmed_sequences),
             "target_portfolio_hit_prob": self.target_portfolio_hit_prob,
             "target_min_confirmed": self.target_min_confirmed,
             "min_confirm_draws": self.min_confirm_draws,
@@ -94,6 +101,8 @@ class CampaignDecisionState:
             "cost_per_cohort_usd": round(float(self.cost_per_cohort_usd), 2),
             "designs_per_cohort": self.designs_per_cohort,
             "cross_family_required": self.cross_family_required,
+            "estimated_true_positive_mean": self.estimated_true_positive_mean,
+            "estimated_sigma_w": self.estimated_sigma_w,
         }
 
 
@@ -192,12 +201,26 @@ class CampaignDecisionReport:
         return "\n".join(lines)
 
 
+def _pairwise_seq_identity(a: str, b: str) -> float:
+    sa, sb = a.strip().upper(), b.strip().upper()
+    if not sa or not sb:
+        return 0.0
+    if sa == sb:
+        return 1.0
+    n_min = min(len(sa), len(sb))
+    n_max = max(len(sa), len(sb))
+    matches = sum(1 for x, y in zip(sa[:n_min], sb[:n_min], strict=True) if x == y)
+    return float(matches) / float(n_max)
+
+
 def _portfolio_hit_prob(
     probs: Sequence[float],
     n_fallback_confirmed: int,
     *,
     intra_cohort_correlation: float = 0.65,
     assumed_similarity: float = 0.50,
+    confirmed_sequences: Sequence[str] = (),
+    confirmed_similarity_matrix: Sequence[Sequence[float]] | None = None,
 ) -> float:
     """Compute correlated Gaussian-copula portfolio P(>=1 hit) (consistent with ``select_hit_portfolio``)."""
     clean: list[float] = []
@@ -219,8 +242,25 @@ def _portfolio_hit_prob(
     from demotic.validation.funnel import evaluate_joint_hit_probability
 
     m = len(all_p)
-    sim = np.full((m, m), float(assumed_similarity), dtype=np.float64)
-    np.fill_diagonal(sim, 1.0)
+    if confirmed_similarity_matrix is not None:
+        sim = np.asarray(confirmed_similarity_matrix, dtype=np.float64)
+        if sim.shape != (m, m):
+            raise ValueError(
+                f"confirmed_similarity_matrix must have shape ({m}, {m}), got {sim.shape}."
+            )
+        if not bool(np.all(np.isfinite(sim))):
+            raise ValueError("confirmed_similarity_matrix must contain only finite numbers.")
+        sim = np.clip(0.5 * (sim + sim.T), 0.0, 1.0)
+        np.fill_diagonal(sim, 1.0)
+    elif confirmed_sequences and len(confirmed_sequences) >= m:
+        sim = np.eye(m, dtype=np.float64)
+        for i in range(m):
+            for j in range(i + 1, m):
+                s_ij = _pairwise_seq_identity(confirmed_sequences[i], confirmed_sequences[j])
+                sim[i, j] = sim[j, i] = s_ij
+    else:
+        sim = np.full((m, m), float(assumed_similarity), dtype=np.float64)
+        np.fill_diagonal(sim, 1.0)
     return float(
         evaluate_joint_hit_probability(
             all_p,
@@ -260,7 +300,21 @@ def recommend_campaign_action(state: CampaignDecisionState) -> CampaignDecisionR
         if isinstance(cval, bool) or int(cval) < 0:
             raise ValueError(f"CampaignDecisionState.{cname} must be a non-negative integer, got {cval!r}.")
 
-    p_curr = _portfolio_hit_prob(state.confirmed_hit_probs, state.n_confirmed_pass)
+    if (
+        isinstance(state.confirmed_similarity, bool)
+        or not math.isfinite(float(state.confirmed_similarity))
+        or not (0.0 <= float(state.confirmed_similarity) <= 1.0)
+    ):
+        raise ValueError(
+            f"confirmed_similarity must be in [0, 1], got {state.confirmed_similarity!r}."
+        )
+    p_curr = _portfolio_hit_prob(
+        state.confirmed_hit_probs,
+        state.n_confirmed_pass,
+        assumed_similarity=float(state.confirmed_similarity),
+        confirmed_sequences=state.confirmed_sequences,
+        confirmed_similarity_matrix=state.confirmed_similarity_matrix,
+    )
     # Effective remaining headroom accounts for BOTH probability shortfall AND count shortfall
     count_shortfall = max(0.0, (state.target_min_confirmed - state.n_confirmed_pass) / max(state.target_min_confirmed, 1))
     prob_headroom = max(1.0 - p_curr, 0.25 * count_shortfall)
@@ -483,6 +537,25 @@ def recommend_campaign_action(state: CampaignDecisionState) -> CampaignDecisionR
 
     if affordable_opts:
         chosen = affordable_opts[0]
+        next_cohort_args: dict[str, object] = {
+            "rungs": [
+                {"name": "screen", "n_draws": 2},
+                {"name": "confirm", "n_draws": state.min_confirm_draws},
+            ],
+            "n_candidates": state.designs_per_cohort,
+        }
+        if state.estimated_true_positive_mean is not None:
+            next_cohort_args["true_positive_mean"] = float(state.estimated_true_positive_mean)
+        if state.estimated_sigma_w is not None:
+            next_cohort_args["sigma_w"] = float(state.estimated_sigma_w)
+        if (
+            state.estimated_true_positive_mean is None
+            or state.estimated_sigma_w is None
+        ):
+            next_cohort_args["calibration_required"] = (
+                "Estimate true_positive_mean and sigma_w from your target's `check_reproducibility` / "
+                "`analyze_icc_variance` audit before calling `plan_funnel`."
+            )
         tool_map: dict[CampaignAction, dict[str, object]] = {
             "confirm_candidates": {
                 "tool": "screen_and_confirm",
@@ -491,14 +564,7 @@ def recommend_campaign_action(state: CampaignDecisionState) -> CampaignDecisionR
             "repair_designs": {"tool": "repair_pose", "arguments": {"max_mutations": 2}},
             "run_next_cohort": {
                 "tool": "plan_funnel",
-                "arguments": {
-                    "rungs": [
-                        {"name": "screen", "n_draws": 2},
-                        {"name": "confirm", "n_draws": state.min_confirm_draws},
-                    ],
-                    "true_positive_mean": 0.72,
-                    "sigma_w": 0.06,
-                },
+                "arguments": next_cohort_args,
             },
         }
         next_call = tool_map.get(chosen.action, {"tool": "guided_triage", "arguments": {}})

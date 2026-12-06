@@ -195,23 +195,24 @@ def accept_improvement(
             f"Only {n_orth_impr}/{policy.require_n_orthogonal_improving} orthogonal metrics improved."
         )
 
-    # 4. Cross-predictor consensus disagreement guard (non-finite JS fails closed!)
+    # 4. Cross-predictor consensus disagreement guard (None or non-finite JS fails closed!)
     consensus_disagreed = False
-    if (
-        consensus is not None
-        and policy.max_predictor_disagreement_js is not None
-        and (
-            not math.isfinite(float(consensus.js_divergence))
-            or float(consensus.js_divergence) > policy.max_predictor_disagreement_js
+    if consensus is not None and policy.max_predictor_disagreement_js is not None:
+        raw_js = consensus.js_divergence
+        js_val = float(raw_js) if raw_js is not None else float("nan")
+        if (
+            raw_js is None
+            or not math.isfinite(js_val)
+            or js_val > policy.max_predictor_disagreement_js
             or consensus.disagreement_flag
-        )
-    ):
-        accepted = False
-        consensus_disagreed = True
-        reasons.append(
-            f"Cross-predictor disagreement detected (JS={consensus.js_divergence:.3f} > "
-            f"{policy.max_predictor_disagreement_js:.3f}); primary gain is not corroborated."
-        )
+        ):
+            accepted = False
+            consensus_disagreed = True
+            js_str = "None (missing/uncomputable)" if raw_js is None else f"{js_val:.3f}"
+            reasons.append(
+                f"Cross-predictor disagreement detected (JS={js_str} vs max "
+                f"{policy.max_predictor_disagreement_js:.3f}); primary gain is not corroborated."
+            )
 
     goodhart_warning = bool(
         primary_passed

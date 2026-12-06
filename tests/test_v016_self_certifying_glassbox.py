@@ -157,11 +157,11 @@ class TestVendoredLean56Parity:
         res = dm.verify_all_vendored_lean_proofs()
         assert res["all_verified"] is True
         assert res["manifest_sha256_pinned"] is True
-        assert res["n_families_verified"] == 56
-        assert res["n_families_total"] == 56
-        assert res["total_theorems_verified"] == 351
-        assert res["total_lemmas_verified"] == 139
-        assert res["total_declarations_verified"] == 490
+        assert res["n_families_verified"] == 68
+        assert res["n_families_total"] == 68
+        assert res["total_theorems_verified"] == 411
+        assert res["total_lemmas_verified"] == 146
+        assert res["total_declarations_verified"] == 557
         assert res["lean_toolchain"] == "leanprover/lean4:v4.34.1"
         assert res["lean_commit"] == "47d3a1e7ff1f03e7700b4a90c788c9b23171c387"
         assert res["failed"] == []

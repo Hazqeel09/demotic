@@ -81,7 +81,7 @@ class TestDemotic0004Hardening:
 class TestV015LeanTheorems:
     def test_registry_has_all_56_theorem_families(self) -> None:
         assert dm.__version__ == "0.17.0"
-        assert len(dm.THEOREM_REGISTRY) == 56
+        assert len(dm.THEOREM_REGISTRY) == 68
 
     def test_8_new_biophysics_certifiers(self) -> None:
         # 41. POCSProject.lean
@@ -432,7 +432,7 @@ class TestV015OraclesMCPAndCLI:
         assert man.ok is True
         assert man.data["demotic_version"] == "0.17.0"
         assert man.data["n_tools"] == 98
-        assert man.data["n_lean4_theorems"] == 56
+        assert man.data["n_lean4_theorems"] == 68
         assert man.data["n_domain_oracles"] == 14
 
         assert tb.call("load_pose", {"path": str(PTC_PDB), "pose_id": "ptc"}).ok

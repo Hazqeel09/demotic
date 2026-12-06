@@ -11,6 +11,7 @@ _LAZY_SUBMODULES: frozenset[str] = frozenset({
     "certification",
     "consensus",
     "decoy_generator",
+    "exposure_ledger",
     "funnel",
     "metrics_registry",
     "multimodal",
@@ -46,6 +47,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "EnsembleMetricStats": ("demotic.validation.reproducibility", "EnsembleMetricStats"),
     "EnsembleScoreReport": ("demotic.validation.reproducibility", "EnsembleScoreReport"),
     "EnsembleVarianceReport": ("demotic.validation.reproducibility", "EnsembleVarianceReport"),
+    "ExposureRecord": ("demotic.validation.exposure_ledger", "ExposureRecord"),
     "GeneratedDecoy": ("demotic.validation.decoy_generator", "GeneratedDecoy"),
     "GroupSplitReport": ("demotic.validation.bench", "GroupSplitReport"),
     "IonCoordinationReport": ("demotic.validation.multimodal", "IonCoordinationReport"),
@@ -54,6 +56,9 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "LadderCalibrationReport": ("demotic.validation.prefilter", "LadderCalibrationReport"),
     "LadderFilterResult": ("demotic.validation.prefilter", "LadderFilterResult"),
     "METRIC_REGISTRY": ("demotic.validation.metrics_registry", "METRIC_REGISTRY"),
+    "MerkleConsistencyProof": ("demotic.validation.exposure_ledger", "MerkleConsistencyProof"),
+    "MerkleExposureLedger": ("demotic.validation.exposure_ledger", "MerkleExposureLedger"),
+    "MerkleInclusionProof": ("demotic.validation.exposure_ledger", "MerkleInclusionProof"),
     "MetricDeterminismStats": ("demotic.validation.reproducibility", "MetricDeterminismStats"),
     "MetricRegistry": ("demotic.validation.metrics_registry", "MetricRegistry"),
     "MetricRole": ("demotic.validation.metrics_registry", "MetricRole"),
@@ -79,6 +84,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "SelectiveMetric": ("demotic.validation.reference", "SelectiveMetric"),
     "SelectivePredictionReport": ("demotic.validation.reference", "SelectivePredictionReport"),
     "ShrinkageEstimate": ("demotic.validation.target_calibration", "ShrinkageEstimate"),
+    "SignedTreeHead": ("demotic.validation.exposure_ledger", "SignedTreeHead"),
     "TargetAuditReport": ("demotic.validation.bench", "TargetAuditReport"),
     "TargetCalibrationResult": ("demotic.validation.target_calibration", "TargetCalibrationResult"),
     "VarianceDecomposition": ("demotic.validation.reproducibility", "VarianceDecomposition"),
@@ -119,6 +125,8 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "symmetry_corrected_ligand_rmsd": ("demotic.validation.multimodal", "symmetry_corrected_ligand_rmsd"),
     "target_audit": ("demotic.validation.bench", "target_audit"),
     "target_z_score": ("demotic.validation.target_calibration", "target_z_score"),
+    "verify_merkle_consistency_proof": ("demotic.validation.exposure_ledger", "verify_merkle_consistency_proof"),
+    "verify_merkle_inclusion_proof": ("demotic.validation.exposure_ledger", "verify_merkle_inclusion_proof"),
 }
 
 __all__ = [
@@ -146,6 +154,7 @@ __all__ = [
     "EnsembleMetricStats",
     "EnsembleScoreReport",
     "EnsembleVarianceReport",
+    "ExposureRecord",
     "GeneratedDecoy",
     "GroupSplitReport",
     "IonCoordinationReport",
@@ -154,6 +163,9 @@ __all__ = [
     "LadderCalibrationReport",
     "LadderFilterResult",
     "METRIC_REGISTRY",
+    "MerkleConsistencyProof",
+    "MerkleExposureLedger",
+    "MerkleInclusionProof",
     "MetricDeterminismStats",
     "MetricRegistry",
     "MetricRole",
@@ -179,6 +191,7 @@ __all__ = [
     "SelectiveMetric",
     "SelectivePredictionReport",
     "ShrinkageEstimate",
+    "SignedTreeHead",
     "TargetAuditReport",
     "TargetCalibrationResult",
     "VarianceDecomposition",
@@ -219,6 +232,8 @@ __all__ = [
     "symmetry_corrected_ligand_rmsd",
     "target_audit",
     "target_z_score",
+    "verify_merkle_consistency_proof",
+    "verify_merkle_inclusion_proof",
 ]
 
 

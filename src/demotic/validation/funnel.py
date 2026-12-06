@@ -694,6 +694,7 @@ class ScreenAndConfirmReport:
     summary: str
     provenance: ProvenanceStamp | None = None
     fwer_certificate: object | None = None
+    attainability_certificate: object | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -716,6 +717,12 @@ class ScreenAndConfirmReport:
                 if self.fwer_certificate is not None and hasattr(self.fwer_certificate, "to_dict")
                 else None
             ),
+            "attainability_certificate": (
+                self.attainability_certificate.to_dict()
+                if self.attainability_certificate is not None
+                and hasattr(self.attainability_certificate, "to_dict")
+                else None
+            ),
             "provenance": self.provenance.to_dict() if self.provenance else None,
         }
 
@@ -726,14 +733,14 @@ def screen_and_confirm(
     sigma_w: float,
     target_threshold: float,
     draw_fn: Callable[[str, int], float] | None = None,
-    min_confirm_draws: int = 3,
+    min_confirm_draws: int | None = None,
     higher_is_better: bool = True,
     alpha: float = 0.05,
     screen_z_margin: float = 1.645,
     require_lcb_pass: bool = True,
     fwer_margin: float | None = None,
     base_seed: int = 42,
-    multiplicity_correction: Literal["bonferroni", "none"] = "bonferroni",
+    multiplicity_correction: Literal["holm", "bonferroni", "none"] = "holm",
     split_sample_confirmation: bool = True,
 ) -> ScreenAndConfirmReport:
     """Screen a cohort with a hard Winner's Curse guard, refusing to confirm under-drawn passes.
@@ -741,12 +748,15 @@ def screen_and_confirm(
     Epistemic Contract
     ------------------
     1. **NEVER confirms a single-draw pass**: Any candidate with fewer than ``min_confirm_draws``
-       (default ``3``) finite draws cannot be classified ``"confirmed"`` regardless of how high its
-       initial draw was — it is placed in ``"provisional_needs_confirmation"`` with explicit
-       expected Winner's Curse inflation.
-    2. **Automatic Confirmation**: If ``draw_fn(candidate_id, seed)`` is provided, every candidate
-       clearing the noise-tolerant screening gate (``target - screen_z_margin * sigma_w``) is
-       automatically topped up to ``min_confirm_draws`` independent draws.
+       finite draws cannot be classified ``"confirmed"`` regardless of how high its initial draw
+       was — it is placed in ``"provisional_needs_confirmation"`` with explicit expected Winner's
+       Curse inflation. When ``min_confirm_draws=None``, it scales automatically with cohort size
+       ``N`` (``3`` for ``N=1`` up to ``6`` for ``N=100``) so Student-t degrees of freedom avoid the
+       ``df=2`` power collapse while strictly controlling FWER <= ``alpha``.
+    2. **Exact Split-Sample Survivor Holm-Bonferroni FWER Control**: When ``draw_fn`` collects fresh
+       independent confirmation draws (``split_sample_confirmation=True``), Stage-2 draws are
+       independent of Stage-1 selection, so Holm-Bonferroni step-down over the screened survivor set
+       guarantees unconditional FWER <= ``alpha`` with far higher power than full-cohort Bonferroni.
     3. **Regression-to-the-Mean Diagnosis**: Candidates whose initial draw cleared
        ``target_threshold`` (a Winner's Curse fluke, e.g. ``0.738``) but whose confirmed multi-draw
        mean regresses below ``target_threshold`` (e.g. ``0.569``) are explicitly labeled
@@ -759,13 +769,22 @@ def screen_and_confirm(
         raise ValueError(f"sigma_w must be finite and >= 0, got {sigma_w}.")
     if not math.isfinite(float(target_threshold)):
         raise ValueError(f"target_threshold must be finite, got {target_threshold}.")
-    min_d = int(min_confirm_draws)
-    if min_d < 2:
-        raise ValueError(f"min_confirm_draws must be >= 2 to prevent single-draw confirmation; got {min_d}.")
+    if min_confirm_draws is None:
+        # Scale confirmation draws cleanly with cohort size N to avoid df=2 Student-t power collapse:
+        # N=1 -> 3, N=10 -> 5, N=20 -> 5, N=100 -> 6, N=1000 -> 8
+        min_d = max(3, min(10, int(math.ceil(3.0 + 1.5 * math.log10(max(len(cohort), 1))))))
+    else:
+        min_d = int(min_confirm_draws)
+        if min_d < 2:
+            raise ValueError(f"min_confirm_draws must be >= 2 to prevent single-draw confirmation; got {min_d}.")
     if not (0.0 < float(alpha) < 0.5):
         raise ValueError(f"alpha must be in (0, 0.5), got {alpha}.")
     if not math.isfinite(float(screen_z_margin)) or float(screen_z_margin) < 0.0:
         raise ValueError(f"screen_z_margin must be finite and >= 0, got {screen_z_margin}.")
+    if multiplicity_correction not in ("holm", "bonferroni", "none"):
+        raise ValueError(
+            f"multiplicity_correction must be 'holm', 'bonferroni', or 'none', got {multiplicity_correction!r}."
+        )
 
     sign = 1.0 if higher_is_better else -1.0
     tgt = float(target_threshold)
@@ -791,11 +810,113 @@ def screen_and_confirm(
 
     infl = expected_max_inflation(sw, k=max_init_k, n_candidates=len(parsed))
     n_cohort = max(1, len(parsed))
-    alpha_eff = (
-        float(alpha) / float(n_cohort)
-        if multiplicity_correction == "bonferroni"
-        else float(alpha)
-    )
+
+    # Pass 1: Screen candidates and collect fresh confirmation draws for survivors
+    staged: list[dict[str, Any]] = []
+    n_survivors = 0
+    all_confirmed_split_sample = True
+    for c_idx, (cid, init_draws) in enumerate(parsed.items()):
+        if not init_draws:
+            staged.append({"cid": cid, "empty": True})
+            continue
+
+        init_best = float(np.max(init_draws)) if higher_is_better else float(np.min(init_draws))
+        init_passed_screen = (sign * init_best) >= (sign * scr_thr)
+        init_passed_target = (sign * init_best) >= (sign * tgt)
+
+        all_draws = list(init_draws)
+        fresh_confirm_draws: list[float] = []
+        if draw_fn is not None and init_passed_screen and len(all_draws) < min_d:
+            # Split-sample confirmation: collect >= max(2, min_d) independent draws so
+            # the biased screening draw that triggered selection is NEVER reused in confirmation inference!
+            needed = max(min_d, 2) if split_sample_confirmation else (min_d - len(all_draws))
+            cid_salt = int.from_bytes(hashlib.sha256(str(cid).encode("utf-8")).digest()[:4], "big") % 100_003
+            for j in range(needed):
+                seed_val = int(base_seed) + cid_salt * 997 + c_idx * 1009 + (len(all_draws) + j) * 37
+                nv = float(draw_fn(cid, seed_val))
+                if math.isfinite(nv):
+                    fresh_confirm_draws.append(nv)
+                    all_draws.append(nv)
+
+        used_split = bool(split_sample_confirmation and len(fresh_confirm_draws) >= 2)
+        eval_draws = fresh_confirm_draws if used_split else all_draws
+        n_d = len(all_draws)
+        n_eval = len(eval_draws)
+        mean_v = float(np.mean(eval_draws))
+        std_v = float(np.std(eval_draws, ddof=1)) if n_eval >= 2 else 0.0
+        reg_delta = sign * (mean_v - init_best)
+
+        if init_passed_screen:
+            n_survivors += 1
+        if n_d >= min_d and not used_split:
+            all_confirmed_split_sample = False
+
+        # Exact one-sided Student-t p-value for H0: sign * mu <= sign * tgt
+        p_val = 1.0
+        if n_d >= min_d and n_eval >= 2:
+            se = std_v / math.sqrt(float(n_eval))
+            diff_m = sign * (mean_v - tgt)
+            if se <= 1e-15:
+                p_val = 0.0 if diff_m > 0.0 else 1.0
+            else:
+                from scipy.stats import t as t_dist
+
+                p_val = float(t_dist.sf(diff_m / se, df=n_eval - 1))
+
+        staged.append(
+            {
+                "cid": cid,
+                "empty": False,
+                "init_best": init_best,
+                "init_passed_screen": init_passed_screen,
+                "init_passed_target": init_passed_target,
+                "all_draws": all_draws,
+                "eval_draws": eval_draws,
+                "n_d": n_d,
+                "n_eval": n_eval,
+                "mean_v": mean_v,
+                "std_v": std_v,
+                "reg_delta": reg_delta,
+                "p_val": p_val,
+            }
+        )
+
+    # Exact multiplicity family size:
+    # Under split-sample confirmation (Stage-2 draws strictly independent of Stage-1 screen),
+    # conditioning on the screened survivor set S gives exact unconditional FWER <= alpha with M = |S|!
+    if split_sample_confirmation and draw_fn is not None and all_confirmed_split_sample:
+        m_family = max(1, n_survivors)
+    else:
+        m_family = n_cohort
+
+    # Pass 2: Compute per-candidate step-down alpha_eff (Holm-Bonferroni / Bonferroni / none)
+    alpha_eff_by_cid: dict[str, float] = {}
+    if multiplicity_correction == "none":
+        for row in staged:
+            alpha_eff_by_cid[row["cid"]] = float(alpha)
+    elif multiplicity_correction == "bonferroni":
+        a_bonf = float(alpha) / float(m_family)
+        for row in staged:
+            alpha_eff_by_cid[row["cid"]] = a_bonf
+    else:
+        # Exact Holm-Bonferroni step-down over testable confirmation candidates
+        testable = [r for r in staged if not r["empty"] and r["n_d"] >= min_d and r["n_eval"] >= 2]
+        testable.sort(key=lambda r: (r["p_val"], r["cid"]))
+        step_stopped = False
+        stop_denom = float(m_family)
+        for rank_idx, row in enumerate(testable):
+            denom = float(max(1, m_family - rank_idx))
+            a_step = float(alpha) / denom
+            if not step_stopped and row["p_val"] <= a_step + 1e-15:
+                alpha_eff_by_cid[row["cid"]] = a_step
+            else:
+                if not step_stopped:
+                    step_stopped = True
+                    stop_denom = denom
+                alpha_eff_by_cid[row["cid"]] = float(alpha) / stop_denom
+        default_a = float(alpha) / float(m_family)
+        for row in staged:
+            alpha_eff_by_cid.setdefault(row["cid"], default_a)
 
     confirmed_ids: list[str] = []
     provisional_ids: list[str] = []
@@ -804,8 +925,9 @@ def screen_and_confirm(
     details: list[CandidateConfirmation] = []
     warnings: list[str] = []
 
-    for c_idx, (cid, init_draws) in enumerate(parsed.items()):
-        if not init_draws:
+    for row in staged:
+        cid = row["cid"]
+        if row["empty"]:
             rejected_ids.append(cid)
             details.append(
                 CandidateConfirmation(
@@ -823,44 +945,28 @@ def screen_and_confirm(
             )
             continue
 
-        init_best = float(np.max(init_draws)) if higher_is_better else float(np.min(init_draws))
-        init_passed_screen = (sign * init_best) >= (sign * scr_thr)
-        init_passed_target = (sign * init_best) >= (sign * tgt)
+        init_best = row["init_best"]
+        init_passed_screen = row["init_passed_screen"]
+        init_passed_target = row["init_passed_target"]
+        all_draws = row["all_draws"]
+        eval_draws = row["eval_draws"]
+        n_d = row["n_d"]
+        n_eval = row["n_eval"]
+        mean_v = row["mean_v"]
+        std_v = row["std_v"]
+        reg_delta = row["reg_delta"]
+        alpha_eff_i = alpha_eff_by_cid[cid]
 
-        all_draws = list(init_draws)
-        fresh_confirm_draws: list[float] = []
-        if draw_fn is not None and init_passed_screen and len(all_draws) < min_d:
-            # Split-sample confirmation: collect >= max(2, min_d) independent draws when requested so
-            # the biased screening draw that triggered selection is NEVER reused in confirmation inference!
-            needed = max(min_d, 2) if split_sample_confirmation else (min_d - len(all_draws))
-            cid_salt = int.from_bytes(hashlib.sha256(str(cid).encode("utf-8")).digest()[:4], "big") % 100_003
-            for j in range(needed):
-                seed_val = int(base_seed) + cid_salt * 997 + c_idx * 1009 + (len(all_draws) + j) * 37
-                nv = float(draw_fn(cid, seed_val))
-                if math.isfinite(nv):
-                    fresh_confirm_draws.append(nv)
-                    all_draws.append(nv)
-
-        eval_draws = (
-            fresh_confirm_draws
-            if (split_sample_confirmation and len(fresh_confirm_draws) >= 2)
-            else all_draws
-        )
-        n_d = len(all_draws)
-        n_eval = len(eval_draws)
-        mean_v = float(np.mean(eval_draws))
-        std_v = float(np.std(eval_draws, ddof=1)) if n_eval >= 2 else 0.0
         lcb_v = (
             lower_confidence_bound(
                 eval_draws,
-                alpha=alpha_eff,
+                alpha=alpha_eff_i,
                 higher_is_better=higher_is_better,
                 method="t",
             ).bound
             if n_eval >= 2
             else None
         )
-        reg_delta = sign * (mean_v - init_best)
 
         if n_d < min_d:
             if init_passed_screen:
@@ -884,7 +990,7 @@ def screen_and_confirm(
                 status = "confirmed"
                 confirmed_ids.append(cid)
                 lcb_note = (
-                    f"LCB={lcb_v:.4f} clears target={tgt:.4f}"
+                    f"LCB={lcb_v:.4f} clears target={tgt:.4f} ({multiplicity_correction}, m={m_family})"
                     if lcb_passes and lcb_v is not None
                     else f"mean clears target={tgt:.4f} (LCB={lcb_v:.4f}, require_lcb_pass=False)"
                 )
@@ -894,7 +1000,8 @@ def screen_and_confirm(
                 provisional_ids.append(cid)
                 reason = (
                     f"Mean ({mean_v:.4f}) clears target ({tgt:.4f}), but Student-t LCB ({lcb_v:.4f}) "
-                    f"does not yet clear target at alpha={alpha}; collect more draws to narrow CI."
+                    f"does not yet clear target at alpha_eff={alpha_eff_i:.4g} ({multiplicity_correction}, m={m_family}); "
+                    "collect more draws to narrow CI."
                 )
             elif init_passed_target and not mean_passes:
                 status = "rejected_regression_to_mean"
@@ -937,15 +1044,15 @@ def screen_and_confirm(
             f"({regressed_ids[:5]}): initial draw passed {tgt:.3f} but multi-draw mean failed."
         )
 
-    # Attach Lean-4 simultaneous-FWER draw-sufficiency certificate (Formal/Stats/ThresholdScreening.lean)
-    # Simultaneous FWER across N designs is governed by the HARDEST (smallest-margin, fewest-draw) candidate!
+    # Attach Lean-4 simultaneous-FWER draw-sufficiency + MS-1 attainability certificates
     fwer_cert = None
+    attain_cert = None
     if fwer_margin is not None and (
         isinstance(fwer_margin, bool) or not math.isfinite(float(fwer_margin)) or float(fwer_margin) <= 0.0
     ):
         raise ValueError(f"fwer_margin must be finite and > 0, got {fwer_margin!r}.")
     if sw > 0.0:
-        from demotic.theorems import certify_fwer_draws
+        from demotic.theorems import certify_attainability, certify_fwer_draws
 
         active_cands = [
             c for c in details if c.mean_score is not None and c.n_draws > 0
@@ -971,10 +1078,26 @@ def screen_and_confirm(
             delta=float(alpha),
             observed_draws=obs_d,
         )
+        attain_cert = certify_attainability(
+            effect_size=max(eff_margin, 2.0 * sw) if fwer_margin is None else eff_margin,
+            sigma=sw,
+            n_samples=min_d,
+            alpha=float(alpha),
+            n_exposures=m_family if multiplicity_correction != "none" else 1,
+        )
+        if attain_cert.verdict in ("impossible", "warning"):
+            t_wall = attain_cert.metrics.get("t_wall_sigma")
+            if isinstance(t_wall, (int, float)) and t_wall > 4.0:
+                warnings.append(
+                    f"Low Student-t confirmation power at min_confirm_draws={min_d} (df={min_d - 1}, "
+                    f"family m={m_family}): Student-t confirmation wall is {t_wall:.2f}*sigma_w; "
+                    f"pass min_confirm_draws=None (auto-scaled) or >= {max(min_d, 6)} draws."
+                )
 
     summary = (
         f"Screened {len(parsed)} candidate(s) against target={tgt:.3f} (sigma_w={sw:.4f}, "
-        f"min_confirm_draws={min_d}): {len(confirmed_ids)} confirmed, {len(provisional_ids)} provisional, "
+        f"min_confirm_draws={min_d}, multiplicity={multiplicity_correction}, m={m_family}): "
+        f"{len(confirmed_ids)} confirmed, {len(provisional_ids)} provisional, "
         f"{len(regressed_ids)} regressed-to-mean, {len(rejected_ids)} rejected."
     )
     prov = capture_provenance(
@@ -984,6 +1107,8 @@ def screen_and_confirm(
             "target_threshold": tgt,
             "min_confirm_draws": min_d,
             "alpha": alpha,
+            "multiplicity_correction": multiplicity_correction,
+            "m_family": m_family,
         },
     )
     return ScreenAndConfirmReport(
@@ -1003,6 +1128,7 @@ def screen_and_confirm(
         summary=summary,
         provenance=prov,
         fwer_certificate=fwer_cert,
+        attainability_certificate=attain_cert,
     )
 
 
@@ -1092,8 +1218,10 @@ def evaluate_joint_hit_probability(
     p_ord = p[order]
     sim_ord = sim[np.ix_(order, order)]
 
-    # Exact duplicate clones (sim >= 1 - 1e-9) have latent correlation 1.0; distinct similar designs use rho * sim
-    cov = np.where(sim_ord >= 1.0 - 1e-9, 1.0, rho * sim_ord)
+    # Smooth Schur-Product-Theorem PSD-preserving clone kernel:
+    # cov(S) = rho * S + (1 - rho) * S^(o8) is C^inf-smooth on [0, 1], equals 0 at S=0,
+    # hits 1.0 continuously at S=1 (zero cliff at S=0.9999999 vs 1.0), and stays near rho*S for S<=0.5!
+    cov = rho * sim_ord + (1.0 - rho) * np.power(sim_ord, 8)
     np.fill_diagonal(cov, 1.0)
     cov_spd = _nearest_spd_correlation(cov)
     L = np.linalg.cholesky(cov_spd)

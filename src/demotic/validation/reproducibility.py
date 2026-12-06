@@ -716,9 +716,29 @@ class AnytimeSequentialMonitor:
         self._e_values: list[float] = []
         self._m_values: list[float] = []
         self._current_m: float = 1.0
+        self._bounded_history: list[float] = []
 
-    def update_e_value(self, e_value: float) -> AnytimeSequentialStatus:
-        """Record a pre-computed valid e-value ``E_t >= 0`` (with ``E_{H0}[E_t | F_{t-1}] <= 1``)."""
+    def update_e_value(self, e_value: float, *, is_conditional_increment: bool) -> AnytimeSequentialStatus:
+        """Record a pre-computed conditional e-value increment ``E_t >= 0`` with ``E_{H0}[E_t | F_{t-1}] <= 1``.
+
+        ``is_conditional_increment`` is a mandatory explicit attestation. Marginal, cumulative, or
+        re-evaluated e-values on overlapping data CANNOT be multiplied into a test supermartingale
+        (see ``Formal/Stats/AnytimeEValue.lean`` ``evalue_markov_and_mixture``); passing
+        ``is_conditional_increment=False`` raises ``ValueError`` rather than silently inflating Type-I error.
+        """
+        if not isinstance(is_conditional_increment, bool):
+            raise TypeError(
+                f"is_conditional_increment must be a bool, got {type(is_conditional_increment).__name__}."
+            )
+        if not is_conditional_increment:
+            raise ValueError(
+                "Refused to multiply a non-conditional / cumulative e-value into AnytimeSequentialMonitor "
+                "(violates E_{H0}[E_t | F_{t-1}] <= 1; see Formal/Stats/AnytimeEValue.lean "
+                "`evalue_markov_and_mixture`). For streaming observations use `update_bounded_observation`, "
+                "`update_binomial_cohort`, or `update_subgaussian_draws`; to combine dependent/marginal "
+                "e-values use `certify_reliability_and_evalue(..., e_values_are_conditional_increments=False)` "
+                "or `e_bh_discoveries`."
+            )
         ev = float(e_value)
         if not math.isfinite(ev) or ev < 0.0:
             raise ValueError(f"e_value must be finite and >= 0, got {e_value!r}.")
@@ -726,6 +746,54 @@ class AnytimeSequentialMonitor:
         self._current_m *= ev
         self._m_values.append(self._current_m)
         return self.status()
+
+    def update_bounded_observation(
+        self,
+        observation: float,
+        *,
+        null_mean: float = 0.0,
+        lower: float = -1.0,
+        upper: float = 1.0,
+        higher_is_better: bool = True,
+    ) -> AnytimeSequentialStatus:
+        """Update with a single bounded observation via a predictable Waudby-Smith & Ramdas betting increment.
+
+        Tests ``H0: E[X_t | F_{t-1}] <= null_mean`` (or ``>=`` when ``higher_is_better=False``) for
+        arbitrary distributions supported on ``[lower, upper]`` (including arbitrarily skewed nulls).
+        The bet ``lambda_t`` depends ONLY on past observations ``X_1..X_{t-1}`` (strictly predictable),
+        so ``E_t = 1 + lambda_t * y_t >= 0`` satisfies ``E_{H0}[E_t | F_{t-1}] <= 1`` exactly.
+        """
+        x = float(observation)
+        mu0 = float(null_mean)
+        lo = float(lower)
+        hi = float(upper)
+        if not (math.isfinite(x) and math.isfinite(mu0) and math.isfinite(lo) and math.isfinite(hi)):
+            raise ValueError("observation, null_mean, lower, and upper must be finite.")
+        if not (lo < hi):
+            raise ValueError(f"Need lower < upper, got lower={lo}, upper={hi}.")
+        if not (lo <= mu0 <= hi):
+            raise ValueError(f"null_mean={mu0} must lie in [{lo}, {hi}].")
+        if x < lo - 1e-12 or x > hi + 1e-12:
+            raise ValueError(f"observation={x} lies outside declared support [{lo}, {hi}].")
+        if higher_is_better:
+            downside = mu0 - lo
+            y = 0.0 if downside <= 1e-12 else max(-1.0, (x - mu0) / downside)
+        else:
+            downside = hi - mu0
+            y = 0.0 if downside <= 1e-12 else max(-1.0, (mu0 - x) / downside)
+
+        # Strictly F_{t-1}-predictable empirical-Kelly bet lambda_t in [0, 0.75]
+        if not self._bounded_history:
+            lam_t = 0.25
+        else:
+            hist = np.asarray(self._bounded_history, dtype=np.float64)
+            mean_prev = float(np.mean(hist))
+            sec_mom_prev = float(np.mean(hist * hist)) + 0.05
+            lam_t = float(np.clip(mean_prev / sec_mom_prev, 0.0, 0.75))
+
+        e_inc = max(0.0, 1.0 + lam_t * y)
+        self._bounded_history.append(y)
+        return self.update_e_value(e_inc, is_conditional_increment=True)
 
     def update_binomial_cohort(
         self,
@@ -749,7 +817,7 @@ class AnytimeSequentialMonitor:
             n_pass * math.log(alt_rate / null_rate)
             + (n_total - n_pass) * math.log((1.0 - alt_rate) / (1.0 - null_rate))
         )
-        return self.update_e_value(math.exp(min(log_e, 500.0)))
+        return self.update_e_value(math.exp(min(log_e, 500.0)), is_conditional_increment=True)
 
     def update_subgaussian_draws(
         self,
@@ -776,7 +844,7 @@ class AnytimeSequentialMonitor:
         centered = (arr - float(null_threshold)) if higher_is_better else (float(null_threshold) - arr)
         lam = float(alt_margin) / (float(sigma) ** 2)
         log_e = float(lam * np.sum(centered) - 0.5 * arr.size * (lam**2) * (float(sigma) ** 2))
-        return self.update_e_value(math.exp(min(log_e, 500.0)))
+        return self.update_e_value(math.exp(min(log_e, 500.0)), is_conditional_increment=True)
 
     def status(self) -> AnytimeSequentialStatus:
         """Return current anytime-valid status backed by ``Formal/Stats/Reliability.lean``."""

@@ -44,7 +44,13 @@ OutcomeStatus = Literal[
     "assay_failed",
     "not_tested",
 ]
-RuleAction = Literal["tighten_gate", "keep_metric", "downweight_or_drop", "needs_more_data"]
+RuleAction = Literal[
+    "tighten_gate",
+    "keep_metric",
+    "downweight_or_drop",
+    "invert_direction_candidate",
+    "needs_more_data",
+]
 
 
 class CrossConditionPoolingError(DemoticError, ValueError):
@@ -66,6 +72,13 @@ def _parse_utc_sort_key(ts: str) -> float:
             dt = dt.replace(tzinfo=UTC)
         return float(dt.astimezone(UTC).timestamp())
     except ValueError:
+        import warnings as _warnings
+
+        _warnings.warn(
+            f"Unparseable ISO-8601 timestamp {ts!r} in DBTLLedger; falling back to epoch 0.0 for sort ordering.",
+            UserWarning,
+            stacklevel=3,
+        )
         return 0.0
 
 
@@ -1001,18 +1014,25 @@ class DBTLLedger:
                     f"BH-FDR q={q_fdr:.3f}, hit median={hit_med:.3f} vs fail median={fail_med:.3f}). "
                     f"Enforce `{fname} {op} {youden_t:.3f}` in the next generative round."
                 )
-            elif cert.auc >= 0.62:
+            elif cert.auc >= 0.62 and q_fdr <= 0.20:
                 action = "keep_metric"
                 rationale = (
-                    f"Moderate wet-lab signal (AUC={cert.auc:.3f}, Cliff's d={cert.cliffs_delta:+.2f}, "
-                    f"BH-FDR q={q_fdr:.3f}); retain as secondary ranking feature (suggested cutoff `{op} {youden_t:.3f}`)."
+                    f"Statistically supported moderate wet-lab signal (AUC={cert.auc:.3f}, Cliff's d={cert.cliffs_delta:+.2f}, "
+                    f"BH-FDR q={q_fdr:.3f} <= 0.20); retain as secondary ranking feature (suggested cutoff `{op} {youden_t:.3f}`)."
+                )
+            elif cert.auc <= 0.25 and abs(cert.cliffs_delta) >= 0.33:
+                action = "invert_direction_candidate"
+                rationale = (
+                    f"Strongly ANTI-CORRELATED wet-lab signal (AUC={cert.auc:.3f}, Cliff's d={cert.cliffs_delta:+.2f}, "
+                    f"BH-FDR q={q_fdr:.3f}): hits scored systematically opposite to `{dir_lbl}` "
+                    f"(hit median={hit_med:.3f} vs fail median={fail_med:.3f}). Audit sign/direction convention before dropping!"
                 )
             else:
                 action = "downweight_or_drop"
                 rationale = (
-                    f"Poor prospective wet-lab separation (AUC={cert.auc:.3f}, Cliff's d={cert.cliffs_delta:+.2f}, "
-                    f"BH-FDR q={q_fdr:.3f}): in-silico values did not separate wet-lab hits ({hit_med:.3f}) from "
-                    f"failures ({fail_med:.3f}). Downweight or remove `{fname}` from this target's ranking objective."
+                    f"Insufficient prospective wet-lab separation (AUC={cert.auc:.3f}, Cliff's d={cert.cliffs_delta:+.2f}, "
+                    f"BH-FDR q={q_fdr:.3f}): did not reliably separate wet-lab hits ({hit_med:.3f}) from "
+                    f"failures ({fail_med:.3f}) after BH-FDR multiplicity control. Downweight or remove `{fname}`."
                 )
 
             updates.append(

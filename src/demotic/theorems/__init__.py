@@ -1,7 +1,7 @@
 """Proof-Carrying Obstruction & Certificate Engine (`demotic.theorems`, Layer 1).
 
 Native, zero-dependency Python exact-rational (``fractions.Fraction``) certifiers paired with
-all 56 vendored, SHA-256 hash-pinned Lean 4 (``v4.34.1``) / Mathlib proof families (kernel-checked
+all 68 vendored, SHA-256 hash-pinned Lean 4 (``v4.34.1``) / Mathlib proof families (kernel-checked
 upstream in ``https://github.com/Hazqeel09/solved``) plus Demotic's standalone
 ``DemoticInvariants.lean`` file live-verified by the Lean 4.34.1 kernel covering statistical
 certification, cohort FWER screening, TV ranking ceilings,
@@ -99,6 +99,16 @@ from .metrology_v15 import (
     certify_noise_scaling,
     certify_shrinkage_estimation,
 )
+from .moonshot_v171 import (
+    EBHDiscoveryReport,
+    certify_attainability,
+    certify_bivalent_avidity_hook,
+    certify_information_ceiling,
+    certify_online_elond,
+    certify_potts_gauge,
+    certify_surrogate_paradox_gate,
+    e_bh_discoveries,
+)
 from .statistics import (
     certify_d_optimal_batch,
     certify_distribution_shift,
@@ -122,13 +132,16 @@ __all__ = [
     "LEAN_TOOLCHAIN",
     "LEAN_UPSTREAM_URL",
     "THEOREM_REGISTRY",
+    "EBHDiscoveryReport",
     "LeanTheoremRef",
     "RationalLike",
     "TheoremCertificate",
     "TheoremVerdict",
     "certify_allosteric_coupling",
     "certify_anytime_lockstep",
+    "certify_attainability",
     "certify_backbone_kinematics",
+    "certify_bivalent_avidity_hook",
     "certify_conformal_shift",
     "certify_consensus_scoring",
     "certify_contrastive_and_quantum",
@@ -152,6 +165,7 @@ __all__ = [
     "certify_goodhart_risk",
     "certify_hessian_quantization",
     "certify_info_thermo",
+    "certify_information_ceiling",
     "certify_kabsch_rigidity",
     "certify_loop_entropy",
     "certify_markov_mixing",
@@ -159,10 +173,12 @@ __all__ = [
     "certify_msa_covariation",
     "certify_multifidelity_surrogate",
     "certify_noise_scaling",
+    "certify_online_elond",
     "certify_pareto_and_procrustes",
     "certify_pk_compartment",
     "certify_pocs_projection",
     "certify_portfolio_correlation",
+    "certify_potts_gauge",
     "certify_precision_drift",
     "certify_preorganization",
     "certify_proper_calibration",
@@ -177,9 +193,11 @@ __all__ = [
     "certify_split_leakage",
     "certify_steric_packing",
     "certify_structural_metrics",
+    "certify_surrogate_paradox_gate",
     "certify_symplectic_md",
     "certify_turing_fisher",
     "certify_wyman_ph_switch",
+    "e_bh_discoveries",
     "exact_clopper_pearson_upper",
     "tag_certificate_input_epistemics",
     "to_fraction",

@@ -30,6 +30,7 @@ from demotic.core.evidence import MethodProvenance, get_method_provenance
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
 from demotic.theorems import (
     TheoremCertificate,
+    certify_attainability,
     certify_crn_variance,
     certify_minimax_indistinguishability,
     certify_reliability_and_evalue,
@@ -300,6 +301,7 @@ class PreRegisteredComparisonReport:
     minimax_certificate: TheoremCertificate | None
     evalue_certificate: TheoremCertificate | None
     summary: str
+    attainability_certificate: TheoremCertificate | None = None
     method_provenance: MethodProvenance = field(
         default_factory=lambda: get_method_provenance("preregistered_fgl_eprocess")
     )
@@ -328,6 +330,9 @@ class PreRegisteredComparisonReport:
             "crn_certificate": self.crn_certificate.to_dict() if self.crn_certificate else None,
             "minimax_certificate": self.minimax_certificate.to_dict() if self.minimax_certificate else None,
             "evalue_certificate": self.evalue_certificate.to_dict() if self.evalue_certificate else None,
+            "attainability_certificate": (
+                self.attainability_certificate.to_dict() if self.attainability_certificate else None
+            ),
             "summary": self.summary,
             "method_provenance": self.method_provenance.to_dict(),
             "provenance": self.provenance.to_dict() if self.provenance else None,
@@ -519,6 +524,19 @@ def evaluate_preregistered_comparison(
         alpha=spec.alpha,
     )
 
+    # MS-1: Pre-registered statistical attainability certificate evaluated strictly at
+    # spec.min_meaningful_delta (NOT post-hoc observed delta, avoiding the post-hoc power fallacy!)
+    attain_cert = certify_attainability(
+        effect_size=max(float(spec.min_meaningful_delta), 1e-6),
+        sigma=max(p_std, 1e-4),
+        n_samples=n,
+        alpha=spec.alpha,
+        n_exposures=max(1, int(spec.prior_exposures) + 1),
+        max_abs_delta=(
+            spec.resolved_max_abs_delta() if spec.null_assumption == "bounded_asymmetric" else None
+        ),
+    )
+
     blockers: list[str] = []
     if spec.prior_exposures > 0:
         blockers.append(f"panel tainted by {spec.prior_exposures} prior exposure(s) (exploratory only)")
@@ -577,6 +595,7 @@ def evaluate_preregistered_comparison(
         crn_certificate=crn_cert,
         minimax_certificate=minimax_cert,
         evalue_certificate=ev_cert,
+        attainability_certificate=attain_cert,
         summary=summary,
         provenance=capture_provenance(
             input_sha256=hash_payload({"proto": spec.protocol_sha256, "delta": round(m_delta, 6)}),

@@ -80,6 +80,7 @@ class PortfolioSelectionReport:
     clusters: dict[int, list[str]] = field(default_factory=dict)
     joint_model: str = "gaussian_copula_sobol_qmc"
     evidence_kind: str = "model_joint_copula_estimate"
+    warnings: tuple[str, ...] = ()
     provenance: ProvenanceStamp | None = None
     correlation_certificate: TheoremCertificate | None = None
 
@@ -95,6 +96,7 @@ class PortfolioSelectionReport:
             "expected_hits": round(self.expected_hits, 4),
             "selected": [s.to_dict() for s in self.selected],
             "clusters": {str(cid): members for cid, members in self.clusters.items()},
+            "warnings": list(self.warnings),
             "correlation_certificate": (
                 self.correlation_certificate.to_dict()
                 if self.correlation_certificate is not None
@@ -122,6 +124,10 @@ class PortfolioSelectionReport:
                 f"+{s.marginal_gain_p_at_least_one:.3f} | {s.cumulative_p_at_least_one:.3f} | "
                 f"{s.max_similarity_to_prior:.2f} |"
             )
+        if self.warnings:
+            lines.append("")
+            for w in self.warnings:
+                lines.append(f"> [!WARNING] {w}")
         if self.provenance is not None:
             lines.extend(["", f"*Provenance: `{self.provenance.short_line()}`*"])
         return "\n".join(lines)
@@ -160,6 +166,7 @@ def select_hit_portfolio(
     for nm, p in pose_map.items():
         seq_map.setdefault(nm, p.sequence())
 
+    portfolio_warnings: list[str] = []
     if similarity_matrix is not None:
         sim = np.asarray(similarity_matrix, dtype=np.float64)
         if sim.shape != (n, n):
@@ -167,6 +174,11 @@ def select_hit_portfolio(
         sim = np.clip(0.5 * (sim + sim.T), 0.0, 1.0)
         np.fill_diagonal(sim, 1.0)
     else:
+        if n > 1 and not pose_map and not seq_map:
+            portfolio_warnings.append(
+                "No poses, sequences, or similarity_matrix supplied; assuming pairwise independence "
+                "(similarity = I), which overestimates P(>=1 hit) if candidates share sequence or fold homology."
+            )
         sim = np.eye(n, dtype=np.float64)
         for i in range(n):
             ni = names[i]
@@ -283,7 +295,15 @@ def select_hit_portfolio(
         mean_p = float(np.mean([probs[i] for i in selected_idx]))
         sub_sim = sim[np.ix_(selected_idx, selected_idx)]
         off_m = ~np.eye(len(selected_idx), dtype=bool)
-        eff_rho_z = float(np.clip(correlation * float(np.mean(sub_sim[off_m])), 0.0, 1.0))
+        sub_off = sub_sim[off_m]
+        # Consistent with evaluate_joint_hit_probability's smooth Schur-product clone kernel
+        eff_rho_z = float(
+            np.clip(
+                float(np.mean(correlation * sub_off + (1.0 - correlation) * np.power(sub_off, 8))),
+                0.0,
+                1.0,
+            )
+        ) if correlation > 1e-12 else (1.0 if float(np.min(sub_off)) >= 1.0 - 1e-9 else 0.0)
         if 1e-6 < mean_p < 1.0 - 1e-6:
             if eff_rho_z <= 1e-12:
                 eff_rho_h = 0.0
@@ -329,6 +349,7 @@ def select_hit_portfolio(
         expected_hits=exp_hits,
         selected=selected_out,
         clusters=cluster_names,
+        warnings=tuple(portfolio_warnings),
         provenance=prov,
         correlation_certificate=corr_cert,
     )
