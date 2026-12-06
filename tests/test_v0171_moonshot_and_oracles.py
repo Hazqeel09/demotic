@@ -479,7 +479,7 @@ class TestLean68AndStatisticalMoonshots:
         """68/68 Lean proofs + 20 live `#print axioms` invariants + comment/escape scanner hardening."""
         vp = dm.verify_all_vendored_lean_proofs()
         assert vp["all_verified"] is True and vp["n_families_verified"] == 68
-        assert vp["total_theorems_verified"] == 411 and vp["total_declarations_verified"] == 557
+        assert vp["total_theorems_verified"] == 693 and vp["total_declarations_verified"] == 949
 
         lk = dm.verify_local_lean_invariants()
         assert lk["sha256_ok"] is True and lk["clean_tokens"] is True and lk["n_invariants"] == 20

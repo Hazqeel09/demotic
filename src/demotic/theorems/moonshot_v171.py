@@ -1,12 +1,12 @@
 """Moonshot v0.17.1 Lean 4 (v4.34.1) / Mathlib certifiers (`demotic.theorems.moonshot_v171`, Layer 1).
 
 Zero-extra-dependency (stdlib + NumPy only) exact barrier certifiers mapped 1-to-1 to newly vendored
-``https://github.com/Hazqeel09/solved`` (commit ``47d3a1e7ff1f03e7700b4a90c788c9b23171c387``) proofs:
+``https://github.com/Hazqeel09/solved`` (commit ``fd7aec042333ac5f694fdd446dbb676ca7ca4889``) proofs:
 
-1. **MS-1** ``certify_attainability`` -> ``Formal/Stats/NoisyBisect.lean`` (``eprocess_sample_lb``,
-   ``exposure_bonferroni``, ``log_wealth_quad_lb``) + exact non-central Student-t power.
+1. **MS-1** ``certify_attainability`` -> ``Formal/Stats/NoisyBisect.lean`` (``sample_size_expected_log``,
+   ``exposure_bonferroni``, ``log_wealth_quad_lb``, ``power_chebyshev``) + ``Formal/Stats/WaldSequential.lean`` + exact non-central Student-t power.
 2. **MS-5** ``certify_surrogate_paradox_gate`` -> ``Formal/Stats/SurrogateParadox.lean``
-   (``surrogate_paradox_cone`` + explicit 4-point constructive reversal witness).
+   (``correlation_transitivity_cone`` + explicit 4-point constructive reversal witness).
 3. **MS-5** ``e_bh_discoveries`` -> ``Formal/Stats/AnytimeEValue.lean``
    (``ebh_fdr_arbitrary_dep``, ``ebonf_fwer_and_ebh_power`` — Wang & Ramdas arbitrary-dependence e-BH).
 4. **MS-8** ``certify_information_ceiling`` -> ``Formal/Stats/KalmanFusion.lean``
@@ -198,7 +198,7 @@ def certify_attainability(
     and ``n_exposures`` exposure-ledger adjustments can mathematically cross the test barrier:
 
     - Exact Lean-4 exposure-Bonferroni barrier ``M / alpha`` (``exposure_bonferroni``).
-    - Exact Lean-4 e-process sample floor ``n >= ln(M / alpha) / g`` (``eprocess_sample_lb``),
+    - Exact Lean-4 e-process sample floor ``n >= ln(M / alpha) / g`` (``sample_size_expected_log``),
       including the exact bounded-asymmetric betting ceiling when ``max_abs_delta`` is specified
       (``log_wealth_quad_lb``).
     - Exact one-sided non-central Student-t power ``P(T_{n-1}(sqrt(n)*delta/sigma) > t_{1-alpha/M, n-1})``.
@@ -239,7 +239,7 @@ def certify_attainability(
             actionable_fix="Specify a strictly positive pre-registered minimum meaningful effect size delta > 0.",
             assumptions=(
                 "Lean 4 exposure_bonferroni: barrier M / alpha",
-                "Lean 4 eprocess_sample_lb: requires strictly positive log-wealth growth g > 0",
+                "Lean 4 sample_size_expected_log: requires strictly positive log-wealth growth g > 0",
             ),
             metrics={
                 "effect_size": delta,
@@ -286,7 +286,7 @@ def certify_attainability(
         g_bounded = max(float(np.max(exp_logs)), g_quad, 1e-12)
         g_effective = min(g_gauss, g_bounded)
 
-    # Exact Lean-4 eprocess_sample_lb floor: n >= ceil(ln(M / alpha) / g)
+    # Exact Lean-4 sample_size_expected_log floor: n >= ceil(ln(M / alpha) / g)
     n_min_eprocess = max(1, int(math.ceil(log_barrier / max(g_effective, 1e-15))))
 
     # 3. Exact one-sided non-central Student-t power at n_samples (df = n - 1)
@@ -389,7 +389,7 @@ def certify_attainability(
         actionable_fix=fix,
         assumptions=(
             "Lean 4 exposure_bonferroni: exposure-adjusted Ville barrier M / alpha",
-            "Lean 4 eprocess_sample_lb: E[log M_n] >= ln(M/alpha) requires n >= ln(M/alpha)/g",
+            "Lean 4 sample_size_expected_log: E[log M_n] >= ln(M/alpha) requires n >= ln(M/alpha)/g",
             "One-sided non-central Student-t power under Gaussian paired differences",
         ),
         metrics={
@@ -469,7 +469,7 @@ def certify_surrogate_paradox_gate(
 ) -> TheoremCertificate:
     """Exact Surrogate-Paradox sign-preservation gate (MS-5, ``Formal/Stats/SurrogateParadox.lean``).
 
-    Proves via ``surrogate_paradox_cone`` that for any treatment/score ``T``, surrogate ``S``, and
+    Proves via ``correlation_transitivity_cone`` that for any treatment/score ``T``, surrogate ``S``, and
     true endpoint ``Y`` with pairwise correlations ``rho_TS`` and ``rho_SY``:
 
         rho_TY in [rho_TS * rho_SY - sqrt((1 - rho_TS^2)(1 - rho_SY^2)),
@@ -538,7 +538,7 @@ def certify_surrogate_paradox_gate(
         summary=summary,
         actionable_fix=fix,
         assumptions=(
-            "Lean 4 surrogate_paradox_cone: |rho_TY - rho_TS*rho_SY| <= sqrt((1 - rho_TS^2)(1 - rho_SY^2))",
+            "Lean 4 correlation_transitivity_cone: |rho_TY - rho_TS*rho_SY| <= sqrt((1 - rho_TS^2)(1 - rho_SY^2))",
             "Necessary and sufficient sign-preservation barrier: rho_TS^2 + rho_SY^2 > 1",
         ),
         metrics={

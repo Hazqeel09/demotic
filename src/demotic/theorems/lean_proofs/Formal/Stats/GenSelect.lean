@@ -6,29 +6,29 @@ import Mathlib.Algebra.BigOperators.Group.Finset.Basic
 import Mathlib.Tactic
 
 /-!
-# Generator-vs-Selector Regret, Best-of-K Sample Walls, and Diminishing Returns
+# Generator-vs-selector bookkeeping, Best-of-K thresholds, diminishing returns, scorer noise
 
-Five exact non-asymptotic barriers governing sample-and-rerank pipelines:
-1. `gen_select_regret_decomp`: Exact non-negative additive decomposition of total error
-   `1 - E[q_sel] = (1 - E[q_max]) + (E[q_max] - E[q_sel])` into generator ceiling gap and
-   selector regret.
-2. `best_of_k_hit_sample_wall`: Exact sample-complexity threshold and two-sided sandwich
-   `((1 - p) / p) ln(1/δ) ≤ ln(1/δ) / (-ln(1 - p)) ≤ (1 / p) ln(1/δ)` for Best-of-K hit rate.
-3. `oracle_diminishing_returns`: For any finite-support quality distribution on `[0, 1]`,
-   Best-of-K marginal gain `μ(K + 1) - μ(K)` is nonnegative, nonincreasing in `K`, and satisfies
-   `(K + 1) * (μ(K + 1) - μ(K)) ≤ μ(K + 1) ≤ 1`.
-4. `capture_fraction_bounds`: Exact normalized selector capture fraction `κ ∈ [0, 1]` and
-   generator-spread ceiling `μ_sel - μ_rand ≤ μ_oracle - μ_rand`.
-5. `scorer_noise_regret_bound`: Bounded scorer error `|ŝ k - q k| ≤ ε` enforces top-1 selection
-   regret `q k_opt - q k_sel ≤ 2 ε`, guarantees unique exact identification when the true gap
-   exceeds `2 ε`, and is sharply attained at `2 ε`.
+Elementary statements about sample-and-rerank pipelines.
+1. `gen_select_regret_decomp`: bookkeeping identity `1 - E[q_sel] = (1 - E[q_max]) + (E[q_max] - E[q_sel])`
+   with both terms nonnegative (holds by `ring` plus monotonicity of weighted sums).
+2. `best_of_k_hit_sample_wall`: with hit probability `1 - (1-p)^K` (modelling assumption:
+   `K` independent draws), `≥ 1 - δ` iff `K ≥ K* = ln(1/δ)/(-ln(1-p))` for real `K`, and
+   `((1-p)/p) ln(1/δ) ≤ K* ≤ (1/p) ln(1/δ)`. `best_of_k_nat_threshold` is the integer form `⌈K*⌉ ≤ n`.
+3. `oracle_diminishing_returns`: for the layer-cake form `μ(K) = ∑_j Δ_j (1 - F_j^K)`
+   (the discretized `E[max of K i.i.d. draws] = ∫(1 - F^K)`), gains are nonnegative, nonincreasing
+   and `(K+1) g(K) ≤ μ(K+1) ≤ 1`. The identification of `μ` with an expected maximum is a
+   modelling form here, checked by enumeration in the Python tests.
+4. `capture_fraction_bounds`: algebra for `κ = (μ_sel - μ_rand)/(μ_oracle - μ_rand)`.
+5. `scorer_noise_regret_bound`: uniform scorer error `ε` gives top-1 regret `≤ 2ε` for any argmax
+   (any tie-breaking), identification when every gap exceeds `2ε`, and an instance with regret
+   exactly `2ε` (so the factor 2 cannot be improved in general).
 -/
 
 namespace Formal.Stats.GenSelect
 
 open scoped BigOperators
 
-/-- **Theorem 1 (Generator-Ceiling vs. Selector-Regret Exact Decomposition).**
+/-- **Theorem 1 (generator-ceiling / selector-regret bookkeeping identity).**
 For any probability weights `w : Fin M → ℝ` (`0 ≤ w m`, `∑ w = 1`) and per-instance scores
 `q_sel m ≤ q_max m ≤ 1`, the total shortfall from perfection decomposes into two nonnegative terms:
 the irreducible generator ceiling gap `1 - ∑ w m * q_max m` and the selector regret
@@ -50,10 +50,10 @@ theorem gen_select_regret_decomp {M : ℕ} (w q_sel q_max : Fin M → ℝ)
       Finset.sum_le_sum fun m _ => mul_le_mul_of_nonneg_left (hle m) (hw_nn m)
     linarith
 
-/-- **Theorem 2 (Best-of-K Hit-Rate Sample Complexity Exact Two-Sided Sandwich).**
+/-- **Theorem 2 (Best-of-`K` hit-rate threshold and sandwich).**
 For per-sample hit probability `p ∈ (0, 1)` and failure tolerance `δ ∈ (0, 1)`, achieving
 hit probability `1 - (1 - p)^K ≥ 1 - δ` for real `K > 0` is equivalent to
-`K ≥ K* := ln(1 / δ) / (-ln(1 - p))`, and `K*` obeys the sharp two-sided sandwich
+`K ≥ K* := ln(1 / δ) / (-ln(1 - p))`, and `K*` obeys the two-sided sandwich
 `((1 - p) / p) * ln(1 / δ) ≤ K* ≤ (1 / p) * ln(1 / δ)`. -/
 theorem best_of_k_hit_sample_wall {p δ K : ℝ} (hp0 : 0 < p) (hp1 : p < 1)
     (hδ0 : 0 < δ) (hδ1 : δ < 1) :
@@ -107,7 +107,7 @@ theorem best_of_k_hit_sample_wall {p δ K : ℝ} (hp0 : 0 < p) (hp1 : p < 1)
     dsimp [Kstar]
     linarith
 
-/-- **Theorem 3 (Best-of-K Oracle Diminishing Returns and `1/(K+1)` Marginal Ceiling).**
+/-- **Theorem 3 (diminishing returns of the layer-cake form).**
 For any discrete distribution on `[0, 1]` with layer-cake step heights `Δ j ≥ 0` (`∑ Δ ≤ 1`)
 and CDF values `F j ∈ [0, 1]`, the Best-of-`K` expected maximum `μ K = ∑ j, Δ j * (1 - F j ^ K)`
 has nonnegative, nonincreasing marginal gains `g K = μ (K + 1) - μ K`, obeying
@@ -171,7 +171,7 @@ theorem oracle_diminishing_returns {J : ℕ} (Δ F : Fin J → ℝ)
       _ = ∑ j : Fin J, Δ j := by simp
       _ ≤ 1 := hΔ_sum
 
-/-- **Theorem 4 (Normalized Capture Fraction and Generator-Spread Ceiling).**
+/-- **Theorem 4 (capture-fraction algebra).**
 For any selector achieving mean quality `μ_rand ≤ μ_sel ≤ μ_oracle` with `μ_rand < μ_oracle`,
 the capture fraction `κ = (μ_sel - μ_rand) / (μ_oracle - μ_rand)` lies in `[0, 1]`, reconstructs
 `μ_sel = μ_rand + κ * (μ_oracle - μ_rand)`, and satisfies `μ_sel - μ_rand ≤ ε` whenever the
@@ -189,7 +189,7 @@ theorem capture_fraction_bounds {μ_rand μ_sel μ_oracle ε : ℝ}
   field_simp [ne_of_gt hpos]
   ring
 
-/-- **Theorem 5 (Bounded-Error Scorer Top-1 Regret, Exact Identification, and Sharpness).**
+/-- **Theorem 5 (bounded-error scorer: top-1 regret, identification, attainment of `2ε`).**
 (a) If a noisy scorer `s_hat` approximates true quality `q` uniformly within `|s_hat k - q k| ≤ ε`
     and selects `k_sel` maximizing `s_hat`, then `q k_opt - q k_sel ≤ 2 * ε`.
 (b) If `q k_opt - q k > 2 * ε` for all `k ≠ k_opt`, then `k_sel = k_opt` uniquely.
@@ -227,5 +227,20 @@ theorem scorer_noise_regret_bound :
     · intro k
       fin_cases k <;> simp
     · simp
+
+
+/-- **Integer Best-of-`K` threshold.** Under the modelling assumption that each of `n` independent
+draws hits with probability `p`, the hit probability is `1 - (1 - p)^n`; for natural `n` it is at
+least `1 - δ` iff `⌈K*⌉ ≤ n` where `K* = ln(1/δ)/(-ln(1-p))`. So the least sufficient integer
+number of samples is `⌈K*⌉` (this is the integer form of the real-`K` equivalence in
+`best_of_k_hit_sample_wall`). -/
+theorem best_of_k_nat_threshold {p δ : ℝ} (hp0 : 0 < p) (hp1 : p < 1)
+    (hδ0 : 0 < δ) (hδ1 : δ < 1) (n : ℕ) :
+    (1 - (1 - p) ^ n ≥ 1 - δ ↔
+      ⌈Real.log (1 / δ) / (-Real.log (1 - p))⌉₊ ≤ n) := by
+  obtain ⟨h, -, -⟩ := best_of_k_hit_sample_wall hp0 hp1 hδ0 hδ1 (K := (n : ℝ))
+  rw [Real.rpow_natCast] at h
+  rw [Nat.ceil_le]
+  exact h
 
 end Formal.Stats.GenSelect

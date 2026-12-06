@@ -6,30 +6,30 @@ import Mathlib.Algebra.Order.BigOperators.Group.Finset
 import Mathlib.Analysis.SpecialFunctions.Sqrt
 
 /-!
-# Walsh–Hadamard Epistasis Barriers, Wild-Type Extrapolation Bias, and Spectral Ruggedness
+# Walsh–Hadamard Epistasis, Wild-Type Extrapolation Bias, and Spectral Ruggedness
 
-Complete Lean 4 / Mathlib formalization of exact harmonic-analytic laws on the Boolean
-genotype hypercube `Q_L = Fin L → Bool`:
+Lean 4 / Mathlib formalization of harmonic-analytic identities on the Boolean genotype hypercube
+`Q_L = Fin L → Bool`:
 
-1. `walsh_parseval_additive_floor`: Exact Walsh–Hadamard orthonormality, Fourier inversion,
-   Parseval identity, and exact `L^2` approximation floor of additive (non-epistatic)
-   models `min_{g additive} ‖f - g‖_2^2 = ∑_{|S| ≥ 2} f̂(S)^2`.
-2. `wt_vs_bg_epistasis_penalty`: Exact closed-form `L^2` error decomposition of wild-type
-   single-mutant additive extrapolation `g_WT(x) = f(0) + ∑_{i : x_i = true} (f(e_i) - f(0))`
-   into the irreducible epistatic floor plus an explicit nonnegative wild-type reference-bias
-   penalty `((∑_{|S|≥2} (|S|-1) f̂(S))^2 + ∑_i (∑_{|S|≥2, i∈S} f̂(S))^2)`, showing quadratic
-   `(k^2 - k + 2)`-fold amplification on pure `k`-way interactions.
-3. `spectral_dirichlet_epi_gap`: Exact Dirichlet edge energy `E(f) = ∑_S |S| f̂(S)^2` and
-   sharp two-sided epistatic-variance sandwich
-   `(E(f) - V(f)) / (L - 1) ≤ V_epi(f) ≤ E(f) - V(f)`.
-4. `dirichlet_sign_epistasis_cert`: Sharp spectral-Dirichlet sign-epistasis certificate:
-   any sign-epistasis-free locus `i` with max step size `M_i` obeys `I_i(f) ≤ (M_i / 2) |f̂({i})|`,
-   and any globally sign-epistasis-free landscape with Hamming Lipschitz constant `M` obeys
-   `E(f) ≤ (M / 2) ∑_i |f̂({i})| ≤ (M √L / 2) √(V_add(f))`.
-5. `multipeak_sign_epistasis`: Quantitative Hamming strengthening of Poelwijk's theorem on
-   `{0, 1}^L`: every locus `i` at which two strict local maxima `x, y` differ must exhibit
-   strict sign epistasis (yielding at least `d_H(x, y)` sign-epistatic loci), together with
-   the exact 2-locus reciprocal sign-epistasis characterization.
+1. `walsh_parseval_additive_floor`: Walsh–Hadamard orthonormality, Fourier inversion, Parseval
+   identity, and the `L^2` distance of `f` to any additive model
+   `‖f - g‖² = V_epi(f) + (f̂(∅) - c_0)² + ∑_i (f̂({i}) - c_i)²`, so the best additive
+   approximation error is `V_epi(f) = ∑_{|S| ≥ 2} f̂(S)^2`, attained exactly at
+   `c_0 = f̂(∅)`, `c_i = f̂({i})`.
+2. `wt_vs_bg_epistasis_penalty`: closed-form `L^2` error of the wild-type single-mutant additive
+   predictor `g_WT(x) = f(0) + ∑_{i : x_i = true} (f(e_i) - f(0))`, namely `V_epi(f)` plus a
+   nonnegative reference-bias term, equal to `k^2 - k + 2` on a pure `k`-way interaction.
+3. `spectral_dirichlet_epi_gap`: Dirichlet edge energy `E(f) = ∑_S |S| f̂(S)^2` and the sandwich
+   `V_epi ≤ E - V ≤ (L - 1) V_epi`; the extremal landscapes attaining each side are in
+   `sandwich_extremal` (module `EpistasisPoelwijk`).
+4. `dirichlet_sign_epistasis_cert`: a sign-epistasis-free locus `i` with step bound `M_i` has
+   `I_i(f) ≤ (M_i / 2) |f̂({i})|`; a globally sign-epistasis-free landscape with Lipschitz
+   constant `M` has `E(f) ≤ (M / 2) ∑_i |f̂({i})| ≤ (M √L / 2) √V_add`. Tightness is not claimed.
+5. `multipeak_sign_epistasis`: if two strict local maxima `x, y` exist then every locus where they
+   differ has (single-locus) sign epistasis, hence at least `d_H(x, y)` sign-epistatic loci. This
+   is weaker than Poelwijk et al. (2011), which asserts RECIPROCAL sign epistasis; that theorem
+   is proved in `Formal.Biophysics.EpistasisPoelwijk` (`two_peaks_force_reciprocal_sign_epistasis`).
+   The theorem also records the `Q_2` characterization: two strict maxima iff an antipodal pair.
 -/
 
 namespace Formal.Biophysics.Epistasis
@@ -309,7 +309,7 @@ For every fitness landscape `f : Genotype L → ℝ` and every additive model
 1. Parseval: `‖f‖_2^2 = ∑_S f̂(S)^2`;
 2. Exact additive-approximation error decomposition:
    `‖f - g‖_2^2 = V_epi(f) + (f̂(∅) - c_0)^2 + ∑_i (f̂({i}) - c_i)^2`;
-3. Sharp floor: `V_epi(f) ≤ ‖f - g‖_2^2`, with equality iff `c_0 = f̂(∅)` and `c_i = f̂({i})`. -/
+3. Floor: `V_epi(f) ≤ ‖f - g‖_2^2`, with equality iff `c_0 = f̂(∅)` and `c_i = f̂({i})`. -/
 theorem walsh_parseval_additive_floor {L : ℕ} (f : Genotype L → ℝ) (c0 : ℝ) (c : Fin L → ℝ) :
     l2NormSq f = ∑ S : Finset (Fin L), walshCoeff f S ^ 2 ∧
     l2NormSq (fun x => f x - additiveModel c0 c x) =
@@ -681,11 +681,11 @@ lemma locusInfluence_spectral {L : ℕ} (f : Genotype L → ℝ) (i : Fin L) :
   rw [Finset.sum_ite, Finset.sum_const_zero, add_zero, ← Finset.mul_sum]
   ring
 
-/-- **Theorem 18.3 (Dirichlet Edge Energy Identity & Sharp Epistatic-Variance Sandwich).**
+/-- **Theorem 18.3 (Dirichlet Edge Energy Identity & Epistatic-Variance Sandwich).**
 For any fitness landscape `f : Genotype L → ℝ`:
 1. Exact spectral Dirichlet energy: `E(f) = ∑_S |S| f̂(S)^2`;
 2. Exact excess ruggedness: `E(f) - V(f) = ∑_{|S| ≥ 2} (|S| - 1) f̂(S)^2`;
-3. Sharp two-sided sandwich: `V_epi(f) ≤ E(f) - V(f) ≤ ((L : ℝ) - 1) * V_epi(f)` (for `L ≥ 1`),
+3. Two-sided sandwich (attained: see `sandwich_extremal`): `V_epi(f) ≤ E(f) - V(f) ≤ ((L : ℝ) - 1) * V_epi(f)` (for `L ≥ 1`),
    so `E(f) = V(f)` iff `f` is purely additive (`V_epi(f) = 0`), and any excess edge energy
    `E(f) > V(f)` certifies `V_epi(f) ≥ (E(f) - V(f)) / (L - 1)` when `L ≥ 2`. -/
 theorem spectral_dirichlet_epi_gap {L : ℕ} (f : Genotype L → ℝ) :
@@ -756,7 +756,7 @@ theorem spectral_dirichlet_epi_gap {L : ℕ} (f : Genotype L → ℝ) :
       exact_mod_cast this
     nlinarith [sq_nonneg (walshCoeff f S)]
 
-/-! ### Theorem 18.4: Sharp Spectral-Dirichlet Sign-Epistasis Certificate -/
+/-! ### Theorem 18.4: Spectral-Dirichlet Sign-Epistasis Certificate -/
 
 /-- **Theorem 18.4 (Spectral-Dirichlet Sign-Epistasis Impossibility Certificate).**
 Let `f : Genotype L → ℝ` be a fitness landscape.
@@ -904,14 +904,16 @@ theorem dirichlet_sign_epistasis_cert {L : ℕ} (f : Genotype L → ℝ) :
 
 /-! ### Theorem 18.5: Quantitative Multi-Peak Sign-Epistasis & 2-Locus Reciprocity -/
 
-/-- **Theorem 18.5 (Quantitative Multi-Peak Sign-Epistasis & 2-Locus Reciprocity).**
+/-- **Theorem 18.5 (Multi-Peak Single-Locus Sign Epistasis & 2-Locus Reciprocity).**
+This is NOT Poelwijk et al.'s reciprocal-sign-epistasis theorem for general `L` (see
+`two_peaks_force_reciprocal_sign_epistasis`); part 1 shows only (non-reciprocal) sign epistasis.
 1. On `{0, 1}^L` for any `L`, if `x` and `y` are strict local maxima of `f`, then EVERY locus
    `i` where `x i ≠ y i` exhibits strict sign epistasis. Hence a landscape with two strict
    local maxima at Hamming distance `d` has at least `d` distinct sign-epistatic loci, and
    any globally sign-epistasis-free landscape has at most one strict local maximum.
-2. On the 2-locus square `Q_2`, `f` has two distinct strict local maxima iff `f` exhibits
-   reciprocal sign epistasis (strict sign epistasis at both loci `0` and `1` simultaneously,
-   with the two maxima forming an antipodal pair). -/
+2. On the 2-locus square `Q_2`, `f` has two distinct strict local maxima iff it has an antipodal
+   pair of strict local maxima. (This is the maxima characterization only; reciprocal sign
+   epistasis proper is in `two_peaks_force_reciprocal_sign_epistasis`.) -/
 theorem multipeak_sign_epistasis {L : ℕ} (f : Genotype L → ℝ) :
     (∀ x y : Genotype L, isStrictLocalMax f x → isStrictLocalMax f y →
       ∀ i : Fin L, x i ≠ y i → hasStrictSignEpistasis f i) ∧

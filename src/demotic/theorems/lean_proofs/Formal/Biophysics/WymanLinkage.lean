@@ -4,27 +4,27 @@ import Mathlib.Analysis.Calculus.MeanValue
 import Mathlib.Analysis.MeanInequalities
 
 /-!
-# Wyman Protonation-Linkage Thermodynamics & Sharp Recycling-Antibody pH-Switch Ceilings
+# Wyman proton-linkage thermodynamics and pH-switch ceilings
 
-Machine-checked Lean 4 / Mathlib formalization of Wyman's proton-linkage theory, sharp finite-ΔpKₐ
-pH-switch ceilings, multi-site switch-vs-affinity Pareto conservation laws, and the
-Henderson–Hasselbalch solubility–permeability complementarity law:
+Lean 4 / Mathlib formalization of elementary consequences of Wyman's proton-linkage theory for
+a finite set of proton-binding sites. Modelling assumption: the bound and unbound states have
+proton-binding polynomials `P_B`, `P_U` with nonnegative coefficients, and the apparent association
+constant is `K_app(h) = K₀ P_B(h) / P_U(h)` (the standard linked-function setting).
 
-1. `wyman_linkage_deriv`: exact Wyman linkage derivative `(d/dx) ln K_app(e^x) = ν_B(e^x) - ν_U(e^x)
-   ∈ [-k, k]` and proton-uptake monotonicity `(d/dx) ν(e^x) = Var(J) ≥ 0` for arbitrary coupled
-   degree-`k` proton-binding polynomials.
-2. `ph_switch_global_ceiling`: universal coupled `k`-site pH-switch ceiling
-   `|ln(K_app(h₁) / K_app(h₂))| ≤ k * ln(h₂ / h₁)` for `0 < h₁ ≤ h₂` (forcing minimum ionizable
-   site count `k ≥ log(S_req) / ln(h₂ / h₁)` regardless of electrostatic engineering).
-3. `single_site_optimal_pka_ceiling`: exact finite-`ΔpKₐ` switch ceiling
-   `S(K_U, ρ K_U) ≤ ((√h₁ + √(ρ h₂)) / (√h₂ + √(ρ h₁)))² < min(h₂/h₁, ρ)` with exact remainder
-   identity proving unique optimality at the geometric midpoint `√(K_U K_B) = √(h₁ h₂)`.
-4. `ph_switch_affinity_pareto_law`: exact single-site switch-vs-neutral-affinity linear
-   conservation identity `S + (r - 1) R(h₁) = r - r(r - 1) v(u - v) / ((1 + u)(1 + r v)) ≤ r`.
-5. `multisite_ph_pareto_conservation`: exact `k`-site Pareto conservation law
-   `S_tot^(1/k) + (r - 1) R_tot(h₁)^(1/k) ≤ r` for `k ≥ 1` independent ionizable sites.
-6. `solubility_permeability_law`: exact Henderson–Hasselbalch solubility–permeability conservation
-   `(S_tot(h) / S₀) * f₀(h) = 1` and sharp pH-solubility ratio ceiling `S_tot(h₂) / S_tot(h₁) ≤ h₂ / h₁`.
+1. `wyman_linkage_deriv`: `(d/dx) ln K_app(e^x) = ν_B(e^x) - ν_U(e^x) ∈ [-k, k]` and
+   `(d/dx) ν(e^x) = Var(J) ≥ 0` (Wyman 1964).
+2. `ph_switch_global_ceiling`: `|ln(K_app(h₁) / K_app(h₂))| ≤ k * ln(h₂ / h₁)` for `0 < h₁ ≤ h₂`.
+3. `ph_switch_global_ceiling_attained`, `ph_switch_global_ceiling_supremum`: the constant `(h₂/h₁)^k` of item 2 cannot be lowered: for
+   `k ≥ 1`, `h₁ < h₂` and every `ε > 0` there is a coupled `k`-proton model whose ratio lies in
+   `((h₂/h₁)^k - ε, (h₂/h₁)^k)` (this family stays strictly below).
+   `ph_switch_global_ceiling_attained`: the monomial model `P_B = 1`, `P_U = h^k` attains `(h₂/h₁)^k`
+   exactly, so the constant is a maximum.
+4. `single_site_optimal_pka_ceiling`: for one site with fixed `ρ = K_B/K_U`, the maximal switch
+   over `K_U` and the unique maximizer `K_U = √(h₁h₂/ρ)`.
+5. `ph_switch_affinity_inequality`: single-site identity `S + (r-1)R(h₁) = r - deficit`, deficit `≥ 0`.
+6. `multisite_ph_affinity_inequality`: `S_tot^(1/k) + (r-1) R_tot^(1/k) ≤ r` for `k` independent sites.
+7. `weak_base_solubility_identities`: elementary algebra for a monoprotic weak base (an identity
+   and a ratio bound; no deeper content).
 -/
 
 open scoped BigOperators
@@ -208,7 +208,7 @@ theorem wyman_linkage_deriv {k : ℕ} {K₀ : ℝ} (hK₀ : 0 < K₀)
         (sq_nonneg _)
   exact ⟨hderiv, hbd, meanProtons_hasDerivAt hb0 hbs x, hvar_nn⟩
 
-/-- **Theorem 2 (Universal coupled `k`-site pH-switch ceiling)**:
+/-- **Theorem 2 (Universal coupled `k`-site pH-switch ceiling; its constant is optimal by the next theorem)**:
 For ANY coupled `k`-site proton-binding polynomials `P_B, P_U` (`K₀ > 0`) and any two proton
 activities `0 < h₁ ≤ h₂`:
 `|ln(K_app(h₁) / K_app(h₂))| ≤ k * ln(h₂ / h₁)`,
@@ -259,7 +259,7 @@ theorem ph_switch_global_ceiling {k : ℕ} {K₀ : ℝ} (hK₀ : 0 < K₀)
     rwa [Real.exp_log (div_pos hKa1 hKa2), Real.exp_log (pow_pos (div_pos hh₂ hh₁) k)] at hexp
   exact ⟨hlog_bd, hrat⟩
 
-/-! ### Part 2: Sharp single-site & multi-site pH-switch Pareto laws -/
+/-! ### Part 2: Single-site and multi-site pH-switch trade-offs -/
 
 /-- Single-site neutral-pH affinity retention factor `R(h; K_U, K_B) = (1 + h / K_B) / (1 + h / K_U)`. -/
 noncomputable def siteRetention (K_U K_B h : ℝ) : ℝ :=
@@ -269,14 +269,14 @@ noncomputable def siteRetention (K_U K_B h : ℝ) : ℝ :=
 noncomputable def siteSwitch (K_U K_B h₁ h₂ : ℝ) : ℝ :=
   siteRetention K_U K_B h₁ / siteRetention K_U K_B h₂
 
-/-- **Theorem 3 (Sharp finite-`ΔpKₐ` optimal pH-switch ceiling & geometric-midpoint rigidity)**:
+/-- **Theorem 3 (finite-`ΔpKₐ` optimal single-site switch and its unique maximizer)**:
 For a single ionizable site with fixed electrostatic shift budget `ρ = K_B / K_U ≥ 1` across
 proton activities `0 < h₁ < h₂`:
 1. Exact algebraic remainder identity:
    `((√h₁ + √(ρ h₂)) / (√h₂ + √(ρ h₁)))² - S(K_U, ρ K_U, h₁, h₂)
      = (ρ - 1)(h₂ - h₁)(√ρ K_U - √(h₁ h₂))² / ((√h₂ + √(ρ h₁))² (K_U + h₁)(ρ K_U + h₂)) ≥ 0`,
-2. Sharp ceiling: `S(K_U, ρ K_U, h₁, h₂) ≤ ((√h₁ + √(ρ h₂)) / (√h₂ + √(ρ h₁)))²`,
-3. Unique attainment (for `ρ > 1`): equality holds **if and only if** `K_U = √(h₁ h₂ / ρ)`,
+2. Ceiling: `S(K_U, ρ K_U, h₁, h₂) ≤ ((√h₁ + √(ρ h₂)) / (√h₂ + √(ρ h₁)))²`,
+3. Unique maximizer (for `ρ > 1`): equality holds **if and only if** `K_U = √(h₁ h₂ / ρ)`,
    i.e. `√(K_U K_B) = √(h₁ h₂)` (`(pK_{a,U} + pK_{a,B}) / 2 = (pH₁ + pH₂) / 2`),
 4. Strict double cap (for `ρ > 1`): the optimal ceiling is strictly below both `h₂ / h₁` and `ρ`. -/
 theorem single_site_optimal_pka_ceiling {h₁ h₂ ρ K_U : ℝ}
@@ -382,12 +382,12 @@ theorem single_site_optimal_pka_ceiling {h₁ h₂ ρ K_U : ℝ}
       linarith
   exact ⟨hrem, hle, hrig, hcaps⟩
 
-/-- **Theorem 4 (Exact single-site switch-vs-neutral-affinity linear Pareto conservation law)**:
+/-- **Theorem 4 (single-site switch-versus-neutral-affinity inequality with explicit deficit)**:
 For any single ionizable site with `0 < K_U ≤ K_B` across proton activities `0 < h₁ ≤ h₂` with
 window ratio `r = h₂ / h₁ ≥ 1`:
 `S(K_U, K_B, h₁, h₂) + (r - 1) * R(h₁; K_U, K_B) ≤ r`,
 with exact deficit `r(r - 1)(h₁ / K_B)(h₁ / K_U - h₁ / K_B) / ((1 + h₁ / K_U)(1 + r h₁ / K_B)) ≥ 0`. -/
-theorem ph_switch_affinity_pareto_law {K_U K_B h₁ h₂ : ℝ}
+theorem ph_switch_affinity_inequality {K_U K_B h₁ h₂ : ℝ}
     (hKU : 0 < K_U) (hUB : K_U ≤ K_B) (hh₁ : 0 < h₁) (h12 : h₁ ≤ h₂) :
     let r := h₂ / h₁
     let u := h₁ / K_U
@@ -431,12 +431,12 @@ theorem ph_switch_affinity_pareto_law {K_U K_B h₁ h₂ : ℝ}
     linarith
   exact ⟨hident, hle⟩
 
-/-- **Theorem 5 (Exact `k`-site multi-Histidine Pareto conservation law)**:
+/-- **Theorem 5 (`k`-site switch-versus-affinity inequality, independent sites)**:
 For `k ≥ 1` independent ionizable sites with `0 < K_U(i) ≤ K_B(i)` across `0 < h₁ ≤ h₂`
 (`r = h₂ / h₁`), let `S_tot = ∏ i, S_i` be the total switch ratio and `R_tot = ∏ i, R_i(h₁)` be
 the total neutral-pH affinity retention. Then:
 `S_tot ^ (1 / k) + (r - 1) * R_tot ^ (1 / k) ≤ r`. -/
-theorem multisite_ph_pareto_conservation {k : ℕ} (hk : 0 < k)
+theorem multisite_ph_affinity_inequality {k : ℕ} (hk : 0 < k)
     {K_U K_B : Fin k → ℝ} (hKU : ∀ i, 0 < K_U i) (hUB : ∀ i, K_U i ≤ K_B i)
     {h₁ h₂ : ℝ} (hh₁ : 0 < h₁) (h12 : h₁ ≤ h₂) :
     let r := h₂ / h₁
@@ -491,7 +491,7 @@ theorem multisite_ph_pareto_conservation {k : ℕ} (hk : 0 < k)
     calc ∑ i : Fin k, (siteSwitch (K_U i) (K_B i) h₁ h₂
           + (r - 1) * siteRetention (K_U i) (K_B i) h₁)
         ≤ ∑ _i : Fin k, r :=
-          Finset.sum_le_sum fun i _ => (ph_switch_affinity_pareto_law (hKU i) (hUB i) hh₁ h12).2
+          Finset.sum_le_sum fun i _ => (ph_switch_affinity_inequality (hKU i) (hUB i) hh₁ h12).2
       _ = (k : ℝ) * r := by
           rw [Finset.sum_const, Finset.card_univ, Fintype.card_fin, nsmul_eq_mul]
   have hcomb : S_tot ^ (1 / (k : ℝ)) + (r - 1) * R_tot ^ (1 / (k : ℝ))
@@ -507,18 +507,96 @@ theorem multisite_ph_pareto_conservation {k : ℕ} (hk : 0 < k)
     _ ≤ (1 / (k : ℝ)) * ((k : ℝ) * r) := mul_le_mul_of_nonneg_left hsum_le (by positivity)
     _ = r := hfinal
 
+/-- **Attainment of the constant in `ph_switch_global_ceiling`.** For `K₀ = 1`, bound polynomial
+`P_B = 1` (`b = e₀`) and unbound polynomial `P_U = h^k` (`u = e_k`), `K_app(h) = h^(-k)` and
+`K_app(h₁)/K_app(h₂) = (h₂/h₁)^k` exactly, for every `0 < h₁` and `h₂ > 0`. So the ceiling is a
+maximum over the model class (with `h₁ < h₂`, `k ≥ 1` the ratio is strictly above 1). -/
+theorem ph_switch_global_ceiling_attained (k : ℕ) {h₁ h₂ : ℝ} (hh₁ : 0 < h₁) (hh₂ : 0 < h₂) :
+    let b : Fin (k + 1) → ℝ := fun j => if j = 0 then 1 else 0
+    let u : Fin (k + 1) → ℝ := fun j => if j = Fin.last k then 1 else 0
+    apparentKa k 1 b u h₁ / apparentKa k 1 b u h₂ = (h₂ / h₁) ^ k := by
+  intro b u
+  have hPB : ∀ h, bindPoly k b h = 1 := by
+    intro h
+    simp [bindPoly, b, Finset.sum_ite_eq']
+  have hPU : ∀ h, bindPoly k u h = h ^ k := by
+    intro h
+    simp [bindPoly, u, ite_mul, Finset.sum_ite_eq']
+  unfold apparentKa
+  rw [hPB, hPB, hPU, hPU]
+  rw [div_pow]
+  field_simp
+
+/-- **Approaching the constant in `ph_switch_global_ceiling`.** Take `K₀ = 1`, bound polynomial
+`P_B = 1` and unbound polynomial `P_U(h) = 1 + A h^k` (a fully cooperative `k`-proton site;
+all coefficients are nonnegative). Then
+`K_app(h₁)/K_app(h₂) = (1 + A h₂^k)/(1 + A h₁^k) = (h₂/h₁)^k - ((h₂/h₁)^k - 1)/(1 + A h₁^k)`,
+which tends to `(h₂/h₁)^k` as `A → ∞`. Hence for `k ≥ 1`, `0 < h₁ < h₂` and any `ε > 0` there
+is `A > 0` with `(h₂/h₁)^k - ε < ratio < (h₂/h₁)^k`: the supremum over all models is `(h₂/h₁)^k`
+(The logarithmic form follows because `log` is monotone.) This family never attains the bound; the bound is attained by the monomial model of
+`ph_switch_global_ceiling_attained`. -/
+theorem ph_switch_global_ceiling_supremum {k : ℕ} (hk : 0 < k) {h₁ h₂ ε : ℝ}
+    (hh₁ : 0 < h₁) (h12 : h₁ < h₂) (hε : 0 < ε) :
+    ∃ A : ℝ, 0 < A ∧
+      let b : Fin (k + 1) → ℝ := fun j => if j = 0 then 1 else 0
+      let u : Fin (k + 1) → ℝ := fun j => (if j = 0 then 1 else 0) + (if j = Fin.last k then A else 0)
+      apparentKa k 1 b u h₁ / apparentKa k 1 b u h₂ < (h₂ / h₁) ^ k
+        ∧ (h₂ / h₁) ^ k - ε < apparentKa k 1 b u h₁ / apparentKa k 1 b u h₂ := by
+  have hh₂ : 0 < h₂ := lt_trans hh₁ h12
+  set R : ℝ := (h₂ / h₁) ^ k with hR
+  have hr1 : 1 < h₂ / h₁ := (one_lt_div hh₁).mpr h12
+  have hR1 : 1 < R := one_lt_pow₀ hr1 hk.ne'
+  have hpk : 0 < h₁ ^ k := pow_pos hh₁ k
+  refine ⟨R / (ε * h₁ ^ k), by positivity, ?_⟩
+  intro b u
+  set A : ℝ := R / (ε * h₁ ^ k) with hA
+  have hPB : ∀ h, bindPoly k b h = 1 := by
+    intro h
+    simp [bindPoly, b, Finset.sum_ite_eq']
+  have hPU : ∀ h, bindPoly k u h = 1 + A * h ^ k := by
+    intro h
+    simp [bindPoly, u, add_mul, Finset.sum_add_distrib, ite_mul, Finset.sum_ite_eq']
+    exact Or.inl hA.symm
+  have hAp : 0 < A := by positivity
+  have hdiv : (h₂ / h₁) ^ k = h₂ ^ k / h₁ ^ k := div_pow _ _ _
+  have hp2 : 0 < h₂ ^ k := pow_pos hh₂ k
+  have hq : apparentKa k 1 b u h₁ / apparentKa k 1 b u h₂
+      = (1 + A * h₂ ^ k) / (1 + A * h₁ ^ k) := by
+    unfold apparentKa
+    rw [hPB, hPB, hPU, hPU]
+    have : 0 < 1 + A * h₁ ^ k := by positivity
+    have : 0 < 1 + A * h₂ ^ k := by positivity
+    field_simp
+  have hRk : R * h₁ ^ k = h₂ ^ k := by
+    rw [hR, hdiv]; field_simp
+  have hD : 0 < 1 + A * h₁ ^ k := by positivity
+  have hdiff : R - (1 + A * h₂ ^ k) / (1 + A * h₁ ^ k) = (R - 1) / (1 + A * h₁ ^ k) := by
+    rw [← hRk]; field_simp; ring
+  have hAh : A * h₁ ^ k = R / ε := by
+    rw [hA]; field_simp
+  rw [hq]
+  constructor
+  · have : 0 < (R - 1) / (1 + A * h₁ ^ k) := div_pos (by linarith) hD
+    linarith
+  · have hlt : (R - 1) / (1 + A * h₁ ^ k) < ε := by
+      rw [div_lt_iff₀ hD, hAh]
+      have : R / ε * ε = R := by field_simp
+      nlinarith
+    linarith
+
+
 /-! ### Part 3: Henderson–Hasselbalch Solubility–Permeability Complementarity -/
 
-/-- **Theorem 6 (Henderson–Hasselbalch solubility–permeability conservation law)**:
+/-- **Elementary Henderson–Hasselbalch algebra (no deeper content)**:
 For a monoprotic weak base with acid dissociation constant `K_a > 0` and intrinsic neutral
 solubility `S₀ > 0` at proton activity `h > 0`, let the neutral permeable fraction be
 `f₀(h) = K_a / (K_a + h)` and total solubility be `S_tot(h) = S₀ * (1 + h / K_a)`. Then:
-1. Exact solubility–permeability product conservation: `(S_tot(h) / S₀) * f₀(h) = 1`,
-2. Exact pH-window solubility enhancement ceiling (`0 < h₁ ≤ h₂`):
+1. Product identity: `(S_tot(h) / S₀) * f₀(h) = 1`,
+2. pH-window solubility enhancement bound (`0 < h₁ ≤ h₂`):
    `1 ≤ S_tot(h₂) / S_tot(h₁) ≤ h₂ / h₁`,
-3. Exact neutral-fraction ratio complementarity:
+3. Ratio identity:
    `(S_tot(h₂) / S_tot(h₁)) * (f₀(h₂) / f₀(h₁)) = 1`. -/
-theorem solubility_permeability_law {K_a S₀ h₁ h₂ : ℝ}
+theorem weak_base_solubility_identities {K_a S₀ h₁ h₂ : ℝ}
     (hKa : 0 < K_a) (hS₀ : 0 < S₀) (hh₁ : 0 < h₁) (h12 : h₁ ≤ h₂) :
     let f₀ : ℝ → ℝ := fun h => K_a / (K_a + h)
     let S_tot : ℝ → ℝ := fun h => S₀ * (1 + h / K_a)

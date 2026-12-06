@@ -5,23 +5,22 @@ import Mathlib.Analysis.Convex.Jensen
 /-!
 # Adaptive Threshold Screening and Cohort Classification Complexity
 
-Complete Mathlib formalization of `results/cohort-classification-cost/PROOF.md`:
+Lean formalization of `results/cohort-classification-cost/PROOF.md` (finite outcome spaces):
 
-1. **Adaptive Sequential KL Decomposition & Kaufmann–Cappé–Garivier Transportation Lemma**:
-   Formalized from first principles for arbitrary finite-horizon adaptive sequential protocols
-   `AdaptiveProtocol K Ω T` with optional stopping and history-dependent arm selection.
-2. **Instance-Dependent Adaptive Lower Bound**:
-   Every `δ`-correct adaptive screening protocol (`0 < δ < 1/2`) satisfies
-   `E_ν[N_i] ≥ symKL(δ) / KL(ν_i ‖ ν'_i)` for every design `i`, where
-   `symKL(δ) = (1 - 2 δ) ln((1 - δ) / δ)`.
-3. **Strict Convexity of `symKL` and Product-Separable FWER Lower Bound**:
-   Proves `symKL''(ε) = 1 / (ε (1 - ε))^2 > 0` and uses log-concavity plus Jensen's inequality
-   to establish `∑ E[N_i] ≥ (N / d) · symKL(1 - (1 - δ)^(1 / N))` without any
-   reverse-union-bound fallacy.
-4. **Matching Sub-Gaussian Sufficient Allocation & Comparison Bound**:
-   Equal allocation with `n ≥ (8 σ^2 / Δ^2) ln(N / δ)` achieves simultaneous FWER `≤ δ`
-   for margins `|μ_i - τ| ≥ Δ / 2`, matching the boundary-alternative lower bound
-   `(8 N σ^2 / Δ^2) symKL(1 - (1 - δ)^(1 / N))` with exact leading constant `1`.
+1. **Adaptive KL decomposition and transportation lemma** (Kaufmann–Cappé–Garivier 2016) for
+   finite-horizon adaptive protocols `AdaptiveProtocol K Ω T`.
+2. **Single-arm lower bound**: a valid protocol that errs with probability at most `δ` under `ν`
+   and at most `δ` under `ν'` (differing only on arm `i`) has `E_ν[N_i] · KL(ν_i ‖ ν'_i) ≥
+   symKL(δ)`.
+3. **Product-separable cost bound**: `symKL` is strictly convex and antitone on `(0, 1/2]`;
+   `symKL_sum_lower_of_prod_error` is the Jensen step (conditional on its per-arm and FWER
+   hypotheses); `product_separable_cost_lower` derives those hypotheses from a family of
+   single-arm protocols, with independence across arms taken as the modelling assumption that
+   the joint correct-decision probability is the product of the per-arm ones.
+4. **Union bound and comparison**: `union_bound_equal_allocation` is conditional on a per-arm
+   tail bound (the sub-Gaussian tail is an assumption, not derived here); `symKL_star_lt_log_ratio`
+   compares `ε*(N, δ)` with `δ/N` and `symKL(ε*)` with `ln(N/δ)`. No matching-constant claim is
+   made.
 -/
 
 open scoped BigOperators
@@ -572,12 +571,12 @@ theorem symKL_antitone_and_convex :
         have h1mx : 0 < 1 - x := by linarith [hx.2]
         positivity)
 
-/-- **Theorem 3 (Product-separable simultaneous FWER lower bound)**: For `N ≥ 1` independent
-arm tests with error rates `ε_i ∈ (0, 1/2]` achieving simultaneous FWER `≤ δ`
-(`1 - δ ≤ ∏ i, (1 - ε_i)`, `0 < δ < 1/2`), and each arm requiring `m_i ≥ symKL(ε_i) / d`
-measurements (`d > 0`), the total measurements satisfy
+/-- **Jensen step (conditional)**: this is an arithmetic lemma, not a statement about protocols.
+Given `N ≥ 1` numbers with error rates `ε_i ∈ (0, 1/2]` achieving simultaneous FWER `≤ δ`
+(`1 - δ ≤ ∏ i, (1 - ε_i)`, `0 < δ < 1/2`) and `m_i ≥ symKL(ε_i) / d` (both taken as hypotheses;
+see `product_separable_cost_lower` for their derivation from protocols), the sum satisfies
 `∑ i, m_i ≥ (N / d) · symKL(1 - (1 - δ)^(1 / N))`. -/
-theorem product_separable_fwer_lower {N : ℕ} (hN : 0 < N) {δ d : ℝ}
+theorem symKL_sum_lower_of_prod_error {N : ℕ} (hN : 0 < N) {δ d : ℝ}
     (hδ0 : 0 < δ) (hδhalf : δ < 1 / 2) (hd : 0 < d)
     {ε m : Fin N → ℝ}
     (hε0 : ∀ i, 0 < ε i) (hεhalf : ∀ i, ε i ≤ 1 / 2)
@@ -671,12 +670,126 @@ theorem product_separable_fwer_lower {N : ℕ} (hN : 0 < N) {δ d : ℝ}
     _ = ∑ i : Fin N, (symKL (ε i) / d) := Finset.sum_div _ _ _
     _ ≤ ∑ i : Fin N, m i := Finset.sum_le_sum fun i _ => hm i
 
-/-! ### Part 4: Matching Sub-Gaussian Sufficient Allocation & Tight Comparison -/
+/-- `symKL ε > 0` for `0 < ε < 1/2`. -/
+lemma symKL_pos {ε : ℝ} (hε0 : 0 < ε) (hε : ε < 1 / 2) : 0 < symKL ε := by
+  unfold symKL
+  have h1 : 0 < 1 - 2 * ε := by linarith
+  have h2 : 1 < (1 - ε) / ε := by
+    rw [one_lt_div hε0]; linarith
+  exact mul_pos h1 (Real.log_pos h2)
 
-/-- **Theorem 4a (Matching one-sided sub-Gaussian sufficient bound)**: If each of `N ≥ 1` arms
-has per-arm misclassification probability at most `exp(-n Δ^2 / (8 σ^2))` at sample size `n`,
+/-- Product of factors in `[0, 1]` is at most each factor. -/
+lemma prod_le_factor {N : ℕ} {f : Fin N → ℝ} (h0 : ∀ i, 0 ≤ f i) (h1 : ∀ i, f i ≤ 1)
+    (i : Fin N) : ∏ j, f j ≤ f i := by
+  rw [← Finset.mul_prod_erase Finset.univ f (Finset.mem_univ i)]
+  have hr : ∏ j ∈ Finset.univ.erase i, f j ≤ 1 :=
+    Finset.prod_le_one₀ (fun j _ => h0 j) (fun j _ => h1 j)
+  calc f i * ∏ j ∈ Finset.univ.erase i, f j ≤ f i * 1 :=
+        mul_le_mul_of_nonneg_left hr (h0 i)
+    _ = f i := mul_one _
+
+/-- **Cost lower bound for product-separable screening protocols.** A *product-separable*
+protocol is a family of `N` single-arm adaptive protocols `π i` (arm `i` uses only its own
+samples, with laws `ν i` under the "null" side and `ν' i` under the "alternative" side).
+Modelling assumption (independence across arms): in the joint configuration `c : Fin N → Bool`
+(`c i = true` means arm `i` is on the alternative side) the probability that *all* decisions are
+correct is the product of the per-arm correct-decision probabilities; this product is the
+hypothesis `hfwer`, required for **every** configuration `c`, i.e. a simultaneous
+family-wise-error guarantee `≤ δ` over all `2^N` configurations.
+
+If every arm's two laws satisfy `KL(ν i ‖ ν' i) ≤ d`, `ν' i` is strictly positive, and no arm
+always declares the alternative (`E_{ν' i}[dec] < 1`; this is redundant given `hfwer`, since `E_{ν'}[dec] = 1` with `ν' > 0` forces `E_ν[dec] = 1`, but redundancy is not proved here), then the total expected number of pulls
+under the all-null configuration is at least `(N/d) · symKL(1 - (1-δ)^(1/N))`.
+
+The per-arm error rates `ε i = max(1 - E_{ν'}[dec], E_ν[dec])` and the facts
+`0 < ε i < 1/2` are derived, not assumed. -/
+theorem product_separable_cost_lower {N : ℕ} (hN : 0 < N) {Ω : Type*} [Fintype Ω]
+    {T : Fin N → ℕ} (π : (i : Fin N) → AdaptiveProtocol 1 Ω (T i))
+    (hvalid : ∀ i, ValidProtocol (π i))
+    {ν ν' : Fin N → Ω → ℝ}
+    (hnn : ∀ i ω, 0 ≤ ν i ω) (hsum : ∀ i, ∑ ω, ν i ω = 1)
+    (hpos' : ∀ i ω, 0 < ν' i ω) (hsum' : ∀ i, ∑ ω, ν' i ω = 1)
+    {δ d : ℝ} (hδ0 : 0 < δ) (hδhalf : δ < 1 / 2) (hd : 0 < d)
+    (hKL : ∀ i, finKL (ν i) (ν' i) ≤ d)
+    (hlt : ∀ i, expectedDecision (π i) (fun _ => ν' i) < 1)
+    (hfwer : ∀ c : Fin N → Bool, 1 - δ ≤
+      ∏ i, (if c i then expectedDecision (π i) (fun _ => ν' i)
+            else 1 - expectedDecision (π i) (fun _ => ν i))) :
+    ((N : ℝ) / d) * symKL (1 - (1 - δ) ^ ((1 : ℝ) / N))
+      ≤ ∑ i : Fin N, expectedPulls (π i) (fun _ => ν i) 0 := by
+  classical
+  set e : Fin N → ℝ := fun i => expectedDecision (π i) (fun _ => ν i) with he
+  set e' : Fin N → ℝ := fun i => expectedDecision (π i) (fun _ => ν' i) with he'
+  have hb : ∀ i, 0 ≤ e i ∧ e i ≤ 1 := fun i =>
+    expectedDecision_bounds (π i) (hvalid i) (fun _ ω => hnn i ω) (fun _ => hsum i)
+  have hb' : ∀ i, 0 ≤ e' i ∧ e' i ≤ 1 := fun i =>
+    expectedDecision_bounds (π i) (hvalid i) (fun _ ω => (hpos' i ω).le) (fun _ => hsum' i)
+  set ε : Fin N → ℝ := fun i => max (e i) (1 - e' i) with hε
+  -- the worst-case configuration realises the product of (1 - ε i)
+  let c : Fin N → Bool := fun i => decide (e' i ≤ 1 - e i)
+  have hfac : ∀ i, (if c i then e' i else 1 - e i) = 1 - ε i := by
+    intro i
+    by_cases h : e' i ≤ 1 - e i
+    · have hc : c i = true := by simp [c, h]
+      rw [hc]
+      simp only [ite_true, ε]
+      rw [show max (e i) (1 - e' i) = 1 - e' i from max_eq_right (by linarith)]
+      ring
+    · have hc : c i = false := by simp [c, h]
+      rw [hc]
+      simp only [ε]
+      rw [show max (e i) (1 - e' i) = e i from max_eq_left (by linarith)]
+      simp
+  have hprod : 1 - δ ≤ ∏ i, (1 - ε i) := by
+    have := hfwer c
+    rw [show (∏ i, (if c i then expectedDecision (π i) (fun _ => ν' i)
+            else 1 - expectedDecision (π i) (fun _ => ν i))) = ∏ i, (1 - ε i) from
+      Finset.prod_congr rfl fun i _ => hfac i] at this
+    exact this
+  have hε_nonneg : ∀ i, 0 ≤ 1 - ε i := by
+    intro i
+    have : ε i ≤ 1 := max_le (hb i).2 (by linarith [(hb' i).1])
+    linarith
+  have hε_le1 : ∀ i, 1 - ε i ≤ 1 := by
+    intro i
+    have : 0 ≤ ε i := le_trans (hb i).1 (le_max_left _ _)
+    linarith
+  have hε_pos : ∀ i, 0 < ε i := by
+    intro i
+    have : 0 < 1 - e' i := by linarith [hlt i]
+    exact lt_of_lt_of_le this (le_max_right _ _)
+  have hε_half : ∀ i, ε i < 1 / 2 := by
+    intro i
+    have h1 := prod_le_factor hε_nonneg hε_le1 i
+    linarith
+  -- per-arm lower bound from the transportation lemma
+  have hpull : ∀ i, symKL (ε i) / d ≤ expectedPulls (π i) (fun _ => ν i) 0 := by
+    intro i
+    have hsame : ∀ a : Fin 1, a ≠ 0 → (fun _ : Fin 1 => ν' i) a = (fun _ : Fin 1 => ν i) a :=
+      fun a ha => absurd (Subsingleton.elim a 0) ha
+    have hmain := adaptive_arm_pulls_lower (π i) (hvalid i)
+      (ν := fun _ => ν i) (ν' := fun _ => ν' i) (i := 0) (δ := ε i)
+      (fun _ ω => hnn i ω) (fun _ => hsum i) (fun _ ω => hpos' i ω) (fun _ => hsum' i)
+      hsame (hε_pos i) (hε_half i)
+      (le_max_left _ _) (by
+        have : 1 - e' i ≤ ε i := le_max_right _ _
+        show 1 - ε i ≤ e' i
+        linarith)
+      (hlt i)
+    have hP : 0 ≤ expectedPulls (π i) (fun _ => ν i) 0 :=
+      expectedPulls_nonneg (π i) (fun _ ω => hnn i ω) 0
+    rw [div_le_iff₀ hd]
+    calc symKL (ε i) ≤ expectedPulls (π i) (fun _ => ν i) 0 * finKL (ν i) (ν' i) := hmain
+      _ ≤ expectedPulls (π i) (fun _ => ν i) 0 * d := mul_le_mul_of_nonneg_left (hKL i) hP
+  exact symKL_sum_lower_of_prod_error hN hδ0 hδhalf hd hε_pos (fun i => (hε_half i).le)
+    hprod hpull
+
+/-! ### Part 4: Union bound under an assumed tail, and comparison -/
+
+/-- **Union bound for equal allocation (conditional)**: *assuming* each of `N ≥ 1` arms has
+per-arm misclassification probability at most `exp(-n Δ^2 / (8 σ^2))` at sample size `n`,
 then `n ≥ (8 σ^2 / Δ^2) ln(N / δ)` guarantees simultaneous FWER `≤ δ`. -/
-theorem sufficient_equal_allocation {N : ℕ} (hN : 0 < N) {σ Δ δ n : ℝ}
+theorem union_bound_equal_allocation {N : ℕ} (hN : 0 < N) {σ Δ δ n : ℝ}
     (hσ : 0 < σ) (hΔ : 0 < Δ) (hδ0 : 0 < δ)
     (hn : (8 * σ ^ 2 / Δ ^ 2) * Real.log ((N : ℝ) / δ) ≤ n)
     {err : Fin N → ℝ}

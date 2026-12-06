@@ -6,14 +6,14 @@ import Mathlib.Algebra.BigOperators.Field
 import Mathlib.Algebra.Order.BigOperators.Group.Finset
 
 /-!
-# Exact Kinetic Proofreading Error–Dissipation and Multi-Stage Yield–Error Barriers
+# Exact Kinetic Proofreading Error-Affinity and Multi-Stage Yield–Error Barriers
 
 Machine-checked Lean 4 / Mathlib formalization of:
-1. First-principles steady-state solution of the reversible 1-stage Hopfield–Ninio kinetic
+1. Closed-form steady-state rate balance of the reversible 1-stage Hopfield–Ninio kinetic
    proofreading network (`kpr1_steady_state`) and exact detailed-balance rigidity
    (`kpr1_equilibrium_identity`).
 2. Strict monotonicity of proofreading error in catalytic speed (`kpr1_speed_monotone`).
-3. The exact finite-dissipation & finite-speed 1-stage error floor
+3. The exact finite-affinity & finite-speed 1-stage error floor
    `η ≥ γ⁻¹ ((√a + √γ) / (1 + √(a γ)))²` (strict whenever `a > 1` or `w > 0`)
    (`kpr1_exact_error_floor`), its exact sharpness as `x → 0⁺` at `y = √(a / γ)`
    (`kpr1_floor_sharp`), and exact inverse minimum cycle affinity
@@ -22,9 +22,16 @@ Machine-checked Lean 4 / Mathlib formalization of:
    `∏_j (γ - (γ - 1) f_j)⁻¹ ≥ (γ - (γ - 1) Y^(1/M))⁻ᴹ` with strict equal-allocation optimality
    (`kpr_cascade_pareto_frontier`) and exact yield / futile-cycling waste bounds
    (`kpr_yield_waste_bounds`).
-5. The universal, number-of-stages-independent yield–error conservation law
-   `η ≥ Y^(γ - 1)` (`kpr_universal_yield_error_law`) and its exact asymptotic attainment as
+5. The universal, number-of-stages-independent yield–error inequality
+   `η ≥ Y^(γ - 1)` (`kpr_universal_yield_error_law`) and its asymptotic attainment as
    `M → ∞` (`kpr_pareto_tendsto_universal`).
+6. The per-stage cascade factor `(γ - (γ - 1) f)⁻¹` from the splitting probabilities
+   `kf/(kf+kd)`, `kf/(kf+γ kd)` (`stage_error_ratio`, `cascade_error_derivation`); these
+   probabilities are definitions, see Part 3 for the modelling assumptions.
+
+Scope: Part 1 verifies rate balance of the two intermediates at fixed substrate concentration; it
+does not formalize a full Markov-chain steady-state theorem. The Hopfield limit `1/γ²` and the
+detailed-balance value `1/γ` are classical (Hopfield 1974; Ninio 1975).
 -/
 
 open scoped BigOperators
@@ -49,11 +56,11 @@ noncomputable def kpr1Error (γ a x y w : ℝ) : ℝ :=
   ((a + y * (γ + x)) / (a + y * (1 + x)))
     * (((1 + x) * (y + w) + 1) / ((γ + x) * (γ * y + w) + γ))
 
-/-- Exact finite-dissipation 1-stage error floor `γ⁻¹ ((√a + √γ) / (1 + √(a γ)))²`. -/
+/-- Exact finite-affinity 1-stage error floor `γ⁻¹ ((√a + √γ) / (1 + √(a γ)))²`. -/
 noncomputable def kpr1Floor (γ a : ℝ) : ℝ :=
   (1 / γ) * ((Real.sqrt a + Real.sqrt γ) / (1 + Real.sqrt (a * γ))) ^ 2
 
-/-- **Theorem 1 (First-principles steady-state & dimensionless error reduction)**:
+/-- **Theorem 1 (Closed-form steady-state rate-balance & dimensionless error reduction)**:
 For any positive rate constants `(k_on, k_off, m_p, m_m, d_p, d_m)` and `v ≥ 0`, `(kpr1C0, kpr1C1)`
 satisfies the exact steady-state chemical master equations at both `C₀` and `C₁`. When non-cognate
 unbinding and discard rates scale by `γ > 0` (`k_off_W = γ k_off`, `d_p_W = γ d_p`), the
@@ -144,12 +151,12 @@ theorem kpr1_speed_monotone {γ a x y w₁ w₂ : ℝ}
     positivity
   linarith
 
-/-- **Theorem 4 (Exact finite-dissipation & finite-speed 1-stage error floor)**:
+/-- **Theorem 4 (Exact finite-affinity & finite-speed 1-stage error floor)**:
 For every `γ > 1`, cycle affinity factor `a ≥ 1`, and positive kinetic parameters `x, y > 0`, `w ≥ 0`:
 1. `kpr1Floor γ a ≤ kpr1Error γ a x y w`,
 2. Strict inequality `kpr1Floor γ a < kpr1Error γ a x y w` whenever `a > 1` or `w > 0`,
 3. Whenever `a > 1`, `kpr1Floor γ a` strictly dominates BOTH the Hopfield limit `1 / γ²`
-   AND the thermodynamic dissipation limit `1 / (γ a)`. -/
+   AND the driving-limited bound `1 / (γ a)`. -/
 theorem kpr1_exact_error_floor {γ a x y w : ℝ}
     (hγ : 1 < γ) (ha : 1 ≤ a) (hx : 0 < x) (hy : 0 < y) (hw : 0 ≤ w) :
     kpr1Floor γ a ≤ kpr1Error γ a x y w
@@ -330,7 +337,7 @@ theorem kpr1_floor_sharp {γ a : ℝ} (hγ : 1 < γ) (ha : 1 ≤ a) :
 /-- **Theorem 6 (Hopfield impossibility & exact minimum cycle affinity)**:
 If a 1-stage Hopfield–Ninio network with binding discrimination `γ > 1` and cycle affinity
 `F ≥ 0` (`a = exp F`) achieves error `η(γ, exp F; x, y, w) ≤ η_req < 1 / γ`, then:
-1. **(Hard Hopfield ceiling):** `1 / γ² < η_req` (no finite dissipation can reach `1 / γ²`),
+1. **(Hard Hopfield ceiling):** `1 / γ² < η_req` (no finite affinity can reach `1 / γ²`),
 2. **(Exact minimum thermodynamic cost):**
    `F > 2 * ln((√γ - √(γ η_req)) / (γ √η_req - 1))`. -/
 theorem kpr1_min_affinity {γ F x y w η_req : ℝ}
@@ -662,7 +669,7 @@ theorem kpr_yield_waste_bounds {M : ℕ} (hM : 0 < M) {γ η : ℝ} (hγ : 1 < �
     linarith
   exact ⟨hY_le, hwaste⟩
 
-/-- **Theorem 9 (Universal stage-independent yield–error conservation law)**:
+/-- **Theorem 9 (Universal stage-independent yield–error inequality)**:
 For EVERY number of proofreading checkpoints `M ≥ 1`, EVERY discrimination factor `γ > 1`,
 and EVERY stage yield profile `f : Fin M → (0, 1]` with total cognate yield `Y = ∏ j, f j`:
 1. `Y ^ (γ - 1) ≤ ((γ - (γ - 1) * Y ^ (1 / (M : ℝ))) ^ M)⁻¹ ≤ cascadeError γ f`,
@@ -721,7 +728,7 @@ theorem kpr_universal_yield_error_law {M : ℕ} (hM : 0 < M) {γ : ℝ} (hγ : 1
 
 /-- **Theorem 10 (Exact asymptotic attainment of `Y^(γ - 1)` as `M → ∞`)**:
 For every discrimination factor `γ > 1` and target yield `Y ∈ (0, 1]`, the `M`-checkpoint Pareto
-frontier converges to the universal conservation law `Y^(γ - 1)` as `M → ∞`. -/
+frontier converges to the universal inequality `Y^(γ - 1)` as `M → ∞`. -/
 theorem kpr_pareto_tendsto_universal {γ Y : ℝ} (hγ : 1 < γ) (hY0 : 0 < Y) (hY1 : Y ≤ 1) :
     Filter.Tendsto
       (fun M : ℕ => ((γ - (γ - 1) * Y ^ (1 / (M : ℝ))) ^ M)⁻¹)
@@ -771,5 +778,54 @@ theorem kpr_pareto_tendsto_universal {γ Y : ℝ} (hγ : 1 < γ) (hY0 : 0 < Y) (
   have hden_pos : 0 < γ - (γ - 1) * Y ^ (1 / (M : ℝ)) := by nlinarith
   dsimp only
   rw [Real.exp_neg, ← Real.log_pow, Real.exp_log (pow_pos hden_pos M)]
+
+/-! ### Part 3: Stage factor from the splitting probabilities
+
+What is proved: if a checkpoint commits with probability `kf / (kf + kd)` (cognate) or
+`kf / (kf + γ kd)` (non-cognate), then the ratio of the two is `(γ - (γ - 1) f)⁻¹`, and the
+cascade ratio is the product of these factors. These splitting probabilities are the definitions
+`stageCommit` and `stageCommitWrong`; they are the exit probabilities of a competition between a
+forward and a discard exponential clock, but that Markov-chain fact is not formalized here.
+Modelling assumptions: equal forward rate for both substrates, `γ`-fold discard rate for the
+non-cognate one, independent stages, equal entry flux. -/
+
+/-- Cognate commitment probability `kf / (kf + kd)` of one irreversible checkpoint. -/
+noncomputable def stageCommit (kf kd : ℝ) : ℝ := kf / (kf + kd)
+
+/-- Non-cognate commitment probability `kf / (kf + γ kd)` of the same checkpoint. -/
+noncomputable def stageCommitWrong (γ kf kd : ℝ) : ℝ := kf / (kf + γ * kd)
+
+/-- Per-stage derivation: the ratio of the non-cognate to the cognate commitment probability is
+`(γ - (γ - 1) f)⁻¹`, where `f = kf / (kf + kd)` is the cognate commitment probability. -/
+theorem stage_error_ratio {γ kf kd : ℝ} (hγ : 0 < γ) (hkf : 0 < kf) (hkd : 0 ≤ kd) :
+    stageCommitWrong γ kf kd / stageCommit kf kd
+      = (γ - (γ - 1) * stageCommit kf kd)⁻¹ := by
+  unfold stageCommitWrong stageCommit
+  have h1 : 0 < kf + kd := by linarith
+  have h2 : 0 < kf + γ * kd := by positivity
+  have h3 : γ - (γ - 1) * (kf / (kf + kd)) = (kf + γ * kd) / (kf + kd) := by
+    field_simp
+    ring
+  rw [h3, inv_div]
+  field_simp
+
+/-- Every stage yield `f ∈ (0, 1]` is realised by some checkpoint rates `kf > 0`, `kd ≥ 0`. -/
+theorem stageCommit_surjective {f : ℝ} (hf0 : 0 < f) (hf1 : f ≤ 1) :
+    ∃ kf kd : ℝ, 0 < kf ∧ 0 ≤ kd ∧ stageCommit kf kd = f := by
+  refine ⟨f, 1 - f, hf0, by linarith, ?_⟩
+  unfold stageCommit
+  have : f + (1 - f) = 1 := by ring
+  rw [this, div_one]
+
+/-- Cascade derivation: for `M` independent irreversible checkpoints with rates `kf j > 0`,
+`kd j ≥ 0`, the ratio of the non-cognate to the cognate pass-through probability equals
+`cascadeError γ f` with the stage yields `f j = stageCommit (kf j) (kd j)`. -/
+theorem cascade_error_derivation {M : ℕ} {γ : ℝ} (hγ : 0 < γ) (kf kd : Fin M → ℝ)
+    (hkf : ∀ j, 0 < kf j) (hkd : ∀ j, 0 ≤ kd j) :
+    (∏ j, stageCommitWrong γ (kf j) (kd j)) / (∏ j, stageCommit (kf j) (kd j))
+      = cascadeError γ (fun j => stageCommit (kf j) (kd j)) := by
+  rw [← Finset.prod_div_distrib]
+  unfold cascadeError
+  exact Finset.prod_congr rfl fun j _ => stage_error_ratio hγ (hkf j) (hkd j)
 
 end Solved.Biophysics.KPR

@@ -1,7 +1,7 @@
 """Extended Statistical Metrology, Info-Thermo & ML Lean-4 Certifiers (`demotic.theorems.metrology_v15`, Layer 1).
 
 Exact rational (`fractions.Fraction`) and verified numerical oracles mirroring the 8 new
-metrology/ML/info-thermo Lean 4 (v4.34.1) / Mathlib formalizations from ``Hazqeel09/solved`` (commit ``47d3a1e``):
+metrology/ML/info-thermo Lean 4 (v4.34.1) / Mathlib formalizations from ``Hazqeel09/solved`` (commit ``fd7aec0``):
 1. ``certify_noise_scaling`` (`Formal/Stats/NoiseScaling.lean`)
 2. ``certify_crn_variance`` (`Formal/Stats/CRNVariance.lean`)
 3. ``certify_anytime_lockstep`` (`Formal/Physics/AnytimeLockstep.lean`)

@@ -6,22 +6,22 @@ import Mathlib.Algebra.Order.BigOperators.Group.Finset
 import Mathlib.Tactic
 
 /-!
-# Strictly Proper Scoring Rules, Brier Calibration Decomposition, Clipping Regret, and ECE Sandwiches
+# Proper scoring rules, Brier calibration decomposition, log-loss clipping, ECE sandwiches
 
-Five exact probabilistic-calibration and proper-scoring theorems:
-1. `brier_calib_refine`: Exact Murphy/Sanders Brier calibration–refinement decomposition across
+Calibration and proper-scoring theorems (eight Lean theorems, grouped by topic):
+1. `brier_calib_refine`, `brier_calib_strict`, `brier_strict_prop`: Murphy/Sanders Brier calibration–refinement decomposition across
    finite bins: `∑ w_b (q_b (1 - p_b)^2 + (1 - q_b) p_b^2) = ∑ w_b q_b (1 - q_b) + ∑ w_b (q_b - p_b)^2`,
-   strictly positive calibration penalty whenever any bin is miscalibrated (`p_b ≠ q_b`).
-2. `log_loss_strict_prop`: Exact binary log-loss strict propriety via Gibbs inequality:
+   a strictly larger loss than the refinement term whenever some positive-weight bin has `p_b ≠ q_b` (`brier_calib_strict`).
+2. `log_loss_strict_prop`: Binary log-loss strict propriety via the Gibbs inequality:
    `-(q ln p + (1 - q) ln(1 - p)) ≥ -(q ln q + (1 - q) ln(1 - q))`, with equality iff `p = q`.
 3. `eps_clip_regret_ceil`: Clipping predicted probabilities to `[ε, 1 - ε]` (`0 < ε < 1 / 2`)
    caps worst-case single-sample log-loss at `ln(1 / ε)` while incurring Bayes regret
    `-ln(1 - ε) ≤ ε / (1 - ε)` on true certainty events.
-4. `ece_brier_sandwich`: For bin weights `w_b ≥ 0` (`∑ w_b = 1`) and bin calibration errors
+4. `ece_brier_sandwich`, `ece_brier_sandwich_rates`: For bin weights `w_b ≥ 0` (`∑ w_b = 1`) and bin calibration errors
    `e_b = |q_b - p_b| ∈ [0, 1]`, `ECE = ∑ w_b e_b` and `Cal_2 = ∑ w_b e_b^2` satisfy
    `ECE^2 ≤ Cal_2 ≤ ECE`.
 5. `temp_scale_rank_invar`: Positive temperature scaling `z ↦ z / T` (`T > 0`) preserves strict
-   ranking `z₁ < z₂ ↔ z₁ / T < z₂ / T` (zero AUROC / top-1 degradation) and scales margin by `1 / T`.
+   ranking `z₁ < z₂ ↔ z₁ / T < z₂ / T` and scales margin by `1 / T`.
 -/
 
 namespace Formal.Stats.ProperScoring
@@ -147,5 +147,51 @@ theorem temp_scale_rank_invar {T z₁ z₂ : ℝ} (hT : 0 < T) :
     (z₁ < z₂ ↔ z₁ / T < z₂ / T) ∧ z₂ / T - z₁ / T = (z₂ - z₁) / T := by
   refine ⟨?_, (sub_div z₂ z₁ T).symm⟩
   exact (div_lt_div_iff_of_pos_right hT).symm
+
+
+/-- **Strict propriety of the Brier score (binary).** For true probability `q ∈ [0,1]` and report
+`p`, the expected Brier loss is `q (1-p)² + (1-q) p² = q (1-q) + (q - p)²`; it is minimised exactly
+at `p = q` (Brier 1950; Gneiting–Raftery 2007, §3). -/
+theorem brier_strict_prop (q p : ℝ) :
+    q * (1 - p) ^ 2 + (1 - q) * p ^ 2 = q * (1 - q) + (q - p) ^ 2 ∧
+      (q * (1 - p) ^ 2 + (1 - q) * p ^ 2 = q * (1 - q) ↔ p = q) := by
+  have h : q * (1 - p) ^ 2 + (1 - q) * p ^ 2 = q * (1 - q) + (q - p) ^ 2 := by ring
+  refine ⟨h, ?_⟩
+  rw [h]
+  constructor
+  · intro h2
+    have : (q - p) ^ 2 = 0 := by linarith
+    have := pow_eq_zero_iff (two_ne_zero) |>.mp this
+    linarith
+  · intro h2; rw [h2]; ring
+
+/-- Strict form of the calibration–refinement decomposition: if some bin with positive weight has
+`p b ≠ q b`, the binned Brier loss is strictly larger than the refinement term. -/
+theorem brier_calib_strict {B : ℕ} (w q p : Fin B → ℝ) (hw : ∀ b : Fin B, 0 ≤ w b)
+    (hbad : ∃ b : Fin B, 0 < w b ∧ p b ≠ q b) :
+    (∑ b : Fin B, w b * (q b * (1 - q b))) <
+      ∑ b : Fin B, w b * (q b * (1 - p b) ^ 2 + (1 - q b) * (p b) ^ 2) := by
+  obtain ⟨hid, -⟩ := brier_calib_refine w q p hw
+  rw [hid]
+  obtain ⟨b0, hb0, hne⟩ := hbad
+  have hpos : 0 < w b0 * (q b0 - p b0) ^ 2 :=
+    mul_pos hb0 (by have := sub_ne_zero.mpr (Ne.symm hne); positivity)
+  have hle : w b0 * (q b0 - p b0) ^ 2 ≤ ∑ b : Fin B, w b * (q b - p b) ^ 2 :=
+    Finset.single_le_sum (f := fun b => w b * (q b - p b) ^ 2)
+      (fun b _ => mul_nonneg (hw b) (sq_nonneg _)) (Finset.mem_univ b0)
+  linarith
+
+/-- The ECE sandwich with the bin errors `e b = |q b - p b|` for bin rates `q b` and predicted
+probabilities `p b` in `[0, 1]`: `ECE² ≤ Cal₂ ≤ ECE`, with `Cal₂ = ∑ w b (q b - p b)²` the
+calibration (reliability) term of `brier_calib_refine`. Equality cases are not claimed. -/
+theorem ece_brier_sandwich_rates {B : ℕ} (w q p : Fin B → ℝ)
+    (hw : ∀ b : Fin B, 0 ≤ w b) (hsum : ∑ b : Fin B, w b = 1)
+    (hq0 : ∀ b, 0 ≤ q b) (hq1 : ∀ b, q b ≤ 1) (hp0 : ∀ b, 0 ≤ p b) (hp1 : ∀ b, p b ≤ 1) :
+    (∑ b : Fin B, w b * |q b - p b|) ^ 2 ≤ ∑ b : Fin B, w b * (q b - p b) ^ 2 ∧
+      ∑ b : Fin B, w b * (q b - p b) ^ 2 ≤ ∑ b : Fin B, w b * |q b - p b| := by
+  have h := ece_brier_sandwich w (fun b => |q b - p b|) hw hsum (fun b => abs_nonneg _)
+    (fun b => abs_le.mpr ⟨by linarith [hq0 b, hq1 b, hp0 b, hp1 b],
+      by linarith [hq0 b, hq1 b, hp0 b, hp1 b]⟩)
+  simpa only [sq_abs] using h
 
 end Formal.Stats.ProperScoring

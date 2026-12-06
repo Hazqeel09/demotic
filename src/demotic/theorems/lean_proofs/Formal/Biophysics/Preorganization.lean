@@ -1,30 +1,29 @@
 import Formal.Stats.Divergence
 import Formal.Stats.GoodhartBounds
 import Mathlib.Analysis.Calculus.MeanValue
+import Mathlib.LinearAlgebra.Matrix.Determinant.Basic
 
 /-!
-# Conformational Pre-Organization, Subspace Rigidification Laws, and CS/IF Kinetic Reversal
+# Conformational pre-organization, rigidification, and CS kinetics: formal statements
 
-Machine-checked Lean 4 / Mathlib formalization of exact thermodynamic and kinetic laws governing
-conformational pre-organization, macrocyclization/rigidification, and Conformational Selection (CS)
-versus Induced Fit (IF) binding pathways:
+Lean 4 / Mathlib statements for finite Boltzmann conformational ensembles and a three-state
+conformational-selection (CS) scheme. These are re-derivations of known results; see
+`results/preorganization-binding-barriers/PROOF.md` for attributions (Gibbs variational principle,
+Mobley-Dill 2009 on strain and entropy in binding, Vogt-Di Cera 2012 on the sign of `dk_obs/d[L]`
+in conformational selection, Hammes-Chang-Oas 2009 on pathway flux).
 
-1. `reorganization_kl_decomp`: exact Boltzmann binding free-energy decomposition
-   `ΔF_bind = E_{P₁}[V] + β⁻¹ KL(P₁ ‖ P₀) = E_{P₁}[V] + ΔH_strain + β⁻¹ (H(P₀) - H(P₁))`,
-   with `ΔF_reorg = β⁻¹ KL(P₁ ‖ P₀) ≥ 0`.
-2. `rigidification_gain_and_penalty`: exact subspace-rigidification free-energy change
-   `ΔΔF_preorg(A) = β⁻¹ ln(p_A / q_A)` proving rigidification strictly improves binding iff
-   `q_A > p_A` and strictly hurts (over-rigidification penalty) iff `q_A < p_A`; exact additive
-   conservation `KL(P₁ ‖ P₀) = ln(1 / p_A) + KL(P₁ ‖ P₀^A)` under ideal rigidification (`q_A = 1`);
-   and binary-KL ceiling `binKL(q_A ‖ p_A) ≤ KL(P₁ ‖ P₀)`.
-3. `cs_relaxation_tricotomy`: exact algebraic discriminant factorization and global tricotomy for
-   the 3-state Conformational Selection slow relaxation eigenvalue `k_obs(c)`:
-   strictly increasing (kinetic reversal mimicking Induced Fit!) iff `k_off < k₁`, identically
-   constant `k_obs(c) = k₁` iff `k_off = k₁`, and strictly decreasing iff `k_off > k₁`.
-4. `cs_if_flux_crossover_law`: exact monotonicity and unique crossover concentration
-   `c* = k₁ k₂* (k_on2 - k_on1) / (k_on1 k_on2 (k₂* - k₁))` for the 4-state CS/IF flux ratio.
-5. `reorganization_variance_ceiling`: exact quadratic interaction-variance ceiling
-   `ΔF_reorg ≤ (1/2) β σ_V²` along the Boltzmann coupling curve `P_λ ∝ P₀ e^{-β λ V}`.
+1. `reorganization_kl_decomp`: `ΔF_bind = E_{P₁}[V] + β⁻¹ KL(P₁ ‖ P₀)` and the strain-entropy
+   identity for `β⁻¹ KL(P₁ ‖ P₀)`, with `KL ≥ 0`.
+2. `rigidification_gain_and_penalty`: restricting to a subset `A` changes the binding free energy
+   by `β⁻¹ ln(p_A / q_A)`; the KL splitting `KL(P₁ ‖ P₀) = ln(1/p_A) + KL(P₁ ‖ P₀^A)` when `P₁`
+   is supported on `A`; and `binKL(q_A ‖ p_A) ≤ KL(P₁ ‖ P₀)`.
+3. `cs_generator_charpoly`, `csSlowRate_isRoot`: the closed form `csSlowRate` is the smaller
+   nonzero root of the characteristic polynomial of the explicit 3x3 rate matrix.
+   `cs_relaxation_tricotomy`: dependence of that root on `c` according to `k_off` versus `k₁`.
+4. `series_pathway_ratio_crossover`: crossover of the ratio of two series-pathway rates in a
+   simplified model (see its docstring); this is not Hammes-Chang-Oas's general flux expression.
+5. `reorganization_variance_ceiling`: `β⁻¹ KL(P₁ ‖ P₀) ≤ β σ_V² / 2` when `Var_{P_λ}(V) ≤ σ_V²`
+   for all `λ ∈ [0,1]` (thermodynamic-integration bound).
 -/
 
 open scoped BigOperators
@@ -251,13 +250,52 @@ theorem rigidification_gain_and_penalty {α : Type*} [Fintype α] [Nonempty α] 
 
 /-! ### Part 2: Exact Global Tricotomy for Conformational-Selection Slow Relaxation Rate -/
 
-/-- Exact slow relaxation eigenvalue `k_obs(c)` of the 3-state Conformational Selection scheme
-`E₁ ⇌ E₂ ⇌ E₂L` with rates `k₁, k₋₁, k_on, k_off > 0` at ligand concentration `c ≥ 0`. -/
+/-- Closed form of the smaller nonzero root of `λ² - Σλ + Δ`, the characteristic polynomial of the
+3-state Conformational Selection scheme `E₁ ⇌ E₂ ⇌ E₂L` (rates `k₁, k₋₁, k_on, k_off > 0`,
+ligand concentration `c ≥ 0`); see `cs_generator_charpoly` and `csSlowRate_isRoot`. -/
 noncomputable def csSlowRate (k₁ km₁ kon koff c : ℝ) : ℝ :=
   ((k₁ + km₁ + kon * c + koff) -
     Real.sqrt ((k₁ + km₁ + kon * c + koff) ^ 2 - 4 * (k₁ * kon * c + (k₁ + km₁) * koff))) / 2
 
-/-- **Theorem 3 (Exact global tricotomy for Conformational-Selection kinetic reversal)**:
+/-- Rate matrix (column convention `ṗ = Q p`) of `E₁ ⇌ E₂ ⇌ E₂L` at ligand concentration `c`. -/
+def csGenerator (k₁ km₁ kon koff c : ℝ) : Matrix (Fin 3) (Fin 3) ℝ :=
+  !![-k₁, km₁, 0; k₁, -(km₁ + kon * c), koff; 0, kon * c, -koff]
+
+/-- The characteristic polynomial of `-Q` (whose eigenvalues are the relaxation rates), `det(λ I + Q)`, factors as
+`λ (λ² - Σ λ + Δ)` with `Σ = k₁ + k₋₁ + k_on c + k_off`, `Δ = k₁ k_on c + (k₁ + k₋₁) k_off`. -/
+theorem cs_generator_charpoly (k₁ km₁ kon koff c lam : ℝ) :
+    (lam • (1 : Matrix (Fin 3) (Fin 3) ℝ) + csGenerator k₁ km₁ kon koff c).det
+      = lam * (lam ^ 2 - (k₁ + km₁ + kon * c + koff) * lam
+          + (k₁ * kon * c + (k₁ + km₁) * koff)) := by
+  rw [Matrix.det_fin_three]
+  simp [csGenerator]
+  ring
+
+/-- For `c ≥ 0` and `k₋₁, k_on ≥ 0`, `csSlowRate` is a root of `λ² - Σλ + Δ` and is the smaller of
+its two real roots (the discriminant equals `(k₁ + k₋₁ - k_on c - k_off)² + 4 k₋₁ k_on c ≥ 0`). -/
+theorem csSlowRate_isRoot {k₁ km₁ kon koff c : ℝ} (hkm₁ : 0 ≤ km₁) (hkon : 0 ≤ kon) (hc : 0 ≤ c) :
+    csSlowRate k₁ km₁ kon koff c ^ 2
+        - (k₁ + km₁ + kon * c + koff) * csSlowRate k₁ km₁ kon koff c
+        + (k₁ * kon * c + (k₁ + km₁) * koff) = 0
+      ∧ csSlowRate k₁ km₁ kon koff c
+        ≤ ((k₁ + km₁ + kon * c + koff)
+            + Real.sqrt ((k₁ + km₁ + kon * c + koff) ^ 2
+              - 4 * (k₁ * kon * c + (k₁ + km₁) * koff))) / 2 := by
+  have hd : 0 ≤ (k₁ + km₁ + kon * c + koff) ^ 2 - 4 * (k₁ * kon * c + (k₁ + km₁) * koff) := by
+    have : (k₁ + km₁ + kon * c + koff) ^ 2 - 4 * (k₁ * kon * c + (k₁ + km₁) * koff)
+        = (k₁ + km₁ - kon * c - koff) ^ 2 + 4 * km₁ * (kon * c) := by ring
+    rw [this]; have : 0 ≤ km₁ * (kon * c) := by positivity
+    nlinarith [sq_nonneg (k₁ + km₁ - kon * c - koff)]
+  have hs := Real.sq_sqrt hd
+  unfold csSlowRate
+  constructor
+  · nlinarith [hs]
+  · have := Real.sqrt_nonneg ((k₁ + km₁ + kon * c + koff) ^ 2
+      - 4 * (k₁ * kon * c + (k₁ + km₁) * koff))
+    linarith
+
+
+/-- **Theorem 3 (dependence of the slow CS rate on `c`; known qualitatively from Vogt–Di Cera 2012)**:
 For any positive rates `k₁, k₋₁, k_on, k_off > 0` and any concentrations `0 ≤ c₁ < c₂`:
 1. **Exact concentration invariance:** `k_off = k₁ → k_obs(c) = k₁` for every `c ≥ 0`,
 2. **Kinetic reversal (mimicking Induced Fit!):** `k_off < k₁ → k_obs(c₁) < k_obs(c₂)` and
@@ -413,20 +451,23 @@ theorem cs_relaxation_tricotomy {k₁ km₁ kon koff : ℝ}
     exact ⟨by linarith, by linarith⟩
   exact ⟨hcase1, hcase2, hcase3⟩
 
-/-! ### Part 3: Exact 4-State CS/IF Flux Switching & Reorganization-Variance Ceiling -/
+/-! ### Part 3: Series-pathway ratio crossover and reorganization-variance ceiling -/
 
-/-- Hammes–Chang–Oas steady-state CS/IF pathway flux ratio at ligand concentration `c > 0`. -/
+/-- Ratio of the effective rates of two series pathways with irreversible steps, at ligand
+concentration `c > 0`: CS pathway `k₁ k_on2 c / (k₁ + k_on2 c)` over IF pathway
+`k_on1 c k₂* / (k₂* + k_on1 c)`. This is a simplified modelling choice; it is not claimed to
+reproduce the full steady-state flux expression of Hammes–Chang–Oas (2009). -/
 noncomputable def csIfFluxRatio (k₁ k₂star kon₁ kon₂ c : ℝ) : ℝ :=
   (k₁ * kon₂ * (k₂star + kon₁ * c)) / (k₂star * kon₁ * (k₁ + kon₂ * c))
 
-/-- **Theorem 4 (Exact 4-state CS/IF flux switching & unique crossover concentration)**:
+/-- **Theorem 4 (crossover of the series-pathway ratio)**:
 For positive rates `k₁, k₂*, k_on1, k_on2 > 0` with `k_on1 < k_on2` and `k₁ < k₂*`:
-1. `R_flux(c)` is strictly decreasing in `c > 0`,
+1. (not claimed: monotonicity of the ratio)
 2. At the unique crossover concentration `c* = k₁ k₂* (k_on2 - k_on1) / (k_on1 k_on2 (k₂* - k₁)) > 0`,
-   `R_flux(c*) = 1` (exact 50/50 CS/IF flux parity),
+   `R_flux(c*) = 1` (equal series-pathway rates),
 3. CS dominates (`R_flux(c) > 1`) for all `0 < c < c*`, and IF dominates (`R_flux(c) < 1`) for all
    `c > c*`. -/
-theorem cs_if_flux_crossover_law {k₁ k₂star kon₁ kon₂ : ℝ}
+theorem series_pathway_ratio_crossover {k₁ k₂star kon₁ kon₂ : ℝ}
     (hk₁ : 0 < k₁) (hk₂ : 0 < k₂star) (hkon₁ : 0 < kon₁) (hkon₂ : 0 < kon₂)
     (hkon_lt : kon₁ < kon₂) (hk_lt : k₁ < k₂star) :
     let cStar := k₁ * k₂star * (kon₂ - kon₁) / (kon₁ * kon₂ * (k₂star - k₁))
@@ -469,7 +510,7 @@ theorem cs_if_flux_crossover_law {k₁ k₂star kon₁ kon₂ : ℝ}
     linarith [hdiff_id c]
   exact ⟨hcStar_pos, hpar, hcs, hif⟩
 
-/-- **Theorem 5 (Exact quadratic interaction-variance ceiling on reorganization free energy)**:
+/-- **Theorem 5 (thermodynamic-integration variance bound)**:
 Along the coupling path `P_λ = boltzDist (E₀ + λ V) β` (`λ ∈ [0, 1]`, `β > 0`), if the
 interaction-energy variance satisfies `Var_{P_λ}(V) ≤ σ_V²` for all `λ ∈ [0, 1]`, then
 `β⁻¹ KL(P₁ ‖ P₀) ≤ (1 / 2) * β * σ_V²`. -/

@@ -5,36 +5,31 @@ import Mathlib.Algebra.Order.BigOperators.Group.Finset
 import Formal.Stats.Divergence
 
 /-!
-# Quantitative Barriers in Multi-Drug Synergy, Resistance Escape, and Broad-Spectrum Pharmacology
+# Combination pharmacology, resistance escape and quasispecies: formal statements
 
-Complete Lean 4 / Mathlib formalization of five exact quantitative laws in mathematical
-pharmacology and evolutionary escape theory:
+Lean 4 / Mathlib statements; see `results/drug-resistance-barriers/PROOF.md` for attributions.
+Most items are elementary or classical (Bliss 1939, Loewe 1953, Eigen 1971, Gibbs variational
+principle); the contribution is the explicit Lean statements.
 
-1. `bliss_loewe_hill_phase_diag`: Complete global phase diagram comparing Bliss independence
-   and Loewe additivity for Hill dose-response curves `E(d) = d^h / (1 + d^h)` across all
-   `(a, b, h) ∈ (0, ∞)^3`: strict universal Bliss dominance `E_Bliss > E_Loewe` for all
-   `0 < h ≤ 1`, and for every `h > 1` a unique closed-form crossover dose
-   `λ*(t, h) = ((1 + t)^h - 1 - t^h)^(1/h) / t` along every dose ratio ray `(λ, λ t)`
-   (collapsing to the exact hyperbola `a b = 2` at `h = 2`).
-2. `cross_resistance_collapse`: Exact genetic-barrier comparison between `k` orthogonal drugs
-   (`P_esc ≤ N μ^k`, exponential suppression in `k`) and partial cross-resistance with shared
-   escape rate `ρ μ` (`P_esc ≥ 1 - (1 - ρ μ)^N ≥ 1 - exp(-N ρ μ)` independent of `k`, with
-   exact single-lineage amplification `p_cross / p_orth ≥ ρ / μ^(k-1)`).
-3. `eigen_error_threshold`: Exact Eigen sharp-peak quasispecies steady-state fixed point and
-   error-catastrophe phase transition `σ q^L > 1 ↔ L < ln(σ) / ln(1/q)`.
-4. `broad_spectrum_lse_duality`: Exact Log-Sum-Exp smooth escape-resilience minimax sandwich
-   `s_min ≤ S_β(s) ≤ min(s_bar_w, s_min + β^(-1) ln(1 / w_{j*}))`, exact KL variational
-   duality over adversarial variant reweightings, and variance-spread floor on escape loss.
-5. `therapeutic_window_hill_law`: Exact closed-form minimum biochemical selectivity ratio
-   `IC50_tox / IC50_eff ≥ ((1 - ε)/ε)^(1/h_eff) * ((1 - δ)/δ)^(1/h_tox)` required for a
-   nonempty therapeutic window, proving exponential window inflation at shallow Hill slopes.
+1. `bliss_loewe_hill_phase_diag`: sign of `E_Bliss - E_Loewe` for equal-slope Hill curves with
+   unit IC50: positive for `h ≤ 1`; for `h > 1` a crossover dose along each ray.
+2. `cross_resistance_collapse`: `P_esc ≤ N μ^k` (union bound) for `k` orthogonal drugs versus
+   `P_esc ≥ 1 - (1 - ρμ)^N ≥ 1 - exp(-Nρμ)` under a shared cross-resistance mutation class.
+3. `eigen_error_threshold`: for the sharp-peak replicator equation `ẋ = x(σQ - 1 - (σ-1)x)`
+   (back-mutation neglected, `Q = q^L`), the fixed points, their signs/stability, and the
+   threshold `σ q^L > 1 ↔ L < ln σ / ln(1/q)` (the model is a modelling assumption).
+4. `broad_spectrum_lse_duality`, `broad_spectrum_lse_minimizer_unique`: the log-sum-exp score
+   `S_β` satisfies `s_min ≤ S_β ≤ min(Σ w s, s_min + β⁻¹ ln(1/w_min-index))`, equals
+   `min_q (Σ q s + KL(q‖w)/β)` over positive probability vectors, and the minimizer is unique.
+5. `therapeutic_window_hill_law`: existence of a concentration with efficacy `≥ 1-ε` and
+   toxicity `≤ δ` iff the stated IC50-ratio inequality holds.
 -/
 
 namespace Formal.Biophysics.DrugResist
 
 open Finset Solved.Stats
 
-/-! ### Part 1: Exact Global Phase Diagram of Bliss Independence vs. Loewe Additivity -/
+/-! ### Part 1: Phase diagram of Bliss Independence vs. Loewe Additivity -/
 
 /-- Single-drug Hill surviving fraction `S(d; h) = 1 / (1 + d^h)`. -/
 noncomputable def hillSurv (d h : ℝ) : ℝ := 1 / (1 + d ^ h)
@@ -86,7 +81,7 @@ lemma add_rpow_lt_of_one_lt {a b h : ℝ} (ha : 0 < a) (hb : 0 < b) (hh1 : 1 < h
       Real.div_rpow (le_of_lt hb) (le_of_lt hab), ← add_div] at hsum
   exact (div_lt_one (Real.rpow_pos_of_pos hab h)).mp hsum
 
-/-- **Theorem 19.1 (Global Bliss vs. Loewe Hill Phase Diagram & Exact Crossover Curve).**
+/-- **Theorem 19.1 (Bliss vs. Loewe comparison for Hill curves and ray crossover).**
 For any positive normalized doses `a, b > 0` and shared Hill slope `h > 0`:
 1. Exact sign law: `E_Bliss(a, b; h) - E_Loewe(a, b; h)` has the exact sign of
    `Φ_h(a, b) = a^h + b^h + (a b)^h - (a + b)^h`;
@@ -97,7 +92,7 @@ For any positive normalized doses `a, b > 0` and shared Hill slope `h > 0`:
    - `λ < λ* → E_Bliss(λ, λ t; h) < E_Loewe(λ, λ t; h)`;
    - `λ = λ* → E_Bliss(λ, λ t; h) = E_Loewe(λ, λ t; h)`;
    - `λ* < λ → E_Loewe(λ, λ t; h) < E_Bliss(λ, λ t; h)`;
-4. Exact quadratic hyperbola at `h = 2`: `E_Bliss(a, b; 2) = E_Loewe(a, b; 2) ↔ a * b = 2`. -/
+4. Hyperbola at `h = 2`: `E_Bliss(a, b; 2) = E_Loewe(a, b; 2) ↔ a * b = 2`. -/
 theorem bliss_loewe_hill_phase_diag {a b h : ℝ} (ha : 0 < a) (hb : 0 < b) (hh : 0 < h) :
     blissEff a b h - loeweEff a b h =
       (a ^ h + b ^ h + (a * b) ^ h - (a + b) ^ h) /
@@ -201,7 +196,7 @@ and cross-resistance fraction `ρ ∈ (0, 1]`, let `p_orth = μ^k` and
 1. **Orthogonal exponential suppression:** `popEscape N p_orth ≤ N * μ^k`;
 2. **Cross-resistance collapse (independent of `k`):**
    `1 - exp(-N ρ μ) ≤ 1 - (1 - ρ μ)^N ≤ popEscape N p_cross` for ALL `k ≥ 1`;
-3. **Exact single-lineage amplification:** `ρ / μ^(k - 1) ≤ p_cross / p_orth`. -/
+3. **Single-lineage amplification bound:** `ρ / μ^(k - 1) ≤ p_cross / p_orth`. -/
 theorem cross_resistance_collapse {N k : ℕ} (hk : 1 ≤ k) {μ ρ : ℝ}
     (hμ0 : 0 < μ) (hμ1 : μ < 1) (hρ0 : 0 < ρ) (hρ1 : ρ ≤ 1) :
     let pOrth := μ ^ k
@@ -264,28 +259,42 @@ theorem cross_resistance_collapse {N k : ℕ} (hk : 1 ≤ k) {μ ρ : ℝ}
       _ ≤ pCross / pOrth := div_le_div_of_nonneg_right hge (le_of_lt hμk_pos)
   exact ⟨horth_le, hexp_le, hcross_ge, hamp⟩
 
-/-! ### Part 3: Eigen Quasispecies Error-Threshold Phase Transition -/
+/-! ### Part 3: Sharp-peak quasispecies replicator equation and its fixed points -/
 
-/-- Exact steady-state master-sequence fraction in Eigen's sharp-peak quasispecies model. -/
-noncomputable def eigenMasterFrac (σ q : ℝ) (L : ℕ) : ℝ :=
-  if 1 < σ * q ^ L then (σ * q ^ L - 1) / (σ - 1) else 0
+/-- Replicator vector field for the master-sequence fraction `x` in the sharp-peak landscape with
+master fitness `σ > 1`, all other sequences of fitness `1`, and probability `Q` that a master copy
+is error-free, neglecting back-mutation into the master. Mean fitness is `φ(x) = 1 + (σ - 1) x`,
+and `ẋ = (σ Q - φ(x)) x`. (Modelling assumption: this is the standard sharp-peak
+approximation of Eigen 1971; with back-mutation the master fraction is positive for every `Q`.) -/
+def peakField (σ Q x : ℝ) : ℝ := x * (σ * Q - (1 + (σ - 1) * x))
 
-/-- **Theorem 19.3 (Eigen Quasispecies Error-Threshold Phase Transition).**
-For genome length `L ≥ 1`, per-base copying fidelity `q ∈ (0, 1)`, and master-sequence
-selective advantage `σ > 1`:
-1. Exact logarithmic phase boundary: `1 < σ * q^L ↔ (L : ℝ) < Real.log σ / Real.log (1 / q)`;
-2. Survival phase (`1 < σ * q^L`): `0 < x₀ < 1` strictly, and `x₀` satisfies the exact
-   replicator steady-state fixed-point equation `σ * q^L * x₀ = (1 + (σ - 1) * x₀) * x₀`;
-3. Error-catastrophe phase (`(L : ℝ) ≥ Real.log σ / Real.log (1 / q)`): `x₀ = 0`. -/
+/-- Candidate nonzero fixed point `x* = (σ Q - 1) / (σ - 1)`. -/
+noncomputable def peakFixed (σ Q : ℝ) : ℝ := (σ * Q - 1) / (σ - 1)
+
+/-- **Eigen sharp-peak error threshold, derived from the replicator equation.**
+For `σ > 1`, `q ∈ (0,1)`, `L ≥ 1`, and `Q = q^L`:
+1. `σ Q > 1 ↔ L < ln σ / ln (1/q)`;
+2. if `σ Q > 1`: `0 < x* < 1`; on `[0,1]` the fixed points of `peakField` are exactly `0` and `x*`;
+   `peakField > 0` on `(0, x*)` and `< 0` on `(x*, 1]`; and `peakField'(x*) = -(σQ-1) < 0`,
+   `peakField'(0) = σQ-1 > 0` (so `x*` is attracting and `0` repelling);
+3. if `σ Q ≤ 1` (i.e. `L ≥ ln σ / ln(1/q)`): `0` is the only fixed point in `[0,1]`, and
+   `peakField < 0` on `(0, 1]` (the master fraction decreases).
+Global convergence of trajectories is not formalized: it follows from the sign pattern in 2-3 for
+this one-dimensional autonomous ODE. -/
 theorem eigen_error_threshold {L : ℕ} (hL : 1 ≤ L) {σ q : ℝ}
     (hσ : 1 < σ) (hq0 : 0 < q) (hq1 : q < 1) :
     (1 < σ * q ^ L ↔ (L : ℝ) < Real.log σ / Real.log (1 / q)) ∧
     (1 < σ * q ^ L →
-      0 < eigenMasterFrac σ q L ∧
-      eigenMasterFrac σ q L < 1 ∧
-      σ * q ^ L * eigenMasterFrac σ q L =
-        (1 + (σ - 1) * eigenMasterFrac σ q L) * eigenMasterFrac σ q L) ∧
-    (Real.log σ / Real.log (1 / q) ≤ (L : ℝ) → eigenMasterFrac σ q L = 0) := by
+      0 < peakFixed σ (q ^ L) ∧ peakFixed σ (q ^ L) < 1 ∧
+      (∀ x : ℝ, 0 ≤ x → x ≤ 1 →
+        (peakField σ (q ^ L) x = 0 ↔ x = 0 ∨ x = peakFixed σ (q ^ L))) ∧
+      (∀ x : ℝ, 0 < x → x < peakFixed σ (q ^ L) → 0 < peakField σ (q ^ L) x) ∧
+      (∀ x : ℝ, peakFixed σ (q ^ L) < x → x ≤ 1 → peakField σ (q ^ L) x < 0) ∧
+      HasDerivAt (peakField σ (q ^ L)) (-(σ * q ^ L - 1)) (peakFixed σ (q ^ L)) ∧
+      HasDerivAt (peakField σ (q ^ L)) (σ * q ^ L - 1) 0) ∧
+    (σ * q ^ L ≤ 1 →
+      (∀ x : ℝ, 0 ≤ x → x ≤ 1 → peakField σ (q ^ L) x = 0 → x = 0) ∧
+      (∀ x : ℝ, 0 < x → x ≤ 1 → peakField σ (q ^ L) x < 0)) := by
   have h1q_gt1 : 1 < 1 / q := (one_lt_div hq0).mpr hq1
   have hlog1q_pos : 0 < Real.log (1 / q) := Real.log_pos h1q_gt1
   have hlog1q : Real.log (1 / q) = -Real.log q := by rw [one_div, Real.log_inv]
@@ -295,58 +304,76 @@ theorem eigen_error_threshold {L : ℕ} (hL : 1 ≤ L) {σ q : ℝ}
         Real.log_mul (by linarith) (ne_of_gt (pow_pos hq0 L)), Real.log_pow,
         lt_div_iff₀ hlog1q_pos, hlog1q]
     constructor <;> intro h <;> linarith
+  have hqL_lt1 : q ^ L < 1 := pow_lt_one₀ (le_of_lt hq0) hq1 (by omega)
+  have hσ1 : 0 < σ - 1 := by linarith
   refine ⟨hiff, ?_, ?_⟩
   · intro hsurv
-    unfold eigenMasterFrac
-    simp only [hsurv, ↓reduceIte]
-    have hqL_lt1 : q ^ L < 1 := pow_lt_one₀ (le_of_lt hq0) hq1 (by omega)
-    refine ⟨div_pos (by linarith) (by linarith), ?_, ?_⟩
-    · rw [div_lt_one (by linarith)]; nlinarith
-    · field_simp [show σ - 1 ≠ 0 by linarith]; ring
+    set Q := q ^ L with hQ
+    have hr : 0 < σ * Q - 1 := by linarith
+    have hfac : ∀ x, peakField σ Q x = (σ - 1) * x * (peakFixed σ Q - x) := by
+      intro x; unfold peakField peakFixed; field_simp; ring
+    have hxs0 : 0 < peakFixed σ Q := div_pos hr hσ1
+    have hxs1 : peakFixed σ Q < 1 := by
+      unfold peakFixed; rw [div_lt_one hσ1]; nlinarith
+    refine ⟨hxs0, hxs1, ?_, ?_, ?_, ?_, ?_⟩
+    · intro x _ _
+      rw [hfac]
+      constructor
+      · intro h
+        rcases mul_eq_zero.mp h with h | h
+        · rcases mul_eq_zero.mp h with h | h
+          · linarith
+          · exact Or.inl h
+        · exact Or.inr (by linarith)
+      · rintro (h | h) <;> subst h <;> ring
+    · intro x hx hlt; rw [hfac]; exact mul_pos (mul_pos hσ1 hx) (by linarith)
+    · intro x hlt _; rw [hfac]
+      exact mul_neg_of_pos_of_neg (mul_pos hσ1 (by linarith)) (by linarith)
+    · have hd : HasDerivAt (peakField σ Q) ((σ * Q - (1 + (σ - 1) * peakFixed σ Q))
+          - (σ - 1) * peakFixed σ Q) (peakFixed σ Q) := by
+        unfold peakField
+        have h1 : HasDerivAt (fun x : ℝ => σ * Q - (1 + (σ - 1) * x)) (-(σ - 1)) (peakFixed σ Q) := by
+          simpa using ((hasDerivAt_id (peakFixed σ Q)).const_mul (σ - 1)).const_add 1 |>.const_sub (σ * Q)
+        convert (hasDerivAt_id' (peakFixed σ Q)).fun_mul h1 using 1; ring
+      have hv : (σ * Q - (1 + (σ - 1) * peakFixed σ Q)) = 0 := by
+        unfold peakFixed; field_simp; ring
+      have hval : (σ * Q - (1 + (σ - 1) * peakFixed σ Q)) - (σ - 1) * peakFixed σ Q
+          = -(σ * Q - 1) := by
+        unfold peakFixed; field_simp; ring
+      rwa [hval] at hd
+    · have hd : HasDerivAt (peakField σ Q) ((σ * Q - (1 + (σ - 1) * 0)) - 0 * (σ - 1)) 0 := by
+        unfold peakField
+        have h1 : HasDerivAt (fun x : ℝ => σ * Q - (1 + (σ - 1) * x)) (-(σ - 1)) 0 := by
+          simpa using ((hasDerivAt_id (0 : ℝ)).const_mul (σ - 1)).const_add 1 |>.const_sub (σ * Q)
+        convert (hasDerivAt_id' (0 : ℝ)).fun_mul h1 using 1; ring
+      simpa using hd
   · intro hcat
-    unfold eigenMasterFrac
-    have hnot : ¬(1 < σ * q ^ L) := fun hs => not_lt_of_ge hcat (hiff.mp hs)
-    simp only [hnot, ↓reduceIte]
+    have hlt : ∀ x : ℝ, 0 < x → x ≤ 1 → peakField σ (q ^ L) x < 0 := by
+      intro x hx _
+      unfold peakField
+      exact mul_neg_of_pos_of_neg hx (by nlinarith)
+    refine ⟨fun x hx0 hx1 h => ?_, hlt⟩
+    rcases eq_or_lt_of_le hx0 with h0 | h0
+    · exact h0.symm
+    · exact absurd h (ne_of_lt (hlt x h0 hx1))
 
-/-! ### Part 4: Broad-Spectrum Multi-Serotype Log-Sum-Exp Duality & Escape Floor -/
+/-! ### Part 4: Log-sum-exp variant potency, Gibbs variational form -/
 
 /-- Smooth Log-Sum-Exp escape-resilience score `S_β(s) = -β^(-1) ln(∑_j w_j exp(-β s_j))`. -/
 noncomputable def broadSpectrumLSE {m : ℕ} (w s : Fin m → ℝ) (β : ℝ) : ℝ :=
   -Real.log (∑ j : Fin m, w j * Real.exp (-β * s j)) / β
 
-/-- **Theorem 19.4 (Broad-Spectrum Multi-Serotype Minimax Sandwich & Adversarial KL Duality).**
-For `m ≥ 1` variants with prevalence weights `w_j > 0` (`∑ w_j = 1`), potency profile
-`s : Fin m → ℝ`, worst-case variant `j*` (`∀ j, s j* ≤ s j`), and inverse temperature `β > 0`:
-1. Exact minimax sandwich:
-   `s j* ≤ S_β(s) ≤ ∑_j w_j s_j` and `S_β(s) ≤ s j* + Real.log (1 / w j*) / β`;
-2. Exact adversarial KL variational duality: for EVERY reweighting distribution `q`
-   (`q_j > 0`, `∑ q_j = 1`),
-   `S_β(s) ≤ ∑_j q_j s_j + finKL q w / β`,
-   with exact equality at the exponentially tilted adversarial variant distribution
-   `q*_j = w_j exp(-β s_j) / ∑_k w_k exp(-β s_k)`. -/
-theorem broad_spectrum_lse_duality {m : ℕ} (w s : Fin m → ℝ)
-    (hwpos : ∀ j, 0 < w j) (hwsum : ∑ j : Fin m, w j = 1)
-    (jstar : Fin m) (hmin : ∀ j, s jstar ≤ s j)
-    {β : ℝ} (hβ : 0 < β) :
-    let Z := ∑ j : Fin m, w j * Real.exp (-β * s j)
-    let qstar : Fin m → ℝ := fun j => w j * Real.exp (-β * s j) / Z
-    s jstar ≤ broadSpectrumLSE w s β ∧
-    broadSpectrumLSE w s β ≤ ∑ j : Fin m, w j * s j ∧
-    broadSpectrumLSE w s β ≤ s jstar + Real.log (1 / w jstar) / β ∧
-    (∀ q : Fin m → ℝ, (∀ j, 0 < q j) → (∑ j : Fin m, q j = 1) →
-      broadSpectrumLSE w s β ≤ (∑ j : Fin m, q j * s j) + finKL q w / β) ∧
-    broadSpectrumLSE w s β = (∑ j : Fin m, qstar j * s j) + finKL qstar w / β := by
-  intro Z qstar
+/-- Gibbs gap for the log-sum-exp score: for every positive probability vector `q`,
+`∑ q_j s_j + KL(q ‖ w)/β - S_β(s) = KL(q ‖ q*)/β` with `q*_j ∝ w_j exp(-β s_j)`. -/
+lemma lse_duality_gap {m : ℕ} (w s : Fin m → ℝ) (hwpos : ∀ j, 0 < w j) [NeZero m]
+    {β : ℝ} (hβ : 0 < β) (q : Fin m → ℝ) (hqpos : ∀ j, 0 < q j) (hqsum : ∑ j : Fin m, q j = 1) :
+    (∑ j : Fin m, q j * s j) + finKL q w / β - broadSpectrumLSE w s β =
+      finKL q (fun j => w j * Real.exp (-β * s j) / (∑ k : Fin m, w k * Real.exp (-β * s k))) / β := by
+  let Z := ∑ j : Fin m, w j * Real.exp (-β * s j)
+  let qstar : Fin m → ℝ := fun j => w j * Real.exp (-β * s j) / Z
   have hZpos : 0 < Z :=
-    Finset.sum_pos (fun j _ => mul_pos (hwpos j) (Real.exp_pos _)) ⟨jstar, Finset.mem_univ jstar⟩
-  have hqstar_pos : ∀ j, 0 < qstar j := fun j =>
-    div_pos (mul_pos (hwpos j) (Real.exp_pos _)) hZpos
-  have hqstar_sum : ∑ j : Fin m, qstar j = 1 := by
-    dsimp only [qstar]
-    rw [← Finset.sum_div]
-    exact div_self (ne_of_gt hZpos)
-  -- Exact identity for any positive distribution q:
-  -- (∑ q_j s_j) + finKL q w / β - S_β(s) = finKL q qstar / β ≥ 0!
+    Finset.sum_pos (fun j _ => mul_pos (hwpos j) (Real.exp_pos _))
+      ⟨(0 : Fin m), Finset.mem_univ _⟩
   have hduality_id : ∀ q : Fin m → ℝ, (∀ j, 0 < q j) → (∑ j : Fin m, q j = 1) →
       (∑ j : Fin m, q j * s j) + finKL q w / β - broadSpectrumLSE w s β =
         finKL q qstar / β := by
@@ -378,6 +405,43 @@ theorem broad_spectrum_lse_duality {m : ℕ} (w s : Fin m → ℝ)
     rw [hZeq]
     field_simp [hβne]
     ring
+  exact hduality_id q hqpos hqsum
+
+/-- **Theorem 19.4 (log-sum-exp sandwich and Gibbs variational duality).**
+For `m ≥ 1` variants with prevalence weights `w_j > 0` (`∑ w_j = 1`), potency profile
+`s : Fin m → ℝ`, worst-case variant `j*` (`∀ j, s j* ≤ s j`), and inverse temperature `β > 0`:
+1. Sandwich:
+   `s j* ≤ S_β(s) ≤ ∑_j w_j s_j` and `S_β(s) ≤ s j* + Real.log (1 / w j*) / β`;
+2. KL variational inequality: for EVERY reweighting distribution `q`
+   (`q_j > 0`, `∑ q_j = 1`),
+   `S_β(s) ≤ ∑_j q_j s_j + finKL q w / β`,
+   with exact equality at the exponentially tilted adversarial variant distribution
+   `q*_j = w_j exp(-β s_j) / ∑_k w_k exp(-β s_k)`. -/
+theorem broad_spectrum_lse_duality {m : ℕ} (w s : Fin m → ℝ)
+    (hwpos : ∀ j, 0 < w j) (hwsum : ∑ j : Fin m, w j = 1)
+    (jstar : Fin m) (hmin : ∀ j, s jstar ≤ s j)
+    {β : ℝ} (hβ : 0 < β) :
+    let Z := ∑ j : Fin m, w j * Real.exp (-β * s j)
+    let qstar : Fin m → ℝ := fun j => w j * Real.exp (-β * s j) / Z
+    s jstar ≤ broadSpectrumLSE w s β ∧
+    broadSpectrumLSE w s β ≤ ∑ j : Fin m, w j * s j ∧
+    broadSpectrumLSE w s β ≤ s jstar + Real.log (1 / w jstar) / β ∧
+    (∀ q : Fin m → ℝ, (∀ j, 0 < q j) → (∑ j : Fin m, q j = 1) →
+      broadSpectrumLSE w s β ≤ (∑ j : Fin m, q j * s j) + finKL q w / β) ∧
+    broadSpectrumLSE w s β = (∑ j : Fin m, qstar j * s j) + finKL qstar w / β := by
+  intro Z qstar
+  have hZpos : 0 < Z :=
+    Finset.sum_pos (fun j _ => mul_pos (hwpos j) (Real.exp_pos _)) ⟨jstar, Finset.mem_univ jstar⟩
+  have hqstar_pos : ∀ j, 0 < qstar j := fun j =>
+    div_pos (mul_pos (hwpos j) (Real.exp_pos _)) hZpos
+  have hqstar_sum : ∑ j : Fin m, qstar j = 1 := by
+    dsimp only [qstar]
+    rw [← Finset.sum_div]
+    exact div_self (ne_of_gt hZpos)
+  have : NeZero m := ⟨(Fin.pos jstar).ne'⟩
+  have hduality_id : ∀ q : Fin m → ℝ, (∀ j, 0 < q j) → (∑ j : Fin m, q j = 1) →
+      (∑ j : Fin m, q j * s j) + finKL q w / β - broadSpectrumLSE w s β =
+        finKL q qstar / β := fun q hq hs => lse_duality_gap w s hwpos hβ q hq hs
   have hlower : s jstar ≤ broadSpectrumLSE w s β := by
     unfold broadSpectrumLSE
     have hZle : Z ≤ Real.exp (-β * s jstar) := by
@@ -435,9 +499,68 @@ theorem broad_spectrum_lse_duality {m : ℕ} (w s : Fin m → ℝ)
     rw [hkl_self, zero_div] at hid
     linarith
 
-/-! ### Part 5: Therapeutic Window Selectivity Law & Shallow Hill-Slope Inflation -/
+/-- `KL(p ‖ q) = 0` for positive probability vectors forces `p = q`. -/
+lemma finKL_eq_zero_imp_eq {m : ℕ} {p q : Fin m → ℝ} (hp : ∀ j, 0 < p j) (hq : ∀ j, 0 < q j)
+    (hps : ∑ j, p j = 1) (hqs : ∑ j, q j = 1) (h : finKL p q = 0) : p = q := by
+  -- termwise `p log(p/q) - p + q ≥ 0` with equality iff `p = q`
+  have hl : ∀ j, Real.log (p j / q j) = -Real.log (q j / p j) := fun j => by
+    rw [← Real.log_inv, inv_div]
+  have hterm : ∀ j, 0 ≤ p j * Real.log (p j / q j) - p j + q j := by
+    intro j
+    have hx := Real.log_le_sub_one_of_pos (div_pos (hq j) (hp j))
+    have hmul := mul_le_mul_of_nonneg_left hx (le_of_lt (hp j))
+    have hid : p j * (q j / p j - 1) = q j - p j := by field_simp [ne_of_gt (hp j)]
+    rw [hl j]; nlinarith
+  have hsum : ∑ j, (p j * Real.log (p j / q j) - p j + q j) = 0 := by
+    rw [Finset.sum_add_distrib, Finset.sum_sub_distrib, hps, hqs]
+    unfold finKL at h; rw [h]; ring
+  have hz := (Finset.sum_eq_zero_iff_of_nonneg (fun j _ => hterm j)).mp hsum
+  funext j
+  have h0 := hz j (Finset.mem_univ j)
+  by_contra hne
+  have hlt : Real.log (q j / p j) < q j / p j - 1 :=
+    Real.log_lt_sub_one_of_pos (div_pos (hq j) (hp j)) (fun h1 => hne (by
+      have := (div_eq_one_iff_eq (ne_of_gt (hp j))).mp h1; exact this.symm))
+  have hmul := mul_lt_mul_of_pos_left hlt (hp j)
+  have hid : p j * (q j / p j - 1) = q j - p j := by field_simp [ne_of_gt (hp j)]
+  rw [hl j] at h0
+  nlinarith
 
-/-- **Theorem 19.5 (Minimum Biochemical Selectivity Ratio Law for Hill Therapeutic Windows).**
+/-- The log-sum-exp score is attained at exactly one positive probability vector: for positive
+`q` with `∑ q = 1`, `S_β(s) = ∑ q_j s_j + KL(q ‖ w)/β` iff `q` is the tilted distribution
+`q*_j = w_j exp(-β s_j) / ∑_k w_k exp(-β s_k)`. -/
+theorem broad_spectrum_lse_minimizer_unique {m : ℕ} [NeZero m] (w s : Fin m → ℝ)
+    (hwpos : ∀ j, 0 < w j) {β : ℝ} (hβ : 0 < β)
+    (q : Fin m → ℝ) (hqpos : ∀ j, 0 < q j) (hqsum : ∑ j : Fin m, q j = 1) :
+    broadSpectrumLSE w s β = (∑ j : Fin m, q j * s j) + finKL q w / β
+      ↔ q = fun j => w j * Real.exp (-β * s j) / (∑ k : Fin m, w k * Real.exp (-β * s k)) := by
+  set Z := ∑ k : Fin m, w k * Real.exp (-β * s k) with hZ
+  have hZpos : 0 < Z :=
+    Finset.sum_pos (fun j _ => mul_pos (hwpos j) (Real.exp_pos _)) ⟨(0 : Fin m), Finset.mem_univ _⟩
+  have hqs_pos : ∀ j, 0 < w j * Real.exp (-β * s j) / Z := fun j =>
+    div_pos (mul_pos (hwpos j) (Real.exp_pos _)) hZpos
+  have hqs_sum : ∑ j : Fin m, w j * Real.exp (-β * s j) / Z = 1 := by
+    rw [← Finset.sum_div]; exact div_self (ne_of_gt hZpos)
+  have hgap := lse_duality_gap w s hwpos hβ q hqpos hqsum
+  constructor
+  · intro h
+    have h0 : finKL q (fun j => w j * Real.exp (-β * s j) / Z) / β = 0 := by
+      rw [← hgap]; linarith
+    have h1 : finKL q (fun j => w j * Real.exp (-β * s j) / Z) = 0 := by
+      rcases div_eq_zero_iff.mp h0 with h | h
+      · exact h
+      · exact absurd h (ne_of_gt hβ)
+    exact finKL_eq_zero_imp_eq hqpos hqs_pos hqsum hqs_sum h1
+  · intro h
+    have hkl : finKL q (fun j => w j * Real.exp (-β * s j) / Z) = 0 := by
+      rw [← h]; unfold finKL
+      exact Finset.sum_eq_zero fun j _ => by rw [div_self (ne_of_gt (hqpos j)), Real.log_one, mul_zero]
+    rw [hkl, zero_div] at hgap
+    linarith
+
+/-! ### Part 5: Therapeutic-window selectivity criterion -/
+
+/-- **Theorem 19.5 (selectivity-ratio criterion for Hill therapeutic windows).**
 Suppose a drug has on-target potency `(IC50_eff, h_eff)` and off-target potency
 `(IC50_tox, h_tox)` (all `> 0`), and at concentration `C > 0` simultaneously achieves
 on-target efficacy `E_eff(C) ≥ 1 - ε` and off-target toxicity `E_tox(C) ≤ δ`

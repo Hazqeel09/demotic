@@ -2,12 +2,12 @@
   "families": {
     "active_design_optimality": {
       "file_sha256s": {
-        "Formal/Stats/ExperimentalDesign.lean": "6dd1f0701f14b0b759534e6935e9bcc70cfdf126c35200e1c3f156693b778a36"
+        "Formal/Stats/ExperimentalDesign.lean": "6e14fcc2e27ef500e0e2daa357499ab604ce7fa619b6df27c969bd42d904c62d"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/ExperimentalDesign.lean",
-      "lean_sha256": "6dd1f0701f14b0b759534e6935e9bcc70cfdf126c35200e1c3f156693b778a36",
+      "lean_sha256": "6e14fcc2e27ef500e0e2daa357499ab604ce7fa619b6df27c969bd42d904c62d",
       "lemma_names": [
         "rankOne_posSemidef",
         "posDef_add_rankOne",
@@ -20,11 +20,19 @@
         "trace_mul_rankOne",
         "posDefInvSqrt_isHermitian",
         "posDefInvSqrt_sq",
-        "log_det_div_le_trace_sub"
+        "log_det_div_le_trace_sub",
+        "precisionOf_empty",
+        "precisionOf_insert",
+        "precisionOf_posDef",
+        "gaussianMI_insert",
+        "quadForm_inv_precisionOf_anti",
+        "gaussianMI_mono_union",
+        "infoMatrix_posSemidef",
+        "infoMatrix_continuous"
       ],
-      "n_declarations": 21,
-      "n_lemmas": 12,
-      "n_theorems": 9,
+      "n_declarations": 32,
+      "n_lemmas": 20,
+      "n_theorems": 12,
       "theorem_id": "active_design_optimality",
       "theorem_names": [
         "sherman_morrison_update",
@@ -35,7 +43,10 @@
         "equicorrelated_batch_mi",
         "kiefer_wolfowitz_equiv",
         "a_opt_d_opt_trace_chain",
-        "greedy_submodular_ratio"
+        "greedy_submodular_ratio",
+        "gaussian_mi_set_function_monotone_submodular",
+        "greedy_gaussian_mi_ratio",
+        "exists_d_optimal_design"
       ],
       "vendored_files": [
         "Formal/Stats/ExperimentalDesign.lean"
@@ -43,12 +54,12 @@
     },
     "allosteric_coupling_barriers": {
       "file_sha256s": {
-        "Formal/Biophysics/Allostery.lean": "752a98f2ce0c5bd9f2b8e4b2b75dc1a884d431f523769774288d7342ad2fd010"
+        "Formal/Biophysics/Allostery.lean": "902299dde8f1c8271eab7cbdd67ba7df066223cf6256e569566ec49304094d69"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Biophysics/Allostery.lean",
-      "lean_sha256": "752a98f2ce0c5bd9f2b8e4b2b75dc1a884d431f523769774288d7342ad2fd010",
+      "lean_sha256": "902299dde8f1c8271eab7cbdd67ba7df066223cf6256e569566ec49304094d69",
       "lemma_names": [
         "mwcZ_pos",
         "mwcR_add_mwcT",
@@ -58,19 +69,23 @@
         "tanh_log_div_four",
         "linkShift_bound_and_rigidity",
         "prod_le_prod_nonneg",
-        "tanh_pos_of_pos",
+        "tanh_pos_of_pos'",
+        "strictConcaveOn_log_tanh",
         "concaveOn_log_tanh"
       ],
-      "n_declarations": 15,
-      "n_lemmas": 10,
-      "n_theorems": 5,
+      "n_declarations": 19,
+      "n_lemmas": 11,
+      "n_theorems": 8,
       "theorem_id": "allosteric_coupling_barriers",
       "theorem_names": [
         "mwc_hill_ceiling_and_rigidity",
         "knf_mwc_cooperativity_sep",
         "eam_coupling_shift_ceiling",
+        "chainProb_diff",
+        "cascade_shift_markov",
         "cascade_attenuation_bound",
-        "cascade_uniform_budget_opt"
+        "cascade_uniform_budget_opt",
+        "cascade_uniform_budget_unique"
       ],
       "vendored_files": [
         "Formal/Biophysics/Allostery.lean"
@@ -78,23 +93,32 @@
     },
     "anytime_evalue_barriers": {
       "file_sha256s": {
-        "Formal/Stats/AnytimeEValue.lean": "f63048da45326b3d8e12e07fa5277e3b5f1128cd66bf232114e9d067e84f3f15"
+        "Formal/Stats/AnytimeEValue.lean": "fa1a4a330ff2b4f4d6864bb7ad2aa87a30436ab93779cce4822030958bdcbf50"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/AnytimeEValue.lean",
-      "lean_sha256": "f63048da45326b3d8e12e07fa5277e3b5f1128cd66bf232114e9d067e84f3f15",
-      "lemma_names": [],
-      "n_declarations": 5,
-      "n_lemmas": 0,
-      "n_theorems": 5,
+      "lean_sha256": "fa1a4a330ff2b4f4d6864bb7ad2aa87a30436ab93779cce4822030958bdcbf50",
+      "lemma_names": [
+        "winners_curse_ceiling_attained_aux"
+      ],
+      "n_declarations": 13,
+      "n_lemmas": 1,
+      "n_theorems": 12,
       "theorem_id": "anytime_evalue_barriers",
       "theorem_names": [
         "evalue_markov_and_mixture",
         "ebh_fdr_arbitrary_dep",
         "ebonf_fwer_and_ebh_power",
         "selection_variance_ceiling",
-        "subgaussian_max_ceiling"
+        "subgaussian_max_ceiling",
+        "ebh_selfconsistent",
+        "ebh_fdr_base",
+        "selfconsistent_subset_ebh",
+        "ebonf_subset_ebh",
+        "anytime_valid_general_filtration",
+        "anytime_valid_test_martingale",
+        "winners_curse_ceiling_attained"
       ],
       "vendored_files": [
         "Formal/Stats/AnytimeEValue.lean"
@@ -102,23 +126,24 @@
     },
     "anytime_lockstep_stopping": {
       "file_sha256s": {
-        "Formal/Physics/AnytimeLockstep.lean": "41bc7c1694674bfe452752c5f1db29a9c4471ec69a17235698d71cb5af1f4f2d"
+        "Formal/Physics/AnytimeLockstep.lean": "ab2c5957732ee97513404415b07a84d02f9a26093eb0b56523ed80d3d01acc80"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Physics/AnytimeLockstep.lean",
-      "lean_sha256": "41bc7c1694674bfe452752c5f1db29a9c4471ec69a17235698d71cb5af1f4f2d",
+      "lean_sha256": "ab2c5957732ee97513404415b07a84d02f9a26093eb0b56523ed80d3d01acc80",
       "lemma_names": [],
-      "n_declarations": 5,
+      "n_declarations": 6,
       "n_lemmas": 0,
-      "n_theorems": 5,
+      "n_theorems": 6,
       "theorem_id": "anytime_lockstep_stopping",
       "theorem_names": [
         "lockstep_grid_lag",
         "anytime_opt_stop",
         "clamped_score_lip",
         "portfolio_avg_gap",
-        "episode_time_alloc"
+        "episode_time_alloc",
+        "anytime_waterfilling"
       ],
       "vendored_files": [
         "Formal/Physics/AnytimeLockstep.lean"
@@ -126,12 +151,12 @@
     },
     "avidity_hook_barriers": {
       "file_sha256s": {
-        "Formal/Biophysics/AvidityHook.lean": "975f7e41714bec671777620455794503891cce38b2afff90e8b98910d34fc46b"
+        "Formal/Biophysics/AvidityHook.lean": "609f840e4c39621e0302419b490781505b20084f705578dc177d6e22473ee23f"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Biophysics/AvidityHook.lean",
-      "lean_sha256": "975f7e41714bec671777620455794503891cce38b2afff90e8b98910d34fc46b",
+      "lean_sha256": "609f840e4c39621e0302419b490781505b20084f705578dc177d6e22473ee23f",
       "lemma_names": [
         "keff_denom_identity",
         "ternaryConc_disc_pos",
@@ -140,16 +165,19 @@
         "ternaryConc_strict_mono",
         "one_le_cosh_aux"
       ],
-      "n_declarations": 11,
+      "n_declarations": 14,
       "n_lemmas": 6,
-      "n_theorems": 5,
+      "n_theorems": 8,
       "theorem_id": "avidity_hook_barriers",
       "theorem_names": [
         "ternary_hook_peak_symmetry",
         "hook_window_cooperativity",
         "bivalent_chelate_avidity_law",
         "avidity_selectivity_ceiling",
-        "multivalent_chelate_threshold"
+        "multivalent_chelate_threshold",
+        "ternary_mass_balance",
+        "bivalent_partition_low_ligand",
+        "multivalentKd_chain"
       ],
       "vendored_files": [
         "Formal/Biophysics/AvidityHook.lean"
@@ -157,21 +185,22 @@
     },
     "backbone_kinematics_barriers": {
       "file_sha256s": {
-        "Formal/Geometry/BackboneKin.lean": "f3a9a1626a40ea7c059d4ab73d8a17447e66c754ce94237ce7f96b5d3e0c9b4c"
+        "Formal/Geometry/BackboneKin.lean": "2db96f96da868e9c489fbf1aa755f4c355b570ee49ebb1ebd8eabc76d96a43a9"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Geometry/BackboneKin.lean",
-      "lean_sha256": "f3a9a1626a40ea7c059d4ab73d8a17447e66c754ce94237ce7f96b5d3e0c9b4c",
+      "lean_sha256": "2db96f96da868e9c489fbf1aa755f4c355b570ee49ebb1ebd8eabc76d96a43a9",
       "lemma_names": [
         "sphDist_triangle"
       ],
-      "n_declarations": 6,
+      "n_declarations": 7,
       "n_lemmas": 1,
-      "n_theorems": 5,
+      "n_theorems": 6,
       "theorem_id": "backbone_kinematics_barriers",
       "theorem_names": [
         "chain_reachability_bounds",
+        "chain_reachability_endpoints",
         "two_link_cosine_closure",
         "fixed_angle_torsion_span",
         "discrete_fenchel_closed",
@@ -183,22 +212,25 @@
     },
     "certification_samples": {
       "file_sha256s": {
-        "Formal/Stats/Certification.lean": "c9e62bbdb409a623ba90c13d2a5e6e61cf6d077999b41b5c2a1fd18d9e60abaf"
+        "Formal/Stats/Certification.lean": "f876a0716f978030b73addd355a7d8be72c3722204ad309fdd54fa5daa18bcd3"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/Certification.lean",
-      "lean_sha256": "c9e62bbdb409a623ba90c13d2a5e6e61cf6d077999b41b5c2a1fd18d9e60abaf",
+      "lean_sha256": "f876a0716f978030b73addd355a7d8be72c3722204ad309fdd54fa5daa18bcd3",
       "lemma_names": [],
-      "n_declarations": 7,
+      "n_declarations": 10,
       "n_lemmas": 0,
-      "n_theorems": 7,
+      "n_theorems": 10,
       "theorem_id": "certification_samples",
       "theorem_names": [
         "zero_violation_iff",
         "minTrials_spec",
         "detection_lower_bound_pinsker",
         "detection_lower_bound_bh",
+        "zero_violation_prob_eq",
+        "zero_violation_sup",
+        "zero_violation_minimal_sample",
         "log_ratio_doubled_gt_two",
         "zero_violation_doubled_lt_sq",
         "zero_violation_halved_le"
@@ -209,23 +241,31 @@
     },
     "chernoff_stein_barriers": {
       "file_sha256s": {
-        "Formal/Stats/ChernoffStein.lean": "bb3caee65213c660b7c3c0a372614e3aed0a03a3fe5d6f22605fca7c4a48988b"
+        "Formal/Stats/ChernoffStein.lean": "d3102bc2b4e7cc5fce4b576d0efc9108c2bf08382fbbd04fbf0ef4ff8deb7b9b"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/ChernoffStein.lean",
-      "lean_sha256": "bb3caee65213c660b7c3c0a372614e3aed0a03a3fe5d6f22605fca7c4a48988b",
-      "lemma_names": [],
-      "n_declarations": 5,
-      "n_lemmas": 0,
-      "n_theorems": 5,
+      "lean_sha256": "d3102bc2b4e7cc5fce4b576d0efc9108c2bf08382fbbd04fbf0ef4ff8deb7b9b",
+      "lemma_names": [
+        "mul_log_div_eq",
+        "neg_log_two_le_negEntropy",
+        "binKL_ge_mul_log_inv"
+      ],
+      "n_declarations": 12,
+      "n_lemmas": 3,
+      "n_theorems": 9,
       "theorem_id": "chernoff_stein_barriers",
       "theorem_names": [
         "neyman_pearson_opt",
         "chernoff_t_ceiling",
+        "chernoff_iid_bound",
         "product_exp_decay",
-        "min_doc_len_floor",
-        "multiclass_union_exp"
+        "exp_decay_length_threshold",
+        "chernoff_error_le_of_length",
+        "multiclass_union_exp",
+        "stein_converse_finite",
+        "stein_type_two_lower_bound"
       ],
       "vendored_files": [
         "Formal/Stats/ChernoffStein.lean"
@@ -233,22 +273,24 @@
     },
     "cohort_classification_cost": {
       "file_sha256s": {
-        "Formal/Stats/ThresholdScreening.lean": "731f45b7995fb077e13a88fb2f6ab54e59a60382b5bbb697fcf4ba412a981a56"
+        "Formal/Stats/ThresholdScreening.lean": "d910679853ddedeef04201f1bc49c167a3c9e703074c62c68c6bce37e2c00874"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/ThresholdScreening.lean",
-      "lean_sha256": "731f45b7995fb077e13a88fb2f6ab54e59a60382b5bbb697fcf4ba412a981a56",
+      "lean_sha256": "d910679853ddedeef04201f1bc49c167a3c9e703074c62c68c6bce37e2c00874",
       "lemma_names": [
         "expectedPulls_nonneg",
         "expectedDecision_bounds",
         "expectedDecision_eq_zero_of_pos",
         "expectedDecision_eq_one_of_pos",
-        "binKL_symm_eq_symKL"
+        "binKL_symm_eq_symKL",
+        "symKL_pos",
+        "prod_le_factor"
       ],
-      "n_declarations": 13,
-      "n_lemmas": 5,
-      "n_theorems": 8,
+      "n_declarations": 16,
+      "n_lemmas": 7,
+      "n_theorems": 9,
       "theorem_id": "cohort_classification_cost",
       "theorem_names": [
         "protocolKL_eq_sum_expectedPulls",
@@ -256,8 +298,9 @@
         "symKL_le_binKL_of_errors",
         "adaptive_arm_pulls_lower",
         "symKL_antitone_and_convex",
-        "product_separable_fwer_lower",
-        "sufficient_equal_allocation",
+        "symKL_sum_lower_of_prod_error",
+        "product_separable_cost_lower",
+        "union_bound_equal_allocation",
         "symKL_star_lt_log_ratio"
       ],
       "vendored_files": [
@@ -266,21 +309,25 @@
     },
     "conformal_shift_barriers": {
       "file_sha256s": {
-        "Formal/Stats/ConformalShift.lean": "9dea825b913c91e55439775b9885561d139c2945fc84e5c57c4ae7e888a03ae4"
+        "Formal/Stats/ConformalShift.lean": "5e82ce3f0c278bc73939087cac79fbd6239b38cbca2ac70ab33669bfd69eb0da"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/ConformalShift.lean",
-      "lean_sha256": "9dea825b913c91e55439775b9885561d139c2945fc84e5c57c4ae7e888a03ae4",
-      "lemma_names": [],
-      "n_declarations": 5,
-      "n_lemmas": 0,
-      "n_theorems": 5,
+      "lean_sha256": "5e82ce3f0c278bc73939087cac79fbd6239b38cbca2ac70ab33669bfd69eb0da",
+      "lemma_names": [
+        "triv_floor_le_mass",
+        "wcp_triviality_floor_attained_aux"
+      ],
+      "n_declarations": 8,
+      "n_lemmas": 2,
+      "n_theorems": 6,
       "theorem_id": "conformal_shift_barriers",
       "theorem_names": [
         "wcp_coverage_sandwich",
         "wcp_triviality_iff",
         "wcp_ess_triviality_barrier",
+        "wcp_triviality_floor_attained",
         "wcp_weight_misspec_tv_kl",
         "wcp_ess_chi2_identity"
       ],
@@ -290,29 +337,31 @@
     },
     "consensus_scoring_barriers": {
       "file_sha256s": {
-        "Formal/Stats/Consensus.lean": "86cbd52a8743ac82c4cb26024407e3c55194cff9e0e425859e05c798f478a06d"
+        "Formal/Stats/Consensus.lean": "a2ad0295ac4f66e18ffb168ed591e18d3237b5a381a5aa2e591873cd172b7d1b"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/Consensus.lean",
-      "lean_sha256": "86cbd52a8743ac82c4cb26024407e3c55194cff9e0e425859e05c798f478a06d",
+      "lean_sha256": "a2ad0295ac4f66e18ffb168ed591e18d3237b5a381a5aa2e591873cd172b7d1b",
       "lemma_names": [
         "geomUnnorm_pos",
         "geomUnnorm_le_linPool",
         "chernoffAffinity_pos",
         "chernoffAffinity_le_one",
-        "log_geomUnnorm"
+        "log_geomUnnorm",
+        "finKL_eq_zero_iff"
       ],
-      "n_declarations": 10,
-      "n_lemmas": 5,
-      "n_theorems": 5,
+      "n_declarations": 12,
+      "n_lemmas": 6,
+      "n_theorems": 6,
       "theorem_id": "consensus_scoring_barriers",
       "theorem_names": [
         "brier_ambiguity_and_propriety",
         "logpool_chernoff_ambiguity",
         "linpool_vs_logpool_exact_gap",
         "linpool_jsd_centroid_ceiling",
-        "bayes_prior_shift_logit_law"
+        "bayes_prior_shift_logit_law",
+        "pool_centroid_unique"
       ],
       "vendored_files": [
         "Formal/Stats/Consensus.lean"
@@ -320,23 +369,41 @@
     },
     "contrastive_quantum_barriers": {
       "file_sha256s": {
-        "Formal/Stats/ContrastiveInfo.lean": "50c7ed5dd9a7980a83768f5fa3d6ab688d8357e961f606f221443cbdb72754c2"
+        "Formal/Stats/ContrastiveInfo.lean": "bbf60228151c4c5dfefa2cdaca9b4550275fe32502ff4fc9352f62455256d1fe"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/ContrastiveInfo.lean",
-      "lean_sha256": "50c7ed5dd9a7980a83768f5fa3d6ab688d8357e961f606f221443cbdb72754c2",
+      "lean_sha256": "bbf60228151c4c5dfefa2cdaca9b4550275fe32502ff4fc9352f62455256d1fe",
       "lemma_names": [],
-      "n_declarations": 5,
+      "n_declarations": 23,
       "n_lemmas": 0,
-      "n_theorems": 5,
+      "n_theorems": 23,
       "theorem_id": "contrastive_quantum_barriers",
       "theorem_names": [
-        "infonce_logk_cap",
+        "infonce_sample_loss_basic",
         "align_unif_decomp",
-        "ewc_pareto_opt",
+        "ewc_quadratic_minimizer",
         "kv_cache_logit_err",
-        "attn_sink_floor"
+        "attn_sink_floor",
+        "sum_slot_marginal",
+        "sum_pi_prod",
+        "pX_pos_of",
+        "negW_nonneg",
+        "slotProb_nonneg",
+        "slotProb_eq",
+        "sum_slotProb",
+        "sum_refProb",
+        "sum_slotProb_log_ratio",
+        "sum_mul_log_div_le",
+        "sum_mul_log_le_posterior",
+        "sum_kxy_comm",
+        "refProb_pos",
+        "slot_term_identity",
+        "total_gibbs",
+        "infonce_lower_bound",
+        "infoNCE_nonneg",
+        "infoNCE_const_critic"
       ],
       "vendored_files": [
         "Formal/Stats/ContrastiveInfo.lean"
@@ -344,21 +411,21 @@
     },
     "correlated_portfolio_bounds": {
       "file_sha256s": {
-        "Formal/Stats/PortfolioBounds.lean": "287b25f1356bd3386c5ad1651a166088e5ba8891bd7977c09a3d9fda2c406e4f"
+        "Formal/Stats/PortfolioBounds.lean": "c54a29cf882c6794bf67535eb4781d91735730b2c658bb9efacb1407cec19287"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/PortfolioBounds.lean",
-      "lean_sha256": "287b25f1356bd3386c5ad1651a166088e5ba8891bd7977c09a3d9fda2c406e4f",
+      "lean_sha256": "c54a29cf882c6794bf67535eb4781d91735730b2c658bb9efacb1407cec19287",
       "lemma_names": [
         "sum_hitCount_eq_S1",
         "sum_hitCount_pairs_eq_two_S2",
         "lower_hermite_poly_nonneg",
         "upper_hermite_poly_nonneg"
       ],
-      "n_declarations": 13,
+      "n_declarations": 15,
       "n_lemmas": 4,
-      "n_theorems": 9,
+      "n_theorems": 11,
       "theorem_id": "correlated_portfolio_bounds",
       "theorem_names": [
         "portfolioHit_monotone_and_submodular",
@@ -366,7 +433,9 @@
         "greedy_submodular_guarantee",
         "dawson_sankoff_lower",
         "chung_erdos_lower",
-        "hunter_worsley_chain_upper",
+        "hunter_worsley_tree_upper",
+        "chain_union_upper",
+        "dawson_sankoff_optimal_m",
         "exchangeable_portfolio_upper",
         "exchangeable_portfolio_lower",
         "exchangeable_bounds_attained"
@@ -377,23 +446,47 @@
     },
     "crn_variance_reduction": {
       "file_sha256s": {
-        "Formal/Stats/CRNVariance.lean": "db40d3d82fce6aa55b11d4bc2bb2d95623b64160adfddb847ea5932e9995c91c"
+        "Formal/Stats/CRNVariance.lean": "f04c28b4f693e6efcc89da430a64a4d8c618eff1d965a4e6cdc90c987d2ac6a8"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/CRNVariance.lean",
-      "lean_sha256": "db40d3d82fce6aa55b11d4bc2bb2d95623b64160adfddb847ea5932e9995c91c",
-      "lemma_names": [],
-      "n_declarations": 5,
-      "n_lemmas": 0,
-      "n_theorems": 5,
+      "lean_sha256": "f04c28b4f693e6efcc89da430a64a4d8c618eff1d965a4e6cdc90c987d2ac6a8",
+      "lemma_names": [
+        "expect_lin",
+        "expect_const",
+        "covariance_symm",
+        "covariance_eq",
+        "variance_const",
+        "variance_nonneg",
+        "expect_comp",
+        "variance_comp",
+        "fiber_decomp"
+      ],
+      "n_declarations": 28,
+      "n_lemmas": 9,
+      "n_theorems": 19,
       "theorem_id": "crn_variance_reduction",
       "theorem_names": [
         "crn_paired_variance",
         "antithetic_var_drop",
         "seat_swap_unbiased",
-        "stratified_var_drop",
-        "rng_desync_penalty"
+        "rng_desync_penalty",
+        "variance_lin",
+        "variance_sub",
+        "crn_variance_lt_iff",
+        "cov_sq_le",
+        "cov_self_neg",
+        "variance_sub_corr",
+        "cov_nonpos_of_monotone_antitone",
+        "antithetic_variance_le",
+        "antithetic_zero_variance",
+        "antithetic_strict_example",
+        "antithetic_can_hurt",
+        "seat_swap_cancels_bias",
+        "total_variance_decomposition",
+        "stratified_within_le",
+        "stratified_within_eq_iff"
       ],
       "vendored_files": [
         "Formal/Stats/CRNVariance.lean"
@@ -401,23 +494,32 @@
     },
     "debye_huckel_electrostatics": {
       "file_sha256s": {
-        "Formal/Physics/DebyeHuckel.lean": "aa68c42d256b7c81996009756a6e09b6bb4a2a6cdd626431eced191c2186e8a5"
+        "Formal/Physics/DebyeHuckel.lean": "b337cb5c97bc67e395d05d19dfc26145c516680e034e1b508e7517a204618469"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Physics/DebyeHuckel.lean",
-      "lean_sha256": "aa68c42d256b7c81996009756a6e09b6bb4a2a6cdd626431eced191c2186e8a5",
-      "lemma_names": [],
-      "n_declarations": 5,
-      "n_lemmas": 0,
-      "n_theorems": 5,
+      "lean_sha256": "b337cb5c97bc67e395d05d19dfc26145c516680e034e1b508e7517a204618469",
+      "lemma_names": [
+        "hasDerivAt_expNeg",
+        "hasDerivAt_expPos"
+      ],
+      "n_declarations": 13,
+      "n_lemmas": 2,
+      "n_theorems": 11,
       "theorem_id": "debye_huckel_electrostatics",
       "theorem_names": [
+        "screened_radial_solution",
+        "radial_general_solution",
+        "bounded_forces_decay",
+        "radial_pb_solution",
+        "dh_constant",
         "yukawa_screen_strict",
         "debye_len_inv_sqrt",
         "cutoff_trunc_bound",
         "salt_binding_atten",
-        "manning_condens_wall"
+        "manning_threshold_arith",
+        "debye_length_from_kappa"
       ],
       "vendored_files": [
         "Formal/Physics/DebyeHuckel.lean"
@@ -425,22 +527,23 @@
     },
     "diffusion_snr_barriers": {
       "file_sha256s": {
-        "Formal/Physics/DiffusionSNR.lean": "37e657d0f089c97ecf3efdfb0d91114c7fc082fd726aef5514840e3b2eb1ce29"
+        "Formal/Physics/DiffusionSNR.lean": "de9a12437c2a5296b726c929fd69dbdc9edb0dfea8fab789dea689df135e36b2"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Physics/DiffusionSNR.lean",
-      "lean_sha256": "37e657d0f089c97ecf3efdfb0d91114c7fc082fd726aef5514840e3b2eb1ce29",
+      "lean_sha256": "de9a12437c2a5296b726c929fd69dbdc9edb0dfea8fab789dea689df135e36b2",
       "lemma_names": [],
-      "n_declarations": 5,
+      "n_declarations": 6,
       "n_lemmas": 0,
-      "n_theorems": 5,
+      "n_theorems": 6,
       "theorem_id": "diffusion_snr_barriers",
       "theorem_names": [
         "vp_ve_log_snr_monotone",
         "tweedie_gaussian_score",
         "gaussian_mmse_snr_bound",
-        "immse_gaussian_capacity",
+        "gaussian_channel_linear_mmse",
+        "gaussian_rate_deriv_half_wiener",
         "schedule_discretize_err"
       ],
       "vendored_files": [
@@ -449,16 +552,16 @@
     },
     "discrete_tur_barriers": {
       "file_sha256s": {
-        "Formal/Physics/DiscreteTUR.lean": "e94058b67f9a5497f49d7520c250ac28236e05218ac34c1d061216d82cbacaf1"
+        "Formal/Physics/DiscreteTUR.lean": "e5d9bc0a058625d5e1eba0725e4ce5f20f00f15aeb2d9c2275a2b8acfc043b4f"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Physics/DiscreteTUR.lean",
-      "lean_sha256": "e94058b67f9a5497f49d7520c250ac28236e05218ac34c1d061216d82cbacaf1",
+      "lean_sha256": "e5d9bc0a058625d5e1eba0725e4ce5f20f00f15aeb2d9c2275a2b8acfc043b4f",
       "lemma_names": [
-        "hasDerivAt_tanh",
+        "hasDerivAt_tanh'",
         "tanh_nonneg_of_nonneg",
-        "tanh_pos_of_pos",
+        "tanh_pos_of_pos'",
         "tanh_lt_one",
         "one_sub_tanh_sq",
         "tanh_le_self",
@@ -469,11 +572,13 @@
         "symDist_sum",
         "entropyProd_sym_repr",
         "half_triDiscrim_sym_repr",
-        "tanh_sq_supporting_tangent"
+        "tanh_sq_supporting_tangent",
+        "channel_moments",
+        "snr_ratio_close"
       ],
-      "n_declarations": 20,
-      "n_lemmas": 14,
-      "n_theorems": 6,
+      "n_declarations": 23,
+      "n_lemmas": 16,
+      "n_theorems": 7,
       "theorem_id": "discrete_tur_barriers",
       "theorem_names": [
         "continuous_tur_counterexample",
@@ -481,7 +586,8 @@
         "linear_second_moment_tur",
         "tight_fluctuation_tur",
         "discrete_exponential_tur",
-        "multi_current_snr_ceiling"
+        "multi_current_snr_ceiling",
+        "multi_channel_snr_approaches_ceiling"
       ],
       "vendored_files": [
         "Formal/Physics/DiscreteTUR.lean"
@@ -489,22 +595,24 @@
     },
     "distance_geometry_closure": {
       "file_sha256s": {
-        "Formal/Geometry/TriangleClosure.lean": "5f1eaa82a65d8458e6c79d3e758142a4b66faeeefd9d7c1857251e5b58f212e6"
+        "Formal/Geometry/TriangleClosure.lean": "7d624ffc47e9f5ac973d514d482c08b02965f3697e4d655c37f5a666cf3ee452"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Geometry/TriangleClosure.lean",
-      "lean_sha256": "5f1eaa82a65d8458e6c79d3e758142a4b66faeeefd9d7c1857251e5b58f212e6",
+      "lean_sha256": "7d624ffc47e9f5ac973d514d482c08b02965f3697e4d655c37f5a666cf3ee452",
       "lemma_names": [],
-      "n_declarations": 5,
+      "n_declarations": 7,
       "n_lemmas": 0,
-      "n_theorems": 5,
+      "n_theorems": 7,
       "theorem_id": "distance_geometry_closure",
       "theorem_names": [
         "cayley_menger_3pt_heron",
         "gram_tetrahedron_vol_sq",
         "triangle_slack_closure",
-        "pair_mult_expressivity",
+        "rank_one_frobenius_from_identity",
+        "planar_points_heron",
+        "cayley_menger_det_three_points",
         "interface_rigidity_edge"
       ],
       "vendored_files": [
@@ -513,23 +621,27 @@
     },
     "distance_geometry_gram_barriers": {
       "file_sha256s": {
-        "Formal/Geometry/DistGeom.lean": "ffae768b536178a15ec62664235db017d998d85cfea3fb64bd14de24d894df1c"
+        "Formal/Geometry/DistGeom.lean": "fc28453a827ba0d569d56d1dcd6e897b2421066fe1c5567d12b249b9d6beaf02"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Geometry/DistGeom.lean",
-      "lean_sha256": "ffae768b536178a15ec62664235db017d998d85cfea3fb64bd14de24d894df1c",
-      "lemma_names": [],
-      "n_declarations": 5,
-      "n_lemmas": 0,
-      "n_theorems": 5,
+      "lean_sha256": "fc28453a827ba0d569d56d1dcd6e897b2421066fe1c5567d12b249b9d6beaf02",
+      "lemma_names": [
+        "dcGram_dist",
+        "dcGram_quad"
+      ],
+      "n_declarations": 8,
+      "n_lemmas": 2,
+      "n_theorems": 6,
       "theorem_id": "distance_geometry_gram_barriers",
       "theorem_names": [
         "schoenberg_gram_psd",
         "triangle_repair_floor",
         "simplex_dimension_wall",
         "tm_score_rmsd_envelope",
-        "rg_superposition_floor"
+        "rg_superposition_floor",
+        "schoenberg_realizability"
       ],
       "vendored_files": [
         "Formal/Geometry/DistGeom.lean"
@@ -537,23 +649,25 @@
     },
     "distillation_corpus_barriers": {
       "file_sha256s": {
-        "Formal/Stats/DistillCorpus.lean": "0a0cf7281c85745a45779c363b75323cd27ba8367b7f4f30fdf48779f41b27eb"
+        "Formal/Stats/DistillCorpus.lean": "fe02d138e87e44dd9f4ef31523a990d1d1de9638a6fc55e6f8adfe22fd3ab351"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/DistillCorpus.lean",
-      "lean_sha256": "0a0cf7281c85745a45779c363b75323cd27ba8367b7f4f30fdf48779f41b27eb",
+      "lean_sha256": "fe02d138e87e44dd9f4ef31523a990d1d1de9638a6fc55e6f8adfe22fd3ab351",
       "lemma_names": [],
-      "n_declarations": 5,
+      "n_declarations": 7,
       "n_lemmas": 0,
-      "n_theorems": 5,
+      "n_theorems": 7,
       "theorem_id": "distillation_corpus_barriers",
       "theorem_names": [
         "kd_kl_risk_decomp",
         "finite_corpus_gen_floor",
         "retrieval_var_reduction",
-        "temp_softmax_entropy",
-        "rate_distort_compress"
+        "softmax_log_odds",
+        "softmax_temperature_gap_contraction",
+        "pigeonhole_quantisation_error_floor",
+        "pigeonhole_floor_attained"
       ],
       "vendored_files": [
         "Formal/Stats/DistillCorpus.lean"
@@ -561,26 +675,30 @@
     },
     "distribution_shift_barriers": {
       "file_sha256s": {
-        "Formal/Stats/DistributionShift.lean": "e61072579a23ae91c4ed58ffd663c0b426f85e5012aefed4a613d5abf60f36e5"
+        "Formal/Stats/DistributionShift.lean": "53b8ccff7e1e945a554bd9e7d16b68e8dc42b8ded56d27473dacbe1f35f752b9"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/DistributionShift.lean",
-      "lean_sha256": "e61072579a23ae91c4ed58ffd663c0b426f85e5012aefed4a613d5abf60f36e5",
+      "lean_sha256": "53b8ccff7e1e945a554bd9e7d16b68e8dc42b8ded56d27473dacbe1f35f752b9",
       "lemma_names": [
         "finMean_sub_const",
         "finVar_eq_second_moment_sub_sq",
         "popoviciu_var_bound",
-        "chi2_eq_sum_sq_div_sub_one"
+        "chi2_eq_sum_sq_div_sub_one",
+        "disagree_tri",
+        "disagree_comm"
       ],
-      "n_declarations": 12,
-      "n_lemmas": 4,
-      "n_theorems": 8,
+      "n_declarations": 16,
+      "n_lemmas": 6,
+      "n_theorems": 10,
       "theorem_id": "distribution_shift_barriers",
       "theorem_names": [
         "tv_risk_shift_envelope",
         "iw_variance_explosion",
-        "ben_david_domain_adapt_bound",
+        "tv_domain_adapt_bound",
+        "covariate_shift_tv_attained",
+        "ben_david_hdh_bound",
         "wasserstein1_risk_shift",
         "multi_target_bayes_conflict",
         "active_anchoring_chi2_collapse",
@@ -593,23 +711,26 @@
     },
     "docking_funnel_barriers": {
       "file_sha256s": {
-        "Formal/Geometry/FunnelDocking.lean": "1ca6fc2092a68ea73852daf295312374142473b017dab3b5050ee63904c78ae8"
+        "Formal/Geometry/FunnelDocking.lean": "531f6114eb56e239aeefc7c23939319816b332834f0577e75869e6f5c213ffdc"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Geometry/FunnelDocking.lean",
-      "lean_sha256": "1ca6fc2092a68ea73852daf295312374142473b017dab3b5050ee63904c78ae8",
+      "lean_sha256": "531f6114eb56e239aeefc7c23939319816b332834f0577e75869e6f5c213ffdc",
       "lemma_names": [],
-      "n_declarations": 5,
+      "n_declarations": 8,
       "n_lemmas": 0,
-      "n_theorems": 5,
+      "n_theorems": 8,
       "theorem_id": "docking_funnel_barriers",
       "theorem_names": [
         "friction_jamming_wall",
         "ballistic_rim_capture",
         "inelastic_bounce_ceil",
         "magnetic_pull_in_rad",
-        "funnel_depth_tradeoff"
+        "funnel_depth_tradeoff",
+        "reaches_throat_iff",
+        "funnel_capture_region",
+        "funnel_capture_radius"
       ],
       "vendored_files": [
         "Formal/Geometry/FunnelDocking.lean"
@@ -617,25 +738,28 @@
     },
     "drug_resistance_barriers": {
       "file_sha256s": {
-        "Formal/Biophysics/DrugResist.lean": "5dc65cf567169a879fbdbaa45c66ee971548ab787d2729d7eeda401820b6d27e"
+        "Formal/Biophysics/DrugResist.lean": "b821cc9a3e1808882513fde9c790a483f4e20c03a249f096f2a0f6ff24e8ef73"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Biophysics/DrugResist.lean",
-      "lean_sha256": "5dc65cf567169a879fbdbaa45c66ee971548ab787d2729d7eeda401820b6d27e",
+      "lean_sha256": "b821cc9a3e1808882513fde9c790a483f4e20c03a249f096f2a0f6ff24e8ef73",
       "lemma_names": [
         "rpow_add_le_of_le_one",
-        "add_rpow_lt_of_one_lt"
+        "add_rpow_lt_of_one_lt",
+        "lse_duality_gap",
+        "finKL_eq_zero_imp_eq"
       ],
-      "n_declarations": 7,
-      "n_lemmas": 2,
-      "n_theorems": 5,
+      "n_declarations": 10,
+      "n_lemmas": 4,
+      "n_theorems": 6,
       "theorem_id": "drug_resistance_barriers",
       "theorem_names": [
         "bliss_loewe_hill_phase_diag",
         "cross_resistance_collapse",
         "eigen_error_threshold",
         "broad_spectrum_lse_duality",
+        "broad_spectrum_lse_minimizer_unique",
         "therapeutic_window_hill_law"
       ],
       "vendored_files": [
@@ -644,23 +768,25 @@
     },
     "ensemble_diversity_barriers": {
       "file_sha256s": {
-        "Formal/Stats/EnsembleBlend.lean": "1d5ee9d73dd14232817ab427e1e7680ca82ab7dd0bcd22511bed90263e413f5f"
+        "Formal/Stats/EnsembleBlend.lean": "1e55561c98ab11bf6040ebd6582ea334bacbbe3506b87169e875c097337a66ac"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/EnsembleBlend.lean",
-      "lean_sha256": "1d5ee9d73dd14232817ab427e1e7680ca82ab7dd0bcd22511bed90263e413f5f",
+      "lean_sha256": "1e55561c98ab11bf6040ebd6582ea334bacbbe3506b87169e875c097337a66ac",
       "lemma_names": [],
-      "n_declarations": 5,
+      "n_declarations": 7,
       "n_lemmas": 0,
-      "n_theorems": 5,
+      "n_theorems": 7,
       "theorem_id": "ensemble_diversity_barriers",
       "theorem_names": [
         "krogh_vedelsby_id",
+        "krogh_vedelsby_le",
         "equicorr_var_floor",
         "weak_uncorr_improves",
         "prob_blend_beats_avg",
-        "neg_weight_var_blowup"
+        "neg_weight_var_blowup",
+        "equicorr_var_from_cov"
       ],
       "vendored_files": [
         "Formal/Stats/EnsembleBlend.lean"
@@ -668,19 +794,23 @@
     },
     "enzyme_bioavailability_barriers": {
       "file_sha256s": {
-        "Formal/Biophysics/EnzymeBioavail.lean": "d1491be70392b0379c492984a771ee0c99ca8af6857947c849ae53ecfaf9db1b"
+        "Formal/Biophysics/EnzymeBioavail.lean": "107ebc276790f2554779157bfa7ff8bcba88bd48f2f444baf6e0fcb2bbfae4d9"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Biophysics/EnzymeBioavail.lean",
-      "lean_sha256": "d1491be70392b0379c492984a771ee0c99ca8af6857947c849ae53ecfaf9db1b",
-      "lemma_names": [],
-      "n_declarations": 5,
-      "n_lemmas": 0,
-      "n_theorems": 5,
+      "lean_sha256": "107ebc276790f2554779157bfa7ff8bcba88bd48f2f444baf6e0fcb2bbfae4d9",
+      "lemma_names": [
+        "half_iff"
+      ],
+      "n_declarations": 8,
+      "n_lemmas": 1,
+      "n_theorems": 7,
       "theorem_id": "enzyme_bioavailability_barriers",
       "theorem_names": [
         "cheng_prusoff_comp",
+        "comp_ic50_strict_mono",
+        "uncomp_ic50_derive",
         "uncomp_ic50_shift",
         "comp_uncomp_cross",
         "oral_bioavail_cap",
@@ -692,12 +822,13 @@
     },
     "epistasis_fourier_barriers": {
       "file_sha256s": {
-        "Formal/Biophysics/Epistasis.lean": "790c8437f1a36a90b614476e256dbae73f1069c98b7cedaeb21384faabbcadba"
+        "Formal/Biophysics/Epistasis.lean": "250c764120e43db3c0d0e39c96c3f12ad3c6516d21e3a9fc62a00da8ed737d67",
+        "Formal/Biophysics/EpistasisPoelwijk.lean": "dd23abcb7fe4062b2088d1bb6de08f1224d844a8f2d9a24b33503d939279edbc"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Biophysics/Epistasis.lean",
-      "lean_sha256": "790c8437f1a36a90b614476e256dbae73f1069c98b7cedaeb21384faabbcadba",
+      "lean_sha256": "2f37126b06bf35743cc9782c9eb72494e11a5ac5dcc9ce33a83702cb0d63f34b",
       "lemma_names": [
         "spin_sq",
         "spin_not",
@@ -717,31 +848,41 @@
         "walsh_dual_sum",
         "walsh_inversion",
         "walsh_parseval",
-        "locusInfluence_spectral"
+        "locusInfluence_spectral",
+        "flip_apply_self",
+        "flip_apply_ne",
+        "flip_comm",
+        "inFace_flip",
+        "bool_eq_not_of_ne"
       ],
-      "n_declarations": 24,
-      "n_lemmas": 19,
-      "n_theorems": 5,
+      "n_declarations": 33,
+      "n_lemmas": 24,
+      "n_theorems": 9,
       "theorem_id": "epistasis_fourier_barriers",
       "theorem_names": [
         "walsh_parseval_additive_floor",
         "wt_vs_bg_epistasis_penalty",
         "spectral_dirichlet_epi_gap",
         "dirichlet_sign_epistasis_cert",
-        "multipeak_sign_epistasis"
+        "multipeak_sign_epistasis",
+        "two_peaks_in_face_force_rse",
+        "two_peaks_force_reciprocal_sign_epistasis",
+        "neutral_edges_counterexample",
+        "sandwich_extremal"
       ],
       "vendored_files": [
-        "Formal/Biophysics/Epistasis.lean"
+        "Formal/Biophysics/Epistasis.lean",
+        "Formal/Biophysics/EpistasisPoelwijk.lean"
       ]
     },
     "equilibrium_hopfield_barrier": {
       "file_sha256s": {
-        "Formal/Biophysics/HopfieldBarrier.lean": "cdd9967774d5b9e26b60b1e0c49fe90fd03651609c0a1800ddf1461a3d880659"
+        "Formal/Biophysics/HopfieldBarrier.lean": "d9c3c65ce15b75686128087d4d86a238d0ab7519147031ea90c20c658ca14882"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Biophysics/HopfieldBarrier.lean",
-      "lean_sha256": "cdd9967774d5b9e26b60b1e0c49fe90fd03651609c0a1800ddf1461a3d880659",
+      "lean_sha256": "d9c3c65ce15b75686128087d4d86a238d0ab7519147031ea90c20c658ca14882",
       "lemma_names": [
         "polyNum_hasDerivAt",
         "x_mul_polyDeriv",
@@ -770,7 +911,7 @@
         "multi_occupancy_separation",
         "separation_ceiling_eq_tanh",
         "multi_hopfield_attained",
-        "therapeutic_window_valency"
+        "occupancy_threshold_valency"
       ],
       "vendored_files": [
         "Formal/Biophysics/HopfieldBarrier.lean"
@@ -778,25 +919,26 @@
     },
     "feynman_kac_smc_barriers": {
       "file_sha256s": {
-        "Formal/Physics/FeynmanKacSMC.lean": "17fbbf3495f67ed9eb6c735e23e769d6c957c74006d3a6af4dcbfcb6100181de"
+        "Formal/Physics/FeynmanKacSMC.lean": "8d88ec0f6b0e2bebfaaa8312efaaefa94868bc63f59e8ed70d371e4558f1a800"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Physics/FeynmanKacSMC.lean",
-      "lean_sha256": "17fbbf3495f67ed9eb6c735e23e769d6c957c74006d3a6af4dcbfcb6100181de",
+      "lean_sha256": "8d88ec0f6b0e2bebfaaa8312efaaefa94868bc63f59e8ed70d371e4558f1a800",
       "lemma_names": [
         "iid_sampleAvg_mean_var"
       ],
-      "n_declarations": 9,
+      "n_declarations": 10,
       "n_lemmas": 1,
-      "n_theorems": 8,
+      "n_theorems": 9,
       "theorem_id": "feynman_kac_smc_barriers",
       "theorem_names": [
         "fk_telescoping_normalizer",
         "empirical_ess_bounds",
-        "sis_exponential_ess_collapse",
-        "chatterjee_diaconis_kl_barrier",
-        "smc_annealing_bridge_collapse",
+        "product_law_chi2_tensorization",
+        "finite_sample_is_l1_lower_bound",
+        "tempering_renyi2_variance_bound",
+        "inverse_variance_schedule_unique_optimum",
         "multinomial_resampling_variance",
         "rao_blackwell_variance_drop",
         "is_normalizer_variance_identity"
@@ -807,23 +949,28 @@
     },
     "flow_matching_straightness": {
       "file_sha256s": {
-        "Formal/Physics/FlowMatching.lean": "4b80730922e141cd0a14b8ea5cc3c394e29658e10229c2b2fdf825c2cb53c3be"
+        "Formal/Physics/FlowMatching.lean": "d1fd62316509cb47f179642fd9e64791490219463f57124fb8d1ae61bdfc667c"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Physics/FlowMatching.lean",
-      "lean_sha256": "4b80730922e141cd0a14b8ea5cc3c394e29658e10229c2b2fdf825c2cb53c3be",
+      "lean_sha256": "d1fd62316509cb47f179642fd9e64791490219463f57124fb8d1ae61bdfc667c",
       "lemma_names": [],
-      "n_declarations": 5,
+      "n_declarations": 10,
       "n_lemmas": 0,
-      "n_theorems": 5,
+      "n_theorems": 10,
       "theorem_id": "flow_matching_straightness",
       "theorem_names": [
-        "benamou_brenier_action",
-        "rectified_flow_drop",
-        "euler_straight_exact",
-        "ot_monotone_coupling",
-        "cfm_fm_obj_equiv"
+        "kinetic_energy_floor",
+        "kinetic_energy_floor_eq_iff",
+        "conditional_mean_energy_decomposition",
+        "mean_velocity_error_le",
+        "two_point_crossing_penalty",
+        "conditional_loss_decomposition",
+        "conditional_mean_energy_eq_iff",
+        "conditional_mean_convex_cost_le",
+        "monotone_coupling_optimal",
+        "conditional_loss_minimizer_unique"
       ],
       "vendored_files": [
         "Formal/Physics/FlowMatching.lean"
@@ -831,23 +978,24 @@
     },
     "generator_selector_barriers": {
       "file_sha256s": {
-        "Formal/Stats/GenSelect.lean": "5789a560808e24ce58770b4969ccd361f5bb58d76051828bc568fc4435cd8b15"
+        "Formal/Stats/GenSelect.lean": "e706563fffeb98b95bce1ed79e4da2a5d0dee43e2d25a10bcf0bfc214a98fc21"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/GenSelect.lean",
-      "lean_sha256": "5789a560808e24ce58770b4969ccd361f5bb58d76051828bc568fc4435cd8b15",
+      "lean_sha256": "e706563fffeb98b95bce1ed79e4da2a5d0dee43e2d25a10bcf0bfc214a98fc21",
       "lemma_names": [],
-      "n_declarations": 5,
+      "n_declarations": 6,
       "n_lemmas": 0,
-      "n_theorems": 5,
+      "n_theorems": 6,
       "theorem_id": "generator_selector_barriers",
       "theorem_names": [
         "gen_select_regret_decomp",
         "best_of_k_hit_sample_wall",
         "oracle_diminishing_returns",
         "capture_fraction_bounds",
-        "scorer_noise_regret_bound"
+        "scorer_noise_regret_bound",
+        "best_of_k_nat_threshold"
       ],
       "vendored_files": [
         "Formal/Stats/GenSelect.lean"
@@ -855,21 +1003,25 @@
     },
     "glycan_shield_barriers": {
       "file_sha256s": {
-        "Formal/Biophysics/GlycanShield.lean": "2e3f9d9523f7fb775ae27be522826fd638e07dec936e53337d45c59404bb13fb"
+        "Formal/Biophysics/GlycanShield.lean": "98fc7efbbe5639cebc8d513d1dd693e8a39d7e5b8bbc15ae82002296260fe135"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Biophysics/GlycanShield.lean",
-      "lean_sha256": "2e3f9d9523f7fb775ae27be522826fd638e07dec936e53337d45c59404bb13fb",
+      "lean_sha256": "98fc7efbbe5639cebc8d513d1dd693e8a39d7e5b8bbc15ae82002296260fe135",
       "lemma_names": [],
-      "n_declarations": 5,
+      "n_declarations": 9,
       "n_lemmas": 0,
-      "n_theorems": 5,
+      "n_theorems": 9,
       "theorem_id": "glycan_shield_barriers",
       "theorem_names": [
+        "probe_center_locus",
         "probe_radius_area",
+        "capSolidAngle_eq",
         "glycan_cone_solid",
-        "multi_glycan_floor",
+        "cap_union_bound",
+        "cap_union_exact_of_disjoint",
+        "glycan_shield_floor",
         "steric_probe_wall",
         "solv_bsa_monotone"
       ],
@@ -879,23 +1031,27 @@
     },
     "hessian_quantization_barriers": {
       "file_sha256s": {
-        "Formal/Stats/HessianQuant.lean": "4f0c50fad809992a46b71af1175e477e1d4a103522d5f1377b4456b78a75fd0c"
+        "Formal/Stats/HessianQuant.lean": "3f151011dcdd81457f5aad9890b827bcd0bdba5319666fa97fb3fcbb5c21cffb"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/HessianQuant.lean",
-      "lean_sha256": "4f0c50fad809992a46b71af1175e477e1d4a103522d5f1377b4456b78a75fd0c",
+      "lean_sha256": "3f151011dcdd81457f5aad9890b827bcd0bdba5319666fa97fb3fcbb5c21cffb",
       "lemma_names": [],
-      "n_declarations": 5,
+      "n_declarations": 9,
       "n_lemmas": 0,
-      "n_theorems": 5,
+      "n_theorems": 9,
       "theorem_id": "hessian_quantization_barriers",
       "theorem_names": [
         "diag_hess_quant_ceil",
-        "gptq_schur_compensate",
-        "bit_alloc_waterfill",
-        "outlier_range_blowup",
-        "group_quant_var_drop"
+        "two_variable_compensation",
+        "amgm_sum_floor",
+        "bitOpt_eq_amgm",
+        "bit_alloc_lower_bound",
+        "bit_alloc_attained",
+        "bit_alloc_unique",
+        "outlier_step_inflation",
+        "group_bound_drop"
       ],
       "vendored_files": [
         "Formal/Stats/HessianQuant.lean"
@@ -903,23 +1059,37 @@
     },
     "info_thermo_barriers": {
       "file_sha256s": {
-        "Formal/Physics/InfoThermo.lean": "91074b2d2e9a515a189f399a6aa17ed475446b4d4a92d14cb88510d2965eeb3f"
+        "Formal/Physics/InfoThermo.lean": "56a9917e1feebe410ec537178cc3e5a07e7fc09d873048d795c9b3d7dec90833"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Physics/InfoThermo.lean",
-      "lean_sha256": "91074b2d2e9a515a189f399a6aa17ed475446b4d4a92d14cb88510d2965eeb3f",
+      "lean_sha256": "56a9917e1feebe410ec537178cc3e5a07e7fc09d873048d795c9b3d7dec90833",
       "lemma_names": [],
-      "n_declarations": 5,
+      "n_declarations": 19,
       "n_lemmas": 0,
-      "n_theorems": 5,
+      "n_theorems": 19,
       "theorem_id": "info_thermo_barriers",
       "theorem_names": [
-        "landauer_erasure_lb",
         "carnot_clausius_cap",
         "curzon_ahlborn_maxp",
-        "sagawa_ueda_work_cap",
-        "maxwell_demon_cycle"
+        "partition_pos",
+        "gibbs_pos",
+        "gibbs_sum",
+        "kT_mul_log_gibbs",
+        "gibbs_neg_kT_log",
+        "finKL_eq_sum_log_sub",
+        "landauer_protocol_work",
+        "landauer_bit_protocol",
+        "feedbackWork_eq_log",
+        "le_margX",
+        "le_margY",
+        "mutualInfo_eq",
+        "sum_log_gibbs_le",
+        "feedback_work_le",
+        "feedback_work_le_mutualInfo",
+        "feedback_work_eq_mutualInfo_matched",
+        "feedback_work_eq_mutualInfo_positive"
       ],
       "vendored_files": [
         "Formal/Physics/InfoThermo.lean"
@@ -927,56 +1097,83 @@
     },
     "jarzynski_fep_barriers": {
       "file_sha256s": {
-        "Formal/Physics/JarzynskiBounds.lean": "bbb2a5998f461ed1be374bc12f4cfe790d8a2359fd15f83c4863c0e72cf86db7"
+        "Formal/Physics/JarzynskiBounds.lean": "30e6aa7dee6d4936cb54823ab93c20f4460c1d94b61348a8a7d745473527d465",
+        "Formal/Physics/JarzynskiEquality.lean": "1cec446f8ef463b78c039bf7532539d028ef58924b50c1755897a03839dfff3d"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Physics/JarzynskiBounds.lean",
-      "lean_sha256": "bbb2a5998f461ed1be374bc12f4cfe790d8a2359fd15f83c4863c0e72cf86db7",
+      "lean_sha256": "cede139bcb98b67429bbe7165578266a8a8c8f94ee09cea4930d43409939d5f4",
       "lemma_names": [
         "partFn_pos",
         "boltzPMF_pos",
         "boltzPMF_sum",
-        "boltz_ratio"
+        "boltz_ratio",
+        "sum_path_succ",
+        "pathProb_snoc",
+        "pathWork_snoc",
+        "pathProb_nonneg",
+        "inv_unnorm"
       ],
-      "n_declarations": 13,
-      "n_lemmas": 4,
-      "n_theorems": 9,
+      "n_declarations": 25,
+      "n_lemmas": 9,
+      "n_theorems": 16,
       "theorem_id": "jarzynski_fep_barriers",
       "theorem_names": [
         "zwanzig_fep_identity",
-        "crooks_bridge_identity",
+        "boltzmann_ratio_bridge_identity",
         "bar_root_unique",
         "bar_bridge_optimal",
-        "bar_overlap_dominates_fep",
+        "bar_overlap_chi2_sandwich",
+        "bar_equal_budget_counterexample",
         "jarzynski_bias_nonneg",
         "jarzynski_bias_one_sample",
         "jarzynski_bias_monotone",
-        "alchemical_ti_and_staging"
+        "alchemical_ti_and_staging",
+        "pathProb_sum_eq_one",
+        "weighted_marginal",
+        "jarzynski_equality_markov_protocol",
+        "jarzynski_equality_free_energy",
+        "second_law_markov_protocol",
+        "jarzynski_estimator_bias_nonneg"
       ],
       "vendored_files": [
-        "Formal/Physics/JarzynskiBounds.lean"
+        "Formal/Physics/JarzynskiBounds.lean",
+        "Formal/Physics/JarzynskiEquality.lean"
       ]
     },
     "kabsch_chiral_rigidity": {
       "file_sha256s": {
-        "Formal/Geometry/KabschRigid.lean": "63dcd0520127202555b1edff2f3fecf0ee58a00397bc8dbdc15f2bc8d880a083"
+        "Formal/Geometry/KabschRigid.lean": "fb06e685b22b3135d6b47781e34e3b8c2617013de62342e1b59fcd76e24651be"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Geometry/KabschRigid.lean",
-      "lean_sha256": "63dcd0520127202555b1edff2f3fecf0ee58a00397bc8dbdc15f2bc8d880a083",
-      "lemma_names": [],
-      "n_declarations": 5,
-      "n_lemmas": 0,
-      "n_theorems": 5,
+      "lean_sha256": "fb06e685b22b3135d6b47781e34e3b8c2617013de62342e1b59fcd76e24651be",
+      "lemma_names": [
+        "Dz_mul_self",
+        "Dz_transpose",
+        "Dz_det",
+        "trace_Sig_mul",
+        "trace_Sig",
+        "trace_Dz_Sig",
+        "orth_comm",
+        "sum_dot_eq_trace"
+      ],
+      "n_declarations": 17,
+      "n_lemmas": 8,
+      "n_theorems": 9,
       "theorem_id": "kabsch_chiral_rigidity",
       "theorem_names": [
         "kabsch_trace_equiv",
         "ortho_diag_trace_cap",
-        "so3_chiral_4sigma_gap",
+        "so3_chiral_trace_cap",
+        "ortho_diag_trace_attained",
+        "so3_chiral_trace_cap_attained",
         "rigid_perturb_rmsd_lip",
-        "centroid_opt_decomp"
+        "centroid_opt_decomp",
+        "kabsch_so3_o3_trace_gap",
+        "kabsch_so3_o3_sqerr_gap"
       ],
       "vendored_files": [
         "Formal/Geometry/KabschRigid.lean"
@@ -984,23 +1181,27 @@
     },
     "kalman_fusion_barriers": {
       "file_sha256s": {
-        "Formal/Stats/KalmanFusion.lean": "faf57111f30f36ee6bb218d9b3d0d3f951f8903a0509ffcf82e4f1847a50d386"
+        "Formal/Stats/KalmanFusion.lean": "b9e414480acaed07c5b9ef5f947920a922ec6a7238048d4c2b4a34b857d0f431"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/KalmanFusion.lean",
-      "lean_sha256": "faf57111f30f36ee6bb218d9b3d0d3f951f8903a0509ffcf82e4f1847a50d386",
+      "lean_sha256": "b9e414480acaed07c5b9ef5f947920a922ec6a7238048d4c2b4a34b857d0f431",
       "lemma_names": [],
-      "n_declarations": 5,
+      "n_declarations": 9,
       "n_lemmas": 0,
-      "n_theorems": 5,
+      "n_theorems": 9,
       "theorem_id": "kalman_fusion_barriers",
       "theorem_names": [
         "kalman_gain_opt_var",
         "dare_steady_state_exact",
         "info_form_sensor_fusion",
         "delayed_meas_inflation",
-        "nis_mahalanobis_gate"
+        "kalman_update_nis_identity",
+        "kalman_gain_unique_and_precision",
+        "dare_unique_stabilising_convergent",
+        "sequential_update_equals_information_form",
+        "nis_strictly_decreasing_in_R"
       ],
       "vendored_files": [
         "Formal/Stats/KalmanFusion.lean"
@@ -1008,19 +1209,19 @@
     },
     "kinetic_proofreading_barriers": {
       "file_sha256s": {
-        "Formal/Biophysics/KineticProofreading.lean": "e7ceff19a67d021ac0c4bab71b6fa29838de215f24d3b7456d949484ed64987f"
+        "Formal/Biophysics/KineticProofreading.lean": "7950ca073e4f6d98300b913315dd9c61b80c543fd5b5fa15b1fd674b622c0c50"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Biophysics/KineticProofreading.lean",
-      "lean_sha256": "e7ceff19a67d021ac0c4bab71b6fa29838de215f24d3b7456d949484ed64987f",
+      "lean_sha256": "7950ca073e4f6d98300b913315dd9c61b80c543fd5b5fa15b1fd674b622c0c50",
       "lemma_names": [
         "cascadeYield_le_one",
         "log_stage_denom_strict_tangent"
       ],
-      "n_declarations": 12,
+      "n_declarations": 15,
       "n_lemmas": 2,
-      "n_theorems": 10,
+      "n_theorems": 13,
       "theorem_id": "kinetic_proofreading_barriers",
       "theorem_names": [
         "kpr1_steady_state",
@@ -1032,7 +1233,10 @@
         "kpr_cascade_pareto_frontier",
         "kpr_yield_waste_bounds",
         "kpr_universal_yield_error_law",
-        "kpr_pareto_tendsto_universal"
+        "kpr_pareto_tendsto_universal",
+        "stage_error_ratio",
+        "stageCommit_surjective",
+        "cascade_error_derivation"
       ],
       "vendored_files": [
         "Formal/Biophysics/KineticProofreading.lean"
@@ -1040,23 +1244,31 @@
     },
     "leaderboard_overfit_barriers": {
       "file_sha256s": {
-        "Formal/Stats/LeaderboardFit.lean": "20ecd66efe9574e07ce42d1d402ff3d832e75edf8dcd1727af5fe8498588d971"
+        "Formal/Stats/LeaderboardFit.lean": "6e689179477a64125e14db82ad11734f25f16af6bc9e8702c04bf3a900bb8fd4"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/LeaderboardFit.lean",
-      "lean_sha256": "20ecd66efe9574e07ce42d1d402ff3d832e75edf8dcd1727af5fe8498588d971",
-      "lemma_names": [],
-      "n_declarations": 5,
-      "n_lemmas": 0,
-      "n_theorems": 5,
+      "lean_sha256": "6e689179477a64125e14db82ad11734f25f16af6bc9e8702c04bf3a900bb8fd4",
+      "lemma_names": [
+        "exp_max_le",
+        "sum_exp_max_le"
+      ],
+      "n_declarations": 12,
+      "n_lemmas": 2,
+      "n_theorems": 10,
       "theorem_id": "leaderboard_overfit_barriers",
       "theorem_names": [
         "cv_pub_inv_var_opt",
         "public_private_shakeup",
-        "adaptive_probe_ceil",
+        "probe_ceiling_threshold_iff",
         "oof_leakage_bias_lb",
-        "ladder_step_budget"
+        "ladder_update_count_le",
+        "cv_pub_unique_min",
+        "shakeup_floor_attained",
+        "max_subgaussian_expectation",
+        "max_subgaussian_tail",
+        "selection_bias_lt"
       ],
       "vendored_files": [
         "Formal/Stats/LeaderboardFit.lean"
@@ -1064,23 +1276,28 @@
     },
     "loop_entropy_thermostability": {
       "file_sha256s": {
-        "Formal/Biophysics/LoopEntropy.lean": "60c93666e7066ba3a2095604848afdcca9c5c0e70c0b2e5ea3111af61fd8ab1e"
+        "Formal/Biophysics/LoopEntropy.lean": "ea63455f231eea5ac3f46c251fb2a5ceee0e7c808c7f1a276b8a5f775f07b274"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Biophysics/LoopEntropy.lean",
-      "lean_sha256": "60c93666e7066ba3a2095604848afdcca9c5c0e70c0b2e5ea3111af61fd8ab1e",
+      "lean_sha256": "ea63455f231eea5ac3f46c251fb2a5ceee0e7c808c7f1a276b8a5f775f07b274",
       "lemma_names": [],
-      "n_declarations": 5,
+      "n_declarations": 10,
       "n_lemmas": 0,
-      "n_theorems": 5,
+      "n_theorems": 10,
       "theorem_id": "loop_entropy_thermostability",
       "theorem_names": [
         "jacobson_loop_mono",
-        "cyclize_ddg_gain",
+        "cyclize_ddg_cost",
         "gibbs_helm_max_temp",
-        "cold_denat_concavity",
-        "tm_linear_shift"
+        "gibbs_helm_hasDerivAt",
+        "gibbs_helm_second_deriv",
+        "gibbs_helm_at_Tm",
+        "gibbs_helm_monotone_pieces",
+        "cold_denaturation",
+        "tm_linear_shift",
+        "tm_entropic_shift"
       ],
       "vendored_files": [
         "Formal/Biophysics/LoopEntropy.lean"
@@ -1088,47 +1305,88 @@
     },
     "markov_mixing_barriers": {
       "file_sha256s": {
-        "Formal/Stats/MarkovMixing.lean": "abc26a02617d891b23b60102c0e3fad61f420c6984502ffd5649418cbc0dd7fb"
+        "Formal/Stats/MarkovCheeger.lean": "a90c99dd29e22ae52fa4b19e015d5e83dfd200d411172c2bbd0be17cbcf521d5",
+        "Formal/Stats/MarkovMixing.lean": "03008e0bace8dd433e824bb3decce982be28d3fbc3ae1d43d1224f33d95ac75b"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/MarkovMixing.lean",
-      "lean_sha256": "abc26a02617d891b23b60102c0e3fad61f420c6984502ffd5649418cbc0dd7fb",
-      "lemma_names": [],
-      "n_declarations": 5,
-      "n_lemmas": 0,
-      "n_theorems": 5,
+      "lean_sha256": "89a9c4b5159d8c37f5d8faa90c327a59eec079daa9fb18f04d6e2e6313752a30",
+      "lemma_names": [
+        "ip_comm",
+        "ip_nonneg",
+        "dirichlet_nonneg",
+        "stationary",
+        "P_const",
+        "mean_step",
+        "ip_step",
+        "mean_dev",
+        "dev_step",
+        "pow_rev",
+        "sum_A",
+        "sum_B",
+        "sum_C",
+        "gapVar_nonneg",
+        "edgeW_nonneg",
+        "edgeW_symm",
+        "deg_edgeW",
+        "energy_edgeW",
+        "dnorm_edgeW",
+        "orth_edgeW",
+        "vol_edgeW",
+        "exists_half_set"
+      ],
+      "n_declarations": 40,
+      "n_lemmas": 22,
+      "n_theorems": 18,
       "theorem_id": "markov_mixing_barriers",
       "theorem_names": [
-        "l2_spectral_contract",
+        "l2_step_contraction",
+        "var_step",
+        "l2_contraction_pow",
         "tv_l2_cauchy_schwarz",
+        "tv_bound_pow",
         "mixing_time_ceiling",
-        "two_state_lazy_gap",
-        "cheeger_relax_bound"
+        "tv_mixing_time",
+        "dirichlet_eq",
+        "neg_ip_le",
+        "lazy_ip_nonneg",
+        "gapVar_le_dirichlet",
+        "lazy_spectral_bound",
+        "lazy_tv_mixing_time",
+        "two_state_eigen",
+        "two_state_gap",
+        "gapVar_eq_lambda2",
+        "chain_cheeger",
+        "chain_relaxation_sandwich"
       ],
       "vendored_files": [
-        "Formal/Stats/MarkovMixing.lean"
+        "Formal/Stats/MarkovMixing.lean",
+        "Formal/Stats/MarkovCheeger.lean"
       ]
     },
     "minimax_indistinguishability": {
       "file_sha256s": {
-        "Formal/Stats/FanoLeCam.lean": "826d64e59b5827f909a4756db1f8ac76c2661e295df56351db27930652a33b6b"
+        "Formal/Stats/FanoLeCam.lean": "d40d2f7f91e5fc90cc6120ce61dae814a1709d132a45a1562257324fac1b545f"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/FanoLeCam.lean",
-      "lean_sha256": "826d64e59b5827f909a4756db1f8ac76c2661e295df56351db27930652a33b6b",
+      "lean_sha256": "d40d2f7f91e5fc90cc6120ce61dae814a1709d132a45a1562257324fac1b545f",
       "lemma_names": [],
-      "n_declarations": 5,
+      "n_declarations": 8,
       "n_lemmas": 0,
-      "n_theorems": 5,
+      "n_theorems": 8,
       "theorem_id": "minimax_indistinguishability",
       "theorem_names": [
         "lecam_two_point_lb",
         "lecam_pinsker_kl",
-        "fano_sym_error_lb",
-        "assouad_hypercube_lb",
-        "kl_tensor_sample_wall"
+        "binKL_ge_mul_log_sub_log_two",
+        "fano_inequality",
+        "flipAt_involutive",
+        "assouad_hypercube",
+        "lecam_iid_pinsker",
+        "kl_sample_wall"
       ],
       "vendored_files": [
         "Formal/Stats/FanoLeCam.lean"
@@ -1136,22 +1394,26 @@
     },
     "msa_covariation_barriers": {
       "file_sha256s": {
-        "Formal/Stats/MSACovariation.lean": "40c26bedae6043b6ee57153a323c7a507cb2c4b907e6e880f914b7658d636ff2"
+        "Formal/Stats/MSACovariation.lean": "9c1a23c6b9cc5747a9e310099c46fec563690217ce1ced933a7945921fcdb973"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/MSACovariation.lean",
-      "lean_sha256": "40c26bedae6043b6ee57153a323c7a507cb2c4b907e6e880f914b7658d636ff2",
+      "lean_sha256": "9c1a23c6b9cc5747a9e310099c46fec563690217ce1ced933a7945921fcdb973",
       "lemma_names": [],
-      "n_declarations": 5,
+      "n_declarations": 9,
       "n_lemmas": 0,
-      "n_theorems": 5,
+      "n_theorems": 9,
       "theorem_id": "msa_covariation_barriers",
       "theorem_names": [
-        "neff_cluster_bounds",
+        "partialCov_formula",
+        "partialCov_chain",
         "markov_partial_zero",
+        "markov_corr_factor",
+        "chain_cov12",
+        "neff_cluster_bounds",
         "schur_precision_id",
-        "corr_variance_floor",
+        "asym_corr_variance_props",
         "transitive_ppv_drop"
       ],
       "vendored_files": [
@@ -1160,12 +1422,12 @@
     },
     "multifidelity_surrogate_barriers": {
       "file_sha256s": {
-        "Formal/Stats/MultiFidelity.lean": "0d622b9b7c6426952e22a049a78d375085fb779184da5cfab1b22f7696d64cd1"
+        "Formal/Stats/MultiFidelity.lean": "b805f9c19f3de969dcc95a7368c62f5c5a30cfda0c06e576020f6ca74ad4068c"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/MultiFidelity.lean",
-      "lean_sha256": "0d622b9b7c6426952e22a049a78d375085fb779184da5cfab1b22f7696d64cd1",
+      "lean_sha256": "b805f9c19f3de969dcc95a7368c62f5c5a30cfda0c06e576020f6ca74ad4068c",
       "lemma_names": [
         "cascadePass_pos",
         "cascadeCost_append",
@@ -1173,15 +1435,18 @@
         "cascadeCost_pull_front",
         "finset_prod_le_prod_nn"
       ],
-      "n_declarations": 10,
+      "n_declarations": 13,
       "n_lemmas": 5,
-      "n_theorems": 5,
+      "n_theorems": 8,
       "theorem_id": "multifidelity_surrogate_barriers",
       "theorem_names": [
-        "smith_cascade_optimality",
+        "mitten_cascade_ordering",
         "multifidelity_cv_threshold",
+        "multifidelity_cv_constrained",
         "right_censoring_distortion",
-        "bayesian_voi_stopping",
+        "scarf_lo_expected_improvement_bound",
+        "gaussian_preposterior_variance",
+        "scarf_bound_attained",
         "cascade_yield_compounding"
       ],
       "vendored_files": [
@@ -1190,23 +1455,36 @@
     },
     "noise_scaling_barriers": {
       "file_sha256s": {
-        "Formal/Stats/NoiseScaling.lean": "da262729754cfc34f4953348cd2396c5aa25a828a8f9b1e7a1c790079f716528"
+        "Formal/Stats/NoiseScaling.lean": "373a7b5eb552585cde37e899cb57b8da0d0fbfd33a56f94d9bfe2171cf780d06"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/NoiseScaling.lean",
-      "lean_sha256": "da262729754cfc34f4953348cd2396c5aa25a828a8f9b1e7a1c790079f716528",
-      "lemma_names": [],
-      "n_declarations": 5,
-      "n_lemmas": 0,
-      "n_theorems": 5,
+      "lean_sha256": "373a7b5eb552585cde37e899cb57b8da0d0fbfd33a56f94d9bfe2171cf780d06",
+      "lemma_names": [
+        "expect_sum",
+        "expect_quad"
+      ],
+      "n_declarations": 17,
+      "n_lemmas": 2,
+      "n_theorems": 15,
       "theorem_id": "noise_scaling_barriers",
       "theorem_names": [
         "three_axis_err_floor",
         "ridge_df_monotone",
-        "mallows_cp_identity",
         "chinchilla_amgm_opt",
-        "noise_overfit_regime"
+        "chinchilla_amgm_attained",
+        "noise_overfit_regime",
+        "smoother_risk",
+        "smoother_rss",
+        "mallows_cp_unbiased",
+        "mallows_cp_projection",
+        "ridge_coord_risk_closed",
+        "ridge_coord_lt_ols_iff",
+        "ridge_beats_ols",
+        "ridge_coord_not_lt_ols",
+        "ridge_variance_bias_monotone",
+        "ridge_insample_risk"
       ],
       "vendored_files": [
         "Formal/Stats/NoiseScaling.lean"
@@ -1214,36 +1492,73 @@
     },
     "noisy_bisect_barriers": {
       "file_sha256s": {
-        "Formal/Stats/NoisyBisect.lean": "642e70da583bb6957599733c5fd84230f49e95c4ab80e5c942ea56affa5c0493"
+        "Formal/Stats/NoisyBisect.lean": "efa0b585804ee19162009270f21e335cb4d710265f79ffaeaa1696c2805b548c",
+        "Formal/Stats/WaldSequential.lean": "9dc490feaba0b4acc142fd62877ef97d674c9aab2436be61a18b4c34bfd386da"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/NoisyBisect.lean",
-      "lean_sha256": "642e70da583bb6957599733c5fd84230f49e95c4ab80e5c942ea56affa5c0493",
-      "lemma_names": [],
-      "n_declarations": 5,
-      "n_lemmas": 0,
-      "n_theorems": 5,
+      "lean_sha256": "56b82b7e0ac8fda47d047155f7731923dbb3e7e175f183c46bec7a22f471b79b",
+      "lemma_names": [
+        "seqE_const",
+        "seqE_sub_smul",
+        "sum_eq_zero_iff_pos",
+        "inv_step",
+        "log_sum_ineq'",
+        "part_split",
+        "chain_step"
+      ],
+      "n_declarations": 39,
+      "n_lemmas": 7,
+      "n_theorems": 32,
       "theorem_id": "noisy_bisect_barriers",
       "theorem_names": [
-        "bisect_query_lower",
+        "Strategy",
+        "exists_bisect_strategy",
+        "bisect_query_tight",
+        "E_mono",
+        "E_const",
+        "E_add",
+        "E_sub",
+        "E_mul_const",
+        "union_bound",
         "noisy_bisect_union",
+        "exposure_bonferroni",
+        "iterE_peel",
+        "iterE_mono",
+        "iterE_const",
+        "iterE_mul_const",
+        "iterE_sum",
+        "iterE_second_moment",
+        "wealth_nonneg",
+        "iterE_wealth",
+        "wealth_markov",
+        "log_wealth_const",
         "log_wealth_quad_lb",
-        "eprocess_sample_lb",
-        "exposure_bonferroni"
+        "log_wealth_ge_proxy",
+        "E_growthProxy",
+        "expected_log_wealth_ge",
+        "sample_size_expected_log",
+        "power_chebyshev",
+        "wald_identity",
+        "seqE_tree",
+        "sprt_asn_lower_bound",
+        "binKL_floor",
+        "sprt_asn_lower_bound_error_form"
       ],
       "vendored_files": [
-        "Formal/Stats/NoisyBisect.lean"
+        "Formal/Stats/NoisyBisect.lean",
+        "Formal/Stats/WaldSequential.lean"
       ]
     },
     "nonequilibrium_nonlinear_response": {
       "file_sha256s": {
-        "Formal/Biophysics/NonequilibriumResponse.lean": "4c1f7206dcb44df774a688b4a9989f3534043bf0a960170ffee647e66c035078"
+        "Formal/Biophysics/NonequilibriumResponse.lean": "1cf4597a25f4ba8b6ef22b82c4bec9f04f57769d8133a67a924884ce4316ad2f"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Biophysics/NonequilibriumResponse.lean",
-      "lean_sha256": "4c1f7206dcb44df774a688b4a9989f3534043bf0a960170ffee647e66c035078",
+      "lean_sha256": "1cf4597a25f4ba8b6ef22b82c4bec9f04f57769d8133a67a924884ce4316ad2f",
       "lemma_names": [
         "core_nonlinear_odds_ratio",
         "diff_le_of_sq_odds",
@@ -1265,7 +1580,7 @@
         "nonlinear_tighter_than_linear",
         "nonlinear_occupancy_shift",
         "nonlinear_bounds_attained",
-        "infinitesimal_ogh_bound",
+        "infinitesimal_rank1_bound",
         "multi_edge_composition",
         "min_affinity_for_switch",
         "ring_steady_state",
@@ -1278,36 +1593,42 @@
     },
     "online_elond_barriers": {
       "file_sha256s": {
-        "Formal/Stats/OnlineELOND.lean": "809b034ecca4f0e9794e10efc9b745ace1824bd6fbfcf42808c1566629632f48"
+        "Formal/Stats/ComputeScaling.lean": "cf7cbcf4664d77bdb4aa3dff7eb2e169c64e825c00874df7500ab4654cfb51b0",
+        "Formal/Stats/OnlineELOND.lean": "8f3f83a55196fcecf59a0128784044974816d13d94f5e5d1d6d71780e694f329"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/OnlineELOND.lean",
-      "lean_sha256": "809b034ecca4f0e9794e10efc9b745ace1824bd6fbfcf42808c1566629632f48",
+      "lean_sha256": "4a7560553a55e5979c5226671d1cd39c889a69bb487f6b30402b5e571da70010",
       "lemma_names": [],
-      "n_declarations": 5,
+      "n_declarations": 9,
       "n_lemmas": 0,
-      "n_theorems": 5,
+      "n_theorems": 9,
       "theorem_id": "online_elond_barriers",
       "theorem_names": [
         "elond_online_fdr_control",
         "elond_dominates_bonferroni",
         "amdahl_speedup_ceiling",
         "roofline_latency_floor",
-        "successive_halving_budget"
+        "successive_halving_budget",
+        "amdahl_speedup_le_factor",
+        "roofline_throughput_bound",
+        "successive_halving_budget_eta",
+        "successive_halving_budget_tight"
       ],
       "vendored_files": [
-        "Formal/Stats/OnlineELOND.lean"
+        "Formal/Stats/OnlineELOND.lean",
+        "Formal/Stats/ComputeScaling.lean"
       ]
     },
     "pareto_procrustes_geometry": {
       "file_sha256s": {
-        "Formal/Geometry/ParetoRMSD.lean": "83f09f18b620fb8f100f8e641ec72ede27351b90ebe27b008bcf4838ebccc636"
+        "Formal/Geometry/ParetoRMSD.lean": "95463979a82e9adbc0f1ae00e9449c1fd8dd21135056fe8106bfc0797a239796"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Geometry/ParetoRMSD.lean",
-      "lean_sha256": "83f09f18b620fb8f100f8e641ec72ede27351b90ebe27b008bcf4838ebccc636",
+      "lean_sha256": "95463979a82e9adbc0f1ae00e9449c1fd8dd21135056fe8106bfc0797a239796",
       "lemma_names": [
         "sum_nextX_sub",
         "rmsdSq_nonneg",
@@ -1335,23 +1656,24 @@
     },
     "pk_compartment_dosing": {
       "file_sha256s": {
-        "Formal/Biophysics/PKCompartment.lean": "d0b62ca9cc824424463074b031327abbd54966bacc7ca1c9318da865b7c287f4"
+        "Formal/Biophysics/PKCompartment.lean": "bad04dc7dd2454daef1ac56eba51a54b26fb5ea3a00014df47c133ba53e88321"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Biophysics/PKCompartment.lean",
-      "lean_sha256": "d0b62ca9cc824424463074b031327abbd54966bacc7ca1c9318da865b7c287f4",
+      "lean_sha256": "bad04dc7dd2454daef1ac56eba51a54b26fb5ea3a00014df47c133ba53e88321",
       "lemma_names": [],
-      "n_declarations": 5,
+      "n_declarations": 6,
       "n_lemmas": 0,
-      "n_theorems": 5,
+      "n_theorems": 6,
       "theorem_id": "pk_compartment_dosing",
       "theorem_names": [
-        "multidose_ss_exact",
-        "loading_dose_ss",
-        "therapeutic_tau_wall",
-        "half_life_attainment",
-        "clearance_auc_invar"
+        "bolus_accumulation",
+        "loading_dose_steady_state",
+        "therapeutic_interval_iff",
+        "therapeutic_dose_interval",
+        "half_life_accumulation",
+        "steady_state_auc_integral"
       ],
       "vendored_files": [
         "Formal/Biophysics/PKCompartment.lean"
@@ -1359,23 +1681,39 @@
     },
     "pocs_projection_barriers": {
       "file_sha256s": {
-        "Formal/Geometry/POCSProject.lean": "9a7c0d36167629017d6e0647acc8e4881eee4f7dc732917c167bc2e008f8a8f0"
+        "Formal/Geometry/POCSProject.lean": "af0c3d3632ba6751ce4d2eb5f2345ec2ed23e457af4f6273acc8386d7c3cfa18"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Geometry/POCSProject.lean",
-      "lean_sha256": "9a7c0d36167629017d6e0647acc8e4881eee4f7dc732917c167bc2e008f8a8f0",
+      "lean_sha256": "af0c3d3632ba6751ce4d2eb5f2345ec2ed23e457af4f6273acc8386d7c3cfa18",
       "lemma_names": [],
-      "n_declarations": 5,
+      "n_declarations": 21,
       "n_lemmas": 0,
-      "n_theorems": 5,
+      "n_theorems": 21,
       "theorem_id": "pocs_projection_barriers",
       "theorem_names": [
         "fejer_proj_contraction",
-        "friedrichs_alt_proj",
-        "infeasible_pocs_gap",
+        "fejer_of_nearest",
+        "geometric_decay_of_step",
+        "alt_proj_gap_antitone",
         "proj_nonexpansive",
-        "relaxed_pocs_rate"
+        "relaxed_pocs_rate",
+        "relaxed_coeff_eq_one_iff",
+        "altSeq_eq_pow",
+        "proj_inf_mul_left",
+        "proj_inf_mul_right",
+        "proj_mul_inf_left",
+        "proj_mul_inf_right",
+        "proj_idem",
+        "alt_mul_inf",
+        "inf_mul_alt",
+        "pow_mul_inf",
+        "altOp_pow_sub",
+        "altDiff_norm_lt",
+        "altRate_lt_one",
+        "alt_proj_geometric_rate",
+        "alt_proj_tendsto"
       ],
       "vendored_files": [
         "Formal/Geometry/POCSProject.lean"
@@ -1383,25 +1721,30 @@
     },
     "potts_gauge_barriers": {
       "file_sha256s": {
-        "Formal/Physics/PottsGauge.lean": "b93517cbb0a75b9d46808cd43ef8fc98f8a970ce104769d36e2de606c924e226"
+        "Formal/Physics/PottsGauge.lean": "cec04bf410262752bcb41543f9c4b071458c38f08c338746a09d3096f5260fa6"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Physics/PottsGauge.lean",
-      "lean_sha256": "b93517cbb0a75b9d46808cd43ef8fc98f8a970ce104769d36e2de606c924e226",
+      "lean_sha256": "cec04bf410262752bcb41543f9c4b071458c38f08c338746a09d3096f5260fa6",
       "lemma_names": [
-        "kl_nonneg_aux"
+        "kl_nonneg_aux",
+        "IsRootedTree"
       ],
-      "n_declarations": 6,
-      "n_lemmas": 1,
-      "n_theorems": 5,
+      "n_declarations": 11,
+      "n_lemmas": 2,
+      "n_theorems": 9,
       "theorem_id": "potts_gauge_barriers",
       "theorem_names": [
         "zero_sum_gauge_optimality",
         "gauge_invariant_boltzmann",
         "multi_info_indep_floor",
         "chow_liu_tree_optimality",
-        "potts_logz_convexity"
+        "potts_logz_convexity",
+        "gauge_invariant_energy_L",
+        "gauge_invariant_boltzmann_L",
+        "zero_sum_gauge_optimality_L",
+        "chow_liu_max_weight_tree"
       ],
       "vendored_files": [
         "Formal/Physics/PottsGauge.lean"
@@ -1409,23 +1752,36 @@
     },
     "precision_diffusion_barriers": {
       "file_sha256s": {
-        "Formal/Stats/PrecisionDrift.lean": "d7ad1d937f94d9a33d620441dd09a1eea76adb9d04f4d3061d87e2ebbe9bcbe4"
+        "Formal/Stats/PrecisionDrift.lean": "597b6f6bdce50a4918e4306ef836df785787143434aaf6db7425b5f24ceb4f53"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/PrecisionDrift.lean",
-      "lean_sha256": "d7ad1d937f94d9a33d620441dd09a1eea76adb9d04f4d3061d87e2ebbe9bcbe4",
-      "lemma_names": [],
-      "n_declarations": 5,
-      "n_lemmas": 0,
-      "n_theorems": 5,
+      "lean_sha256": "597b6f6bdce50a4918e4306ef836df785787143434aaf6db7425b5f24ceb4f53",
+      "lemma_names": [
+        "one_lt_beta",
+        "beta_pos",
+        "u_nonneg",
+        "exists_float_near",
+        "float_multiple",
+        "float_gap"
+      ],
+      "n_declarations": 17,
+      "n_lemmas": 6,
+      "n_theorems": 11,
       "theorem_id": "precision_diffusion_barriers",
       "theorem_names": [
         "higham_gamma_error_bound",
-        "hybrid_trunk_diffusion_drift",
-        "sub_ulp_stagnation_wall",
+        "two_stage_error_recurrence",
+        "uniform_grid_stagnation",
         "contractive_fixed_point_err",
-        "double_vs_single_rounding"
+        "double_vs_single_grid_rounding",
+        "double_rounding_grid_witness",
+        "rn_relative_error",
+        "rn_standard_model",
+        "stagnation",
+        "fl_product_error",
+        "double_rounding_relative"
       ],
       "vendored_files": [
         "Formal/Stats/PrecisionDrift.lean"
@@ -1433,26 +1789,28 @@
     },
     "preorganization_binding_barriers": {
       "file_sha256s": {
-        "Formal/Biophysics/Preorganization.lean": "bae0a66708134556d3207cf61bc38c113e2a3c1dca46e9b9ebbafa1a529a7428"
+        "Formal/Biophysics/Preorganization.lean": "8452ac54d846af81fb661ce5a14a4d34c19f5849dffb67a6aaa223c715641bba"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Biophysics/Preorganization.lean",
-      "lean_sha256": "bae0a66708134556d3207cf61bc38c113e2a3c1dca46e9b9ebbafa1a529a7428",
+      "lean_sha256": "8452ac54d846af81fb661ce5a14a4d34c19f5849dffb67a6aaa223c715641bba",
       "lemma_names": [
         "partFn_pos",
         "boltzDist_pos",
         "boltzDist_sum"
       ],
-      "n_declarations": 8,
+      "n_declarations": 10,
       "n_lemmas": 3,
-      "n_theorems": 5,
+      "n_theorems": 7,
       "theorem_id": "preorganization_binding_barriers",
       "theorem_names": [
         "reorganization_kl_decomp",
         "rigidification_gain_and_penalty",
+        "cs_generator_charpoly",
+        "csSlowRate_isRoot",
         "cs_relaxation_tricotomy",
-        "cs_if_flux_crossover_law",
+        "series_pathway_ratio_crossover",
         "reorganization_variance_ceiling"
       ],
       "vendored_files": [
@@ -1461,23 +1819,26 @@
     },
     "proper_scoring_calibration": {
       "file_sha256s": {
-        "Formal/Stats/ProperScoring.lean": "99fc6f9018a1b83fc7ad786d048b2da5fd92dec90297a57cb8bed5b03a6cbd42"
+        "Formal/Stats/ProperScoring.lean": "40591b3f54dab5cb0c84cf9894b61c6380d5b6b7a13ca7ce062ccb9cf313c1c6"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/ProperScoring.lean",
-      "lean_sha256": "99fc6f9018a1b83fc7ad786d048b2da5fd92dec90297a57cb8bed5b03a6cbd42",
+      "lean_sha256": "40591b3f54dab5cb0c84cf9894b61c6380d5b6b7a13ca7ce062ccb9cf313c1c6",
       "lemma_names": [],
-      "n_declarations": 5,
+      "n_declarations": 8,
       "n_lemmas": 0,
-      "n_theorems": 5,
+      "n_theorems": 8,
       "theorem_id": "proper_scoring_calibration",
       "theorem_names": [
         "brier_calib_refine",
         "log_loss_strict_prop",
         "eps_clip_regret_ceil",
         "ece_brier_sandwich",
-        "temp_scale_rank_invar"
+        "temp_scale_rank_invar",
+        "brier_strict_prop",
+        "brier_calib_strict",
+        "ece_brier_sandwich_rates"
       ],
       "vendored_files": [
         "Formal/Stats/ProperScoring.lean"
@@ -1485,23 +1846,31 @@
     },
     "quantum_fidelity_barriers": {
       "file_sha256s": {
-        "Formal/Physics/QuantumBounds.lean": "24629d43cc4326c7fdd928ce2fcb97be67794968a3c27b6b1f551dc495f1a4a9"
+        "Formal/Physics/QuantumBounds.lean": "85b8fa54d15aa3fd6abb0663df7dee04f323d1d3566010b3fbbde31f1edefa4b"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Physics/QuantumBounds.lean",
-      "lean_sha256": "24629d43cc4326c7fdd928ce2fcb97be67794968a3c27b6b1f551dc495f1a4a9",
+      "lean_sha256": "85b8fa54d15aa3fd6abb0663df7dee04f323d1d3566010b3fbbde31f1edefa4b",
       "lemma_names": [],
-      "n_declarations": 5,
+      "n_declarations": 13,
       "n_lemmas": 0,
-      "n_theorems": 5,
+      "n_theorems": 13,
       "theorem_id": "quantum_fidelity_barriers",
       "theorem_names": [
-        "schrodinger_robertson",
-        "fuchs_van_de_graaf",
-        "heisenberg_vs_sql",
-        "no_cloning_overlap",
-        "depolar_fidelity"
+        "inner_self_eq_expect",
+        "inner_centered",
+        "schrodinger_uncertainty",
+        "robertson_uncertainty",
+        "robertson_matrix",
+        "cloner_overlap",
+        "no_cloning",
+        "variance_le_quarter_range",
+        "jz_bounds",
+        "qfi_le_sq",
+        "ghz_qfi_attains",
+        "fuchs_van_de_graaf_classical",
+        "affine_fidelity_contraction"
       ],
       "vendored_files": [
         "Formal/Physics/QuantumBounds.lean"
@@ -1509,21 +1878,22 @@
     },
     "reliability_attenuation_barriers": {
       "file_sha256s": {
-        "Formal/Stats/Reliability.lean": "ac6a721def3f045da00cc8871264d7cbf4891f83f998a05d6903788a8a7195b8"
+        "Formal/Stats/Reliability.lean": "9bfecad9c5c7907283485e70ae99ba32a39491b9b925f474968407716d41ff66"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/Reliability.lean",
-      "lean_sha256": "ac6a721def3f045da00cc8871264d7cbf4891f83f998a05d6903788a8a7195b8",
+      "lean_sha256": "9bfecad9c5c7907283485e70ae99ba32a39491b9b925f474968407716d41ff66",
       "lemma_names": [],
-      "n_declarations": 5,
+      "n_declarations": 6,
       "n_lemmas": 0,
-      "n_theorems": 5,
+      "n_theorems": 6,
       "theorem_id": "reliability_attenuation_barriers",
       "theorem_names": [
         "spearman_brown_icc_inversion",
         "assay_noise_r2_ceiling",
         "ville_maximal_inequality",
+        "optional_stopping_bounded",
         "evalue_gro_and_mixture_regret",
         "peeking_pvalue_inflation"
       ],
@@ -1533,25 +1903,33 @@
     },
     "se3_frame_equivariance": {
       "file_sha256s": {
-        "Formal/Geometry/SE3Frames.lean": "fd62b600ea2d32a18f0e19fdb42e1ac37a37c28fa2191f099008134fd26dba2b"
+        "Formal/Geometry/SE3Frames.lean": "386742a7a6b4522a67a6eccd8a2dca736ca02d7e61c611f30a3a18d6a367520f"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Geometry/SE3Frames.lean",
-      "lean_sha256": "fd62b600ea2d32a18f0e19fdb42e1ac37a37c28fa2191f099008134fd26dba2b",
+      "lean_sha256": "386742a7a6b4522a67a6eccd8a2dca736ca02d7e61c611f30a3a18d6a367520f",
       "lemma_names": [
-        "orth_preserves_sqNorm"
+        "orth_preserves_sqNorm",
+        "applyFrameInv_equivariant",
+        "applyFrame_comp",
+        "softmax_pos",
+        "softmax_sum"
       ],
-      "n_declarations": 6,
-      "n_lemmas": 1,
-      "n_theorems": 5,
+      "n_declarations": 14,
+      "n_lemmas": 5,
+      "n_theorems": 9,
       "theorem_id": "se3_frame_equivariance",
       "theorem_names": [
         "se3_group_action_laws",
         "fape_se3_invariance",
         "reflection_signed_vol_flip",
-        "ipa_attention_equivariance",
-        "pair_monge_1d_obstruction"
+        "frame_aggregation_equivariance",
+        "ipa_softmax_equivariance",
+        "pair_monge_1d_obstruction",
+        "additive_monge_identity",
+        "pair_monge_linf_floor",
+        "pair_monge_floor_attained"
       ],
       "vendored_files": [
         "Formal/Geometry/SE3Frames.lean"
@@ -1559,22 +1937,23 @@
     },
     "separability_ceiling": {
       "file_sha256s": {
-        "Formal/Stats/RankingEnvelopes.lean": "d170f07c1bd06d5ec770f2e01a8db667b7d71f7bc3643d152d188239dd596c14"
+        "Formal/Stats/RankingEnvelopes.lean": "9ee20a86c1121bff2a0a8539bf6c27028de023281a2488e8634e608dfe8d7c74"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/RankingEnvelopes.lean",
-      "lean_sha256": "d170f07c1bd06d5ec770f2e01a8db667b7d71f7bc3643d152d188239dd596c14",
+      "lean_sha256": "9ee20a86c1121bff2a0a8539bf6c27028de023281a2488e8634e608dfe8d7c74",
       "lemma_names": [
         "mwKernel_nonneg",
         "mwKernel_le_one",
         "mwKernel_add_symm",
         "convex_fpr_le_chord",
-        "boltzMin_lt_boltzPerf"
+        "boltzMin_lt_boltzPerf",
+        "rPerf_eq_rMax"
       ],
-      "n_declarations": 22,
-      "n_lemmas": 5,
-      "n_theorems": 17,
+      "n_declarations": 27,
+      "n_lemmas": 6,
+      "n_theorems": 21,
       "theorem_id": "separability_ceiling",
       "theorem_names": [
         "finAUC_le_tv_ceiling",
@@ -1593,7 +1972,11 @@
         "boltzRecall_rMax_eq",
         "popBEDROC_le_max",
         "popBEDROC_rMax_eq",
-        "bedrocMax_tendsto_rocAUC_ceiling"
+        "bedrocMax_tendsto_rocAUC_ceiling",
+        "test_operating_point_feasible",
+        "recall_le_rMax_of_test",
+        "boltzRecall_rPerf_eq",
+        "boltzRecall_rWorst_eq"
       ],
       "vendored_files": [
         "Formal/Stats/RankingEnvelopes.lean"
@@ -1601,23 +1984,29 @@
     },
     "shrinkage_estimation_barriers": {
       "file_sha256s": {
-        "Formal/Stats/LedoitWolf.lean": "2d1fc200efb2ec4f4ec9a29a41298044a2ad84be4b6fb258c27fa92cbbdb7a7b"
+        "Formal/Stats/LedoitWolf.lean": "027e7755bf2f9a8e39c0427ca7d40e8126de053e48132f0a55c3fdebe7598a5d"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/LedoitWolf.lean",
-      "lean_sha256": "2d1fc200efb2ec4f4ec9a29a41298044a2ad84be4b6fb258c27fa92cbbdb7a7b",
-      "lemma_names": [],
-      "n_declarations": 5,
-      "n_lemmas": 0,
-      "n_theorems": 5,
+      "lean_sha256": "027e7755bf2f9a8e39c0427ca7d40e8126de053e48132f0a55c3fdebe7598a5d",
+      "lemma_names": [
+        "alphaSq_nonneg",
+        "betaSq_nonneg",
+        "weighted_sum_aux",
+        "quad_complete"
+      ],
+      "n_declarations": 10,
+      "n_lemmas": 4,
+      "n_theorems": 6,
       "theorem_id": "shrinkage_estimation_barriers",
       "theorem_names": [
-        "lw_opt_shrinkage",
+        "risk_decomp",
+        "lw_oracle_shrinkage",
         "shrink_cond_contract",
         "sample_cov_rank_wall",
-        "marchenko_pastur_cond",
-        "reg_lda_snr_floor"
+        "mp_edge_ratio_mono",
+        "ridge_ratio_bounds"
       ],
       "vendored_files": [
         "Formal/Stats/LedoitWolf.lean"
@@ -1625,16 +2014,16 @@
     },
     "spherical_epitope_separation": {
       "file_sha256s": {
-        "Formal/Geometry/SphericalSeparation.lean": "a89042f3d75dad61a242dd4a98d47b17f8aae25537cbf8900cd2f391f426b593"
+        "Formal/Geometry/SphericalSeparation.lean": "96295fd072d41dec4a44c28a1eb121cf91bc35d7e2534545b58514c6c381981d"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Geometry/SphericalSeparation.lean",
-      "lean_sha256": "a89042f3d75dad61a242dd4a98d47b17f8aae25537cbf8900cd2f391f426b593",
+      "lean_sha256": "96295fd072d41dec4a44c28a1eb121cf91bc35d7e2534545b58514c6c381981d",
       "lemma_names": [],
-      "n_declarations": 12,
+      "n_declarations": 13,
       "n_lemmas": 0,
-      "n_theorems": 12,
+      "n_theorems": 13,
       "theorem_id": "spherical_epitope_separation",
       "theorem_names": [
         "huygens_steiner",
@@ -1647,7 +2036,8 @@
         "regular_simplex_sharp_witness",
         "enclosing_ball_midpoint_shrink",
         "meb_center_unique",
-        "bipartite_reconciliation_duality",
+        "meb_exists_unique",
+        "bipartite_cover_weak_duality",
         "one_sided_drop_gap"
       ],
       "vendored_files": [
@@ -1656,23 +2046,31 @@
     },
     "split_leakage_barriers": {
       "file_sha256s": {
-        "Formal/Stats/SplitLeakage.lean": "e1d98ab14db9eb456b833ddf29b3d8b08f58c07ab8aafba6de5d41ae952440d5"
+        "Formal/Stats/SplitLeakage.lean": "2d6eec5899deec4e8cc965752608aaa9a1890c9d2919b2692df834b551542edb"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/SplitLeakage.lean",
-      "lean_sha256": "e1d98ab14db9eb456b833ddf29b3d8b08f58c07ab8aafba6de5d41ae952440d5",
-      "lemma_names": [],
-      "n_declarations": 5,
-      "n_lemmas": 0,
-      "n_theorems": 5,
+      "lean_sha256": "2d6eec5899deec4e8cc965752608aaa9a1890c9d2919b2692df834b551542edb",
+      "lemma_names": [
+        "ridgeGram_mulVec_apply",
+        "ridgeGram_quad",
+        "ridgeGram_det_isUnit"
+      ],
+      "n_declarations": 12,
+      "n_lemmas": 3,
+      "n_theorems": 9,
       "theorem_id": "split_leakage_barriers",
       "theorem_names": [
         "scaffold_leakage_floor",
         "kish_cluster_design_effect",
-        "y_randomization_null_r2",
+        "kish_design_effect_from_covariance",
+        "isotropic_projection_energy",
         "mcshane_whitney_minimax",
-        "loo_leverage_identity"
+        "loo_residual_of_self_consistent_smoother",
+        "ridge_loo_identity",
+        "ridge_leverage_bounds",
+        "ridge_training_mse_le_loo_mse"
       ],
       "vendored_files": [
         "Formal/Stats/SplitLeakage.lean"
@@ -1680,23 +2078,27 @@
     },
     "steric_packing_barriers": {
       "file_sha256s": {
-        "Formal/Geometry/StericPack.lean": "32cb6ec0f35e2e400d6482d748f64d56dec0c753d935c46addaa1f83df02b43c"
+        "Formal/Geometry/StericPack.lean": "4edd629e7e220e5f8f58d7f8d9426b4f150f9df779ccf44e780801ec7559d6c2"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Geometry/StericPack.lean",
-      "lean_sha256": "32cb6ec0f35e2e400d6482d748f64d56dec0c753d935c46addaa1f83df02b43c",
+      "lean_sha256": "4edd629e7e220e5f8f58d7f8d9426b4f150f9df779ccf44e780801ec7559d6c2",
       "lemma_names": [],
-      "n_declarations": 5,
+      "n_declarations": 9,
       "n_lemmas": 0,
-      "n_theorems": 5,
+      "n_theorems": 9,
       "theorem_id": "steric_packing_barriers",
       "theorem_names": [
         "clash_free_rg_lower_floor",
         "excluded_volume_radius_wall",
         "lennard_jones_global_min",
         "clash_repair_displacement",
-        "coordination_angle_ceiling"
+        "coordination_angle_ceiling",
+        "clash_free_rg_floor_attained",
+        "excluded_volume_packing",
+        "excluded_volume_radius_wall_geom",
+        "clash_repair_attained"
       ],
       "vendored_files": [
         "Formal/Geometry/StericPack.lean"
@@ -1704,17 +2106,19 @@
     },
     "structural_metric_barriers": {
       "file_sha256s": {
-        "Formal/Geometry/StructMetric.lean": "2afa08e9c4893904fe9626832e217c480ed67a5669a9852c3b77e84a6d6e0b70"
+        "Formal/Geometry/StructMetric.lean": "4dfa54f4e76d70ce0d465565ac44cc6788d72ba3820fa7dcae245fad6cfcb45a"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Geometry/StructMetric.lean",
-      "lean_sha256": "2afa08e9c4893904fe9626832e217c480ed67a5669a9852c3b77e84a6d6e0b70",
+      "lean_sha256": "4dfa54f4e76d70ce0d465565ac44cc6788d72ba3820fa7dcae245fad6cfcb45a",
       "lemma_names": [
-        "cutoffFrac_markov_lower"
+        "cutoffFrac_markov_lower",
+        "tmScore_le_one",
+        "gdtTS_le_one"
       ],
-      "n_declarations": 6,
-      "n_lemmas": 1,
+      "n_declarations": 8,
+      "n_lemmas": 3,
       "n_theorems": 5,
       "theorem_id": "structural_metric_barriers",
       "theorem_names": [
@@ -1730,19 +2134,19 @@
     },
     "surrogate_paradox_barriers": {
       "file_sha256s": {
-        "Formal/Stats/SurrogateParadox.lean": "f8a5d97eb4c6b3d921d6ffd5d01a622bdd709c58dcbb4b8e36c6c5e1b74362ea"
+        "Formal/Stats/SurrogateParadox.lean": "3bd6c7944e53758316e52925f18c0414d09fe6555d104ecd25e48606ab47c02f"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/SurrogateParadox.lean",
-      "lean_sha256": "f8a5d97eb4c6b3d921d6ffd5d01a622bdd709c58dcbb4b8e36c6c5e1b74362ea",
+      "lean_sha256": "3bd6c7944e53758316e52925f18c0414d09fe6555d104ecd25e48606ab47c02f",
       "lemma_names": [],
       "n_declarations": 5,
       "n_lemmas": 0,
       "n_theorems": 5,
       "theorem_id": "surrogate_paradox_barriers",
       "theorem_names": [
-        "surrogate_paradox_cone",
+        "correlation_transitivity_cone",
         "mediation_prentice_decomp",
         "simpson_reversal_cone",
         "manski_partial_id_bounds",
@@ -1754,23 +2158,29 @@
     },
     "symplectic_md_barriers": {
       "file_sha256s": {
-        "Formal/Physics/SymplecticMD.lean": "0841eb23227cd39ca7a15142f1250fa8033a60e9843e7b94b69fea38f5a2f6bb"
+        "Formal/Physics/SymplecticMD.lean": "e450b85683a546df700dfea18510e3bd921567677c80318a92bde298e2f5339b"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Physics/SymplecticMD.lean",
-      "lean_sha256": "0841eb23227cd39ca7a15142f1250fa8033a60e9843e7b94b69fea38f5a2f6bb",
+      "lean_sha256": "e450b85683a546df700dfea18510e3bd921567677c80318a92bde298e2f5339b",
       "lemma_names": [],
-      "n_declarations": 5,
+      "n_declarations": 11,
       "n_lemmas": 0,
-      "n_theorems": 5,
+      "n_theorems": 11,
       "theorem_id": "symplectic_md_barriers",
       "theorem_names": [
         "euler_energy_blowup",
         "verlet_symplectic_det",
         "verlet_shadow_invar",
         "verlet_stab_cutoff",
-        "langevin_fdt_balance"
+        "langevin_fdt_balance",
+        "verletV_eq",
+        "verlet_shadow_iter",
+        "euler_energy_iter",
+        "verlet_unstable_eigen",
+        "verletIter_succ",
+        "verletIter_eigen"
       ],
       "vendored_files": [
         "Formal/Physics/SymplecticMD.lean"
@@ -1778,23 +2188,27 @@
     },
     "turing_fisher_transport": {
       "file_sha256s": {
-        "Formal/Biophysics/TuringFisher.lean": "240303de918df0d392b7e2e6b7bf223e27857c1c2014f3782545eb35ba2c7a6f"
+        "Formal/Biophysics/TuringFisher.lean": "5c2a1b6246fcdcb2a688cbbdb3e1130be85e7c9575f6beb7df3a1b5bc7174e8a"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Biophysics/TuringFisher.lean",
-      "lean_sha256": "240303de918df0d392b7e2e6b7bf223e27857c1c2014f3782545eb35ba2c7a6f",
+      "lean_sha256": "5c2a1b6246fcdcb2a688cbbdb3e1130be85e7c9575f6beb7df3a1b5bc7174e8a",
       "lemma_names": [],
-      "n_declarations": 5,
+      "n_declarations": 9,
       "n_lemmas": 0,
-      "n_theorems": 5,
+      "n_theorems": 9,
       "theorem_id": "turing_fisher_transport",
       "theorem_names": [
         "homog_stab_trace_det",
         "equal_diff_no_turing",
         "turing_onset_thresh",
         "turing_crit_wavenum",
-        "fisher_kpp_min_speed"
+        "kpp_discriminant_double_root",
+        "kpp_exp_profile_residual",
+        "kpp_positive_decay_rate_iff",
+        "kpp_speed_min_over_decay_rates",
+        "turing_negative_det_positive_eigenvalue"
       ],
       "vendored_files": [
         "Formal/Biophysics/TuringFisher.lean"
@@ -1802,12 +2216,12 @@
     },
     "variational_goodhart_bounds": {
       "file_sha256s": {
-        "Formal/Stats/GoodhartBounds.lean": "b6686eab00b1c0094000f4082b3995805e504c6a508fcc6efe626052251c5d14"
+        "Formal/Stats/GoodhartBounds.lean": "7b764fdc057142bbcd066b6ef8a2984288af9a2218080614f8fcf00bd59864d4"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Stats/GoodhartBounds.lean",
-      "lean_sha256": "b6686eab00b1c0094000f4082b3995805e504c6a508fcc6efe626052251c5d14",
+      "lean_sha256": "7b764fdc057142bbcd066b6ef8a2984288af9a2218080614f8fcf00bd59864d4",
       "lemma_names": [
         "finCov_self",
         "finVar_nonneg",
@@ -1820,23 +2234,24 @@
         "finChi2_eq_sum_sq_div_sub_one",
         "finChi2_nonneg"
       ],
-      "n_declarations": 24,
+      "n_declarations": 25,
       "n_lemmas": 10,
-      "n_theorems": 14,
+      "n_theorems": 15,
       "theorem_id": "variational_goodhart_bounds",
       "theorem_names": [
         "gibbs_variational_identity",
         "donsker_varadhan_bound",
         "gibbs_fluctuation_dissipation",
-        "bounded_goodhart_sanov_bound",
+        "bounded_error_kl_bound",
         "subgaussian_goodhart_gap",
         "kl_le_renyi2_le_chi2",
         "chi2_ess_goodhart_rescue",
         "renyi_lq_goodhart_rescue",
-        "kl_catastrophic_goodhart",
+        "kl_two_point_variance_separation",
         "goodhart_phase_transition",
         "consensus_goodhart_bound",
         "equicorrelated_consensus_floor",
+        "equicorrelated_uniform_unique",
         "cvar_top_alpha_div_bounds",
         "cvar_goodhart_and_chernoff"
       ],
@@ -1846,36 +2261,38 @@
     },
     "wyman_ph_switch_barriers": {
       "file_sha256s": {
-        "Formal/Biophysics/WymanLinkage.lean": "e4b1799a2520665cce46cafcf10b11747c36ddf84f3205cfccf70bf4b3431b2d"
+        "Formal/Biophysics/WymanLinkage.lean": "7f5199319ac552a420384bcb6f12ec308cabef48a88559c66bb1098c7d882906"
       },
       "has_forbidden_axiom_or_escape": false,
       "has_sorry_or_admit": false,
       "lean_module": "Formal/Biophysics/WymanLinkage.lean",
-      "lean_sha256": "e4b1799a2520665cce46cafcf10b11747c36ddf84f3205cfccf70bf4b3431b2d",
+      "lean_sha256": "7f5199319ac552a420384bcb6f12ec308cabef48a88559c66bb1098c7d882906",
       "lemma_names": [
         "bindPoly_pos",
         "meanProtons_bounds",
         "log_bindPoly_hasDerivAt",
         "meanProtons_hasDerivAt"
       ],
-      "n_declarations": 10,
+      "n_declarations": 12,
       "n_lemmas": 4,
-      "n_theorems": 6,
+      "n_theorems": 8,
       "theorem_id": "wyman_ph_switch_barriers",
       "theorem_names": [
         "wyman_linkage_deriv",
         "ph_switch_global_ceiling",
         "single_site_optimal_pka_ceiling",
-        "ph_switch_affinity_pareto_law",
-        "multisite_ph_pareto_conservation",
-        "solubility_permeability_law"
+        "ph_switch_affinity_inequality",
+        "multisite_ph_affinity_inequality",
+        "ph_switch_global_ceiling_attained",
+        "ph_switch_global_ceiling_supremum",
+        "weak_base_solubility_identities"
       ],
       "vendored_files": [
         "Formal/Biophysics/WymanLinkage.lean"
       ]
     }
   },
-  "lean_commit": "47d3a1e7ff1f03e7700b4a90c788c9b23171c387",
+  "lean_commit": "fd7aec042333ac5f694fdd446dbb676ca7ca4889",
   "lean_toolchain": "leanprover/lean4:v4.34.1",
   "lean_upstream_url": "https://github.com/Hazqeel09/solved",
   "local_invariants_file": "DemoticInvariants.lean",
@@ -1906,12 +2323,14 @@
   "schema_version": "demotic.lean_manifest.v2",
   "support_files_sha256": {
     "DemoticInvariants.lean": "2058397bba7d99aeb57cf570c87f403bf2ddfdf85731429bfa3529e3e8d2a005",
-    "Formal/Stats/Divergence.lean": "077b0a29f664e5b79ac3d47aa3b527dfcbd7b30c70f74962fb4af2b8069f4c01",
+    "Formal/Geometry/SpectralCheeger.lean": "afcf7e354a2b0258bb1be603e4f0766281a28cbc33edd7ca68fa4b4b10346e3a",
+    "Formal/Geometry/SpectralGraph.lean": "6cad185c4f079fb7a58454555ea26e120b1a551a749c927c1eb0476f1c33d023",
+    "Formal/Stats/Divergence.lean": "ad36ff5f7d34bcc2e38e1eea567d25dd783dd513f72b701c2935c6d2e7612aa8",
     "lake-manifest.json": "26f54d00bfc3714cbda2bf775d5fc0b986826c2e818e0348b9479efaeb0d8806",
     "lakefile.toml": "592ad67aa5ceb075acbac5499eb7f29bac63bb5081035a957bb64b55239509cc",
     "lean-toolchain": "d5edba4e4b8faad9c1baeadb265716d20d03be4d1a2647dc5e35b0c0325bea7b"
   },
-  "total_declarations_parsed": 557,
-  "total_lemmas_parsed": 146,
-  "total_theorems_parsed": 411
+  "total_declarations_parsed": 949,
+  "total_lemmas_parsed": 256,
+  "total_theorems_parsed": 693
 }

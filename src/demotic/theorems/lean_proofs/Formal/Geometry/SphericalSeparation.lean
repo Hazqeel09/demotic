@@ -3,28 +3,36 @@ import Mathlib.Analysis.InnerProductSpace.PiL2
 import Mathlib.Analysis.SpecialFunctions.Sqrt
 import Mathlib.Algebra.BigOperators.Field
 import Mathlib.Data.Finset.Card
+import Mathlib.Analysis.Normed.Module.FiniteDimension
+import Mathlib.Topology.Order.Compact
 
 /-!
-# Spherical Separation Obstructions and Bipartite Reconciliation Duality
+# Spherical Separation Obstructions, Minimum Enclosing Ball, and Bipartite Cover Weak Duality
 
-Formalization of `results/spherical-epitope-separation/PROOF.md`.
+Formalization of `results/spherical-epitope-separation/PROOF.md`. ("epitope" appears only in the
+catalogue id; nothing here is specific to biology.)
 
 In any real inner-product space `E` (including `ℝ³`), we prove:
 1. **Weighted Huygens–Steiner & pairwise dispersion identities**:
    `∑ w_i ‖r_i - p‖² = ‖x_w - p‖² + V_w(R)` and `V_w(R) = (1/2) ∑_{i,j} w_i w_j ‖r_i - r_j‖²`.
-2. **Arbitrary-radius spherical separation dual obstruction**: if convex combinations on `R` and `F`
-   share the same barycenter `x_R = x_F` with `V_F ≤ V_R`, no sphere of any radius separates `R`
-   from `F`.
+2. **Arbitrary-radius spherical separation obstruction** (a barycentre/dispersion form of the
+   Kirchberger-type lifting argument): if convex combinations on `R` and `F` share the same
+   barycenter `x_R = x_F` with `V_F ≤ V_R`, no sphere of any radius has `R` inside and `F`
+   strictly outside.
 3. **Two-sided dispersion & forbidden-trap clearance obstructions**: any ball `B̄(p, ρ)` covering
    `R` while clearing `F` by `ρ_excl` obeys
    `√(ρ_excl² - V_F) ≤ ‖x_F - x_R‖ + √(ρ² - V_R)`, and for a single forbidden point `f`,
    `‖f - p‖ ≤ ‖f - x_R‖ + √(ρ² - V_R)`.
-4. **Jung-type simplex pairwise-span obstruction & simultaneous sharp regular-simplex witness**:
-   `m + 1` points at pairwise distance `≥ D` inside `B̄(p, ρ)` obey `D² ≤ (2(m+1)/m) ρ²`; the
-   regular `m`-simplex in `ℝ^{m+1}` simultaneously attains this pairwise span and exhibits an
-   exact forbidden-trap witness where every `‖r_i - f‖ = ρ` yet `p = f` (`‖f - p‖ = 0`).
-5. **Minimum enclosing ball strict convexity & uniqueness of center**.
-6. **Weighted bipartite steric reconciliation weak duality & exact `k`-to-`1` one-sided drop gap**.
+4. **Simplex pairwise-span bound (not Jung's theorem) and regular-simplex witness**:
+   `m + 1` points at pairwise distance `≥ D` inside `B̄(p, ρ)` satisfy `D² ≤ (2(m+1)/m) ρ²`; the
+   regular `m`-simplex in `ℝ^{m+1}` attains equality, has all `‖r_i - f‖ = ρ`, and has `p = f` as
+   its only covering center of radius `ρ`. Jung's theorem (diameter versus enclosing radius) is
+   NOT formalized.
+5. **Minimum enclosing ball**: uniqueness of a minimiser of the covering radius, and (in finite
+   dimension) its existence, i.e. a unique minimum enclosing ball center.
+6. **Weak duality** for weighted bipartite vertex cover versus fractional edge packing, and the
+   `k`-versus-`1` cost gap of one-sided dropping on the star `K_{1,k}`. Strong duality
+   (König–Egerváry / LP duality) is NOT formalized.
 -/
 
 open scoped RealInnerProductSpace BigOperators
@@ -200,9 +208,9 @@ theorem forbidden_trap_clearance_bound {ι E : Type*}
     exact norm_add_le _ _
   linarith
 
-/-! ### Part 3: Jung-Type Simplex Pairwise-Span Obstruction and Sharp Witness -/
+/-! ### Part 3: Simplex Pairwise-Span Bound (not Jung's theorem) and Attaining Witness -/
 
-/-- **Theorem 3a (Jung-type simplex pairwise-span obstruction)**:
+/-- **Theorem 3a (Simplex pairwise-span bound; not Jung's theorem)**:
 If `m + 1` points (`m ≥ 1`) in a real inner-product space have pairwise distances `≥ D` and are
 covered by `B̄(p, ρ)`, then `D² ≤ (2 (m + 1) / m) ρ²`. -/
 theorem simplex_pairwise_span_bound {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E]
@@ -264,11 +272,11 @@ theorem simplex_pairwise_span_bound {E : Type*} [NormedAddCommGroup E] [InnerPro
     field_simp [ne_of_gt hm_pos, ne_of_gt hm1_pos]
   linarith
 
-/-- **Theorem 3b (Simultaneous sharp regular-simplex witness)**:
+/-- **Theorem 3b (Regular-simplex witness attaining Theorem 3a)**:
 For every `m ≥ 1` and `ρ > 0`, there exist `m + 1` required points `r` and a forbidden point `f`
 in `ℝ^{m+1}` such that:
 1. every required point has distance exactly `ρ` from `f` (`‖r_i - f‖ = ρ`),
-2. every distinct pair achieves the exact Jung-type bound `‖r_i - r_j‖² = (2(m+1)/m) ρ²`, and
+2. every distinct pair attains Theorem 3a with equality, `‖r_i - r_j‖² = (2(m+1)/m) ρ²`, and
 3. every center `p` covering `r` within radius `ρ` must equal `f` (`‖f - p‖ = 0`). -/
 theorem regular_simplex_sharp_witness {m : ℕ} (hm : 0 < m) {ρ : ℝ} (hρ : 0 < ρ) :
     ∃ (r : Fin (m + 1) → EuclideanSpace ℝ (Fin (m + 1)))
@@ -433,9 +441,9 @@ theorem enclosing_ball_midpoint_shrink {ι E : Type*}
   rw [hdiff, norm_sub_rev] at hpara
   linarith
 
-/-- **Theorem 4b (Uniqueness of minimum enclosing ball center)**:
-For any nonempty finite set `R`, if `p₁` and `p₂` both cover `R` within the minimum achievable
-radius `ρ*`, then `p₁ = p₂`. -/
+/-- **Theorem 4b (Uniqueness of the minimiser of the covering radius)**:
+For any nonempty finite set `R`, if `p₁` and `p₂` both cover `R` within a radius `ρ*` that is `≤` every
+covering radius (`hmin`, i.e. `ρ*` is the minimum), then `p₁ = p₂`. Existence of such a `ρ*` is `meb_exists_unique`. -/
 theorem meb_center_unique {ι E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E]
     (R : Finset ι) (hR : R.Nonempty) (r : ι → E) (p₁ p₂ : E) {ρ_star : ℝ}
     (h1 : ∀ i ∈ R, ‖r i - p₁‖ ≤ ρ_star)
@@ -466,15 +474,56 @@ theorem meb_center_unique {ι E : Type*} [NormedAddCommGroup E] [InnerProductSpa
     linarith
   linarith
 
-/-! ### Part 5: Weighted Bipartite Steric Reconciliation Duality and One-Sided Drop Gap -/
+/-- Covering radius `max_i ‖r_i - q‖` of a nonempty finite family about a center `q`. -/
+noncomputable def coverRadius {ι E : Type*} [NormedAddCommGroup E]
+    (R : Finset ι) (hR : R.Nonempty) (r : ι → E) (q : E) : ℝ :=
+  R.sup' hR fun i => ‖r i - q‖
 
-/-- **Theorem 5a (Weighted bipartite conflict reconciliation weak duality)**:
+/-- **Theorem 4c (Existence and uniqueness of the minimum enclosing ball center)**:
+In a finite-dimensional real inner-product space, for every nonempty finite family `r` over `R`
+there is exactly one center `p` minimising the covering radius `q ↦ max_{i ∈ R} ‖r i - q‖`.
+Existence is by continuity and coercivity; uniqueness is `meb_center_unique` (strict convexity
+of the squared norm via the parallelogram law). -/
+theorem meb_exists_unique {ι E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E]
+    [FiniteDimensional ℝ E] (R : Finset ι) (hR : R.Nonempty) (r : ι → E) :
+    ∃! p : E, ∀ q : E, coverRadius R hR r p ≤ coverRadius R hR r q := by
+  have hcont : Continuous (coverRadius R hR r) := by
+    unfold coverRadius
+    exact Continuous.finset_sup'_apply (f := fun i q => ‖r i - q‖) hR
+      fun i _ => (continuous_const.sub continuous_id).norm
+  obtain ⟨i₀, hi₀⟩ := hR
+  have hlow : ∀ q : E, ‖q‖ + -‖r i₀‖ ≤ coverRadius R ⟨i₀, hi₀⟩ r q := by
+    intro q
+    have h1 : ‖r i₀ - q‖ ≤ coverRadius R ⟨i₀, hi₀⟩ r q :=
+      Finset.le_sup' (fun i => ‖r i - q‖) hi₀
+    have h2 : ‖q‖ ≤ ‖r i₀‖ + ‖r i₀ - q‖ := by
+      calc ‖q‖ = ‖r i₀ - (r i₀ - q)‖ := by rw [sub_sub_cancel]
+        _ ≤ ‖r i₀‖ + ‖r i₀ - q‖ := norm_sub_le _ _
+    linarith
+  have hlim : Filter.Tendsto (coverRadius R ⟨i₀, hi₀⟩ r) (Filter.cocompact E) Filter.atTop :=
+    Filter.tendsto_atTop_mono hlow
+      (Filter.tendsto_atTop_add_const_right _ _ tendsto_norm_cocompact_atTop)
+  obtain ⟨p, hp⟩ := hcont.exists_forall_le hlim
+  refine ⟨p, hp, fun p' hp' => ?_⟩
+  have hgg : coverRadius R ⟨i₀, hi₀⟩ r p' ≤ coverRadius R ⟨i₀, hi₀⟩ r p := hp' p
+  refine meb_center_unique R ⟨i₀, hi₀⟩ r p' p
+    (ρ_star := coverRadius R ⟨i₀, hi₀⟩ r p) ?_ ?_ ?_
+  · intro i hi
+    exact le_trans (Finset.le_sup' (fun i => ‖r i - p'‖) hi) hgg
+  · intro i hi
+    exact Finset.le_sup' (fun i => ‖r i - p‖) hi
+  · intro q ρ _ hcov
+    exact le_trans (hp q) (Finset.sup'_le _ _ hcov)
+
+/-! ### Part 5: Weighted Bipartite Cover Weak Duality and One-Sided Drop Gap -/
+
+/-- **Theorem 5a (Weighted bipartite cover versus packing: weak duality only)**:
 For any finite bipartite conflict graph `E_conf ⊆ R × F`, any non-negative constraint drop costs
 `wR : α → ℝ`, `wF : β → ℝ`, any fractional conflict packing `y : α × β → ℝ` obeying
 `∑_{b : (a,b) ∈ E_conf} y(a,b) ≤ wR(a)` and `∑_{a : (a,b) ∈ E_conf} y(a,b) ≤ wF(b)`,
 and any valid reconciliation drop pair `(A, B)` covering every conflict edge (`(a,b) ∈ E_conf → a ∈ A ∨ b ∈ B`),
 `∑_{e ∈ E_conf} y(e) ≤ ∑_{a ∈ A} wR(a) + ∑_{b ∈ B} wF(b)`. -/
-theorem bipartite_reconciliation_duality {α β : Type*} [DecidableEq α] [DecidableEq β]
+theorem bipartite_cover_weak_duality {α β : Type*} [DecidableEq α] [DecidableEq β]
     (E_conf : Finset (α × β)) (y : α × β → ℝ) (hy0 : ∀ e ∈ E_conf, 0 ≤ y e)
     (wR : α → ℝ) (wF : β → ℝ)
     (A : Finset α) (B : Finset β)
@@ -533,7 +582,7 @@ theorem bipartite_reconciliation_duality {α β : Type*} [DecidableEq α] [Decid
     Finset.sum_le_sum hcapF
   linarith
 
-/-- **Theorem 5b (Exact `k`-to-`1` suboptimality gap of one-sided constraint dropping)**:
+/-- **Theorem 5b (`k`-to-`1` cost gap of one-sided dropping on the star)**:
 On the star conflict graph `K_{1, k}` (one required constraint conflicting with `k` forbidden
 constraints, with unit weights `1 : ℝ`), dropping the single required constraint has cost `1`,
 whereas every forbidden-only reconciliation (`A = ∅`) has cost at least `(k : ℝ)`. -/

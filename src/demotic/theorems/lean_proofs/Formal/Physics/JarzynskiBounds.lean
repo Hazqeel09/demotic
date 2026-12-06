@@ -5,29 +5,34 @@ import Mathlib.Analysis.Calculus.MeanValue
 import Mathlib.MeasureTheory.Integral.IntervalIntegral.FundThmCalculus
 
 /-!
-# Exact Non-Asymptotic Free-Energy Perturbation, Bennett Acceptance Ratio, and Jarzynski Bias Barriers
+# Free-Energy Perturbation, Bennett Acceptance Ratio, Estimator Bias, and Alchemical Staging
+
+The finite-state Jarzynski equality for driven Markov protocols is in `JarzynskiEquality.lean`.
 
 Machine-checked Lean 4 / Mathlib formalization of:
-1. `zwanzig_fep_identity`: exact Zwanzig FEP / Jarzynski identity `E_{P₀}[e^{-β ΔU}] = e^{-β ΔF}`,
+1. `zwanzig_fep_identity`: Zwanzig FEP identity (sudden-switch Jarzynski equality) `E_{P₀}[e^{-β ΔU}] = e^{-β ΔF}`,
    exact forward/reverse dissipated work as KL divergences, two-sided free-energy bracket
    `E_{P₁}[ΔU] ≤ ΔF ≤ E_{P₀}[ΔU]`, and the Jeffreys hysteresis identity.
-2. `crooks_bridge_identity`: exact Crooks ratio `P₀(x)/P₁(x) = e^{β(ΔU(x) - ΔF)}` and the
+2. `boltzmann_ratio_bridge_identity`: the equilibrium density ratio `P₀(x)/P₁(x) = e^{β(ΔU(x) - ΔF)}`
+   (the equilibrium identity underlying Crooks' relation; NOT the nonequilibrium Crooks theorem) and the
    general Bennett bridge identity `e^{-β ΔF} = E_{P₀}[α e^{-β ΔU}] / E_{P₁}[α]`.
 3. `bar_root_unique`: exact Bennett Acceptance Ratio (BAR) Fermi-function equation, strict
    monotonicity of the BAR residual, and uniqueness of the root `C = ΔF`.
-4. `bar_bridge_optimal`: exact Cauchy–Schwarz minimax variance optimality of Bennett's Fermi
+4. `bar_bridge_optimal`: Cauchy–Schwarz minimum of the bridge variance factor of Bennett's Fermi
    bridge weight `α_BAR(x) = P₀(x) / (P₀(x) + P₁(x))` over all positive bridge functions.
-5. `bar_overlap_dominates_fep`: exact harmonic-overlap / Bhattacharyya / TV sandwich
-   `1 - TV ≤ O_BAR ≤ B ≤ 1` and universal dominance of bidirectional BAR over unidirectional FEP:
-   `0 ≤ 2 / O_BAR - 2 ≤ min (χ²(P₁ ‖ P₀)) (χ²(P₀ ‖ P₁))`.
+5. `bar_overlap_chi2_sandwich`: harmonic-overlap / Bhattacharyya / TV sandwich
+   `1 - TV ≤ O_BAR ≤ B ≤ 1` and the per-ensemble-sample-size comparison
+   `0 ≤ 2 / O_BAR - 2 ≤ min (χ²(P₁ ‖ P₀)) (χ²(P₀ ‖ P₁))`. This compares BAR with `n` samples
+   from EACH ensemble (`2n` samples) to FEP with `n` samples; it is not an equal-budget
+   statement, and `bar_equal_budget_counterexample` shows the equal-budget version fails.
 6. `jarzynski_bias_nonneg`, `jarzynski_bias_one_sample`, & `jarzynski_bias_monotone`: exact
    non-negativity of the `N`-sample Jarzynski/Zwanzig free-energy bias, exact 1-sample
    dissipated-work KL identity, and **exact non-asymptotic leave-one-out monotone bias decay**
    `Bias(N + 1) ≤ Bias(N)` for ALL `N ≥ 1` and ALL positive work distributions.
 7. `alchemical_ti_and_staging`: exact thermodynamic integration derivatives
    `F'(λ) = E_{P_λ}[ΔU]`, `F''(λ) = -β Var_{P_λ}(ΔU) ≤ 0`, exact integral `F(1) - F(0) = ∫₀¹ E_{P_λ}[ΔU] dλ`,
-   per-window KL bound `KL(P_{λ₂} ‖ P_{λ₁}) ≤ (1/2) V (λ₂ - λ₁)²`, and equal-spacing optimality
-   collapsing per-window KL by `1 / M²` across `M` alchemical stages.
+   per-window KL bound `KL(P_{λ₂} ‖ P_{λ₁}) ≤ (1/2) V (λ₂ - λ₁)²`, and, for the SURROGATE bound
+   `(V/2) ∑ δ_k²` only, `≥ V/(2M)` with equality iff the steps are uniform (`δ_k = 1/M`).
 -/
 
 open scoped BigOperators
@@ -112,7 +117,7 @@ lemma boltz_ratio {α : Type*} [Fintype α] [Nonempty α] {β : ℝ} (hβ : 0 < 
 /-- **Theorem 1 (Zwanzig FEP, Second Law, Two-Sided Bracket, & Jeffreys Hysteresis)**:
 For any finite state space, inverse temperature `β > 0`, and Hamiltonians `U₀, U₁` with
 `ΔU = U₁ - U₀` and `ΔF = F₁ - F₀`:
-1. `E_{P₀}[exp(-β ΔU)] = exp(-β ΔF)` (Zwanzig FEP / Jarzynski equality),
+1. `E_{P₀}[exp(-β ΔU)] = exp(-β ΔF)` (Zwanzig FEP; the sudden-switch special case of the Jarzynski equality),
 2. `β * (E_{P₀}[ΔU] - ΔF) = KL(P₀ ‖ P₁) ≥ 0` and `β * (ΔF - E_{P₁}[ΔU]) = KL(P₁ ‖ P₀) ≥ 0`,
 3. `E_{P₁}[ΔU] ≤ ΔF ≤ E_{P₀}[ΔU]` and `β * (E_{P₀}[ΔU] - E_{P₁}[ΔU]) = KL(P₀ ‖ P₁) + KL(P₁ ‖ P₀)`. -/
 theorem zwanzig_fep_identity {α : Type*} [Fintype α] [Nonempty α] {β : ℝ} (hβ : 0 < β)
@@ -177,11 +182,11 @@ theorem zwanzig_fep_identity {α : Type*} [Fintype α] [Nonempty α] {β : ℝ} 
     linarith
   exact ⟨hzwanzig, hkl01, hkl10, ⟨hbr1, hbr2⟩, by linarith⟩
 
-/-- **Theorem 2 (Crooks fluctuation ratio & general Bennett bridge identity)**:
+/-- **Theorem 2 (Equilibrium Boltzmann density ratio & general Bennett bridge identity)**:
 For every `β > 0`, Hamiltonians `U₀, U₁`, and positive bridge function `w : α → ℝ`:
 1. `P₀(x) / P₁(x) = exp(β (ΔU(x) - ΔF))` and `ln(P₀(x) / P₁(x)) = β (ΔU(x) - ΔF)`,
 2. `exp(-β ΔF) = E_{P₀}[w * exp(-β ΔU)] / E_{P₁}[w]`. -/
-theorem crooks_bridge_identity {α : Type*} [Fintype α] [Nonempty α] {β : ℝ} (hβ : 0 < β)
+theorem boltzmann_ratio_bridge_identity {α : Type*} [Fintype α] [Nonempty α] {β : ℝ} (hβ : 0 < β)
     (U₀ U₁ : α → ℝ) {w : α → ℝ} (hw : ∀ x, 0 < w x) :
     let P₀ := boltzPMF β U₀
     let P₁ := boltzPMF β U₁
@@ -192,7 +197,7 @@ theorem crooks_bridge_identity {α : Type*} [Fintype α] [Nonempty α] {β : ℝ
       ∧ Real.exp (-β * ΔF)
           = finMean P₀ (fun x => w x * Real.exp (-β * ΔU x)) / finMean P₁ w := by
   intro P₀ P₁ ΔU ΔF
-  have hcrooks : ∀ x, P₀ x / P₁ x = Real.exp (β * (ΔU x - ΔF))
+  have hratio : ∀ x, P₀ x / P₁ x = Real.exp (β * (ΔU x - ΔF))
       ∧ Real.log (P₀ x / P₁ x) = β * (ΔU x - ΔF) := fun x => by
     have h := boltz_ratio hβ U₀ U₁ x
     exact ⟨h, by rw [h, Real.log_exp]⟩
@@ -203,14 +208,14 @@ theorem crooks_bridge_identity {α : Type*} [Fintype α] [Nonempty α] {β : ℝ
     unfold finMean; rw [Finset.mul_sum]
     refine Finset.sum_congr rfl fun x _ => ?_
     have hP₀ : P₀ x = Real.exp (β * (ΔU x - ΔF)) * P₁ x :=
-      (div_eq_iff (ne_of_gt (boltzPMF_pos β U₁ x))).mp (hcrooks x).1
+      (div_eq_iff (ne_of_gt (boltzPMF_pos β U₁ x))).mp (hratio x).1
     rw [hP₀]
     have hexp : Real.exp (β * (ΔU x - ΔF)) * Real.exp (-β * ΔU x) = Real.exp (-β * ΔF) := by
       rw [← Real.exp_add]; congr 1; ring
     calc Real.exp (β * (ΔU x - ΔF)) * P₁ x * (w x * Real.exp (-β * ΔU x))
         = (Real.exp (β * (ΔU x - ΔF)) * Real.exp (-β * ΔU x)) * (P₁ x * w x) := by ring
       _ = Real.exp (-β * ΔF) * (P₁ x * w x) := by rw [hexp]
-  exact ⟨hcrooks, by rw [hnum_eq, mul_div_cancel_right₀ _ (ne_of_gt hden_pos)]⟩
+  exact ⟨hratio, by rw [hnum_eq, mul_div_cancel_right₀ _ (ne_of_gt hden_pos)]⟩
 
 /-- **Theorem 3 (Exact Bennett Acceptance Ratio equation & unique root `C = ΔF`)**:
 Define the BAR residual `R(C) = E_{P₀}[f(β(ΔU - C))] - E_{P₁}[f(β(C - ΔU))]`.
@@ -324,13 +329,17 @@ theorem bar_bridge_optimal {α : Type*} [Fintype α] [Nonempty α] {p q : α →
       refine Finset.sum_congr rfl fun x _ => by ring
     rw [hnum, hden, sq, div_mul_eq_div_div, div_self (ne_of_gt hsum_ov_pos), one_div]
 
-/-- **Theorem 5 (Harmonic-overlap sandwich & bidirectional BAR dominance over unidirectional FEP)**:
+/-- **Theorem 5 (Harmonic-overlap sandwich and per-ensemble-size BAR/FEP comparison)**:
 For any positive distributions `p, q` summing to `1`:
 1. `1 - finTV p q ≤ barOverlap p q ≤ bhattAffinity p q ≤ 1`,
 2. `0 ≤ 2 / barOverlap p q - 2`,
-3. `2 / barOverlap p q - 2 ≤ min (finChi2 q p) (finChi2 p q)` (bidirectional BAR always achieves
-   strictly or weakly lower variance factor than BOTH forward and reverse unidirectional FEP). -/
-theorem bar_overlap_dominates_fep {α : Type*} [Fintype α] [Nonempty α] {p q : α → ℝ}
+3. `2 / barOverlap p q - 2 ≤ min (finChi2 q p) (finChi2 p q)`.
+Reading of (3): the delta-method variance of `ln` of the estimated partition-function ratio is
+`(2 / O_BAR - 2) / n` for BAR with `n` samples from each ensemble, and `χ² / n` for FEP with `n`
+samples from one ensemble (informal, not formalized). So (3) compares `2n` BAR samples with `n`
+FEP samples. It does NOT say BAR beats FEP at an equal total sampling budget; see
+`bar_equal_budget_counterexample`. -/
+theorem bar_overlap_chi2_sandwich {α : Type*} [Fintype α] [Nonempty α] {p q : α → ℝ}
     (hp : ∀ x, 0 < p x) (hq : ∀ x, 0 < q x)
     (hp1 : ∑ x, p x = 1) (hq1 : ∑ x, q x = 1) :
     (1 - finTV p q ≤ barOverlap p q ∧ barOverlap p q ≤ bhattAffinity p q ∧ bhattAffinity p q ≤ 1)
@@ -409,6 +418,25 @@ theorem bar_overlap_dominates_fep {α : Type*} [Fintype α] [Nonempty α] {p q :
       rw [hden, hnum]; ring
     linarith
   exact ⟨⟨htv_le, hov_le_b, hb_le_1⟩, hvar_nn, le_min hle_chi2_qp hle_chi2_pq⟩
+
+/-- **Negative result (equal sampling budget).** For `p = (1/2, 1/2)`, `q = (9/10, 1/10)`:
+`2 / O_BAR - 2 = 8/17` and `χ²(q ‖ p) = 16/25 < 2 (2 / O_BAR - 2) = 16/17`.
+Hence at an equal total budget `N` (BAR: `N/2` samples per ensemble, factor
+`2 (2 / O_BAR - 2) / N`; FEP from `p`: `χ²(q ‖ p) / N`) the asymptotic FEP variance factor is
+smaller than the BAR one, so "BAR dominates FEP" is false at equal budget in general. -/
+theorem bar_equal_budget_counterexample :
+    let p : Fin 2 → ℝ := ![1 / 2, 1 / 2]
+    let q : Fin 2 → ℝ := ![9 / 10, 1 / 10]
+    barOverlap p q = 17 / 21 ∧ 2 / barOverlap p q - 2 = 8 / 17 ∧ finChi2 q p = 16 / 25
+      ∧ finChi2 q p < 2 * (2 / barOverlap p q - 2) := by
+  intro p q
+  have hov : barOverlap p q = 17 / 21 := by
+    simp [barOverlap, p, q, Fin.sum_univ_two]
+    norm_num
+  have hchi : finChi2 q p = 16 / 25 := by
+    simp [finChi2, p, q, Fin.sum_univ_two]
+    norm_num
+  refine ⟨hov, ?_, hchi, ?_⟩ <;> rw [hov] <;> norm_num [hchi]
 
 /-! ### Part 2: Non-Asymptotic Finite-Sample Jarzynski / Zwanzig FEP Bias Theory -/
 
@@ -610,9 +638,10 @@ ensemble `P_λ` and free energy `F(λ) = helmholtzF β U_λ`:
 2. Exact Thermodynamic Integration: `F(1) - F(0) = ∫ λ in 0..1, E_{P_λ}[ΔU]`,
 3. If `Var_{P_λ}(β ΔU) ≤ V` on `[λ₁, λ₂]` (`λ₁ ≤ λ₂`), then the single-window KL obeys
    `KL(P_{λ₂} ‖ P_{λ₁}) ≤ (1/2) V (λ₂ - λ₁)²`,
-4. Across `M ≥ 1` stages with steps `δ : Fin M → ℝ` (`∑ δ_k = 1`), the total staging KL upper
-   bound `(1/2) V ∑ δ_k²` is uniquely minimized at equal spacing `δ_k = 1/M`, achieving total
-   KL `≤ V / (2 M)` and per-window KL `≤ V / (2 M²)`. -/
+4. Across `M ≥ 1` stages with steps `δ : Fin M → ℝ` (`∑ δ_k = 1`), the SURROGATE total staging
+   KL bound `(1/2) V ∑ δ_k²` satisfies `≥ V / (2 M)`, with equality iff `δ_k = 1/M` for all `k`
+   (when `V > 0`). This is optimality and uniqueness of equal spacing for the surrogate
+   objective only; the true total KL is not shown to be minimized by equal spacing. -/
 theorem alchemical_ti_and_staging {α : Type*} [Fintype α] [Nonempty α] {β : ℝ} (hβ : 0 < β)
     (U₀ U₁ : α → ℝ) :
     let ΔU : α → ℝ := fun x => U₁ x - U₀ x
@@ -625,7 +654,9 @@ theorem alchemical_ti_and_staging {α : Type*} [Fintype α] [Nonempty α] {β : 
       ∧ (∀ l₁ l₂ V : ℝ, l₁ ≤ l₂ → (∀ l ∈ Set.Icc l₁ l₂, finVar (Plam l) (fun x => β * ΔU x) ≤ V) →
             finKL (Plam l₂) (Plam l₁) ≤ (1 / 2) * V * (l₂ - l₁) ^ 2)
       ∧ (∀ (M : ℕ), 0 < M → ∀ (V : ℝ), 0 ≤ V → ∀ (δ : Fin M → ℝ), ∑ k : Fin M, δ k = 1 →
-            (1 / 2) * V / (M : ℝ) ≤ ∑ k : Fin M, (1 / 2) * V * δ k ^ 2) := by
+            (1 / 2) * V / (M : ℝ) ≤ ∑ k : Fin M, (1 / 2) * V * δ k ^ 2
+              ∧ (0 < V → (∑ k : Fin M, (1 / 2) * V * δ k ^ 2 = (1 / 2) * V / (M : ℝ)
+                  ↔ ∀ k, δ k = 1 / (M : ℝ)))) := by
   intro ΔU Ulam Plam Flam
   -- Notice Plam l = gibbsTilt (boltzPMF β U₀) (fun x => -β * ΔU x) l!
   let P₀ := boltzPMF β U₀
@@ -765,17 +796,53 @@ theorem alchemical_ti_and_staging {α : Type*} [Fintype α] [Nonempty α] {β : 
         rw [← hshift (l₂ - l₁)]; congr 1; ring
       rw [hend] at hφ_nn
       linarith
-  -- 5. Equal-spacing optimality: (1/2) V / M ≤ ∑ (1/2) V δ_k²
+  -- 5. Equal-spacing optimality and uniqueness for the surrogate bound (1/2) V ∑ δ_k²
   have hstage : ∀ (M : ℕ), 0 < M → ∀ (V : ℝ), 0 ≤ V → ∀ (δ : Fin M → ℝ), ∑ k : Fin M, δ k = 1 →
-      (1 / 2) * V / (M : ℝ) ≤ ∑ k : Fin M, (1 / 2) * V * δ k ^ 2 := by
+      (1 / 2) * V / (M : ℝ) ≤ ∑ k : Fin M, (1 / 2) * V * δ k ^ 2
+        ∧ (0 < V → (∑ k : Fin M, (1 / 2) * V * δ k ^ 2 = (1 / 2) * V / (M : ℝ)
+            ↔ ∀ k, δ k = 1 / (M : ℝ))) := by
     intro M hM V hV δ hδ
     have hM_pos : (0 : ℝ) < (M : ℝ) := Nat.cast_pos.mpr hM
-    have hcs := Finset.sum_mul_sq_le_sq_mul_sq (Finset.univ : Finset (Fin M)) (fun _ => (1 : ℝ)) δ
-    simp [hδ] at hcs
-    have hsq_ge : 1 / (M : ℝ) ≤ ∑ k : Fin M, δ k ^ 2 := (div_le_iff₀ hM_pos).mpr (by linarith)
-    rw [← Finset.mul_sum]
-    have hmul := mul_le_mul_of_nonneg_left hsq_ge (show 0 ≤ (1 / 2) * V by positivity)
-    linarith [show (1 / 2) * V * (1 / (M : ℝ)) = (1 / 2) * V / (M : ℝ) by ring]
+    -- ∑ δ² = 1/M + ∑ (δ - 1/M)²
+    have hid : ∑ k : Fin M, δ k ^ 2 = 1 / (M : ℝ) + ∑ k : Fin M, (δ k - 1 / (M : ℝ)) ^ 2 := by
+      have hexp : ∑ k : Fin M, (δ k - 1 / (M : ℝ)) ^ 2
+          = ∑ k : Fin M, δ k ^ 2 - 2 * (1 / (M : ℝ)) * ∑ k : Fin M, δ k
+            + (M : ℝ) * (1 / (M : ℝ)) ^ 2 := by
+        have hk : ∀ k : Fin M, (δ k - 1 / (M : ℝ)) ^ 2
+            = δ k ^ 2 - (2 * (1 / (M : ℝ))) * δ k + (1 / (M : ℝ)) ^ 2 := fun k => by ring
+        rw [Finset.sum_congr rfl (fun k _ => hk k), Finset.sum_add_distrib, Finset.sum_sub_distrib,
+          ← Finset.mul_sum]
+        simp
+      rw [hexp, hδ]
+      field_simp
+      ring
+    have hsq_nn : 0 ≤ ∑ k : Fin M, (δ k - 1 / (M : ℝ)) ^ 2 :=
+      Finset.sum_nonneg fun k _ => sq_nonneg _
+    have hfac : ∑ k : Fin M, (1 / 2) * V * δ k ^ 2 = (1 / 2) * V * ∑ k : Fin M, δ k ^ 2 := by
+      rw [Finset.mul_sum]
+    refine ⟨?_, fun hVpos => ?_⟩
+    · rw [hfac, hid]
+      have : (1 / 2) * V * (1 / (M : ℝ)) = (1 / 2) * V / (M : ℝ) := by ring
+      nlinarith [mul_nonneg (show 0 ≤ (1 / 2) * V by positivity) hsq_nn]
+    · rw [hfac, hid]
+      have h1 : (1 / 2) * V * (1 / (M : ℝ)) = (1 / 2) * V / (M : ℝ) := by ring
+      constructor
+      · intro heq
+        have hz : (1 / 2) * V * ∑ k : Fin M, (δ k - 1 / (M : ℝ)) ^ 2 = 0 := by
+          rw [mul_add, h1] at heq; linarith
+        have hz2 : ∑ k : Fin M, (δ k - 1 / (M : ℝ)) ^ 2 = 0 := by
+          rcases mul_eq_zero.mp hz with h | h
+          · exact absurd h (by positivity)
+          · exact h
+        intro k
+        have := (Finset.sum_eq_zero_iff_of_nonneg (fun k _ => sq_nonneg (δ k - 1 / (M : ℝ)))).mp
+          hz2 k (Finset.mem_univ k)
+        have := pow_eq_zero_iff (two_ne_zero) |>.mp this
+        linarith
+      · intro hk
+        have : ∑ k : Fin M, (δ k - 1 / (M : ℝ)) ^ 2 = 0 :=
+          Finset.sum_eq_zero fun k _ => by rw [hk k]; ring
+        rw [this, mul_add, h1]; ring
   exact ⟨hF_deriv, hU_deriv, hti, hkl_win, hstage⟩
 
 end Solved.Physics.Jarzynski

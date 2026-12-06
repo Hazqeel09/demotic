@@ -1,6 +1,8 @@
 import Mathlib.Basic.Real.Basic
 import Mathlib.Data.Fin.Basic
 import Mathlib.Analysis.InnerProductSpace.Basic
+import Mathlib.Analysis.InnerProductSpace.PiL2
+import Mathlib.MeasureTheory.Measure.Lebesgue.EqHaar
 import Mathlib.Analysis.SpecialFunctions.Pow.Real
 import Mathlib.Algebra.BigOperators.Group.Finset.Basic
 import Mathlib.Tactic
@@ -8,16 +10,17 @@ import Mathlib.Tactic
 /-!
 # Steric Packing, Clash Repair Displacement, Lennard-Jones Minimum, and Coordination Ceilings
 
-Five exact geometric and physical validity barriers for hard-sphere and soft-core point clouds:
+Five geometric and physical validity statements for hard-sphere and soft-core point clouds:
 1. `clash_free_rg_lower_floor`: Pairwise clearance `‖x_i - x_j‖ ≥ d_min` (`i ≠ j`) enforces
-   the exact radius-of-gyration floor `R_g^2 ≥ ((N - 1) / (2 N)) d_min^2` along with the exact
+   the radius-of-gyration floor `R_g^2 ≥ ((N - 1) / (2 N)) d_min^2` along with the
    centroid-vs-pairwise identity.
-2. `excluded_volume_radius_wall`: `N` non-overlapping `d`-balls of radius `r` inside a ball of
-   radius `R + r` enforce `r (N^(1/d) - 1) ≤ R`.
-3. `lennard_jones_global_min`: Exact global minimum `-ε` of `V_LJ(r) = 4ε((σ/r)^12 - (σ/r)^6)`
+2. `excluded_volume_radius_wall`: algebra from the hypothesis `N r^d ≤ (R + r)^d`;
+   `excluded_volume_packing` / `excluded_volume_radius_wall_geom` derive that hypothesis from
+   `N` disjoint balls (additive Haar measure). Attainment of (1): `clash_free_rg_floor_attained`.
+3. `lennard_jones_global_min`: global minimum `-ε` of `V_LJ(r) = 4ε((σ/r)^12 - (σ/r)^6)`
    uniquely at `r^6 = 2 σ^6`, zero crossing at `r = σ`, and strict repulsion for `0 < r < σ`.
 4. `clash_repair_displacement`: Resolving a steric overlap `‖x₁ - x₂‖ = d_min - δ` (`δ > 0`)
-   requires squared displacement `‖y₁ - x₁‖^2 + ‖y₂ - x₂‖^2 ≥ δ^2 / 2`, attained sharply.
+   requires squared displacement `‖y₁ - x₁‖^2 + ‖y₂ - x₂‖^2 ≥ δ^2 / 2` (attainment: `clash_repair_attained`).
 5. `coordination_angle_ceiling`: Non-clashing neighbors on a sphere of radius `R` obey
    `⟨u₁, u₂⟩ / R^2 ≤ 1 - d_min^2 / (2 R^2)`, and Rankin's bound caps `M` unit vectors with
    pairwise inner products `≤ -α < 0` at `M ≤ 1 + 1 / α`.
@@ -168,8 +171,7 @@ theorem lennard_jones_global_min {ε σ r : ℝ} (hε : 0 < ε) (hσ : 0 < σ) (
 If two centers violate clearance by `δ > 0` (`‖x₁ - x₂‖ = d_min - δ`), any clash-free repair
 `y₁, y₂` with `d_min ≤ ‖y₁ - y₂‖` incurs squared displacement
 `δ^2 / 2 ≤ ‖y₁ - x₁‖^2 + ‖y₂ - x₂‖^2`.
-Moreover, whenever `x₁ ≠ x₂` and `0 < d_min - δ`, symmetric separation along the unit axis
-attains both `‖y₁ - y₂‖ = d_min` and `‖y₁ - x₁‖^2 + ‖y₂ - x₂‖^2 = δ^2 / 2`. -/
+Attainment of the bound is the separate theorem `clash_repair_attained`. -/
 theorem clash_repair_displacement {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E]
     (x₁ x₂ y₁ y₂ : E) {d_min δ : ℝ} (hδ : 0 < δ)
     (hover : ‖x₁ - x₂‖ = d_min - δ) (hrep : d_min ≤ ‖y₁ - y₂‖) :
@@ -246,5 +248,155 @@ theorem coordination_angle_ceiling {E : Type*} [NormedAddCommGroup E] [InnerProd
       have h2 : ((M : ℝ) - 1) * α ≤ 1 := by linarith
       have h3 : (M : ℝ) - 1 ≤ 1 / α := (le_div_iff₀ hα).mpr h2
       linarith
+
+
+/-! ## Additions: attainment and a geometric derivation of the excluded-volume wall -/
+
+/-- Vertices of a regular simplex: `simplexPoint N d_min i = (d_min / √2) • eᵢ` in `ℝ^N`. -/
+noncomputable def simplexPoint (N : ℕ) (d_min : ℝ) (i : Fin N) : EuclideanSpace ℝ (Fin N) :=
+  (d_min / Real.sqrt 2) • EuclideanSpace.single i (1 : ℝ)
+
+/-- **Attainment of the radius-of-gyration floor (regular simplex).** For every `N ≥ 1` and
+`d_min ≥ 0`, the explicit points `simplexPoint N d_min i` have all pairwise distances equal to
+`d_min` and radius of gyration squared exactly `((N - 1) / (2 N)) d_min^2`; so the floor of
+`clash_free_rg_lower_floor` is attained. -/
+theorem clash_free_rg_floor_attained {N : ℕ} (hN : 0 < N) {d_min : ℝ} (hd : 0 ≤ d_min) :
+    (∀ i j : Fin N, i ≠ j → ‖simplexPoint N d_min i - simplexPoint N d_min j‖ = d_min) ∧
+      (1 / (N : ℝ)) * ∑ i : Fin N, ‖simplexPoint N d_min i -
+          ((N : ℝ)⁻¹) • ∑ j : Fin N, simplexPoint N d_min j‖ ^ 2 =
+        (((N : ℝ) - 1) / (2 * (N : ℝ))) * d_min ^ 2 := by
+  have hNpos : (0 : ℝ) < (N : ℝ) := by exact_mod_cast hN
+  set a : ℝ := d_min / Real.sqrt 2 with ha
+  let x : Fin N → EuclideanSpace ℝ (Fin N) := simplexPoint N d_min
+  have hsq2 : Real.sqrt 2 ^ 2 = 2 := Real.sq_sqrt (by norm_num)
+  have hnorm2 : ∀ i j : Fin N, ‖x i - x j‖ ^ 2 = if i = j then 0 else d_min ^ 2 := by
+    intro i j
+    by_cases hij : i = j
+    · subst hij; simp
+    · simp only [hij, ↓reduceIte]
+      have hxy : x i - x j = a • (EuclideanSpace.single i (1 : ℝ) - EuclideanSpace.single j (1 : ℝ)) := by
+        show a • _ - a • _ = _
+        rw [smul_sub]
+      rw [hxy, norm_smul, mul_pow, Real.norm_eq_abs, sq_abs, norm_sub_sq_real]
+      have h1 : ‖(EuclideanSpace.single i (1 : ℝ) : EuclideanSpace ℝ (Fin N))‖ = 1 := by simp
+      have h2 : ‖(EuclideanSpace.single j (1 : ℝ) : EuclideanSpace ℝ (Fin N))‖ = 1 := by simp
+      have h3 : @inner ℝ _ _ (EuclideanSpace.single i (1 : ℝ) : EuclideanSpace ℝ (Fin N))
+          (EuclideanSpace.single j (1 : ℝ)) = 0 := by
+        simp [EuclideanSpace.inner_single_left, hij]
+      rw [h1, h2, h3, ha, div_pow, hsq2]
+      ring
+  have hpair : ∀ i j : Fin N, i ≠ j → ‖x i - x j‖ = d_min := by
+    intro i j hij
+    have h := hnorm2 i j
+    simp only [hij, ↓reduceIte] at h
+    have h2 : ‖x i - x j‖ = Real.sqrt (d_min ^ 2) := by
+      rw [← h, Real.sqrt_sq (norm_nonneg _)]
+    rw [h2, Real.sqrt_sq hd]
+  refine ⟨hpair, ?_⟩
+  have hid := (clash_free_rg_lower_floor hN x hd (fun i j hij => (hpair i j hij).ge)).1
+  rw [hid]
+  have hsum : ∑ i : Fin N, ∑ j : Fin N, ‖x i - x j‖ ^ 2 = (N : ℝ) * ((N : ℝ) - 1) * d_min ^ 2 := by
+    simp_rw [hnorm2]
+    have hrow : ∀ i : Fin N, ∑ j : Fin N, (if i = j then (0 : ℝ) else d_min ^ 2) =
+        ((N : ℝ) - 1) * d_min ^ 2 := by
+      intro i
+      have h1 : ∀ j : Fin N, (if i = j then (0 : ℝ) else d_min ^ 2) =
+          d_min ^ 2 - (if i = j then d_min ^ 2 else 0) := by
+        intro j; split_ifs <;> simp
+      simp_rw [h1]
+      rw [Finset.sum_sub_distrib, Finset.sum_ite_eq]
+      simp
+      ring
+    rw [Finset.sum_congr rfl fun i _ => hrow i]
+    simp only [Finset.sum_const, Finset.card_univ, Fintype.card_fin, nsmul_eq_mul]
+    ring
+  rw [hsum]
+  field_simp
+
+/-- **Excluded-volume bound from disjoint balls (geometric derivation).** Let `E` be a nontrivial
+finite-dimensional real normed space with an additive Haar measure `μ`, `d = dim E`.
+If `N` centres `x i` with `‖x i‖ ≤ R` are pairwise at distance `≥ 2 r` (`r > 0`), then
+`N r^d ≤ (R + r)^d`: the `N` disjoint open `r`-balls lie in the ball of radius `R + r`. -/
+theorem excluded_volume_packing {E : Type*} [NormedAddCommGroup E] [NormedSpace ℝ E]
+    [FiniteDimensional ℝ E] [MeasurableSpace E] [BorelSpace E]
+    (μ : MeasureTheory.Measure E) [μ.IsAddHaarMeasure]
+    {N : ℕ} (x : Fin N → E) {r R : ℝ} (hr : 0 < r) (hR : 0 ≤ R)
+    (hbd : ∀ i, ‖x i‖ ≤ R) (hsep : ∀ i j : Fin N, i ≠ j → 2 * r ≤ dist (x i) (x j)) :
+    (N : ℝ) * r ^ Module.finrank ℝ E ≤ (R + r) ^ Module.finrank ℝ E := by
+  have hRr : 0 < R + r := by linarith
+  set m := μ (Metric.ball (0 : E) 1) with hm
+  have hm0 : m ≠ 0 := (Metric.measure_ball_pos μ (0 : E) one_pos).ne'
+  have hmtop : m ≠ ⊤ := (MeasureTheory.measure_ball_lt_top).ne
+  have hdisj : Set.PairwiseDisjoint (↑(Finset.univ : Finset (Fin N))) (fun i => Metric.ball (x i) r) := by
+    intro i _ j _ hij
+    exact Metric.ball_disjoint_ball (by linarith [hsep i j hij])
+  have hsub : (⋃ i ∈ (Finset.univ : Finset (Fin N)), Metric.ball (x i) r) ⊆
+      Metric.ball (0 : E) (R + r) := by
+    refine Set.iUnion₂_subset fun i _ => Metric.ball_subset_ball' ?_
+    rw [dist_zero_right]
+    linarith [hbd i]
+  have hmeas : μ (⋃ i ∈ (Finset.univ : Finset (Fin N)), Metric.ball (x i) r) =
+      ∑ i : Fin N, μ (Metric.ball (x i) r) :=
+    MeasureTheory.measure_biUnion_finset hdisj (fun i _ => measurableSet_ball)
+  have hle := (MeasureTheory.measure_mono (μ := μ) hsub)
+  rw [hmeas] at hle
+  simp only [MeasureTheory.Measure.addHaar_ball_of_pos μ _ hr,
+    MeasureTheory.Measure.addHaar_ball_of_pos μ _ hRr, Finset.sum_const, Finset.card_univ,
+    Fintype.card_fin, nsmul_eq_mul] at hle
+  rw [← mul_assoc] at hle
+  have hle2 := (ENNReal.mul_le_mul_iff_left hm0 hmtop).mp hle
+  have hnn : (0 : ℝ) ≤ (R + r) ^ Module.finrank ℝ E := by positivity
+  rw [← ENNReal.ofReal_natCast, ← ENNReal.ofReal_mul (Nat.cast_nonneg N),
+    ENNReal.ofReal_le_ofReal_iff hnn] at hle2
+  exact hle2
+
+/-- **Excluded-volume radius wall, from geometry.** Under the hypotheses of
+`excluded_volume_packing` with `dim E ≥ 1` (guaranteed when `E` is nontrivial),
+`r (N^{1/d} - 1) ≤ R`. -/
+theorem excluded_volume_radius_wall_geom {E : Type*} [NormedAddCommGroup E] [NormedSpace ℝ E]
+    [FiniteDimensional ℝ E] [Nontrivial E] [MeasurableSpace E] [BorelSpace E]
+    (μ : MeasureTheory.Measure E) [μ.IsAddHaarMeasure]
+    {N : ℕ} (x : Fin N → E) {r R : ℝ} (hr : 0 < r) (hR : 0 ≤ R)
+    (hbd : ∀ i, ‖x i‖ ≤ R) (hsep : ∀ i j : Fin N, i ≠ j → 2 * r ≤ dist (x i) (x j)) :
+    r * ((N : ℝ) ^ ((1 : ℝ) / (Module.finrank ℝ E : ℝ)) - 1) ≤ R :=
+  excluded_volume_radius_wall Module.finrank_pos hr hR (excluded_volume_packing μ x hr hR hbd hsep)
+
+/-- Repair of an overlap along the unit axis `u = (x₁ - x₂)/‖x₁ - x₂‖`: `x₁` moves by `+(δ/2) u`. -/
+noncomputable def repairY₁ {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E]
+    (x₁ x₂ : E) (δ : ℝ) : E :=
+  x₁ + (δ / 2) • (‖x₁ - x₂‖⁻¹ • (x₁ - x₂))
+
+/-- `x₂` moves by `-(δ/2) u`. -/
+noncomputable def repairY₂ {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E]
+    (x₁ x₂ : E) (δ : ℝ) : E :=
+  x₂ - (δ / 2) • (‖x₁ - x₂‖⁻¹ • (x₁ - x₂))
+
+/-- **Attainment of the clash-repair bound.** If `‖x₁ - x₂‖ = d_min - δ > 0` (`δ > 0`), the
+explicit symmetric repair `y₁ = repairY₁ x₁ x₂ δ`, `y₂ = repairY₂ x₁ x₂ δ` has `‖y₁ - y₂‖ = d_min`
+and squared displacement exactly `δ^2 / 2`. (The coincident case `x₁ = x₂`, `δ = d_min`, where the
+axis is not determined, is not covered.) -/
+theorem clash_repair_attained {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E]
+    (x₁ x₂ : E) {d_min δ : ℝ} (hδ : 0 < δ) (hover : ‖x₁ - x₂‖ = d_min - δ)
+    (hpos : 0 < d_min - δ) :
+    ‖repairY₁ x₁ x₂ δ - repairY₂ x₁ x₂ δ‖ = d_min ∧
+      ‖repairY₁ x₁ x₂ δ - x₁‖ ^ 2 + ‖repairY₂ x₁ x₂ δ - x₂‖ ^ 2 = δ ^ 2 / 2 := by
+  have hn : 0 < ‖x₁ - x₂‖ := by rw [hover]; exact hpos
+  unfold repairY₁ repairY₂
+  set u : E := ‖x₁ - x₂‖⁻¹ • (x₁ - x₂) with hu
+  have hunorm : ‖u‖ = 1 := norm_smul_inv_norm (norm_pos_iff.mp hn)
+  have hx : x₁ - x₂ = ‖x₁ - x₂‖ • u := by
+    rw [hu, smul_smul, mul_inv_cancel₀ hn.ne', one_smul]
+  refine ⟨?_, ?_⟩
+  · have : x₁ + (δ / 2) • u - (x₂ - (δ / 2) • u) = (‖x₁ - x₂‖ + δ) • u := by
+      calc x₁ + (δ / 2) • u - (x₂ - (δ / 2) • u) = (x₁ - x₂) + δ • u := by
+            rw [show δ • u = (δ / 2) • u + (δ / 2) • u by rw [← add_smul]; congr 1; ring]
+            abel
+        _ = (‖x₁ - x₂‖ + δ) • u := by rw [add_smul, ← hx]
+    rw [this, norm_smul, hunorm, mul_one, Real.norm_eq_abs, abs_of_pos (by linarith)]
+    linarith
+  · have h1 : x₁ + (δ / 2) • u - x₁ = (δ / 2) • u := by abel
+    have h2 : x₂ - (δ / 2) • u - x₂ = -((δ / 2) • u) := by abel
+    rw [h1, h2, norm_neg, norm_smul, hunorm, Real.norm_eq_abs, abs_of_pos (by linarith)]
+    ring
 
 end Formal.Geometry.StericPack

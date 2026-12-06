@@ -3,34 +3,32 @@ import Formal.Stats.GoodhartBounds
 import Mathlib.Analysis.Calculus.MeanValue
 
 /-!
-# Feynman–Kac / Sequential Monte Carlo Steering, ESS Collapse, and Optimal Annealing Barriers
+# Feynman–Kac Normalizer Identity and Finite-Space Importance-Sampling / Tempering Bounds
 
-Machine-checked Lean 4 / Mathlib formalization of exact non-asymptotic identities and barriers for
-Feynman–Kac particle systems, importance sampling, and Sequential Monte Carlo (SMC) steering on
-finite state spaces:
+Machine-checked Lean 4 / Mathlib statements on finite state spaces. Only item 1 concerns the
+Feynman–Kac recursion itself; items 2-8 are finite-space importance-sampling, ESS, tempering and
+variance identities that are used in the analysis of SMC samplers but do not formalize SMC.
 
-1. `fk_telescoping_normalizer`: exact discrete-time Feynman–Kac unnormalized/normalized measure
-   recursion and telescoping partition-function identity `∑ x, γ_T(x) = ∏_{t < T} Z_t`.
-2. `empirical_ess_bounds`: exact Kish effective sample size `ESS(w) = (∑ w_i)² / (∑ w_i²)`:
-   universal sandwich `1 ≤ ESS(w) ≤ N`, exact uniformity and degeneracy rigidity, and
-   `ESS(w) = N / (1 + CV²(w))`.
-3. `sis_exponential_ess_collapse`: exact multiplicative factorization
-   `1 + χ²(Q^⊗T ‖ P^⊗T) = ∏_t (1 + χ²(Q_t ‖ P_t))`, additive Rényi-2 tensorization
-   `D_2(Q^⊗T ‖ P^⊗T) = ∑_t D_2(Q_t ‖ P_t)`, and exponential relative-ESS decay `≤ exp(-δ T)`.
-4. `chatterjee_diaconis_kl_barrier`: exact non-asymptotic Chatterjee–Diaconis KL sample-size
-   barrier for `N` i.i.d. importance-sampling draws, showing that on the typical set
-   `A_L = {x | Q(x)/P(x) ≥ L}` with `L = exp(KL(Q ‖ P) - t)`, the `L¹` estimation error obeys
-   `E_{P^⊗N}[|Ẑ_N(1_{A_L}) - Q(A_L)|] ≥ (1 - V_Q / t²)(1 - N exp(t - KL(Q ‖ P)))`.
-5. `smc_annealing_bridge_collapse`: exact tempering Rényi-2 bound
-   `D_2(P_{γ + Δ} ‖ P_γ) ≤ V Δ²` (sharp constant `1`, exact for Gaussians), proving `T`-step
-   SMC annealing collapses cumulative Rényi-2 cost from `V β²` to `V β² / T`, plus exact
-   Cauchy–Schwarz optimality of the inverse-variance and equal-thermodynamic-length schedules.
-6. `multinomial_resampling_variance`: exact conditional unbiasedness `E[f̂_res] = E_w[f]` and
-   resampling variance penalty `Var(f̂_res) = Var_w(f) / M ≥ 0` for `M` multinomial resamples.
-7. `rao_blackwell_variance_drop`: exact finite-space Law of Total Variance
-   `Var_p(f) = Var_p(E[f | T]) + E_p[(f - E[f | T])²]` and Rao–Blackwell variance reduction.
-8. `is_normalizer_variance_identity`: exact `N`-sample importance-sampling partition-function
-   unbiasedness `E[Ẑ_N] = Z` and exact relative variance `Var(Ẑ_N) / Z² = χ²(Q ‖ P) / N`.
+1. `fk_telescoping_normalizer`: discrete-time Feynman–Kac unnormalized/normalized measure
+   recursion and telescoping identity `∑ x, γ_T(x) = ∏_{t < T} Z_t`.
+2. `empirical_ess_bounds`: Kish effective sample size `ESS(w) = (∑ w_i)² / (∑ w_i²)`:
+   sandwich `1 ≤ ESS(w) ≤ N`, uniformity and degeneracy rigidity, and `ESS(w) = N / (1 + CV²(w))`.
+3. `product_law_chi2_tensorization`: for PRODUCT laws, `1 + χ²(Q^⊗T ‖ P^⊗T) = ∏_t (1 + χ²(Q_t ‖ P_t))`,
+   `D_2(Q^⊗T ‖ P^⊗T) = ∑_t D_2(Q_t ‖ P_t)`, and `relESS ≤ exp(-δ T)` if each `D_2 ≥ δ`. (Importance
+   sampling with an independent per-coordinate proposal; not a general SIS-with-Markov-kernels
+   statement.)
+4. `finite_sample_is_l1_lower_bound`: a Chebyshev + union-bound lower bound on the `L¹` error of the
+   importance-sampling estimator of `Q(A_L)`, `A_L = {x | Q(x)/P(x) ≥ exp(KL(Q ‖ P) - t)}`, in the
+   spirit of (but different from) Chatterjee–Diaconis (2018), Theorem 1.1, converse part.
+5. `tempering_renyi2_variance_bound`: along a Gibbs tempering curve with `sup_γ Var_{P_γ}(U) ≤ V`,
+   `D_2(P_{γ + Δ} ‖ P_γ) ≤ V Δ²`, the `T`-step uniform-schedule sum is `≤ V β² / T`, and the
+   Cauchy–Schwarz lower bound `∑ v_t Δ_t² ≥ β² / ∑ v_t⁻¹`; `inverse_variance_schedule_unique_optimum`
+   proves the bound is attained exactly at `Δ_t ∝ v_t⁻¹`.
+6. `multinomial_resampling_variance`: for `M` i.i.d. draws from normalized weights, the sample mean
+   has expectation `E_w[f]` and variance `Var_w(f) / M`.
+7. `rao_blackwell_variance_drop`: finite-space law of total variance and Rao–Blackwell dominance.
+8. `is_normalizer_variance_identity`: for `N` i.i.d. draws, `E[Ẑ_N] = Z` and
+   `Var(Ẑ_N) / Z² = χ²(Q ‖ P) / N`.
 -/
 
 open scoped BigOperators
@@ -58,8 +56,8 @@ noncomputable def fkStepZ {α : Type*} [Fintype α]
     (μ₀ : α → ℝ) (G : ℕ → α → ℝ) (M : ℕ → α → α → ℝ) (t : ℕ) : ℝ :=
   ∑ x, fkNorm μ₀ G M t x * G t x
 
-/-- **Theorem 1 (Exact Feynman–Kac telescoping partition-function identity & recursion)**:
-For any positive initial distribution `μ₀` (`∑ μ₀ = 1`), positive potentials `G_t > 0`, and
+/-- **Theorem 1 (Feynman–Kac telescoping partition-function identity & recursion)**:
+For any initial distribution `μ₀ ≥ 0` (`∑ μ₀ = 1`), positive potentials `G_t > 0`, and
 Markov transition kernels `M_t ≥ 0` (`∑_y M_t(x, y) = 1`):
 1. Total unnormalized mass `∑ x, γ_T(x)` is strictly positive and equals `∏ t ∈ Finset.range T, Z_t`,
 2. The normalized predictive measure satisfies `∑ x, η_t(x) = 1` and the Boltzmann–Markov recursion
@@ -276,20 +274,20 @@ theorem empirical_ess_bounds {N : ℕ} (hN : 0 < N) {w : Fin N → ℝ}
       rw [hS_eq, hsq_eq]
   exact ⟨⟨hlo, hhi⟩, hess_cv, hhi_iff, hlo_iff⟩
 
-/-! ### Part 3: Exponential ESS collapse of unresampled Sequential Importance Sampling -/
+/-! ### Part 3: Chi-square / Rényi-2 tensorization for product laws -/
 
 /-- Product trajectory distribution `P^⊗T(x) = ∏ t, P_t(x t)`. -/
 def prodLaw {α : Type*} (T : ℕ) (P : Fin T → α → ℝ) (xs : Fin T → α) : ℝ :=
   ∏ t : Fin T, P t (xs t)
 
-/-- **Theorem 3 (Exponential ESS collapse & Rényi-2 tensorization for unresampled SIS)**:
+/-- **Theorem 3 (Chi-square and Rényi-2 tensorization for product laws)**:
 For any horizon `T`, positive step proposals `P_t > 0`, and step targets `Q_t ≥ 0`
 (`∑_x P_t(x) = ∑_x Q_t(x) = 1`):
 1. `1 + χ²(Q^⊗T ‖ P^⊗T) = ∏ t, (1 + χ²(Q_t ‖ P_t))`,
 2. `D_2(Q^⊗T ‖ P^⊗T) = ∑ t, D_2(Q_t ‖ P_t)`,
 3. `relESS(Q^⊗T ‖ P^⊗T) = ∏ t, relESS(Q_t ‖ P_t) = exp(-∑ t, D_2(Q_t ‖ P_t))`,
 4. If every step satisfies `D_2(Q_t ‖ P_t) ≥ δ`, then `relESS(Q^⊗T ‖ P^⊗T) ≤ exp(-δ * T)`. -/
-theorem sis_exponential_ess_collapse {α : Type*} [Fintype α] (T : ℕ)
+theorem product_law_chi2_tensorization {α : Type*} [Fintype α] (T : ℕ)
     {P Q : Fin T → α → ℝ}
     (hP : ∀ t x, 0 < P t x) (hP1 : ∀ t, ∑ x, P t x = 1)
     (hQ1 : ∀ t, ∑ x, Q t x = 1) :
@@ -361,9 +359,9 @@ theorem sis_exponential_ess_collapse {α : Type*} [Fintype α] (T : ℕ)
     linarith
   exact ⟨hchi2_fact, hrenyi_sum, hess_exp, hdecay⟩
 
-/-! ### Part 4: Non-asymptotic Chatterjee–Diaconis KL sample-size barrier -/
+/-! ### Part 4: Finite-sample importance-sampling lower bound from KL and varentropy -/
 
-/-- **Theorem 4 (Non-asymptotic Chatterjee–Diaconis KL sample-size barrier)**:
+/-- **Theorem 4 (Finite-sample `L¹` lower bound for importance sampling; cf. Chatterjee–Diaconis 2018)**:
 For any finite proposal `p > 0`, target `q ≥ 0` (`∑ p = ∑ q = 1`), sample size `N ≥ 1`, and
 deviation `t > 0`, let `L = exp(KL(q ‖ p) - t)`, let `A_L = {x | L ≤ q(x) / p(x)}` be the
 typical target set, let `V_q = Var_q(x ↦ ln(q(x) / p(x)))` be the varentropy under `q`, and let
@@ -372,8 +370,10 @@ estimator of `Q(A_L)`. Then:
 1. `Q(A_L) ≥ 1 - V_q / t²` (Chebyshev under `q`),
 2. `P^⊗N(∀ i, xs i ∉ A_L) ≥ 1 - N * exp(t - KL(q ‖ p))` (Markov + Bernoulli),
 3. `E_{P^⊗N}[|Ẑ_N - Q(A_L)|] ≥ max(0, 1 - V_q / t²) * max(0, 1 - N * exp(t - KL(q ‖ p)))`,
-   proving `N = Ω(exp(KL(q ‖ p) - √(2 V_q)))` samples are strictly necessary for accurate IS. -/
-theorem chatterjee_diaconis_kl_barrier {α : Type*} [Fintype α] [DecidableEq α]
+   In particular, if `N` is small compared with `exp(KL(q ‖ p) - t)` and `t² > V_q`, the `L¹`
+   error of this estimator of `Q(A_L)` is bounded below by a positive constant. This is a Chebyshev
+   argument for one specific estimand, not Chatterjee–Diaconis's Theorem 1.1. -/
+theorem finite_sample_is_l1_lower_bound {α : Type*} [Fintype α] [DecidableEq α]
     {p q : α → ℝ} (hp : ∀ x, 0 < p x) (hp1 : ∑ x, p x = 1)
     (hq0 : ∀ x, 0 ≤ q x) (hq1 : ∑ x, q x = 1)
     (N : ℕ) {t : ℝ} (ht : 0 < t) :
@@ -510,22 +510,21 @@ theorem chatterjee_diaconis_kl_barrier {α : Type*} [Fintype α] [DecidableEq α
     exact le_trans (mul_le_mul h1 h2 (le_max_left _ _) hQA_nn) hl1
   exact ⟨hQA_ge, hmiss_ge, hfinal⟩
 
-/-! ### Part 5: Exact SMC annealing bridge Rényi-2 bound & optimal thermodynamic-length schedule -/
+/-! ### Part 5: Rényi-2 bound along a Gibbs tempering curve and Cauchy–Schwarz schedule bound -/
 
-/-- **Theorem 5 (Exact SMC tempering Rényi-2 collapse & optimal annealing schedule)**:
+/-- **Theorem 5 (Rényi-2 bound along Gibbs tempering and schedule lower bound)**:
 For any finite base distribution `p₀ > 0` (`∑ p₀ = 1`), potential/energy `U : α → ℝ`, and
 Gibbs tempering curve `P_γ = gibbsTilt p₀ (-U) γ` with variance uniformly bounded by `V`
 (`∀ γ, Var_{P_γ}(U) ≤ V`):
-1. **Sharp per-step Rényi-2 bound (exact on Gaussians):** For any `γ ∈ ℝ` and step `Δ ≥ 0`,
+1. **Per-step Rényi-2 bound:** For any `γ ∈ ℝ` and step `Δ ≥ 0`,
    `D_2(P_{γ + Δ} ‖ P_γ) ≤ V * Δ²`,
 2. **Annealing collapse:** For any `T ≥ 1` steps `0 = β_0, β_1, ..., β_T = β` with uniform
    spacing `Δ = β / T` (`β ≥ 0`), per-step Rényi-2 cost is `≤ V β² / T²` and cumulative
    Rényi-2 cost across all `T` bridges is `≤ V β² / T`,
-3. **Exact optimal inverse-variance & equal-thermodynamic-length schedule (Cauchy–Schwarz):**
+3. **Cauchy–Schwarz lower bound for schedule cost** (attainment is `inverse_variance_schedule_unique_optimum`):
    For any positive weights `v : Fin T → ℝ` (`v t > 0`) and steps `Δ : Fin T → ℝ` summing to `β`,
-   `β² / (∑ t, (v t)⁻¹) ≤ ∑ t, v t * Δ t ^ 2`, with equality when
-   `Δ t = β * (v t)⁻¹ / ∑ j, (v j)⁻¹`. -/
-theorem smc_annealing_bridge_collapse {α : Type*} [Fintype α]
+   `β² / (∑ t, (v t)⁻¹) ≤ ∑ t, v t * Δ t ^ 2`. -/
+theorem tempering_renyi2_variance_bound {α : Type*} [Fintype α]
     {p₀ : α → ℝ} (hp0 : ∀ x, 0 < p₀ x) (hp1 : ∑ x, p₀ x = 1)
     (U : α → ℝ) {V : ℝ} (hV : ∀ γ : ℝ, finVar (gibbsTilt p₀ (fun x => -U x) γ) U ≤ V) :
     (∀ γ Δ : ℝ, 0 ≤ Δ →
@@ -713,6 +712,67 @@ theorem smc_annealing_bridge_collapse {α : Type*} [Fintype α]
       exact hcs
   exact ⟨hstep_bound, hbridge, hsched⟩
 
+
+/-- **Theorem 5' (Attainment and uniqueness for the Cauchy–Schwarz schedule bound)**:
+For `T ≥ 1`, positive `v : Fin T → ℝ` and steps `Δ` with `∑ Δ_t = β`,
+`∑ v_t Δ_t² - β² / ∑ v_t⁻¹ = ∑ v_t (Δ_t - c / v_t)²` with `c = β / ∑ v_t⁻¹`. Hence equality
+`∑ v_t Δ_t² = β² / ∑ v_t⁻¹` holds iff `Δ_t = β v_t⁻¹ / ∑ v_j⁻¹` for every `t`, and that schedule
+is admissible (sums to `β`). -/
+theorem inverse_variance_schedule_unique_optimum {T : ℕ} (hT : 0 < T) (v : Fin T → ℝ)
+    (hv : ∀ t, 0 < v t) (β : ℝ) :
+    (∑ t, β * (v t)⁻¹ / ∑ j, (v j)⁻¹ = β)
+      ∧ (∑ t, v t * (β * (v t)⁻¹ / ∑ j, (v j)⁻¹) ^ 2 = β ^ 2 / ∑ t, (v t)⁻¹)
+      ∧ ∀ Δ : Fin T → ℝ, ∑ t, Δ t = β →
+          (∑ t, v t * Δ t ^ 2 = β ^ 2 / ∑ t, (v t)⁻¹
+            ↔ ∀ t, Δ t = β * (v t)⁻¹ / ∑ j, (v j)⁻¹) := by
+  have : Nonempty (Fin T) := ⟨⟨0, hT⟩⟩
+  set S : ℝ := ∑ j, (v j)⁻¹ with hS
+  have hSpos : 0 < S :=
+    Finset.sum_pos (fun j _ => inv_pos.mpr (hv j)) Finset.univ_nonempty
+  have hsum : ∑ t, β * (v t)⁻¹ / S = β := by
+    rw [← Finset.sum_div, ← Finset.mul_sum, ← hS]
+    field_simp
+  have hopt : ∑ t, v t * (β * (v t)⁻¹ / S) ^ 2 = β ^ 2 / S := by
+    have : ∀ t, v t * (β * (v t)⁻¹ / S) ^ 2 = β ^ 2 / S ^ 2 * (v t)⁻¹ := by
+      intro t
+      have := (hv t).ne'
+      field_simp
+    simp_rw [this]
+    rw [← Finset.mul_sum, ← hS]
+    field_simp
+  refine ⟨hsum, hopt, fun Δ hΔ => ?_⟩
+  -- identity: ∑ v (Δ - c/v)² = ∑ v Δ² - β²/S, with c = β / S
+  have hid : ∑ t, v t * (Δ t - β / S * (v t)⁻¹) ^ 2 = ∑ t, v t * Δ t ^ 2 - β ^ 2 / S := by
+    have : ∀ t, v t * (Δ t - β / S * (v t)⁻¹) ^ 2
+        = v t * Δ t ^ 2 - 2 * (β / S) * Δ t + (β / S) ^ 2 * (v t)⁻¹ := by
+      intro t
+      have := (hv t).ne'
+      field_simp
+      ring
+    simp_rw [this]
+    rw [Finset.sum_add_distrib, Finset.sum_sub_distrib, ← Finset.mul_sum, ← Finset.mul_sum, hΔ,
+      ← hS]
+    field_simp
+    ring
+  have hrewr : ∀ t, β * (v t)⁻¹ / S = β / S * (v t)⁻¹ := fun t => by ring
+  constructor
+  · intro heq
+    have hz : ∑ t, v t * (Δ t - β / S * (v t)⁻¹) ^ 2 = 0 := by rw [hid, heq]; ring
+    have hnn : ∀ t ∈ Finset.univ, 0 ≤ v t * (Δ t - β / S * (v t)⁻¹) ^ 2 :=
+      fun t _ => mul_nonneg (hv t).le (sq_nonneg _)
+    intro t
+    have h0 := (Finset.sum_eq_zero_iff_of_nonneg hnn).mp hz t (Finset.mem_univ t)
+    have h1 : (Δ t - β / S * (v t)⁻¹) ^ 2 = 0 :=
+      (mul_eq_zero.mp h0).resolve_left (hv t).ne'
+    rw [hrewr]
+    linarith [pow_eq_zero_iff (two_ne_zero) |>.mp h1]
+  · intro h
+    have : ∀ t, v t * (Δ t - β / S * (v t)⁻¹) ^ 2 = 0 := by
+      intro t
+      rw [h t, hrewr, sub_self]; ring
+    have hz : ∑ t, v t * (Δ t - β / S * (v t)⁻¹) ^ 2 = 0 := Finset.sum_eq_zero fun t _ => this t
+    linarith
+
 /-! ### Part 6: Exact multinomial resampling variance, Rao–Blackwell, and IS normalizer variance -/
 
 /-- Sample average `(1 / M) * ∑ m, f (xs m)`. -/
@@ -850,7 +910,7 @@ private lemma iid_sampleAvg_mean_var {α : Type*} [Fintype α]
     field_simp [ne_of_gt hM_pos]
   exact ⟨hmean, hvar⟩
 
-/-- **Theorem 6 (Exact multinomial resampling unbiasedness & variance penalty)**:
+/-- **Theorem 6 (Mean and variance of the i.i.d. sample average, i.e. multinomial resampling)**:
 Drawing `M ≥ 1` i.i.d. indices from normalized particle weights `w` (`∑ w_i = 1`) preserves the
 weighted particle average `E[f̂_res] = E_w[f]` and adds exact resampling variance
 `Var(f̂_res) = Var_w(f) / M ≥ 0`. -/
@@ -872,7 +932,7 @@ noncomputable def condExp {α γ : Type*} [Fintype α] [DecidableEq γ]
     (p f : α → ℝ) (T : α → γ) (x : α) : ℝ :=
   (∑ y, if T y = T x then p y * f y else 0) / (∑ y, if T y = T x then p y else 0)
 
-/-- **Theorem 7 (Exact Law of Total Variance / Rao–Blackwell conditioning reduction)**:
+/-- **Theorem 7 (Law of Total Variance / Rao–Blackwell conditioning reduction)**:
 For any finite probability distribution `p ≥ 0` (`∑ p = 1`), statistic `T : α → γ`, and test
 function `f : α → ℝ`, let `f̂ = E_p[f | T]`:
 1. `E_p[f̂] = E_p[f]` (unbiasedness),
@@ -946,7 +1006,7 @@ theorem rao_blackwell_variance_drop {α γ : Type*} [Fintype α] [Fintype γ] [D
     linarith
   exact ⟨hmean, hltv, hdrop⟩
 
-/-- **Theorem 8 (Exact `N`-sample IS partition-function unbiasedness & relative variance `χ² / N`)**:
+/-- **Theorem 8 (`N`-sample IS partition-function unbiasedness & relative variance `χ² / N`)**:
 For `N ≥ 1` i.i.d. draws from proposal `p > 0` (`∑ p = 1`) and nonnegative unnormalized target
 weights `g ≥ 0` with true partition function `Z = E_p[g] > 0` and normalized target
 `q(x) = p(x) * g(x) / Z`, the importance estimator `Ẑ_N = (1 / N) * ∑ i, g (xs i)` satisfies:

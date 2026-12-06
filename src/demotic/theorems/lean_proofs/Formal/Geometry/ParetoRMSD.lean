@@ -9,82 +9,118 @@ import Mathlib.Algebra.BigOperators.Field
 import Mathlib.Tactic
 
 /-!
-# Pareto Multi-Objective Scalarization and Rigid-Body Structural Alignment Geometry
+# Pareto scalarization, hypervolume, and rigid-body alignment (RMSD, dRMSD)
 
-Complete Lean 4 / Mathlib formalization of:
-1. `linear_scalarization_blindness`: Exact non-convex bi-objective linear-scalarization gap
-   identity `w₁*t + w₂*t - min(w₂, w₁) = (2t - 1)*min(w₁, w₂) + t*|w₁ - w₂|`, proving strict
-   blindness over all positive weight vectors for every `t ∈ (1/2, 1)` and exact phase
-   transition at `t = 1/2`.
-2. `chebychev_pareto_completeness`: Universal completeness of weighted Chebychev scalarization
-   for every weakly Pareto-optimal point (Bowman 1976), strict Pareto optimality of every global
-   minimizer of augmented Chebychev scalarization (Steuer-Choo 1983), and exact quantitative
-   recovery threshold `0 < ε ≤ γ / m`.
-3. `hypervolume_strict_monotonicity`: Exact 2D Pareto hypervolume positivity, box ceiling,
-   closed-form single-point improvement gain, and closed-form non-dominated insertion
-   hypervolume contribution `ΔHV = (nextX - a*) * (b_j - b*)`.
-4. `centroid_and_rmsd_triangle`: Exact weighted centroid Pythagorean optimality in any real
-   inner product space, Minkowski triangle inequality for weighted coordinate RMSD, and
-   exact symmetry + triangle inequality for optimal rigid-body superposition RMSD over any
-   subgroup `G` of linear isometries (covering both `O(d)` and `SO(d)`).
-5. `drmsd_sqrt2_and_chiral_gap`: Universal sharp `√2` ceiling `dRMSD ≤ √2 · RMSD_opt` with
-   exact translation-defect identity `∑ w_i w_j ‖δ_i - δ_j‖² = 2·RMSD² - 2·‖δ̄‖²`, exact
-   off-diagonal finite-`N` scaling `√(2N/(N-1))`, exact attainment for every even `N = 2k`,
-   and the exact 3D regular-tetrahedron chiral blindness theorem (`dRMSD = 0`, `SO(3)-RMSD = 2r`)
-   proved via the elementary `SO(3)` trace identity `(R₁₁ + R₂₂)² + (R₁₂ - R₂₁)² = (1 + R₀₀)²`.
+Lean 4 / Mathlib proofs of:
+1. `linear_scalarization_blindness`: on the explicit three-point bi-objective front
+   `{(0,1), (t,t), (1,0)}` the algebraic gap identity
+   `w₁ t + w₂ t - min(w₂, w₁) = (2t-1) min(w₁, w₂) + t |w₁ - w₂|`; for `0 < t < 1` the middle
+   point is strictly Pareto-optimal; for `t > 1/2` every strictly positive weight vector prefers
+   another front point (so the middle point is never a minimizer of a linear scalarization); for
+   `t ≤ 1/2` the weights `(1,1)` make it a minimizer.
+2. `chebychev_pareto_completeness`: weighted Chebychev scalarization with inverse-margin weights
+   recovers every weakly Pareto-optimal point (Bowman 1976); every global minimizer of the
+   augmented Chebychev scalarization with positive weights is strictly Pareto-optimal (Steuer-Choo
+   1983); and `0 < ε ≤ γ/m` is a sufficient augmentation parameter under a Chebychev gap `γ`.
+3. `hypervolume_strict_monotonicity`: positivity and box ceiling of the 2D hypervolume of a
+   sorted front, and the change of the strip sum `hv2D` under single-point replacement,
+   including the strip `(nextX - a*) (b_j - b*)`. The strip sum equals the hypervolume only
+   while the updated front stays sorted.
+4. `centroid_and_rmsd_triangle`: weighted centroid Pythagorean identity in any real inner
+   product space, triangle inequality for weighted coordinate RMSD, and nonnegativity, symmetry
+   and triangle inequality for the optimal-superposition RMSD over any subgroup `G` of linear
+   isometries (infimum over `G`, no translation part).
+5. `drmsd_sqrt2_and_chiral_gap`: for probability weights, the pair-deviation variance identity
+   `∑ w_i w_j ‖δ_i - δ_j‖² = 2 RMSD² - 2 ‖δ̄‖²`, the ceiling `dRMSD ≤ √2 · RMSD` (also
+   against the optimal superposition of the centred clouds); the off-diagonal uniform version with
+   constant `2N/(N-1)`; equality of the all-pairs ceiling and of the off-diagonal constant on an
+   explicit 1D witness for every even `N = 2k`; and the regular tetrahedron `X` and `-X`:
+   `dRMSD = 0` while every `SO(3)` superposition (with translation) has squared RMSD `≥ 4 r²`,
+   attained.
 -/
 
 namespace Formal.Geometry.ParetoRMSD
 
 open scoped BigOperators Matrix
 
+/-! ## Pareto optimality notions (used in Sections 1 and 2) -/
+
+/-- A point `x*` is weakly Pareto-optimal if no feasible `x` strictly improves all objectives
+(minimization). -/
+def WeaklyPareto {X : Type*} {m : ℕ} (f : X → Fin m → ℝ) (xStar : X) : Prop :=
+  ∀ x : X, ¬(∀ i : Fin m, f x i < f xStar i)
+
+/-- A point `x*` is strictly Pareto-optimal if no feasible `x` weakly improves all objectives
+with at least one strict improvement (minimization). -/
+def StrictlyPareto {X : Type*} {m : ℕ} (f : X → Fin m → ℝ) (xStar : X) : Prop :=
+  ∀ x : X, ¬((∀ i : Fin m, f x i ≤ f xStar i) ∧ ∃ j : Fin m, f x j < f xStar j)
+
 /-! ## Section 1: Non-Convex Linear Scalarization Blindness -/
 
-/-- Exact bi-objective linear scalarization gap identity and blindness phase transition on the
-three-point Pareto front `{(0, 1), (t, t), (1, 0)}`. -/
+/-- The three-point bi-objective front `{(0, 1), (t, t), (1, 0)}` (objectives to be minimized),
+indexed `0, 1, 2`. -/
+def threePointFront (t : ℝ) : Fin 3 → Fin 2 → ℝ := ![![0, 1], ![t, t], ![1, 0]]
+
+/-- Linear scalarization `w₀ f₀(x) + w₁ f₁(x)` of the three-point front. -/
+def linScal (w : Fin 2 → ℝ) (f : Fin 3 → Fin 2 → ℝ) (x : Fin 3) : ℝ :=
+  w 0 * f x 0 + w 1 * f x 1
+
+/-- Linear-scalarization blindness on the non-convex three-point front
+`{(0, 1), (t, t), (1, 0)}` (minimization; the phenomenon that supported points of a convex hull
+are the only ones reachable by positive linear weights is classical, e.g. Boyd–Vandenberghe 2004,
+§4.7; Ehrgott 2005, Ch. 3). Here it is proved for this explicit front:
+
+1. the gap identity `w₁ t + w₂ t - min w₂ w₁ = (2t-1) min w₁ w₂ + t |w₁ - w₂|`;
+2. for `0 < t < 1` the middle point is strictly Pareto-optimal in the front
+   (`StrictlyPareto (threePointFront t) 1`);
+3. for `1/2 < t` and every strictly positive weight vector some other point of the front has a
+   strictly smaller linear scalarization, so `(t, t)` is never a minimizer;
+4. for `t ≤ 1/2` the uniform weights `(1, 1)` make `(t, t)` a minimizer of the scalarization
+   over the front. -/
 theorem linear_scalarization_blindness (t w₁ w₂ : ℝ) :
-    -- (1) Exact algebraic gap identity for all t, w₁, w₂
+    -- (1) Algebraic gap identity for all t, w₁, w₂
     (w₁ * t + w₂ * t - min w₂ w₁ = (2 * t - 1) * min w₁ w₂ + t * |w₁ - w₂|) ∧
-    -- (2) Strict Pareto optimality of (t, t) whenever 0 < t < 1
-    (0 < t → t < 1 → ¬((0 ≤ t ∧ 1 ≤ t) ∧ (0 < t ∨ 1 < t)) ∧
-      ¬((1 ≤ t ∧ 0 ≤ t) ∧ (1 < t ∨ 0 < t))) ∧
-    -- (3) Global linear-scalarization blindness for 1/2 < t < 1 over ALL positive weights
-    (1 / 2 < t → t < 1 → 0 < w₁ → 0 < w₂ →
+    -- (2) Strict Pareto optimality of (t, t) in the front whenever 0 < t < 1
+    (0 < t → t < 1 → StrictlyPareto (threePointFront t) 1) ∧
+    -- (3) Blindness for t > 1/2 over ALL positive weights: some other front point is strictly
+    --     better for the scalarization, with explicit margin ≥ (2t - 1) min w₁ w₂
+    (1 / 2 < t → 0 < w₁ → 0 < w₂ →
       (2 * t - 1) * min w₁ w₂ ≤ w₁ * t + w₂ * t - min w₂ w₁ ∧
-      min w₂ w₁ < w₁ * t + w₂ * t) ∧
-    -- (4) Exact phase transition: for t ≤ 1/2, uniform weights (1, 1) recover (t, t)
-    (t ≤ 1 / 2 → 1 * t + 1 * t ≤ min (1 : ℝ) 1) := by
-  refine ⟨?_, ?_, ?_, ?_⟩
-  · by_cases h : w₁ ≤ w₂
-    · have hmin1 : min w₂ w₁ = w₁ := min_eq_right h
-      have hmin2 : min w₁ w₂ = w₁ := min_eq_left h
-      have habs : |w₁ - w₂| = w₂ - w₁ := by
-        rw [abs_of_nonpos (by linarith)]
-        ring
-      rw [hmin1, hmin2, habs]
-      ring
+      ∃ x : Fin 3, linScal ![w₁, w₂] (threePointFront t) x <
+        linScal ![w₁, w₂] (threePointFront t) 1) ∧
+    -- (4) For t ≤ 1/2, uniform weights make (t, t) a scalarization minimizer over the front
+    (t ≤ 1 / 2 → ∀ x : Fin 3,
+      linScal ![1, 1] (threePointFront t) 1 ≤ linScal ![1, 1] (threePointFront t) x) := by
+  have hgap : w₁ * t + w₂ * t - min w₂ w₁ = (2 * t - 1) * min w₁ w₂ + t * |w₁ - w₂| := by
+    by_cases h : w₁ ≤ w₂
+    · rw [min_eq_right h, min_eq_left h, abs_of_nonpos (by linarith)]; ring
     · push Not at h
-      have hmin1 : min w₂ w₁ = w₂ := min_eq_left (le_of_lt h)
-      have hmin2 : min w₁ w₂ = w₂ := min_eq_right (le_of_lt h)
-      have habs : |w₁ - w₂| = w₁ - w₂ := abs_of_pos (by linarith)
-      rw [hmin1, hmin2, habs]
-      ring
-  · intro ht0 ht1
-    constructor <;> intro ⟨⟨h1, h2⟩, _⟩ <;> linarith
-  · intro ht_half _ hw₁ hw₂
-    have hgap : w₁ * t + w₂ * t - min w₂ w₁ = (2 * t - 1) * min w₁ w₂ + t * |w₁ - w₂| := by
-      by_cases h : w₁ ≤ w₂
-      · rw [min_eq_right h, min_eq_left h, abs_of_nonpos (by linarith)]; ring
-      · push Not at h
-        rw [min_eq_left (le_of_lt h), min_eq_right (le_of_lt h), abs_of_pos (by linarith)]; ring
-    have ht_pos : 0 < t := by linarith
+      rw [min_eq_left (le_of_lt h), min_eq_right (le_of_lt h), abs_of_pos (by linarith)]; ring
+  refine ⟨hgap, ?_, ?_, ?_⟩
+  · intro ht0 ht1 x
+    rintro ⟨hle, j, hj⟩
+    fin_cases x <;> fin_cases j <;>
+      simp [threePointFront] at hle hj <;> (obtain ⟨h1, h2⟩ := hle; linarith)
+  · intro ht_half hw₁ hw₂
     have hmin_pos : 0 < min w₁ w₂ := lt_min hw₁ hw₂
+    have ht_pos : 0 < t := by linarith
     have h1 : 0 ≤ t * |w₁ - w₂| := mul_nonneg (le_of_lt ht_pos) (abs_nonneg _)
     have h2 : 0 < (2 * t - 1) * min w₁ w₂ := mul_pos (by linarith) hmin_pos
-    constructor <;> linarith
-  · intro ht
-    simp only [min_self]
-    linarith
+    refine ⟨by linarith, ?_⟩
+    by_cases h : w₁ ≤ w₂
+    · refine ⟨2, ?_⟩
+      have : min w₂ w₁ = w₁ := min_eq_right h
+      simp only [linScal, threePointFront]
+      simp
+      linarith
+    · refine ⟨0, ?_⟩
+      push Not at h
+      have : min w₂ w₁ = w₂ := min_eq_left (le_of_lt h)
+      simp only [linScal, threePointFront]
+      simp
+      linarith
+  · intro ht x
+    fin_cases x <;> simp [linScal, threePointFront] <;> linarith
 
 /-! ## Section 2: Weighted & Augmented Chebychev Completeness -/
 
@@ -99,17 +135,8 @@ noncomputable def augChebyObj {X : Type*} {m : ℕ} (hm : 0 < m)
     (w : Fin m → ℝ) (ε : ℝ) (z : Fin m → ℝ) (f : X → Fin m → ℝ) (x : X) : ℝ :=
   chebyObj hm w z f x + ε * ∑ i : Fin m, w i * (f x i - z i)
 
-/-- A point `x*` is weakly Pareto-optimal if no feasible `x` strictly improves all objectives. -/
-def WeaklyPareto {X : Type*} {m : ℕ} (f : X → Fin m → ℝ) (xStar : X) : Prop :=
-  ∀ x : X, ¬(∀ i : Fin m, f x i < f xStar i)
-
-/-- A point `x*` is strictly Pareto-optimal if no feasible `x` weakly improves all objectives
-with at least one strict improvement. -/
-def StrictlyPareto {X : Type*} {m : ℕ} (f : X → Fin m → ℝ) (xStar : X) : Prop :=
-  ∀ x : X, ¬((∀ i : Fin m, f x i ≤ f xStar i) ∧ ∃ j : Fin m, f x j < f xStar j)
-
-/-- Universal Chebychev completeness (Bowman 1976), augmented-Chebychev strict Pareto guarantee
-(Steuer-Choo 1983), and exact quantitative recovery threshold `ε ≤ γ / m`. -/
+/-- Chebychev completeness (Bowman 1976), augmented-Chebychev strict Pareto guarantee
+(Steuer-Choo 1983), and the sufficient recovery condition `ε ≤ γ / m`. -/
 theorem chebychev_pareto_completeness {X : Type*} {m : ℕ} (hm : 0 < m)
     (z : Fin m → ℝ) (f : X → Fin m → ℝ) (hz : ∀ x i, z i < f x i) :
     -- (1) Universal completeness: every weakly Pareto point is a global Chebychev minimizer
@@ -121,7 +148,7 @@ theorem chebychev_pareto_completeness {X : Type*} {m : ℕ} (hm : 0 < m)
       (∀ i, 0 < w i) → 0 < ε →
       (∀ x, augChebyObj hm w ε z f xStar ≤ augChebyObj hm w ε z f x) →
       StrictlyPareto f xStar) ∧
-    -- (3) Exact quantitative augmentation threshold recovery
+    -- (3) Sufficient augmentation parameter ε ≤ γ / m under a Chebychev gap γ
     (∀ (xStar : X) (γ ε : ℝ),
       0 < γ → 0 < ε → ε ≤ γ / (m : ℝ) →
       let w : Fin m → ℝ := fun i => (f xStar i - z i)⁻¹
@@ -194,13 +221,13 @@ theorem chebychev_pareto_completeness {X : Type*} {m : ℕ} (hm : 0 < m)
     have hεsum : 0 < ε * ∑ i : Fin m, w i * (f x i - z i) := mul_pos hε hsum_x_pos
     linarith [hgap x hne]
 
-/-! ## Section 3: Exact 2D Pareto Hypervolume Monotonicity & Insertion Contribution -/
+/-! ## Section 3: 2D Pareto hypervolume monotonicity and insertion contribution -/
 
 /-- Right x-boundary of strip `i` in a sorted 2D Pareto front bounded by reference `r₁`. -/
 def nextX {k : ℕ} (a : Fin k → ℝ) (r₁ : ℝ) (i : Fin k) : ℝ :=
   if h : i.val + 1 < k then a ⟨i.val + 1, h⟩ else r₁
 
-/-- Exact 2D hypervolume indicator of a sorted Pareto front `(a_i, b_i)` w.r.t. `(r₁, r₂)`. -/
+/-- 2D hypervolume indicator of a sorted Pareto front `(a_i, b_i)` w.r.t. `(r₁, r₂)`. -/
 def hv2D {k : ℕ} (a b : Fin k → ℝ) (r₁ r₂ : ℝ) : ℝ :=
   ∑ i : Fin k, (nextX a r₁ i - a i) * (r₂ - b i)
 
@@ -238,8 +265,10 @@ private lemma sum_nextX_sub {k : ℕ} (hk : 0 < k) (a : Fin k → ℝ) (r₁ : �
       rw [h0]
       ring
 
-/-- Exact 2D hypervolume positivity, bounding box ceiling, single-point improvement identity,
-and non-dominated insertion hypervolume contribution. -/
+/-- Properties of the strip sum `hv2D` of a sorted front: positivity, box ceiling, the
+single-point replacement identity for `hv2D` (a formal identity for the strip sum; it equals the
+hypervolume gain only when the updated front stays sorted, i.e. `a (j-1) < aNew` and
+`b (j+1) < bNew`, which is not assumed or proved here), and the strip-splitting arithmetic. -/
 theorem hypervolume_strict_monotonicity {k : ℕ} (hk : 0 < k)
     (a b : Fin k → ℝ) (r₁ r₂ : ℝ)
     (ha_inc : ∀ i j : Fin k, i < j → a i < a j)
@@ -248,7 +277,7 @@ theorem hypervolume_strict_monotonicity {k : ℕ} (hk : 0 < k)
     -- (1) Strict positivity and bounding-box ceiling
     (0 < hv2D a b r₁ r₂ ∧
       hv2D a b r₁ r₂ ≤ (r₁ - a ⟨0, hk⟩) * (r₂ - b ⟨k - 1, by omega⟩)) ∧
-    -- (2) Exact single-point improvement gain identity and strict increase
+    -- (2) Single-point improvement gain identity and strict increase
     (∀ (j : Fin k) (aNew bNew : ℝ),
       let prevB := if h : 0 < j.val then b ⟨j.val - 1, by omega⟩ else r₂
       hv2D (Function.update a j aNew) (Function.update b j bNew) r₁ r₂ - hv2D a b r₁ r₂ =
@@ -256,7 +285,7 @@ theorem hypervolume_strict_monotonicity {k : ℕ} (hk : 0 < k)
     (∀ (j : Fin k) (aNew bNew : ℝ),
       aNew ≤ a j → bNew ≤ b j → (aNew < a j ∨ bNew < b j) →
       hv2D a b r₁ r₂ < hv2D (Function.update a j aNew) (Function.update b j bNew) r₁ r₂) ∧
-    -- (3) Exact non-dominated insertion hypervolume contribution ΔHV = (nextX - a*) * (b_j - b*)
+    -- (3) Strip-splitting arithmetic for strip j (not an hv2D statement about a longer front)
     (∀ (j : Fin k) (aStar bStar : ℝ),
       a j < aStar → aStar < nextX a r₁ j → bStar < b j →
       (aStar - a j) * (r₂ - b j) + (nextX a r₁ j - aStar) * (r₂ - bStar) -
@@ -500,7 +529,7 @@ private lemma rmsd_isometry_left {E : Type*} [NormedAddCommGroup E] [InnerProduc
   refine Finset.sum_congr rfl (fun i _ => ?_)
   rw [← map_sub, R.norm_map]
 
-/-- Exact weighted centroid translation optimality, coordinate RMSD triangle inequality,
+/-- Weighted centroid translation identity, coordinate RMSD triangle inequality,
 and optimal rigid-body superposition RMSD symmetry and triangle inequality for any isometric
 subgroup `G` (including both `O(d)` and `SO(d)`). -/
 theorem centroid_and_rmsd_triangle
@@ -508,7 +537,7 @@ theorem centroid_and_rmsd_triangle
     (G : Subgroup (E ≃ₗᵢ[ℝ] E))
     (w : Fin N → ℝ) (hw : ∀ i, 0 ≤ w i) (hwsum : ∑ i : Fin N, w i = 1)
     (X Y Z : Fin N → E) :
-    -- (1) Exact weighted centroid Pythagorean optimality for every translation t
+    -- (1) Weighted centroid Pythagorean optimality for every translation t
     (∀ t : E,
       rmsdSq w X (fun i => Y i + t) =
         rmsdSq w (fun i => X i - centroid w X) (fun i => Y i - centroid w Y) +
@@ -595,7 +624,7 @@ theorem centroid_and_rmsd_triangle
       linarith [hstep1 R₁ hR₁]
     linarith
 
-/-! ## Section 5: Universal Sharp √2 dRMSD Bound, Finite-N Scaling & 3D Chiral Blindness -/
+/-! ## Section 5: √2 dRMSD-vs-RMSD ceiling, finite-N scaling, 3D chiral example -/
 
 /-- Weighted all-pairs distance-matrix mean squared deviation `dRMSD²`. -/
 def drmsdSq {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E] {N : ℕ}
@@ -700,11 +729,11 @@ private lemma drmsdSq_le_pairwise_disp {E : Type*} [NormedAddCommGroup E] [Inner
   have hsq := pow_le_pow_left₀ (abs_nonneg _) hrev 2
   simpa [sq_abs] using hsq
 
-/-- Universal sharp `√2` dRMSD-vs-RMSD ceiling with exact translation defect, exact finite-`N`
-off-diagonal scaling `√(2N/(N-1))`, exact attainment for every even `N = 2k`, and exact 3D
-regular-tetrahedron chiral blindness (`dRMSD = 0`, `SO(3)-RMSD ≥ 2r`, attained at `2r`). -/
+/-- `√2` dRMSD-vs-RMSD ceiling with the pair-deviation variance identity, the off-diagonal
+finite-`N` constant `2N/(N-1)`, equality on an explicit witness for every even `N = 2k`, and the
+regular-tetrahedron chirality example (`dRMSD = 0`, `SO(3)` superposition RMSD `≥ 2r`, attained). -/
 theorem drmsd_sqrt2_and_chiral_gap :
-    -- (1) Universal sharp √2 bound with exact translation-defect identity in ANY inner product space
+    -- (1) √2 bound with the translation-defect identity in ANY real inner product space
     (∀ {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E] {N : ℕ}
       (G : Subgroup (E ≃ₗᵢ[ℝ] E))
       (w : Fin N → ℝ), (∀ i, 0 ≤ w i) → (∑ i : Fin N, w i = 1) →
@@ -716,14 +745,14 @@ theorem drmsd_sqrt2_and_chiral_gap :
       drmsdSq w X Y ≤ 2 * rmsdSq w X Y - 2 * ‖centroid w X - centroid w Y‖ ^ 2 ∧
       drmsd w X Y ≤ Real.sqrt 2 * optRmsd G w Xc Yc ∧
       drmsd w X Y ≤ Real.sqrt 2 * rmsd w X Y) ∧
-    -- (2) Exact finite-N off-diagonal scaling √(2N/(N-1)) for all N ≥ 2
+    -- (2) Finite-N off-diagonal scaling √(2N/(N-1)) for all N ≥ 2
     (∀ {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E] {N : ℕ}, 2 ≤ N →
       ∀ (X Y : Fin N → E),
       drmsdOffdiagSq X Y ≤
         (2 * (N : ℝ) / ((N : ℝ) - 1)) *
           rmsdSq (unifW N) (fun i => X i - centroid (unifW N) X)
             (fun i => Y i - centroid (unifW N) Y)) ∧
-    -- (3) Exact attainment of √2 (all-pairs) and √(2N/(N-1)) (off-diagonal) for EVERY even N = 2k
+    -- (3) Equality of √2 (all-pairs) and √(2N/(N-1)) (off-diagonal) for EVERY even N = 2k
     (∀ k : ℕ, 0 < k →
       let N := 2 * k
       let X : Fin N → ℝ := fun i => if i.val < k then 0 else 2
@@ -731,7 +760,7 @@ theorem drmsd_sqrt2_and_chiral_gap :
       rmsdSq (unifW N) X Y = 1 ∧
       drmsdSq (unifW N) X Y = 2 * rmsdSq (unifW N) X Y ∧
       drmsdOffdiagSq X Y = (2 * (N : ℝ) / ((N : ℝ) - 1)) * rmsdSq (unifW N) X Y) ∧
-    -- (4) Exact 3D chiral blindness on the regular tetrahedron: dRMSD = 0, SO(3)-RMSD = 2r
+    -- (4) 3D chiral example on the regular tetrahedron: dRMSD = 0, SO(3)-RMSD = 2r
     (∀ r : ℝ, 0 < r →
       (∀ i j : Fin 4,
         ∑ c : Fin 3, (regTet r i c - regTet r j c) ^ 2 =

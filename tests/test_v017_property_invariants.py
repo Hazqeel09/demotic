@@ -568,8 +568,8 @@ class TestFormalLeanAndProvenanceInvariants:
         assert lp["all_verified"] is True
         assert lp["manifest_sha256_pinned"] is True
         assert lp["n_families_verified"] == 68
-        assert lp["total_theorems_verified"] == 411
-        assert lp["total_declarations_verified"] >= 557
+        assert lp["total_theorems_verified"] == 693
+        assert lp["total_declarations_verified"] >= 949
         assert lp["lean_toolchain"] == "leanprover/lean4:v4.34.1"
 
         lk = dm.verify_local_lean_invariants()

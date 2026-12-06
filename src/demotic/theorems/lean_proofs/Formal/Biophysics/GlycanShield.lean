@@ -1,36 +1,53 @@
 import Mathlib.Basic.Real.Basic
 import Mathlib.Data.Fin.Basic
 import Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic
+import Mathlib.Analysis.SpecialFunctions.Integrals.Basic
+import Mathlib.Analysis.Normed.Module.Ball.Pointwise
+import Mathlib.Analysis.Normed.Affine.Convex
+import Mathlib.MeasureTheory.Measure.Real
+import Mathlib.MeasureTheory.Measure.Typeclasses.Probability
 import Mathlib.Algebra.BigOperators.Group.Finset.Basic
 import Mathlib.Algebra.Order.BigOperators.Group.Finset
 import Mathlib.Tactic
 
 /-!
-# Solvent-Accessible Surface Inflation, Glycan-Shield Solid Angles, and Steric Probe Exclusion
+# Hard-Sphere Accessibility Geometry: Probe Locus, Cap Solid Angle, Cap Union Bound, Cleft Clearance
 
-Five exact macromolecular surface-accessibility and glycan-shielding theorems:
-1. `probe_radius_area`: Rolling a spherical probe of radius `r_p > 0` over an atom sphere of
-   radius `R > 0` expands accessible surface area by exact factor `(1 + r_p / R)^2 > 1`.
-2. `glycan_cone_solid`: A circular glycan shielding cone of half-angle `α ∈ (0, π)` occludes
-   exact spherical solid angle `Ω(α) = 2 π (1 - cos α) ∈ (0, 4 π)`, strictly increasing in `α`
-   with hemisphere fraction `1 / 2` at `α = π / 2`.
-3. `multi_glycan_floor`: `K` glycan shields with occluded areas `A_i ≥ 0` on a target surface
-   of area `A_tot > 0` leave unshielded area `A_free` obeying union-bound lower floor
-   `A_tot - ∑ A_i ≤ A_free` whenever `A_tot ≤ A_free + ∑ A_i`.
-4. `steric_probe_wall`: A cleft of clear width `d_gap ≥ 0` between two flanking atoms admits a
-   spherical probe of radius `r_p > 0` iff `2 r_p ≤ d_gap`; strictly buried iff `d_gap < 2 r_p`.
-5. `solv_bsa_monotone`: Under linear hydrophobic solvation transfer `ΔG = -γ * BSA` (`γ > 0`),
-   buried surface area `0 ≤ BSA_1 < BSA_2` strictly strengthens binding (`ΔG_2 < ΔG_1`) by
-   exact increment `γ * (BSA_2 - BSA_1)`.
+Geometric model (stated explicitly): atoms are open balls in a real normed space; a solvent probe
+is an open ball of radius `r_p > 0`; the probe is *admissible* at center `c` when its ball is
+disjoint from every atom ball (hard-sphere steric exclusion). Nothing here is a statement about
+any particular molecule or about biological or pharmacological effect.
+
+1. `probe_center_locus`: probe at `c` is disjoint from the atom ball `B(a, R)` iff
+   `R + r_p ≤ dist c a` (the Lee–Richards "probe-center" surface is the sphere of radius `R + r_p`).
+   `probe_radius_area`: the area ratio of the spheres of radii `R + r_p` and `R` (area `4πρ²` is
+   the model for a single isolated atom; overlaps between atoms are not treated).
+2. `glycan_cone_solid`: the solid angle of a cone of half-angle `α` is taken to be
+   `∫₀^α 2π sin θ dθ` (polar-coordinate area element; modelling assumption), which equals
+   `2π (1 - cos α)`; it lies in `(0, 4π)` for `α ∈ (0, π)` and is strictly increasing.
+3. `cap_union_bound`, `cap_union_exact_of_disjoint`, `glycan_shield_floor`: for a probability
+   measure `μ` and measurable sets (shields) `S_i`, `μ(⋂ Sᵢᶜ) ≥ 1 - ∑ μ(Sᵢ)`, with equality for
+   pairwise disjoint shields; with the cap fractions `(1 - cos αᵢ)/2` as a hypothesis (they are the
+   values for the uniform measure on the sphere).
+4. `steric_probe_wall`: a probe ball touching the segment between two atom centers and disjoint
+   from both atoms exists iff `R₁ + R₂ + 2 r_p ≤ dist a₁ a₂`.
+5. `solv_bsa_monotone`: arithmetic of the *assumed* linear model `ΔG = -γ BSA` (trivial).
 -/
 
 namespace Formal.Biophysics.GlycanShield
 
 open scoped BigOperators
+open MeasureTheory Metric
 
-/-- **Theorem 1 (Lee–Richards Rolling-Probe Accessible Surface Area Inflation).**
-For atom radius `R > 0` and solvent probe radius `r_p > 0`:
-`4 * π * (R + r_p)^2 / (4 * π * R^2) = (1 + r_p / R)^2 > 1`. -/
+/-- **Probe-center locus.** In a nontrivial real normed space, the open probe ball `B(c, r)` is
+disjoint from the open atom ball `B(a, R)` iff `R + r ≤ dist a c`, for `R, r > 0`. -/
+theorem probe_center_locus {E : Type*} [NormedAddCommGroup E] [NormedSpace ℝ E] [Nontrivial E]
+    {a c : E} {R r : ℝ} (hR : 0 < R) (hr : 0 < r) :
+    Disjoint (ball a R) (ball c r) ↔ R + r ≤ dist a c :=
+  disjoint_ball_ball_iff hR hr
+
+/-- **Sphere area ratio.** For `R, r_p > 0`: `4π (R + r_p)² / (4π R²) = (1 + r_p/R)² > 1`
+(areas of the probe-center sphere and of the atom sphere, for one isolated atom). -/
 theorem probe_radius_area {R rp : ℝ} (hR : 0 < R) (hrp : 0 < rp) :
     (4 * Real.pi * (R + rp) ^ 2) / (4 * Real.pi * R ^ 2) = (1 + rp / R) ^ 2 ∧
       1 < (1 + rp / R) ^ 2 := by
@@ -42,19 +59,23 @@ theorem probe_radius_area {R rp : ℝ} (hR : 0 < R) (hrp : 0 < rp) :
   have hpos : 0 < rp / R := div_pos hrp hR
   nlinarith
 
-/-- **Theorem 2 (Glycan Shielding Cone Solid-Angle Occlusion & Hemisphere Law).**
-For cone half-angle `α ∈ (0, π)`:
-(a) Occluded solid angle `Ω(α) = 2 * π * (1 - cos α)` lies strictly in `(0, 4 * π)`;
-(b) Fractional sphere coverage `f(α) = (1 - cos α) / 2` satisfies `f(π / 2) = 1 / 2`;
-(c) Strict monotonicity: `0 ≤ α₁ < α₂ ≤ π → Ω(α₁) < Ω(α₂)`. -/
+/-- Solid angle of a cone of half-angle `t`, taken as `∫₀^t 2π sin θ dθ` (modelling assumption:
+the polar-coordinate area element on the unit sphere). -/
+noncomputable def capSolidAngle (t : ℝ) : ℝ := ∫ θ in (0 : ℝ)..t, 2 * Real.pi * Real.sin θ
+
+theorem capSolidAngle_eq (t : ℝ) : capSolidAngle t = 2 * Real.pi * (1 - Real.cos t) := by
+  unfold capSolidAngle
+  rw [intervalIntegral.integral_const_mul, integral_sin, Real.cos_zero]
+
+/-- **Cone solid angle.** For `α ∈ (0, π)`: `0 < Ω(α) < 4π` and `Ω(α) = 2π(1 - cos α)`;
+`(1 - cos(π/2))/2 = 1/2`; and `Ω` is strictly increasing on `[0, π]`. -/
 theorem glycan_cone_solid {α α₁ α₂ : ℝ}
     (hα0 : 0 < α) (hαpi : α < Real.pi)
     (h10 : 0 ≤ α₁) (h12 : α₁ < α₂) (h2pi : α₂ ≤ Real.pi) :
-    let Ω : ℝ → ℝ := fun t => 2 * Real.pi * (1 - Real.cos t)
-    0 < Ω α ∧ Ω α < 4 * Real.pi ∧
+    capSolidAngle α = 2 * Real.pi * (1 - Real.cos α) ∧
+    0 < capSolidAngle α ∧ capSolidAngle α < 4 * Real.pi ∧
       (1 - Real.cos (Real.pi / 2)) / 2 = 1 / 2 ∧
-      Ω α₁ < Ω α₂ := by
-  intro Ω
+      capSolidAngle α₁ < capSolidAngle α₂ := by
   have hpi : 0 < Real.pi := Real.pi_pos
   have hcos_lt1 : Real.cos α < 1 := by
     have h := Real.strictAntiOn_cos ⟨le_refl 0, le_of_lt hpi⟩ ⟨le_of_lt hα0, le_of_lt hαpi⟩ hα0
@@ -64,35 +85,78 @@ theorem glycan_cone_solid {α α₁ α₂ : ℝ}
     simpa [Real.cos_pi] using h
   have hmono : Real.cos α₂ < Real.cos α₁ :=
     Real.strictAntiOn_cos ⟨h10, le_trans (le_of_lt h12) h2pi⟩ ⟨le_trans h10 (le_of_lt h12), h2pi⟩ h12
-  refine ⟨?_, ?_, ?_, ?_⟩
-  · dsimp [Ω]; nlinarith
-  · dsimp [Ω]; nlinarith
+  rw [capSolidAngle_eq, capSolidAngle_eq, capSolidAngle_eq]
+  refine ⟨rfl, ?_, ?_, ?_, ?_⟩
+  · nlinarith
+  · nlinarith
   · rw [Real.cos_pi_div_two]; norm_num
-  · dsimp [Ω]; nlinarith
+  · nlinarith
 
-/-- **Theorem 3 (Multi-Glycan Union-Bound Residual Accessible Surface Floor).**
-If `K` glycan patches with areas `A : Fin K → ℝ` (`0 ≤ A i`) leave unshielded area `A_free`
-satisfying the covering inequality `A_tot ≤ A_free + ∑ i, A i`, then
-`A_tot - ∑ i, A i ≤ A_free`, and if `∑ i, A i < A_tot`, strictly positive accessible area
-`0 < A_free` is guaranteed. -/
-theorem multi_glycan_floor {K : ℕ} (A : Fin K → ℝ) {Atot Afree : ℝ}
-    (hcov : Atot ≤ Afree + ∑ i : Fin K, A i) :
-    Atot - (∑ i : Fin K, A i) ≤ Afree ∧ ((∑ i : Fin K, A i) < Atot → 0 < Afree) := by
-  refine ⟨by linarith, fun hlt => by linarith⟩
+section Shields
 
-/-- **Theorem 4 (Steric Cleft Probe-Clearance Accessibility Wall).**
-For two flanking atoms at center distance `D` with radii `R₁, R₂` and cleft clearance
-`d_gap = D - (R₁ + R₂)`, a spherical probe of radius `r_p > 0` fits through the cleft
-(`2 * r_p ≤ d_gap`) iff `R₁ + R₂ + 2 * r_p ≤ D` (strictly occluded iff `D < R₁ + R₂ + 2 * r_p`). -/
-theorem steric_probe_wall {D R₁ R₂ rp : ℝ} :
-    (2 * rp ≤ D - (R₁ + R₂) ↔ R₁ + R₂ + 2 * rp ≤ D) ∧
-    (D - (R₁ + R₂) < 2 * rp ↔ D < R₁ + R₂ + 2 * rp) := by
-  refine ⟨⟨fun h => by linarith, fun h => by linarith⟩,
-    ⟨fun h => by linarith, fun h => by linarith⟩⟩
+variable {Ω : Type*} [MeasurableSpace Ω]
 
-/-- **Theorem 5 (Hydrophobic Buried-Surface-Area Solvation Transfer Monotonicity).**
-For surface tension `γ > 0` and buried surface areas `BSA₁ < BSA₂`, solvation free energy
-`ΔG(BSA) = -γ * BSA` improves strictly by exact decrement `ΔG(BSA₂) - ΔG(BSA₁) = -γ * (BSA₂ - BSA₁) < 0`. -/
+/-- **Union bound for shields.** For a probability measure `μ` and measurable shields
+`S : Fin K → Set Ω`, the unshielded set `(⋃ i, S i)ᶜ` has measure at least `1 - ∑ μ(S i)`. -/
+theorem cap_union_bound (μ : Measure Ω) [IsProbabilityMeasure μ] {K : ℕ} (S : Fin K → Set Ω)
+    (hS : ∀ i, MeasurableSet (S i)) :
+    1 - ∑ i, μ.real (S i) ≤ μ.real (⋃ i, S i)ᶜ := by
+  have hm : MeasurableSet (⋃ i, S i) := MeasurableSet.iUnion hS
+  rw [measureReal_compl hm, probReal_univ]
+  have := measureReal_iUnion_fintype_le (μ := μ) S
+  linarith
+
+/-- Equality in the union bound when the shields are pairwise disjoint. -/
+theorem cap_union_exact_of_disjoint (μ : Measure Ω) [IsProbabilityMeasure μ] {K : ℕ}
+    (S : Fin K → Set Ω) (hS : ∀ i, MeasurableSet (S i)) (hd : Pairwise (Function.onFun Disjoint S)) :
+    μ.real (⋃ i, S i)ᶜ = 1 - ∑ i, μ.real (S i) := by
+  have hm : MeasurableSet (⋃ i, S i) := MeasurableSet.iUnion hS
+  rw [measureReal_compl hm, probReal_univ, measureReal_iUnion_fintype hd hS]
+
+/-- **Accessible-measure floor with cap fractions.** If shield `i` has `μ`-measure
+`(1 - cos αᵢ)/2` (modelling assumption: `μ` uniform on the sphere and `S i` a cap of half-angle `αᵢ`),
+then `1 - ∑ (1 - cos αᵢ)/2 ≤ μ(unshielded)`. -/
+theorem glycan_shield_floor (μ : Measure Ω) [IsProbabilityMeasure μ] {K : ℕ}
+    (S : Fin K → Set Ω) (hS : ∀ i, MeasurableSet (S i)) (α : Fin K → ℝ)
+    (hcap : ∀ i, μ.real (S i) = (1 - Real.cos (α i)) / 2) :
+    1 - ∑ i, (1 - Real.cos (α i)) / 2 ≤ μ.real (⋃ i, S i)ᶜ := by
+  have := cap_union_bound μ S hS
+  simpa [hcap] using this
+
+end Shields
+
+/-- **Cleft clearance.** In a real normed space with atom centers `a₁, a₂`, radii `R₁, R₂ > 0` and
+probe radius `r > 0`: some probe center `c` on the segment `[a₁, a₂]` has its open ball disjoint
+from both atom balls iff `R₁ + R₂ + 2 r ≤ dist a₁ a₂`. -/
+theorem steric_probe_wall {E : Type*} [NormedAddCommGroup E] [NormedSpace ℝ E] [Nontrivial E]
+    {a₁ a₂ : E} {R₁ R₂ r : ℝ} (hR₁ : 0 < R₁) (hR₂ : 0 < R₂) (hr : 0 < r) :
+    (∃ c ∈ segment ℝ a₁ a₂, Disjoint (ball a₁ R₁) (ball c r) ∧ Disjoint (ball a₂ R₂) (ball c r)) ↔
+      R₁ + R₂ + 2 * r ≤ dist a₁ a₂ := by
+  constructor
+  · rintro ⟨c, hc, h1, h2⟩
+    rw [disjoint_ball_ball_iff hR₁ hr] at h1
+    rw [disjoint_ball_ball_iff hR₂ hr] at h2
+    have hsum := dist_add_dist_of_mem_segment hc
+    rw [dist_comm a₂ c] at h2
+    linarith
+  · intro h
+    set D := dist a₁ a₂ with hD
+    have hDpos : 0 < D := by linarith
+    set t : ℝ := (R₁ + r) / D with ht
+    have ht0 : 0 ≤ t := by positivity
+    have ht1 : t ≤ 1 := by rw [ht, div_le_one hDpos]; linarith
+    refine ⟨AffineMap.lineMap a₁ a₂ t, lineMap_mem_segment ℝ a₁ a₂ ⟨ht0, ht1⟩, ?_, ?_⟩
+    · rw [disjoint_ball_ball_iff hR₁ hr, dist_comm, dist_lineMap_left, Real.norm_eq_abs,
+        abs_of_nonneg ht0, ht]
+      rw [div_mul_cancel₀ _ hDpos.ne']
+    · rw [disjoint_ball_ball_iff hR₂ hr, dist_comm, dist_lineMap_right, Real.norm_eq_abs,
+        abs_of_nonneg (by linarith : 0 ≤ 1 - t), ht]
+      have : (1 - (R₁ + r) / D) * D = D - (R₁ + r) := by field_simp
+      rw [← hD, this]
+      linarith
+
+/-- Arithmetic of the assumed linear model `ΔG = -γ · BSA` (`γ > 0`): trivial, included only to
+record the sign convention. -/
 theorem solv_bsa_monotone {γ bsa₁ bsa₂ : ℝ} (hγ : 0 < γ) (h12 : bsa₁ < bsa₂) :
     (-γ * bsa₂) - (-γ * bsa₁) = -γ * (bsa₂ - bsa₁) ∧ -γ * bsa₂ < -γ * bsa₁ := by
   refine ⟨by ring, by nlinarith⟩

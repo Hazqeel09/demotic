@@ -7,27 +7,32 @@ import Formal.Stats.Divergence
 /-!
 # Weighted Conformal Prediction under Covariate Shift: Coverage Sandwiches and ESS Barriers
 
-Complete Lean 4 / Mathlib formalization of exact finite-sample combinatorial and
-information-theoretic laws for exchangeable and weighted conformal prediction (WCP):
+Lean 4 / Mathlib formalization, in the pooled finite setting, of finite-sample laws for
+exchangeable and weighted conformal prediction (WCP). The link between the pooled quantity
+`Cov_p(t*)` and the coverage probability (weighted exchangeability) is not formalized:
 
-1. `wcp_coverage_sandwich`: Exact finite-sample WCP calibration-quantile equivalence
-   (`s_k ≤ t* ↔ ∑_{j ≠ k, s_j < s_k} p_j < 1 - α`), exact target coverage lower bound
-   `1 - α ≤ Cov_p`, exact distinct-score overcoverage sandwich `Cov_p < 1 - α + max_i p_i`,
+1. `wcp_coverage_sandwich`: Finite-sample WCP calibration-quantile equivalence
+   (`s_k ≤ t* ↔ ∑_{j ≠ k, s_j < s_k} p_j < 1 - α`), target coverage lower bound (by definition of the quantile)
+   `1 - α ≤ Cov_p`, distinct-score overcoverage sandwich `Cov_p < 1 - α + max_i p_i`,
    and exchangeable specialization `1 - α ≤ Cov < 1 - α + 1 / (n + 1)`.
-2. `wcp_triviality_iff`: Exact characterization of trivial infinite prediction sets:
+2. `wcp_triviality_iff`: Characterization of trivial infinite prediction sets:
    for test index `k`, WCP accepts every score `r ∈ ℝ` iff `p_k > α`.
-3. `wcp_ess_triviality_barrier`: Sharp Kish effective-sample-size (`n_eff = 1 / ∑ p_i^2`)
+3. `wcp_ess_triviality_barrier`: Kish effective-sample-size (`n_eff = 1 / ∑ p_i^2`)
    impossibility and triviality-mass theorem:
    - Peak-weight sandwich `1 / n_eff ≤ max_i p_i ≤ 1 / √n_eff`;
    - Whenever `n_eff < 1 / α`, the shifted target probability of outputting a trivial
-     infinite prediction set obeys `∑_{i : p_i > α} p_i ≥ (1 - α * n_eff) / ((1 - α) * n_eff) > 0`;
+     infinite prediction set obeys `∑_{i : p_i > α} p_i ≥ (α + √(α² - 4α + 4/n_eff)) / 2`,
+     which is `≥` (and `>` when `n_eff > 1`) the weaker linear bound
+     `(1 - α * n_eff) / ((1 - α) * n_eff) > 0`; this floor is attained on an explicit family
+     (`wcp_triviality_floor_attained`);
    - Whenever `n_eff ≥ 1 / α^2`, zero indices trigger trivial infinite sets (`∀ i, p_i ≤ α`)
-     and distinct-score overcoverage is bounded by `1 / √n_eff`.
-4. `wcp_weight_misspec_tv_kl`: Exact finite-sample coverage stability under estimated
+     (together with `p_max ≤ 1 / √n_eff`, which bounds the distinct-score overcoverage via
+     `wcp_coverage_sandwich`).
+4. `wcp_weight_misspec_tv_kl`: Finite-sample coverage stability under estimated
    importance weights `p̂`: `Cov_p(t̂*) ≥ 1 - α - finTV p p̂`, together with Pinsker
    `1 - α - √(finKL p p̂ / 2)` and non-vacuous Bretagnolle–Huber
    `1 - α - √(1 - exp(-finKL p p̂))` coverage floors.
-5. `wcp_ess_chi2_identity`: Exact Kish-ESS vs. Pearson `χ^2` divergence identity
+5. `wcp_ess_chi2_identity`: Kish-ESS vs. Pearson `χ^2` divergence identity
    `n_eff(p) = (n + 1) / (1 + χ^2(p ‖ u))`, proving `1 ≤ n_eff(p) ≤ n + 1` with rigidity
    `n_eff(p) = n + 1 ↔ ∀ i, p_i = 1 / (n + 1)`.
 -/
@@ -241,17 +246,79 @@ theorem wcp_triviality_iff {n : ℕ} (p s : Fin (n + 1) → ℝ) (k : Fin (n + 1
       exact Finset.sum_le_sum_of_subset_of_nonneg hsub (fun j _ _ => hp0 j)
     linarith
 
-/-! ### Part 3: Sharp Kish-ESS Triviality Probability Barrier -/
+/-! ### Part 3: Kish-ESS Triviality-Mass Barrier (quadratic floor, attained on a family) -/
 
-/-- **Theorem 20.3 (Kish Effective Sample Size Triviality-Mass & Non-Triviality Barrier).**
+/-- Quadratic triviality-mass floor as a function of `α` and `n_eff`. With `S = 1 / n_eff`
+and `α < S` it is the larger root `(α + √(α² - 4α + 4S)) / 2` of `m² - α m + α - S = 0`;
+otherwise it is `0` (no bound). -/
+noncomputable def trivFloor (α neff : ℝ) : ℝ :=
+  if α < 1 / neff then (α + Real.sqrt (α ^ 2 - 4 * α + 4 * (1 / neff))) / 2 else 0
+
+/-- Algebraic core: if `α < S`, `0 ≤ m` and `S ≤ m² + α (1 - m)`, then
+`(S - α) / (1 - α) ≤ (α + √(α² - 4α + 4S)) / 2 ≤ m` (for `α < 1` and `S ≤ 1`), and the
+first inequality is strict when `S < 1`. -/
+lemma triv_floor_le_mass {α S m : ℝ} (hα0 : 0 < α) (hα1 : α < 1) (hS : α < S) (hS1 : S ≤ 1) (hm0 : 0 ≤ m)
+    (hf : S ≤ m ^ 2 + α * (1 - m)) :
+    (S - α) / (1 - α) ≤ (α + Real.sqrt (α ^ 2 - 4 * α + 4 * S)) / 2 ∧
+    (S < 1 → (S - α) / (1 - α) < (α + Real.sqrt (α ^ 2 - 4 * α + 4 * S)) / 2) ∧
+    (α + Real.sqrt (α ^ 2 - 4 * α + 4 * S)) / 2 ≤ m := by
+  have hD : 0 ≤ α ^ 2 - 4 * α + 4 * S := by nlinarith
+  have hsq := Real.sq_sqrt hD
+  have hsn := Real.sqrt_nonneg (α ^ 2 - 4 * α + 4 * S)
+  set r := Real.sqrt (α ^ 2 - 4 * α + 4 * S) with hr
+  refine ⟨?_, ?_, ?_⟩
+  · -- x := (S - α)/(1 - α) satisfies f(x) = x² - x < 0 when 0 < x < 1; it is below the larger root.
+    have h1a : 0 < 1 - α := by linarith
+    by_contra hlt
+    push Not at hlt
+    set x := (S - α) / (1 - α) with hx
+    have hxeq : x * (1 - α) = S - α := by rw [hx]; field_simp
+    have hxpos : 0 < x := div_pos (by linarith) h1a
+    have h2 : r < 2 * x - α := by linarith
+    have h3 : r ^ 2 < (2 * x - α) ^ 2 := by
+      have : 0 ≤ r := hsn
+      nlinarith
+    have h4 : x ^ 2 - x ≤ 0 := by
+      have : x ≤ 1 := by nlinarith
+      nlinarith
+    nlinarith
+  · intro hS1'
+    have h1a : 0 < 1 - α := by linarith
+    by_contra hge
+    push Not at hge
+    set x := (S - α) / (1 - α) with hx
+    have hxeq : x * (1 - α) = S - α := by rw [hx]; field_simp
+    have hxpos : 0 < x := div_pos (by linarith) h1a
+    have hx1 : x < 1 := by nlinarith
+    have h2 : r ≤ 2 * x - α := by linarith
+    have h3 : r ^ 2 ≤ (2 * x - α) ^ 2 := by
+      have : 0 ≤ r := hsn
+      nlinarith
+    have h4 : x ^ 2 - x < 0 := by nlinarith
+    nlinarith
+  · have hmα : α < m := by
+      by_contra hle
+      push Not at hle
+      nlinarith
+    have hpos : 0 < 2 * m - α := by linarith
+    have hsq2 : r ^ 2 ≤ (2 * m - α) ^ 2 := by nlinarith
+    have : r ≤ 2 * m - α := by
+      by_contra hlt
+      push Not at hlt
+      nlinarith
+    linarith
+
+/-- **Theorem 20.3 (Kish Effective Sample Size Triviality-Mass Barrier).**
 For any normalized nonnegative weight vector `p : Fin (n + 1) → ℝ` (`∑ p_i = 1`),
 `α ∈ (0, 1)`, `p_max = max_i p_i`, and Kish effective sample size `n_eff = 1 / ∑ p_i^2`:
 1. **Peak-weight sandwich:** `1 / n_eff ≤ p_max ≤ 1 / √n_eff`;
-2. **Exact unavoidable trivial-set probability floor (when `n_eff < 1 / α`):**
-   `∑_{i : α < p_i} p_i ≥ (1 - α * n_eff) / ((1 - α) * n_eff) > 0`;
+2. **Triviality-mass floor (when `n_eff < 1 / α`):** with `m = ∑_{i : α < p_i} p_i`,
+   `m ≥ trivFloor α n_eff = (α + √(α² - 4α + 4/n_eff)) / 2 ≥ (1 - α n_eff) / ((1 - α) n_eff) > 0`
+   (the larger root of `m² - α m + α - 1/n_eff = 0`; at least the linear bound
+   `(1 - α n_eff) / ((1 - α) n_eff)`, strictly larger when `n_eff > 1`, proved here). Attainment on a family of weight vectors is
+   `wcp_triviality_floor_attained`;
 3. **Quadratic non-triviality sufficiency (when `1 / α^2 ≤ n_eff`):**
-   every index satisfies `p_i ≤ α` (zero trivial infinite prediction sets) and
-   `p_max ≤ 1 / √n_eff`. -/
+   every index satisfies `p_i ≤ α` (no trivial prediction set) and `p_max ≤ 1 / √n_eff`. -/
 theorem wcp_ess_triviality_barrier {n : ℕ} (p : Fin (n + 1) → ℝ) {α : ℝ}
     (hp0 : ∀ i, 0 ≤ p i) (hpsum : ∑ i : Fin (n + 1), p i = 1)
     (hα0 : 0 < α) (hα1 : α < 1) :
@@ -262,7 +329,9 @@ theorem wcp_ess_triviality_barrier {n : ℕ} (p : Fin (n + 1) → ℝ) {α : ℝ
     pmax ≤ 1 / Real.sqrt neff ∧
     (neff < 1 / α →
       0 < (1 - α * neff) / ((1 - α) * neff) ∧
-      (1 - α * neff) / ((1 - α) * neff) ≤
+      (1 - α * neff) / ((1 - α) * neff) ≤ trivFloor α neff ∧
+      (1 < neff → (1 - α * neff) / ((1 - α) * neff) < trivFloor α neff) ∧
+      trivFloor α neff ≤
         ∑ i ∈ Finset.univ.filter (fun i : Fin (n + 1) => α < p i), p i) ∧
     (1 / α ^ 2 ≤ neff → ∀ i : Fin (n + 1), p i ≤ α) := by
   intro pmax neff
@@ -307,7 +376,9 @@ theorem wcp_ess_triviality_barrier {n : ℕ} (p : Fin (n + 1) → ℝ) {α : ℝ
       have h := (lt_div_iff₀ hα0).mp hneff_lt
       linarith
     have hden : 0 < (1 - α) * neff := mul_pos (by linarith) hneff_pos
-    refine ⟨div_pos (by linarith) hden, ?_⟩
+    have hSα : α < 1 / neff := (lt_div_iff₀ hneff_pos).mpr (by linarith)
+    have hold : (1 - α * neff) / ((1 - α) * neff) = (1 / neff - α) / (1 - α) := by
+      field_simp
     let T := Finset.univ.filter (fun i : Fin (n + 1) => α < p i)
     let Tc := Finset.univ.filter (fun i : Fin (n + 1) => ¬(α < p i))
     have hpart : (Finset.univ : Finset (Fin (n + 1))) = T ∪ Tc := by
@@ -319,29 +390,45 @@ theorem wcp_ess_triviality_barrier {n : ℕ} (p : Fin (n + 1) → ℝ) {α : ℝ
       exact hi2 hi1
     have hPsum : (∑ i ∈ T, p i) + ∑ i ∈ Tc, p i = 1 := by
       rw [← Finset.sum_union hdisj, ← hpart, hpsum]
-    have hpi_le1 : ∀ i : Fin (n + 1), p i ≤ 1 := fun i => by
-      rw [← hpsum]
-      exact Finset.single_le_sum (f := p) (fun j _ => hp0 j) (Finset.mem_univ i)
-    have hT_sq : ∑ i ∈ T, p i ^ 2 ≤ ∑ i ∈ T, p i := by
-      refine Finset.sum_le_sum (fun i _ => ?_)
-      rw [sq]; nlinarith [hp0 i, hpi_le1 i]
+    have hmnn : 0 ≤ ∑ i ∈ T, p i := Finset.sum_nonneg (fun i _ => hp0 i)
+    have hT_sq : ∑ i ∈ T, p i ^ 2 ≤ (∑ i ∈ T, p i) ^ 2 := by
+      calc ∑ i ∈ T, p i ^ 2 ≤ ∑ i ∈ T, p i * (∑ j ∈ T, p j) := by
+            refine Finset.sum_le_sum (fun i hi => ?_)
+            rw [sq]
+            exact mul_le_mul_of_nonneg_left
+              (Finset.single_le_sum (f := p) (fun j _ => hp0 j) hi) (hp0 i)
+        _ = (∑ i ∈ T, p i) ^ 2 := by rw [← Finset.sum_mul, sq]
     have hTc_sq : ∑ i ∈ Tc, p i ^ 2 ≤ α * ∑ i ∈ Tc, p i := by
       rw [Finset.mul_sum]
       refine Finset.sum_le_sum (fun i hi => ?_)
       have hle : p i ≤ α := not_lt.mp (Finset.mem_filter.mp hi).2
       rw [sq]; exact mul_le_mul_of_nonneg_right hle (hp0 i)
-    have htot_sq : 1 / neff ≤ (∑ i ∈ T, p i) + α * (1 - ∑ i ∈ T, p i) := by
+    have htot_sq : 1 / neff ≤ (∑ i ∈ T, p i) ^ 2 + α * (1 - ∑ i ∈ T, p i) := by
       rw [hinv_neff]
       calc ∑ i : Fin (n + 1), p i ^ 2
           = (∑ i ∈ T, p i ^ 2) + ∑ i ∈ Tc, p i ^ 2 := by rw [← Finset.sum_union hdisj, ← hpart]
-        _ ≤ (∑ i ∈ T, p i) + α * ∑ i ∈ Tc, p i := add_le_add hT_sq hTc_sq
-        _ = (∑ i ∈ T, p i) + α * (1 - ∑ i ∈ T, p i) := by
+        _ ≤ (∑ i ∈ T, p i) ^ 2 + α * ∑ i ∈ Tc, p i := add_le_add hT_sq hTc_sq
+        _ = (∑ i ∈ T, p i) ^ 2 + α * (1 - ∑ i ∈ T, p i) := by
             have hTc : ∑ i ∈ Tc, p i = 1 - ∑ i ∈ T, p i := by linarith [hPsum]
             rw [hTc]
-    rw [div_le_iff₀ hden]
-    have hmul := mul_le_mul_of_nonneg_right htot_sq (le_of_lt hneff_pos)
-    rw [one_div_mul_cancel (ne_of_gt hneff_pos)] at hmul
-    nlinarith
+    have hS1 : 1 / neff ≤ 1 := by
+      rw [hinv_neff]
+      calc ∑ i : Fin (n + 1), p i ^ 2 ≤ ∑ i : Fin (n + 1), p i :=
+            Finset.sum_le_sum (fun i _ => by
+              have h1 : p i ≤ 1 := by
+                rw [← hpsum]
+                exact Finset.single_le_sum (f := p) (fun j _ => hp0 j) (Finset.mem_univ i)
+              rw [sq]; nlinarith [hp0 i])
+        _ = 1 := hpsum
+    obtain ⟨hlt, hlt', hle⟩ := triv_floor_le_mass hα0 hα1 hSα hS1 hmnn htot_sq
+    have hfl : trivFloor α neff = (α + Real.sqrt (α ^ 2 - 4 * α + 4 * (1 / neff))) / 2 := by
+      unfold trivFloor; simp only [hSα, ite_true]
+    refine ⟨div_pos (by linarith) hden, ?_, ?_, ?_⟩
+    · rw [hfl, hold]; exact hlt
+    · intro h1
+      have : 1 / neff < 1 := (div_lt_one hneff_pos).mpr h1
+      rw [hfl, hold]; exact hlt' this
+    · rw [hfl]; exact hle
   · intro hneff_ge i
     have hsqrt_ge : 1 / α ≤ Real.sqrt neff := by
       have hsq : (1 / α) ^ 2 ≤ neff := by simpa [div_pow, one_pow] using hneff_ge
@@ -350,6 +437,70 @@ theorem wcp_ess_triviality_barrier {n : ℕ} (p : Fin (n + 1) → ℝ) {α : ℝ
       have h1 := one_div_le_one_div_of_le (div_pos one_pos hα0) hsqrt_ge
       simpa [one_div_one_div] using h1
     exact le_trans (hpi_le_sqrt i) hinv_le
+
+/-- The extremal weight vector: one atom `1 - j α` and `j` atoms equal to `α`. -/
+noncomputable def extremalWeights (α : ℝ) (j : ℕ) : Fin (j + 1) → ℝ :=
+  fun i => if i = 0 then 1 - j * α else α
+
+lemma wcp_triviality_floor_attained_aux {α : ℝ} (hα0 : 0 < α) (j : ℕ)
+    (hj : α < 1 - j * α) :
+    ∃ p : Fin (j + 1) → ℝ, p = extremalWeights α j ∧ (∀ i, 0 ≤ p i) ∧ ∑ i, p i = 1 ∧ kishESS p < 1 / α ∧
+      ∑ i ∈ Finset.univ.filter (fun i : Fin (j + 1) => α < p i), p i = trivFloor α (kishESS p) := by
+  set m : ℝ := 1 - j * α with hm
+  let p : Fin (j + 1) → ℝ := fun i => if i = 0 then m else α
+  have hsum_tail : ∑ i : Fin (j + 1), (if i = 0 then (0 : ℝ) else 1) = j := by
+    rw [Fin.sum_univ_succ]; simp
+  have hsum : ∑ i, p i = m + j * α := by
+    rw [Fin.sum_univ_succ]; simp [p]
+  have hsq : ∑ i, p i ^ 2 = m ^ 2 + j * α ^ 2 := by
+    rw [Fin.sum_univ_succ]; simp [p]
+  have hmpos : α < m := hj
+  have hS : α < m ^ 2 + j * α ^ 2 := by
+    -- S - α = m² + jα² - α, with jα = 1 - m: = m² + α(1 - m) - α = m(m - α)
+    have : (j : ℝ) * α ^ 2 = α * (1 - m) := by rw [hm]; ring
+    nlinarith
+  have hkish : kishESS p = 1 / (m ^ 2 + j * α ^ 2) := by
+    unfold kishESS; rw [hsq]
+  have hSpos : 0 < m ^ 2 + j * α ^ 2 := by linarith
+  have hinv : 1 / kishESS p = m ^ 2 + j * α ^ 2 := by
+    rw [hkish]; field_simp
+  have hmass : ∑ i ∈ Finset.univ.filter (fun i : Fin (j + 1) => α < p i), p i = m := by
+    have hfilt : Finset.univ.filter (fun i : Fin (j + 1) => α < p i) = {0} := by
+      ext i
+      by_cases hi : i = 0
+      · subst hi; simp [p, hmpos]
+      · simp [p, hi]
+    rw [hfilt]; simp [p]
+  refine ⟨p, rfl, fun i => ?_, ?_, ?_, ?_⟩
+  · by_cases hi : i = 0
+    · simp [p, hi]; linarith
+    · simp [p, hi]; exact hα0.le
+  · rw [hsum, hm]; ring
+  · rw [hkish]
+    rw [div_lt_div_iff₀ hSpos hα0]
+    linarith
+  · rw [hmass]
+    unfold trivFloor
+    simp only [hinv, hS, ite_true]
+    have hD : α ^ 2 - 4 * α + 4 * (m ^ 2 + j * α ^ 2) = (2 * m - α) ^ 2 := by
+      rw [hm]; ring
+    rw [hD, Real.sqrt_sq (by linarith)]
+    ring
+
+
+/-- **Attainment of the triviality-mass floor.** For every `α ∈ (0, 1)` and every `j : ℕ` with
+`α < 1 - j α`, the weight vector `extremalWeights α j` on `Fin (j + 1)` (one atom of mass `1 - j α` and `j` atoms
+of mass exactly `α`) satisfies `n_eff < 1 / α` and its trivial mass `∑_{p_i > α} p_i = 1 - j α`
+equals `trivFloor α n_eff`. Hence the floor in `wcp_ess_triviality_barrier` cannot be improved
+as a function of `(α, n_eff)` at these parameter values. -/
+theorem wcp_triviality_floor_attained {α : ℝ} (hα0 : 0 < α) (_hα1 : α < 1) (j : ℕ)
+    (hj : α < 1 - j * α) :
+    (∀ i, 0 ≤ extremalWeights α j i) ∧ ∑ i, extremalWeights α j i = 1 ∧
+      kishESS (extremalWeights α j) < 1 / α ∧
+      ∑ i ∈ Finset.univ.filter (fun i : Fin (j + 1) => α < extremalWeights α j i),
+          extremalWeights α j i = trivFloor α (kishESS (extremalWeights α j)) := by
+  obtain ⟨p, rfl, h⟩ := wcp_triviality_floor_attained_aux hα0 j hj
+  exact h
 
 /-! ### Part 4: Finite-Sample Weight-Misspecification TV, Pinsker & Bretagnolle–Huber Stability -/
 
@@ -424,7 +575,7 @@ theorem wcp_weight_misspec_tv_kl {n : ℕ} (p phat s : Fin (n + 1) → ℝ) {α 
     exact Real.le_sqrt_of_sq_le (by linarith)
   exact ⟨htv_floor, by linarith, by linarith⟩
 
-/-! ### Part 5: Exact Kish-ESS vs. Pearson χ^2 Identity & Uniform-Weight Rigidity -/
+/-! ### Part 5: Kish-ESS vs. Pearson χ^2 Identity & Uniform-Weight Rigidity -/
 
 /-- **Theorem 20.5 (Kish-ESS vs. Pearson `χ^2` Identity & Uniform-Weight Rigidity).**
 For any normalized nonnegative weight vector `p : Fin (n + 1) → ℝ` (`∑ p_i = 1`):

@@ -7,7 +7,7 @@ import Formal.Stats.Divergence
 /-!
 # Probabilistic Consensus Scoring, Log-Odds Ambiguity, and Prior-Shift Calibration
 
-Complete Lean 4 / Mathlib formalization of exact information-geometric laws for
+Lean 4 / Mathlib formalization (finite outcome sets) of classical identities for
 multi-predictor probability aggregation and calibration:
 
 1. `brier_ambiguity_and_propriety`: Exact strict propriety of the Brier score and the
@@ -24,8 +24,10 @@ multi-predictor probability aggregation and calibration:
    `KL(P_log ‖ P_lin) + KL(P_lin ‖ P_log) = E_{P_lin}[δ] - E_{P_log}[δ]`.
 4. `linpool_jsd_centroid_ceiling`: Exact reverse-KL centroid optimality of linear pooling
    `∑ w_m KL(P_m ‖ R) = JSD_w(P) + KL(P_lin ‖ R)`, exact Shannon entropy-excess identity
-   `JSD_w(P) = H(P_lin) - ∑ w_m H(P_m)`, and the sharp weight-entropy ceiling
-   `JSD_w(P) ≤ H(w) = -∑ w_m ln w_m`.
+   `JSD_w(P) = H(P_lin) - ∑ w_m H(P_m)`, and the ceiling `JSD_w(P) ≤ H(w) = -∑ w_m ln w_m`
+   (attainment not claimed).
+4b. `pool_centroid_unique`: `P_log` is the unique forward-KL minimiser and `P_lin` the unique
+   reverse-KL minimiser of the weighted averages.
 5. `bayes_prior_shift_logit_law`: Exact Bayes posterior recalibration under class-prevalence
    shift `π_0 → π_1`: `logit(p_1) = logit(p_0) + ln((π_1 (1 - π_0)) / (π_0 (1 - π_1)))`,
    together with strict monotonicity preserving pairwise score rankings (ROC-AUC invariance).
@@ -216,8 +218,8 @@ For any ensemble of strictly positive distributions `P_m` (`∑_x P_m x = 1`) wi
 1. `0 < Z_w ≤ 1` and `0 ≤ C_w(P) = -ln Z_w`;
 2. **Exact log-loss / KL ambiguity decomposition:**
    `KL(Q ‖ P_log) = ∑_m w_m KL(Q ‖ P_m) - C_w(P) ≤ ∑_m w_m KL(Q ‖ P_m)`;
-3. **Unique forward-KL centroid optimality:** `∑_m w_m KL(Q ‖ P_m) = KL(Q ‖ P_log) + C_w(P) ≥ C_w(P)`,
-   attaining the minimum `C_w(P)` at `Q = P_log`. -/
+3. **Forward-KL centroid:** `∑_m w_m KL(Q ‖ P_m) = KL(Q ‖ P_log) + C_w(P) ≥ C_w(P)`
+   (uniqueness of the minimiser is `pool_centroid_unique`). -/
 theorem logpool_chernoff_ambiguity {α : Type*} [Fintype α] [Nonempty α] {M : ℕ}
     (w : Fin M → ℝ) (P : Fin M → α → ℝ) (Q : α → ℝ)
     (hw0 : ∀ m, 0 ≤ w m) (hwsum : ∑ m : Fin M, w m = 1)
@@ -392,7 +394,7 @@ For any ensemble of strictly positive distributions `P_m` (`∑_x P_m x = 1`), s
 weights `w_m > 0` (`∑ w_m = 1`), and any positive distribution `R`:
 1. Exact reverse-KL centroid decomposition: `∑_m w_m KL(P_m ‖ R) = JSD_w(P) + KL(P_lin ‖ R)`;
 2. Exact entropy-excess identity: `JSD_w(P) = H(P_lin) - ∑_m w_m H(P_m) ≥ 0`;
-3. Sharp universal ceiling: `JSD_w(P) ≤ H(w) = -∑_m w_m ln w_m`. -/
+3. Universal ceiling (attainment is not claimed): `JSD_w(P) ≤ H(w) = -∑_m w_m ln w_m`. -/
 theorem linpool_jsd_centroid_ceiling {α : Type*} [Fintype α] [Nonempty α] {M : ℕ}
     (w : Fin M → ℝ) (P : Fin M → α → ℝ) (R : α → ℝ)
     (hwpos : ∀ m, 0 < w m) (hwsum : ∑ m : Fin M, w m = 1)
@@ -529,5 +531,78 @@ theorem bayes_prior_shift_logit_law {π₀ π₁ L L' : ℝ}
       · intro hlt
         exact mul_pos hcoeff (by linarith)
     rw [hmono π₀ hπ₀0 hπ₀1, hmono π₁ hπ₁0 hπ₁1]
+
+
+/-! ### Part 6: Uniqueness of the forward-KL and reverse-KL centroids -/
+
+/-- `KL(p ‖ q) = 0` iff `p = q` for probability vectors (`p ≪ q`). Gibbs' equality case,
+obtained from finite Pinsker. -/
+lemma finKL_eq_zero_iff {α : Type*} [Fintype α] {p q : α → ℝ}
+    (hp0 : ∀ x, 0 ≤ p x) (hq0 : ∀ x, 0 ≤ q x)
+    (hp : ∑ x, p x = 1) (hq : ∑ x, q x = 1)
+    (habs : ∀ x, p x ≠ 0 → 0 < q x) :
+    finKL p q = 0 ↔ p = q := by
+  constructor
+  · intro h0
+    have hP := two_mul_finTV_sq_le_finKL hp0 hq0 hp hq habs
+    have htv0 : finTV p q = 0 := by
+      have hnn := finTV_nonneg p q
+      nlinarith
+    unfold finTV at htv0
+    have hsum0 : ∑ x, |p x - q x| = 0 := by linarith
+    funext x
+    have := (Finset.sum_eq_zero_iff_of_nonneg (fun y _ => abs_nonneg (p y - q y))).mp
+      hsum0 x (Finset.mem_univ x)
+    have := abs_eq_zero.mp this
+    linarith
+  · rintro rfl
+    unfold finKL
+    refine Finset.sum_eq_zero (fun x _ => ?_)
+    by_cases hx : p x = 0
+    · simp [hx]
+    · rw [div_self hx, Real.log_one, mul_zero]
+
+/-- **Uniqueness of the centroids.** Under the hypotheses of `logpool_chernoff_ambiguity`:
+`∑_m w_m KL(Q ‖ P_m) = C_w(P)` iff `Q = P_log`, so the forward-KL average
+`Q ↦ ∑_m w_m KL(Q ‖ P_m)` over probability vectors `Q` has the logarithmic pool as its unique
+minimiser, with minimum value `C_w(P)`. Under the hypotheses of `linpool_jsd_centroid_ceiling`
+and a probability vector `R`: `∑_m w_m KL(P_m ‖ R) = JSD_w(P)` iff `R = P_lin`, so the linear
+pool is the unique minimiser of the reverse-KL average, with minimum value `JSD_w(P)`
+(Abbas 2009, Section 3). -/
+theorem pool_centroid_unique {α : Type*} [Fintype α] [Nonempty α] {M : ℕ}
+    (w : Fin M → ℝ) (P : Fin M → α → ℝ)
+    (hwpos : ∀ m, 0 < w m) (hwsum : ∑ m : Fin M, w m = 1)
+    (hPpos : ∀ m x, 0 < P m x) (hPsum : ∀ m, ∑ x : α, P m x = 1) :
+    (∀ Q : α → ℝ, (∀ x, 0 ≤ Q x) → ∑ x, Q x = 1 →
+      ((∑ m : Fin M, w m * finKL Q (P m) = chernoffDisagree w P) ↔ Q = logPool w P)) ∧
+    (∀ R : α → ℝ, (∀ x, 0 < R x) → ∑ x, R x = 1 →
+      ((∑ m : Fin M, w m * finKL (P m) R = weightedJSD w P) ↔ R = linPool w P)) := by
+  have hw0 : ∀ m, 0 ≤ w m := fun m => (hwpos m).le
+  have hZpos : 0 < chernoffAffinity w P := chernoffAffinity_pos hPpos
+  have hlogP_pos : ∀ x, 0 < logPool w P x := fun x => div_pos (geomUnnorm_pos hPpos x) hZpos
+  have hlogP_sum : ∑ x : α, logPool w P x = 1 := by
+    unfold logPool
+    rw [← Finset.sum_div]
+    exact div_self (ne_of_gt hZpos)
+  have hlin_pos : ∀ x, 0 < linPool w P x := fun x =>
+    lt_of_lt_of_le (geomUnnorm_pos hPpos x) (geomUnnorm_le_linPool hw0 hwsum hPpos x)
+  have hlin_sum : ∑ x : α, linPool w P x = 1 := by
+    unfold linPool; rw [Finset.sum_comm]
+    calc ∑ m : Fin M, ∑ x : α, w m * P m x
+        = ∑ m : Fin M, w m * ∑ x : α, P m x :=
+          Finset.sum_congr rfl (fun m _ => (Finset.mul_sum _ _ _).symm)
+      _ = 1 := by simp [hPsum, hwsum]
+  refine ⟨fun Q hQ0 hQsum => ?_, fun R hRpos hRsum => ?_⟩
+  · have h := logpool_chernoff_ambiguity w P Q hw0 hwsum hPpos hPsum hQ0 hQsum
+    have hkl := h.2.2.2.1
+    rw [← finKL_eq_zero_iff hQ0 (fun x => (hlogP_pos x).le) hQsum hlogP_sum
+      (fun x _ => hlogP_pos x)]
+    constructor <;> intro h' <;> linarith
+  · have h := linpool_jsd_centroid_ceiling w P R hwpos hwsum hPpos hPsum hRpos
+    have hcent := h.1
+    rw [show (R = linPool w P) = (linPool w P = R) from propext eq_comm,
+      ← finKL_eq_zero_iff (fun x => (hlin_pos x).le) (fun x => (hRpos x).le) hlin_sum hRsum
+      (fun x _ => hRpos x)]
+    constructor <;> intro h' <;> linarith
 
 end Formal.Stats.Consensus

@@ -3,7 +3,7 @@
 Every certificate produced by ``demotic.theorems`` is **self-contained** (zero external runtime
 dependency beyond Python stdlib + NumPy) and maps 1-to-1 to a vendored, SHA-256 hash-pinned
 Lean 4 (``leanprover/lean4:v4.34.1``) / Mathlib proof file kernel-checked upstream in
-``https://github.com/Hazqeel09/solved`` (commit ``47d3a1e7ff1f03e7700b4a90c788c9b23171c387``),
+``https://github.com/Hazqeel09/solved`` (commit ``fd7aec042333ac5f694fdd446dbb676ca7ca4889``),
 plus Demotic's standalone ``DemoticInvariants.lean`` file that is live-verified locally by the
 Lean 4.34.1 kernel via ``verify_local_lean_invariants()``. The manifest's own SHA-256 digest
 (``LEAN_MANIFEST_SHA256``) is pinned directly in code so tampering both a ``.lean`` source file
@@ -36,7 +36,7 @@ TheoremVerdict = Literal["certified", "warning", "underpowered", "refused", "imp
 THEOREM_CERT_CRYPTO_DOMAIN = "demotic.theorem_certificate.v1"
 
 # Hard-pinned SHA-256 of `lean_manifest.json` bytes (prevents local manifest + proof rewrite forgery)
-LEAN_MANIFEST_SHA256: str = "9a435f43562be4d0f7a6897349cabc2ce14b85b251d5f5f1f1d896f9744a3ea4"
+LEAN_MANIFEST_SHA256: str = "e44529721f643139c1233260689aaa6a571355c8fe86b4b643e3afc54450349e"
 LEAN_UPSTREAM_URL: str = "https://github.com/Hazqeel09/solved"
 
 _THEOREMS_DIR = Path(__file__).resolve().parent
@@ -388,7 +388,7 @@ THEOREM_REGISTRY: dict[str, LeanTheoremRef] = {
     "epistasis_fourier_barriers": LeanTheoremRef(
         theorem_id="epistasis_fourier_barriers",
         lean_module="Formal/Biophysics/Epistasis.lean",
-        title="Walsh-Hadamard epistasis barriers, wild-type extrapolation bias, and spectral ruggedness",
+        title="Walsh-Hadamard epistasis barriers, Poelwijk multi-peak reciprocal sign epistasis theorem (EpistasisPoelwijk.lean), and spectral ruggedness",
         domain="biophysics",
     ),
     "drug_resistance_barriers": LeanTheoremRef(
@@ -610,7 +610,7 @@ THEOREM_REGISTRY: dict[str, LeanTheoremRef] = {
     "markov_mixing_barriers": LeanTheoremRef(
         theorem_id="markov_mixing_barriers",
         lean_module="Formal/Stats/MarkovMixing.lean",
-        title="TV-chi^2 L2 bridge, spectral mixing-time ceiling ln(1/(2*eps*sqrt(pi_min)))/gamma, and Cheeger relaxation-time sandwich",
+        title="TV-chi^2 L2 contraction, spectral mixing-time ceiling, and full discrete Cheeger inequality (MarkovCheeger.lean)",
         domain="statistics",
     ),
     "info_thermo_barriers": LeanTheoremRef(
@@ -658,7 +658,7 @@ THEOREM_REGISTRY: dict[str, LeanTheoremRef] = {
     "noisy_bisect_barriers": LeanTheoremRef(
         theorem_id="noisy_bisect_barriers",
         lean_module="Formal/Stats/NoisyBisect.lean",
-        title="Noisy bisection query/union bounds, betting log-wealth quadratic floor, e-process sample lower bound ln(1/alpha)/g, and exposure Bonferroni barrier M/alpha",
+        title="Noisy bisection tight query bounds, betting log-wealth quadratic floor, expected log-wealth sample floor, Chebyshev power, exposure Bonferroni M/alpha, and Wald SPRT identity (WaldSequential.lean)",
         domain="statistics",
     ),
     "leaderboard_overfit_barriers": LeanTheoremRef(
@@ -670,7 +670,7 @@ THEOREM_REGISTRY: dict[str, LeanTheoremRef] = {
     "online_elond_barriers": LeanTheoremRef(
         theorem_id="online_elond_barriers",
         lean_module="Formal/Stats/OnlineELOND.lean",
-        title="Online e-LOND sequential FDR control under arbitrary dependence, e-LOND dominance over Bonferroni, Amdahl speedup ceiling, roofline latency floor, and successive halving budget",
+        title="Online e-LOND sequential FDR control under arbitrary dependence, e-LOND dominance over Bonferroni, plus ComputeScaling.lean Amdahl/roofline/successive-halving bounds",
         domain="statistics",
     ),
     "kalman_fusion_barriers": LeanTheoremRef(

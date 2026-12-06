@@ -4,26 +4,26 @@ import Mathlib.Algebra.BigOperators.Field
 import Mathlib.Tactic
 
 /-!
-# Potts Sequence-Model Zero-Sum Gauge Optimality, Chow–Liu Tree KL, and Multi-Information Barriers
+# Potts Zero-Sum Gauge Optimality, Multi-Information Floor, and Chow–Liu Optimisation over Trees
 
-Complete Lean 4 / Mathlib formalization of:
-1. `zero_sum_gauge_optimality`: Exact Potts (Ekeberg et al. 2013) zero-sum (Ising) gauge
-   projection `J̃(a, b) = J(a, b) - J̄(a, ·) - J̄(·, b) + J̄(·, ·)`, proving zero row/column sums,
-   exact gauge-equivalence, and Pythagorean Frobenius-norm optimality
-   `∑_{a,b} (J(a, b) + f(a) + g(b))² = ∑_{a,b} J̃(a, b)² + ∑_{a,b} (J'(a, b) - J̃(a, b))²`,
-   with unique global minimizer `J' = J̃`.
-2. `gauge_invariant_boltzmann`: Exact Boltzmann distribution invariance under shifting a pairwise
-   Potts Hamiltonian `(h₁, h₂, J)` into its unique zero-sum gauge `(h̃₁, h̃₂, J̃)`.
-3. `multi_info_indep_floor`: Exact Pythagorean KL projection onto independent-site (product)
-   models `KL(p ‖ r₁ ⊗ r₂) = I(X₁; X₂) + KL(p₁ ‖ r₁) + KL(p₂ ‖ r₂) ≥ I(X₁; X₂) ≥ 0`,
-   proving empirical marginals uniquely minimize KL and mutual information is the irreducible floor.
-4. `chow_liu_tree_optimality`: Exact Chow–Liu (1968) rooted-tree graphical-model KL decomposition:
-   `KL(p ‖ q_T) = (∑_i H(X_i) - H(X)) - ∑_{i ≠ r} I(X_i; X_{par(i)}) + KL(p_r ‖ q_r) + ∑_{i ≠ r} E[KL(p_{i|par} ‖ q_{i|par})]`,
-   proving empirical conditional marginals uniquely minimize KL on a fixed tree and maximizing
-   spanning-tree mutual information weight uniquely minimizes KL over all trees.
-5. `potts_logz_convexity`: Exact exponential-family Bregman–KL identity
-   `ln Z(θ₂) - ln Z(θ₁) - (θ₂ - θ₁) E_{θ₁}[φ] = KL(p_{θ₁} ‖ p_{θ₂}) ≥ 0` and exact Jensen–Bregman
-   convexity gap for `θ ↦ ln Z(θ)`.
+Lean 4 / Mathlib formalization (finite alphabets, strictly positive distributions) of:
+1. `zero_sum_gauge_optimality` (two sites): the zero-sum projection `J̃(a, b) = J(a, b) - J̄(a, ·)
+   - J̄(·, b) + J̄(·, ·)` has zero row and column sums, and for every gauge shift
+   `J' = J + f(a) + g(b)`: `∑ J'² = ∑ J̃² + ∑ (J' - J̃)²`, `∑ J̃² ≤ ∑ J'²`, with equality iff
+   `J' = J̃`. `zero_sum_gauge_optimality_L` is the blockwise statement for `L` sites.
+2. `gauge_invariant_boltzmann` (two sites, zero-sum fields) and `gauge_invariant_energy_L`,
+   `gauge_invariant_boltzmann_L` (`L` sites): the gauge shift with compensating site fields leaves
+   the energy and the Boltzmann law unchanged. Uniqueness of the zero-sum gauge is not claimed.
+3. `multi_info_indep_floor`: `KL(p ‖ r₁ ⊗ r₂) = I(X₁; X₂) + KL(p₁ ‖ r₁) + KL(p₂ ‖ r₂)`, hence
+   `≥ I(X₁; X₂) ≥ 0`. (No equality case or uniqueness of the minimiser is proved.)
+4. `chow_liu_tree_optimality`: for a parent function with `par i ≠ i` (`i ≠ r`),
+   `KL(p ‖ p_T) = TC(p) - ∑_{i ≠ r} I(X_i; X_{par i})` and `KL(p ‖ p_T) ≤ KL(p ‖ q_T)` for every
+   tree model `q_T` on the same parent function. `chow_liu_max_weight_tree` (rooted spanning trees,
+   `IsRootedTree`): a maximum-weight rooted tree exists, and its `KL(p ‖ p_T)` is at most the KL of
+   every tree model on every rooted tree; strictly smaller weight gives strictly larger KL.
+   Uniqueness of the optimal tree or of the minimising conditionals is not claimed (ties occur).
+5. `potts_logz_convexity`: `ln Z(θ₂) - ln Z(θ₁) - (θ₂ - θ₁) E_{θ₁}[φ] = KL(p_{θ₁} ‖ p_{θ₂}) ≥ 0`
+   and the Jensen gap identity for `θ ↦ ln Z(θ)`.
 -/
 
 namespace Formal.Physics.PottsGauge
@@ -128,7 +128,7 @@ theorem zero_sum_gauge_optimality {q₁ q₂ : ℕ} (hq₁ : 0 < q₁) (hq₂ : 
 
 /-! ## Section 2: Gauge Invariance of the Pairwise Potts Boltzmann Distribution -/
 
-/-- Shifting a pairwise Potts Hamiltonian `(h₁, h₂, J)` into its zero-sum gauge `(h̃₁, h̃₂, J̃)`
+/-- Shifting a pairwise Potts Hamiltonian `(h₁, h₂, J)` to the zero-sum gauge `(h̃₁, h̃₂, J̃)`
 leaves the Boltzmann probability distribution identically invariant on every configuration `(a, b)`. -/
 theorem gauge_invariant_boltzmann {q₁ q₂ : ℕ} (hq₁ : 0 < q₁) (hq₂ : 0 < q₂)
     (h₁ : Fin q₁ → ℝ) (h₂ : Fin q₂ → ℝ) (J : Fin q₁ → Fin q₂ → ℝ) :
@@ -196,7 +196,7 @@ lemma kl_nonneg_aux {ι : Type*} (s : Finset ι) (p q : ι → ℝ)
   rw [Finset.sum_sub_distrib, hpsum, hqsum, sub_self] at hsum
   exact hsum
 
-/-- Exact Pythagorean KL projection onto independent-site (product) models:
+/-- Pythagorean KL projection onto independent-site (product) models:
 `KL(p ‖ r₁ ⊗ r₂) = I(X₁; X₂) + KL(p₁ ‖ r₁) + KL(p₂ ‖ r₂) ≥ I(X₁; X₂) ≥ 0`. -/
 theorem multi_info_indep_floor {q₁ q₂ : ℕ} (hq₁ : 0 < q₁) (hq₂ : 0 < q₂)
     (p : Fin q₁ → Fin q₂ → ℝ) (r₁ : Fin q₁ → ℝ) (r₂ : Fin q₂ → ℝ)
@@ -268,12 +268,12 @@ theorem multi_info_indep_floor {q₁ q₂ : ℕ} (hq₁ : 0 < q₁) (hq₂ : 0 <
     exact hkl
   exact ⟨hdecomp, hmi_nn, by linarith⟩
 
-/-! ## Section 4: Exact Chow–Liu Tree-Structured KL Optimality Theorem -/
+/-! ## Section 4: Chow–Liu Tree-Structured KL Optimality Theorem -/
 
-/-- Exact Chow–Liu (1968) rooted-tree KL decomposition: on any fixed loop-free rooted graph
-`(r, par)`, empirical conditional marginals uniquely minimize KL, and across all spanning trees
-`KL(p ‖ p_T)` equals `TotalCorrelation(p) - ∑_{i ≠ r} I(X_i; X_{par(i)})`, uniquely minimized
-by the maximum-weight mutual-information spanning tree. -/
+/-- Chow–Liu (1968) KL decomposition for a parent function `par` (`par i ≠ i` for `i ≠ r`; no
+acyclicity is used here): `KL(p ‖ p_T) = TC(p) - ∑_{i ≠ r} I(X_i; X_{par(i)})`, and
+`KL(p ‖ p_T) ≤ KL(p ‖ q_T)` for every tree model `q_T` on the same `par` (only the inequality is
+proved, not an equality case). -/
 theorem chow_liu_tree_optimality {L q : ℕ} (_hL : 0 < L) (_hq : 0 < q)
     (r : Fin L) (par : Fin L → Fin L) (hpar_ne : ∀ i ≠ r, par i ≠ i)
     (p : (Fin L → Fin q) → ℝ) (hp : ∀ x, 0 < p x) (hp_sum : ∑ x : Fin L → Fin q, p x = 1)
@@ -497,8 +497,8 @@ theorem chow_liu_tree_optimality {L q : ℕ} (_hL : 0 < L) (_hq : 0 < q)
 
 /-! ## Section 5: Exponential-Family Log-Partition Bregman-KL Convexity -/
 
-/-- Exact exponential-family Bregman–KL identity `ln Z(θ₂) - ln Z(θ₁) - (θ₂ - θ₁) E_{θ₁}[φ] = KL(p_{θ₁} ‖ p_{θ₂})`
-and exact Jensen–Bregman convexity gap for the log-partition function `θ ↦ ln Z(θ)`. -/
+/-- Exponential-family Bregman–KL identity `ln Z(θ₂) - ln Z(θ₁) - (θ₂ - θ₁) E_{θ₁}[φ] = KL(p_{θ₁} ‖ p_{θ₂})`
+and the Jensen–Bregman convexity gap for the log-partition function `θ ↦ ln Z(θ)`. -/
 theorem potts_logz_convexity {ι : Type*} (s : Finset ι) (hs : s.Nonempty)
     (φ : ι → ℝ) (θ₁ θ₂ lam : ℝ) (hlam0 : 0 ≤ lam) (hlam1 : lam ≤ 1) :
     let Z : ℝ → ℝ := fun θ => ∑ x ∈ s, exp (θ * φ x)
@@ -550,5 +550,233 @@ theorem potts_logz_convexity {ι : Type*} (s : Finset ι) (hs : s.Nonempty)
   have hnn : 0 ≤ lam * kl θm θ₁ + (1 - lam) * kl θm θ₂ :=
     add_nonneg (mul_nonneg hlam0 (hkl_nn θm θ₁)) (mul_nonneg (by linarith) (hkl_nn θm θ₂))
   linarith
+
+
+/-! ## Section 6: L-site pairwise models (gauge optimality and Boltzmann invariance) -/
+
+/-- Pairwise Potts energy on `L` sites with alphabet `Fin q`: single-site fields `h i` plus
+couplings `J i j` counted once for each pair `i < j`. -/
+noncomputable def pottsEnergy {L q : ℕ} (h : Fin L → Fin q → ℝ)
+    (J : Fin L → Fin L → Fin q → Fin q → ℝ) (x : Fin L → Fin q) : ℝ :=
+  ∑ i, h i (x i) + ∑ i, ∑ j, if i < j then J i j (x i) (x j) else 0
+
+/-- Single-site field generated by the gauge shifts `J i j a b ↦ J i j a b + f i j a + g i j b`
+(`i < j`): `f i j` acts on site `i`, `g i j` on site `j`. -/
+def gaugeField {L q : ℕ} (f g : Fin L → Fin L → Fin q → ℝ) (i : Fin L) (a : Fin q) : ℝ :=
+  (∑ j, if i < j then f i j a else 0) + ∑ j, if j < i then g j i a else 0
+
+/-- **Gauge invariance of the `L`-site energy.** Shifting every pair coupling by
+`f i j a + g i j b` and subtracting the induced single-site field `gaugeField f g` leaves the
+energy of every configuration unchanged. -/
+theorem gauge_invariant_energy_L {L q : ℕ} (h : Fin L → Fin q → ℝ)
+    (J : Fin L → Fin L → Fin q → Fin q → ℝ) (f g : Fin L → Fin L → Fin q → ℝ)
+    (x : Fin L → Fin q) :
+    pottsEnergy (fun i a => h i a - gaugeField f g i a)
+        (fun i j a b => J i j a b + f i j a + g i j b) x = pottsEnergy h J x := by
+  unfold pottsEnergy gaugeField
+  have hJ : ∑ i, ∑ j, (if i < j then J i j (x i) (x j) + f i j (x i) + g i j (x j) else 0) =
+      (∑ i, ∑ j, if i < j then J i j (x i) (x j) else 0) +
+      (∑ i, ∑ j, if i < j then f i j (x i) else 0) +
+      (∑ i, ∑ j, if i < j then g i j (x j) else 0) := by
+    rw [← Finset.sum_add_distrib, ← Finset.sum_add_distrib]
+    refine Finset.sum_congr rfl fun i _ => ?_
+    rw [← Finset.sum_add_distrib, ← Finset.sum_add_distrib]
+    refine Finset.sum_congr rfl fun j _ => ?_
+    split_ifs <;> simp
+  have hg : ∑ i, (∑ j, if j < i then g j i (x i) else 0) =
+      ∑ i, ∑ j, if i < j then g i j (x j) else 0 := by
+    rw [Finset.sum_comm]
+  simp only [Finset.sum_sub_distrib, Finset.sum_add_distrib]
+  rw [hJ, hg]
+  ring
+
+/-- Boltzmann distribution `exp(-E)/Z` of the `L`-site energy. -/
+noncomputable def pottsBoltzmann {L q : ℕ} (h : Fin L → Fin q → ℝ)
+    (J : Fin L → Fin L → Fin q → Fin q → ℝ) (x : Fin L → Fin q) : ℝ :=
+  Real.exp (-pottsEnergy h J x) / ∑ y : Fin L → Fin q, Real.exp (-pottsEnergy h J y)
+
+/-- **Boltzmann gauge invariance for `L` sites.** The gauge-shifted model has the same Boltzmann
+distribution on every configuration. -/
+theorem gauge_invariant_boltzmann_L {L q : ℕ} (h : Fin L → Fin q → ℝ)
+    (J : Fin L → Fin L → Fin q → Fin q → ℝ) (f g : Fin L → Fin L → Fin q → ℝ)
+    (x : Fin L → Fin q) :
+    pottsBoltzmann (fun i a => h i a - gaugeField f g i a)
+        (fun i j a b => J i j a b + f i j a + g i j b) x = pottsBoltzmann h J x := by
+  unfold pottsBoltzmann
+  simp only [gauge_invariant_energy_L]
+
+/-- **Zero-sum gauge optimality for `L` sites.** For couplings `J i j` and arbitrary pairwise
+gauge shifts `f i j a + g i j b`, the zero-sum projection of every pair block is the
+blockwise Frobenius minimiser (unique by the equality case):
+`∑_{i,j,a,b} J'² = ∑ J̃² + ∑ (J' - J̃)²`, hence `∑ J̃² ≤ ∑ J'²`, with equality iff `J' = J̃`
+in every block. -/
+theorem zero_sum_gauge_optimality_L {L q : ℕ} (hq : 0 < q)
+    (J : Fin L → Fin L → Fin q → Fin q → ℝ) (f g : Fin L → Fin L → Fin q → ℝ) :
+    let Jt : Fin L → Fin L → Fin q → Fin q → ℝ := fun i j => zeroSumGauge (J i j)
+    let J' : Fin L → Fin L → Fin q → Fin q → ℝ := fun i j a b => J i j a b + f i j a + g i j b
+    (∑ i, ∑ j, ∑ a, ∑ b, (J' i j a b) ^ 2 =
+        (∑ i, ∑ j, ∑ a, ∑ b, (Jt i j a b) ^ 2) +
+        (∑ i, ∑ j, ∑ a, ∑ b, (J' i j a b - Jt i j a b) ^ 2)) ∧
+    (∑ i, ∑ j, ∑ a, ∑ b, (Jt i j a b) ^ 2 ≤ ∑ i, ∑ j, ∑ a, ∑ b, (J' i j a b) ^ 2) ∧
+    (∑ i, ∑ j, ∑ a, ∑ b, (J' i j a b) ^ 2 = ∑ i, ∑ j, ∑ a, ∑ b, (Jt i j a b) ^ 2 ↔
+        ∀ i j a b, J' i j a b = Jt i j a b) := by
+  intro Jt J'
+  have hblock : ∀ i j, (∑ a, ∑ b, (J' i j a b) ^ 2 =
+        (∑ a, ∑ b, (Jt i j a b) ^ 2) + (∑ a, ∑ b, (J' i j a b - Jt i j a b) ^ 2)) ∧
+      (∑ a, ∑ b, (J' i j a b) ^ 2 = ∑ a, ∑ b, (Jt i j a b) ^ 2 ↔
+        ∀ a b, J' i j a b = Jt i j a b) := fun i j => by
+    obtain ⟨-, -, h⟩ := zero_sum_gauge_optimality hq hq (J i j)
+    obtain ⟨h1, -, h3⟩ := h (f i j) (g i j)
+    exact ⟨h1, h3⟩
+  have hpy : ∑ i, ∑ j, ∑ a, ∑ b, (J' i j a b) ^ 2 =
+      (∑ i, ∑ j, ∑ a, ∑ b, (Jt i j a b) ^ 2) +
+      (∑ i, ∑ j, ∑ a, ∑ b, (J' i j a b - Jt i j a b) ^ 2) := by
+    rw [← Finset.sum_add_distrib]
+    refine Finset.sum_congr rfl fun i _ => ?_
+    rw [← Finset.sum_add_distrib]
+    exact Finset.sum_congr rfl fun j _ => (hblock i j).1
+  have hnn : ∀ i j, 0 ≤ ∑ a, ∑ b, (J' i j a b - Jt i j a b) ^ 2 := fun i j =>
+    Finset.sum_nonneg fun a _ => Finset.sum_nonneg fun b _ => sq_nonneg _
+  have hres_nn : 0 ≤ ∑ i, ∑ j, ∑ a, ∑ b, (J' i j a b - Jt i j a b) ^ 2 :=
+    Finset.sum_nonneg fun i _ => Finset.sum_nonneg fun j _ => hnn i j
+  refine ⟨hpy, by linarith, ⟨fun heq => ?_, fun hall => ?_⟩⟩
+  · have hres0 : ∑ i, ∑ j, ∑ a, ∑ b, (J' i j a b - Jt i j a b) ^ 2 = 0 := by linarith
+    have hi := (Finset.sum_eq_zero_iff_of_nonneg fun i _ =>
+      Finset.sum_nonneg fun j _ => hnn i j).mp hres0
+    intro i j a b
+    have hj := (Finset.sum_eq_zero_iff_of_nonneg fun j _ => hnn i j).mp (hi i (Finset.mem_univ i))
+      j (Finset.mem_univ j)
+    have hblk : ∑ a, ∑ b, (J' i j a b) ^ 2 = ∑ a, ∑ b, (Jt i j a b) ^ 2 := by
+      have := (hblock i j).1
+      linarith
+    exact (hblock i j).2.mp hblk a b
+  · rw [hpy]
+    have : ∑ i, ∑ j, ∑ a, ∑ b, (J' i j a b - Jt i j a b) ^ 2 = 0 :=
+      Finset.sum_eq_zero fun i _ => Finset.sum_eq_zero fun j _ => Finset.sum_eq_zero fun a _ =>
+        Finset.sum_eq_zero fun b _ => by rw [hall i j a b]; simp
+    rw [this, add_zero]
+
+/-! ## Section 7: Chow–Liu optimisation over rooted spanning trees -/
+
+/-- `par` encodes a spanning tree on `Fin L` rooted at `r` as a parent function: `r` is its own
+parent and iterating `par` from any node reaches `r` (so there is no cycle other than the
+root's loop). Edges are `{i, par i}`, `i ≠ r`. -/
+def IsRootedTree {L : ℕ} (r : Fin L) (par : Fin L → Fin L) : Prop :=
+  par r = r ∧ ∀ i, ∃ n : ℕ, par^[n] i = r
+
+lemma IsRootedTree.par_ne {L : ℕ} {r : Fin L} {par : Fin L → Fin L}
+    (h : IsRootedTree r par) {i : Fin L} (hi : i ≠ r) : par i ≠ i := by
+  intro hpi
+  obtain ⟨n, hn⟩ := h.2 i
+  have hfix : ∀ m : ℕ, par^[m] i = i := by
+    intro m
+    induction m with
+    | zero => rfl
+    | succ m ih => rw [Function.iterate_succ_apply, hpi]; exact ih
+  exact hi ((hfix n).symm.trans hn)
+
+/-- One-site marginal of `p`. -/
+noncomputable def marg1 {L q : ℕ} (p : (Fin L → Fin q) → ℝ) (i : Fin L) (a : Fin q) : ℝ :=
+  ∑ x ∈ Finset.univ.filter (fun x : Fin L → Fin q => x i = a), p x
+
+/-- Two-site marginal of `p`. -/
+noncomputable def marg2 {L q : ℕ} (p : (Fin L → Fin q) → ℝ) (i j : Fin L) (a b : Fin q) : ℝ :=
+  ∑ x ∈ Finset.univ.filter (fun x : Fin L → Fin q => x i = a ∧ x j = b), p x
+
+/-- Mutual information `I(X_i; X_j)` under `p`. -/
+noncomputable def edgeMI {L q : ℕ} (p : (Fin L → Fin q) → ℝ) (i j : Fin L) : ℝ :=
+  ∑ a : Fin q, ∑ b : Fin q,
+    marg2 p i j a b * Real.log (marg2 p i j a b / (marg1 p i a * marg1 p j b))
+
+/-- Mutual-information weight of the rooted tree `(r, par)`. -/
+noncomputable def treeWeight {L q : ℕ} (p : (Fin L → Fin q) → ℝ) (r : Fin L)
+    (par : Fin L → Fin L) : ℝ :=
+  ∑ i ∈ Finset.univ.erase r, edgeMI p i (par i)
+
+/-- Total correlation (multi-information) `KL(p ‖ ∏ p_i)`. -/
+noncomputable def totalCorrelation {L q : ℕ} (p : (Fin L → Fin q) → ℝ) : ℝ :=
+  ∑ x : Fin L → Fin q, p x * Real.log (p x / ∏ i : Fin L, marg1 p i (x i))
+
+/-- Kullback–Leibler divergence `KL(p ‖ s)` on the finite configuration space. -/
+noncomputable def klDiv {L q : ℕ} (p s : (Fin L → Fin q) → ℝ) : ℝ :=
+  ∑ x : Fin L → Fin q, p x * Real.log (p x / s x)
+
+/-- Tree-structured model on the rooted tree `(r, par)`: root marginal `qr` times conditionals
+`qcond i (x i) (x (par i))`. -/
+noncomputable def treeModel {L q : ℕ} (qr : Fin q → ℝ) (qcond : Fin L → Fin q → Fin q → ℝ)
+    (r : Fin L) (par : Fin L → Fin L) (x : Fin L → Fin q) : ℝ :=
+  qr (x r) * ∏ i ∈ Finset.univ.erase r, qcond i (x i) (x (par i))
+
+/-- The tree-structured model whose root marginal and conditionals are those of `p`. -/
+noncomputable def empiricalTree {L q : ℕ} (p : (Fin L → Fin q) → ℝ) (r : Fin L)
+    (par : Fin L → Fin L) (x : Fin L → Fin q) : ℝ :=
+  marg1 p r (x r) * ∏ i ∈ Finset.univ.erase r,
+    (marg2 p i (par i) (x i) (x (par i)) / marg1 p (par i) (x (par i)))
+
+/-- **Chow–Liu (1968) over rooted spanning trees, finite alphabet.** Let `p` be a strictly
+positive probability on `(Fin q)^L` and `r` a root.
+1. For every rooted tree `par`, `KL(p ‖ p_T) = TC(p) - W(T)` with `W(T) = ∑_{i ≠ r} I(X_i; X_{par i})`.
+2. For every rooted tree and every tree-structured model `q_T` (root marginal `qr`, positive
+   normalised conditionals), `KL(p ‖ p_T) ≤ KL(p ‖ q_T)`.
+3. A maximum-weight rooted tree exists (finitely many parent functions).
+4. Every maximum-weight rooted tree `T*` satisfies `KL(p ‖ p_{T*}) ≤ KL(p ‖ q_T)` for every
+   rooted tree `T` and every tree-structured model `q_T` on it.
+5. If `W(T') < W(T)` then `KL(p ‖ p_T) < KL(p ‖ p_{T'})`.
+Normalisation of `q_T` (it is a probability for rooted trees) is not used and not formalized. -/
+theorem chow_liu_max_weight_tree {L q : ℕ} (hL : 0 < L) (hq : 0 < q) (r : Fin L)
+    (p : (Fin L → Fin q) → ℝ) (hp : ∀ x, 0 < p x) (hp_sum : ∑ x, p x = 1) :
+    (∀ par, IsRootedTree r par →
+      klDiv p (empiricalTree p r par) = totalCorrelation p - treeWeight p r par) ∧
+    (∀ par, IsRootedTree r par → ∀ (qr : Fin q → ℝ) (qcond : Fin L → Fin q → Fin q → ℝ),
+      (∀ a, 0 < qr a) → ∑ a, qr a = 1 → (∀ i a b, 0 < qcond i a b) →
+      (∀ i b, ∑ a, qcond i a b = 1) →
+      klDiv p (empiricalTree p r par) ≤ klDiv p (treeModel qr qcond r par)) ∧
+    (∃ par, IsRootedTree r par ∧ ∀ par', IsRootedTree r par' →
+      treeWeight p r par' ≤ treeWeight p r par) ∧
+    (∀ par, IsRootedTree r par → (∀ par', IsRootedTree r par' →
+        treeWeight p r par' ≤ treeWeight p r par) →
+      ∀ par', IsRootedTree r par' → ∀ (qr : Fin q → ℝ) (qcond : Fin L → Fin q → Fin q → ℝ),
+      (∀ a, 0 < qr a) → ∑ a, qr a = 1 → (∀ i a b, 0 < qcond i a b) →
+      (∀ i b, ∑ a, qcond i a b = 1) →
+      klDiv p (empiricalTree p r par) ≤ klDiv p (treeModel qr qcond r par')) ∧
+    (∀ par par', IsRootedTree r par → IsRootedTree r par' →
+      treeWeight p r par' < treeWeight p r par →
+      klDiv p (empiricalTree p r par) < klDiv p (empiricalTree p r par')) := by
+  classical
+  have hq' : (0 : ℝ) < q := by exact_mod_cast hq
+  have hdummy : ∀ par, IsRootedTree r par →
+      klDiv p (empiricalTree p r par) = totalCorrelation p - treeWeight p r par := by
+    intro par hpar
+    have h := (chow_liu_tree_optimality hL hq r par (fun i hi => hpar.par_ne hi) p hp hp_sum
+      (fun _ => 1 / (q : ℝ)) (fun _ => by positivity)
+      (by simp [Finset.sum_const, Finset.card_univ, Fintype.card_fin, hq'.ne'])
+      (fun _ _ _ => 1 / (q : ℝ)) (fun _ _ _ => by positivity)
+      (fun _ _ => by simp [Finset.sum_const, Finset.card_univ, Fintype.card_fin, hq'.ne'])).1
+    exact h
+  have hmodel : ∀ par, IsRootedTree r par → ∀ (qr : Fin q → ℝ) (qcond : Fin L → Fin q → Fin q → ℝ),
+      (∀ a, 0 < qr a) → ∑ a, qr a = 1 → (∀ i a b, 0 < qcond i a b) →
+      (∀ i b, ∑ a, qcond i a b = 1) →
+      klDiv p (empiricalTree p r par) ≤ klDiv p (treeModel qr qcond r par) := by
+    intro par hpar qr qcond hqr hqs hqc hqcs
+    exact (chow_liu_tree_optimality hL hq r par (fun i hi => hpar.par_ne hi) p hp hp_sum
+      qr hqr hqs qcond hqc hqcs).2
+  have hroot : IsRootedTree r (fun _ => r) :=
+    ⟨rfl, fun i => ⟨1, rfl⟩⟩
+  have hexists : ∃ par, IsRootedTree r par ∧ ∀ par', IsRootedTree r par' →
+      treeWeight p r par' ≤ treeWeight p r par := by
+    obtain ⟨par, hpar, hmax⟩ := Finset.exists_max_image
+      (Finset.univ.filter (fun par : Fin L → Fin L => IsRootedTree r par))
+      (fun par => treeWeight p r par) ⟨fun _ => r, Finset.mem_filter.mpr ⟨Finset.mem_univ _, hroot⟩⟩
+    exact ⟨par, (Finset.mem_filter.mp hpar).2, fun par' h' =>
+      hmax par' (Finset.mem_filter.mpr ⟨Finset.mem_univ _, h'⟩)⟩
+  refine ⟨hdummy, hmodel, hexists, ?_, ?_⟩
+  · intro par hpar hmax par' hpar' qr qcond hqr hqs hqc hqcs
+    have h1 : klDiv p (empiricalTree p r par) ≤ klDiv p (empiricalTree p r par') := by
+      rw [hdummy par hpar, hdummy par' hpar']
+      linarith [hmax par' hpar']
+    exact h1.trans (hmodel par' hpar' qr qcond hqr hqs hqc hqcs)
+  · intro par par' hpar hpar' hlt
+    rw [hdummy par hpar, hdummy par' hpar']
+    linarith
 
 end Formal.Physics.PottsGauge

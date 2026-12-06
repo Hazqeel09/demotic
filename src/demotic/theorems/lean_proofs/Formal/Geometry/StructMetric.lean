@@ -1,13 +1,17 @@
 import Mathlib
 
 /-!
-# Structural Metric Envelopes and Superposition Conflict Barriers
+# Structural-metric scores of a fixed deviation profile, and superposition conflict
 
-Formalizes sharp distribution-free two-sided envelopes connecting TM-score,
-multi-threshold distance-test scores (GDT-TS), and root-mean-square deviation
-(RMSD), together with exact outlier decoupling and superposition non-coincidence.
-
-All theorems are standalone real-analysis / finite-sum results.
+Scope. TM-score (Zhang-Skolnick 2004) and GDT (Zemla 2003) are defined as a maximum over
+superpositions of a per-residue score, normalised by the target length, with `d₀ = d₀(L)` a fixed
+function of `L` for TM-score. This module does NOT formalize those full definitions.
+Sections 1-4 are statements about the score of a *given* non-negative deviation profile
+`d : ι → ℝ` (the per-residue distances under one fixed superposition) with a free scale `d₀ > 0`,
+over the aligned residue set `s` (so `|s|` is also the normalisation length). GDT-TS here is the
+single-superposition variant with cutoffs 1, 2, 4, 8. Section 5 adds superposition-optimised
+versions `tmOpt`, `gdtOpt` (supremum over an arbitrary family of superpositions) and proves a
+conflict example for 1D translations only.
 -/
 
 open scoped BigOperators
@@ -31,10 +35,10 @@ noncomputable def cutoffFrac {ι : Type*} (s : Finset ι) (d : ι → ℝ) (t : 
 noncomputable def gdtTS {ι : Type*} (s : Finset ι) (d : ι → ℝ) : ℝ :=
   (cutoffFrac s d 1 + cutoffFrac s d 2 + cutoffFrac s d 4 + cutoffFrac s d 8) / 4
 
-/-- **Theorem 1 (Exact Four-Threshold GDT-to-TM Layer-Cake Sandwich).**
+/-- **Theorem 1 (Four-threshold layer-cake sandwich for the TM-score of a fixed profile).**
 Partitioning non-negative deviations `d` across the four standard nested distance bands
-`[0, 1]`, `(1, 2]`, `(2, 4]`, `(4, 8]`, `(8, ∞)` yields the sharp distribution-free
-multi-threshold sandwich pinning `TM(d, d₀)` solely from `(f₁, f₂, f₄, f₈)`:
+`[0, 1]`, `(1, 2]`, `(2, 4]`, `(4, 8]`, `(8, ∞)` yields the distribution-free
+multi-threshold sandwich bounding `TM(d, d₀)` solely in terms of `(f₁, f₂, f₄, f₈)`:
 `f₁ w(1) + (f₂ - f₁) w(2) + (f₄ - f₂) w(4) + (f₈ - f₄) w(8) ≤ TM(d, d₀)` and
 `TM(d, d₀) ≤ f₁ + (f₂ - f₁) w(1) + (f₄ - f₂) w(2) + (f₈ - f₄) w(4) + (1 - f₈) w(8)`
 where `w(t) = (1 + (t / d₀)²)⁻¹`. -/
@@ -130,7 +134,7 @@ theorem gdt_ts_tm_bridge_bounds {ι : Type*} (s : Finset ι) (hs : s.Nonempty)
   rw [htm_eq]
   exact ⟨by linarith, by linarith⟩
 
-/-- **Theorem 2 (Exact Cutoff-Fraction Sandwich for TM-Score).**
+/-- **Theorem 2 (Single-cutoff sandwich for the TM-score of a fixed profile).**
 For any non-negative deviations `d`, scale `d₀ > 0`, and threshold `t > 0`:
 `f_{≤ t} / (1 + (t / d₀)²) ≤ TM(d, d₀) ≤ f_{≤ t} + (1 - f_{≤ t}) / (1 + (t / d₀)²)`. -/
 theorem tm_cutoff_upper_bound {ι : Type*} (s : Finset ι) (hs : s.Nonempty)
@@ -246,9 +250,9 @@ lemma cutoffFrac_markov_lower {ι : Type*} (s : Finset ι) (hs : s.Nonempty)
     rw [this, sub_div, div_self (ne_of_gt hcard)]
   linarith
 
-/-- **Theorem 3 (Exact GDT-TS vs. RMSD Multi-Threshold Markov Floor).**
-Summing Markov tail bounds at the four standard thresholds `1, 2, 4, 8` yields the exact
-distribution-free lower envelope `GDT_TS(d) ≥ 1 - (85 / 256) * RMSD²`. -/
+/-- **Theorem 3 (GDT-TS vs. mean-square-deviation Markov floor, fixed profile).**
+Summing Markov tail bounds at the four standard thresholds `1, 2, 4, 8` yields the
+distribution-free lower bound (not claimed sharp) `GDT_TS(d) ≥ 1 - (85 / 256) * RMSD²`. -/
 theorem gdt_ts_rmsd_markov_floor {ι : Type*} (s : Finset ι) (hs : s.Nonempty)
     (d : ι → ℝ) :
     1 - (85 / 256 : ℝ) * msd s d ≤ gdtTS s d := by
@@ -259,7 +263,7 @@ theorem gdt_ts_rmsd_markov_floor {ι : Type*} (s : Finset ι) (hs : s.Nonempty)
   unfold gdtTS
   linarith
 
-/-- **Theorem 4 (Exact Single-Outlier RMSD–TM/GDT Decoupling Barrier).**
+/-- **Theorem 4 (Single-outlier decoupling of RMSD from TM and GDT-TS, fixed profiles).**
 For every chain length `L ≥ 2`, scale `d₀ > 0`, and arbitrarily large target RMSD `M > 0`,
 there exists a non-negative deviation profile `d : Fin L → ℝ` with only one displaced
 residue such that `MSD(d) ≥ M²`, yet simultaneously `TM(d, d₀) ≥ 1 - 1 / L` and
@@ -345,44 +349,92 @@ theorem outlier_rmsd_tm_decoupling (L : ℕ) (hL : 2 ≤ L) {d₀ M : ℝ}
     unfold gdtTS
     linarith
 
-/-- **Theorem 5 (Exact RMSD vs. TM/GDT Superposition Objective Conflict).**
-Even in 1D translation alignment of a 4-point structure with 3 exact core residues and 1
-hinge-displaced residue, the unique RMSD-optimal superposition (`t = 3`) strictly
-underperforms the core-aligned superposition (`t = 0`) on BOTH TM-score (at `d₀ = 1`) and
-GDT-TS: `MSD(t=3) < MSD(t=0)`, while `TM(t=3) < TM(t=0)` and `GDT_TS(t=3) < GDT_TS(t=0)`. -/
+/-! ## Section 5: Superposition-optimised scores and the 1D conflict example -/
+
+/-- TM-score optimised over a family of superpositions `a : A`, where `d a` is the deviation
+profile under superposition `a`: `sup_a TM(d a, d₀)`. (The full TM-score maximises over all rigid
+motions; here `A` is arbitrary.) -/
+noncomputable def tmOpt {A ι : Type*} (s : Finset ι) (d : A → ι → ℝ) (d₀ : ℝ) : ℝ :=
+  ⨆ a, tmScore s (d a) d₀
+
+/-- Single-superposition GDT-TS optimised over a family of superpositions. -/
+noncomputable def gdtOpt {A ι : Type*} (s : Finset ι) (d : A → ι → ℝ) : ℝ :=
+  ⨆ a, gdtTS s (d a)
+
+lemma tmScore_le_one {ι : Type*} (s : Finset ι) (hs : s.Nonempty) (d : ι → ℝ) {d₀ : ℝ} :
+    tmScore s d d₀ ≤ 1 := by
+  have hcard : (0 : ℝ) < (s.card : ℝ) := Nat.cast_pos.mpr hs.card_pos
+  unfold tmScore
+  rw [div_le_one hcard]
+  calc ∑ i ∈ s, (1 + (d i / d₀) ^ 2)⁻¹ ≤ ∑ _i ∈ s, (1 : ℝ) :=
+        Finset.sum_le_sum fun i _ => inv_le_one_of_one_le₀ (by nlinarith [sq_nonneg (d i / d₀)])
+    _ = s.card := by simp
+
+lemma gdtTS_le_one {ι : Type*} (s : Finset ι) (hs : s.Nonempty) (d : ι → ℝ) :
+    gdtTS s d ≤ 1 := by
+  have hcard : (0 : ℝ) < (s.card : ℝ) := Nat.cast_pos.mpr hs.card_pos
+  have h : ∀ t, cutoffFrac s d t ≤ 1 := fun t => by
+    unfold cutoffFrac
+    rw [div_le_one hcard]
+    exact_mod_cast Finset.card_filter_le _ _
+  unfold gdtTS
+  linarith [h 1, h 2, h 4, h 8]
+
+/-- The fixed 4-point 1D structure `r = (0, 0, 0, 12)` of the conflict example. -/
+def conflictR : Fin 4 → ℝ := ![0, 0, 0, 12]
+
+/-- **Theorem 5 (RMSD-optimal translation is not TM- or GDT-optimal; 1D example).**
+The fixed 4-point 1D structure `conflictR = (0, 0, 0, 12)` is superposed by translations `t ∈ ℝ`,
+giving the deviation profile `d t i = |conflictR i - t|`. (i) `msd (d t) - msd (d 3) = (t - 3)²`
+for all `t`, so `t = 3` is the unique minimiser of the mean-square deviation; (ii) the TM-score
+(`d₀ = 1`) and single-superposition GDT-TS at `t = 3` are strictly smaller than at `t = 0`, hence
+strictly smaller than the superposition-optimised `tmOpt`, `gdtOpt` over all translations. Only
+translations of this 1D example are covered. -/
 theorem superposition_conflict :
-    ∃ r : Fin 4 → ℝ,
-      let dOpt : Fin 4 → ℝ := fun i => |r i - 3|
-      let dCore : Fin 4 → ℝ := fun i => |r i|
-      (∀ t : ℝ, msd Finset.univ dOpt ≤ msd Finset.univ (fun i => |r i - t|)) ∧
-      msd Finset.univ dOpt < msd Finset.univ dCore ∧
-      tmScore Finset.univ dOpt 1 < tmScore Finset.univ dCore 1 ∧
-      gdtTS Finset.univ dOpt < gdtTS Finset.univ dCore := by
-  let r : Fin 4 → ℝ := ![0, 0, 0, 12]
-  refine ⟨r, ?_, ?_, ?_, ?_⟩
-  · intro t
+    let d : ℝ → Fin 4 → ℝ := fun t i => |conflictR i - t|
+    (∀ t : ℝ, msd Finset.univ (d t) - msd Finset.univ (d 3) = (t - 3) ^ 2) ∧
+    (∀ t : ℝ, t ≠ 3 → msd Finset.univ (d 3) < msd Finset.univ (d t)) ∧
+    tmScore Finset.univ (d 3) 1 < tmScore Finset.univ (d 0) 1 ∧
+    gdtTS Finset.univ (d 3) < gdtTS Finset.univ (d 0) ∧
+    tmScore Finset.univ (d 3) 1 < tmOpt Finset.univ d 1 ∧
+    gdtTS Finset.univ (d 3) < gdtOpt Finset.univ d := by
+  intro d
+  have hTM : tmScore Finset.univ (d 3) 1 < tmScore Finset.univ (d 0) 1 := by
+    unfold tmScore
+    simp only [d, conflictR, Fin.sum_univ_four, Finset.card_univ, Fintype.card_fin, Nat.cast_ofNat,
+      Matrix.cons_val_zero, Matrix.cons_val_one, Matrix.cons_val]
+    norm_num
+  have hGDT : gdtTS Finset.univ (d 3) < gdtTS Finset.univ (d 0) := by
+    have hc : ∀ (f : Fin 4 → ℝ) (t : ℝ), cutoffFrac Finset.univ f t =
+        (∑ i : Fin 4, (if f i ≤ t then (1 : ℝ) else 0)) / 4 := by
+      intro f t
+      unfold cutoffFrac
+      rw [Finset.card_univ, Fintype.card_fin, ← Finset.sum_boole]
+      norm_num
+    simp only [gdtTS, hc, d, conflictR, Fin.sum_univ_four, Matrix.cons_val_zero,
+      Matrix.cons_val_one, Matrix.cons_val]
+    norm_num
+  have hid : ∀ t : ℝ, msd Finset.univ (d t) - msd Finset.univ (d 3) = (t - 3) ^ 2 := by
+    intro t
     unfold msd
-    simp only [Fin.sum_univ_four, Finset.card_univ, Fintype.card_fin, Nat.cast_ofNat, r,
+    simp only [d, conflictR, Fin.sum_univ_four, Finset.card_univ, Fintype.card_fin, Nat.cast_ofNat,
       Matrix.cons_val_zero, Matrix.cons_val_one, Matrix.cons_val]
     have hsq : ∀ a : ℝ, |a| ^ 2 = a ^ 2 := fun a => sq_abs a
     simp only [hsq]
-    nlinarith [sq_nonneg (t - 3)]
-  · unfold msd
-    simp only [Fin.sum_univ_four, Finset.card_univ, Fintype.card_fin, Nat.cast_ofNat, r,
-      Matrix.cons_val_zero, Matrix.cons_val_one, Matrix.cons_val]
-    norm_num
-  · unfold tmScore
-    simp only [Fin.sum_univ_four, Finset.card_univ, Fintype.card_fin, Nat.cast_ofNat, r,
-      Matrix.cons_val_zero, Matrix.cons_val_one, Matrix.cons_val]
-    norm_num
-  · unfold gdtTS cutoffFrac
-    have hfin : ∀ (f : Fin 4 → ℝ) (t : ℝ),
-        ((Finset.univ.filter (fun i : Fin 4 => f i ≤ t)).card : ℝ) =
-        ∑ i : Fin 4, (if f i ≤ t then (1 : ℝ) else 0) := by
-      intro f t
-      rw [← Finset.sum_boole]
-    simp only [hfin, Fin.sum_univ_four, Finset.card_univ, Fintype.card_fin, Nat.cast_ofNat, r,
-      Matrix.cons_val_zero, Matrix.cons_val_one, Matrix.cons_val]
-    norm_num
+    ring
+  refine ⟨hid, ?_, hTM, hGDT, ?_, ?_⟩
+  · intro t ht
+    have h3 : t - 3 ≠ 0 := sub_ne_zero.mpr ht
+    have hpos : 0 < (t - 3) ^ 2 := lt_of_le_of_ne (sq_nonneg _) (Ne.symm (pow_ne_zero 2 h3))
+    have := hid t
+    linarith
+  · refine lt_of_lt_of_le hTM ?_
+    have hb : BddAbove (Set.range fun t : ℝ => tmScore Finset.univ (d t) 1) :=
+      ⟨1, by rintro _ ⟨t, rfl⟩; exact tmScore_le_one _ ⟨0, Finset.mem_univ _⟩ _⟩
+    exact le_ciSup hb (0 : ℝ)
+  · refine lt_of_lt_of_le hGDT ?_
+    have hb : BddAbove (Set.range fun t : ℝ => gdtTS Finset.univ (d t)) :=
+      ⟨1, by rintro _ ⟨t, rfl⟩; exact gdtTS_le_one _ ⟨0, Finset.mem_univ _⟩ _⟩
+    exact le_ciSup hb (0 : ℝ)
 
 end Formal.Geometry.StructMetric

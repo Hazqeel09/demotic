@@ -11,8 +11,8 @@ import Mathlib.Algebra.Order.BigOperators.Ring.Finset
 
 Self-contained Mathlib formalization of total variation distance, Kullback–Leibler divergence,
 binary relative entropy, Gibbs' inequality, the log-sum inequality, the data processing inequality
-for randomized tests, Le Cam's two-point inequality, Pinsker's inequality, and the sharp
-Bretagnolle–Huber (Bhattacharyya) bound on finite probability spaces.
+for randomized tests, Le Cam's two-point inequality, Pinsker's inequality, and the
+Bretagnolle–Huber inequality `exp(-KL) ≤ 1 - TV²` (no attainment is claimed) on finite probability spaces.
 -/
 
 open scoped BigOperators
@@ -569,9 +569,9 @@ theorem two_mul_finTV_sq_le_finKL {α : Type*} [Fintype α] {p q : α → ℝ}
         _ ≤ binKL a b := two_mul_sq_le_binKL ha0 ha1 hbp hbl
         _ ≤ finKL p q := binKL_le_finKL hp0 hq0 hp hq habs hφ0 hφ1 hbp hbl
 
-/-! ### Sharp Bretagnolle–Huber / Bhattacharyya inequality -/
+/-! ### Bretagnolle–Huber / Bhattacharyya inequality -/
 
-/-- **Sharp Bretagnolle–Huber inequality**: `exp(-KL(p ‖ q)) ≤ 1 - TV(p, q)^2`. -/
+/-- **Bretagnolle–Huber inequality**: `exp(-KL(p ‖ q)) ≤ 1 - TV(p, q)^2`. -/
 theorem exp_neg_finKL_le_one_sub_finTV_sq {α : Type*} [Fintype α] {p q : α → ℝ}
     (hp0 : ∀ x, 0 ≤ p x) (hq0 : ∀ x, 0 ≤ q x)
     (hp : ∑ x, p x = 1) (hq : ∑ x, q x = 1)

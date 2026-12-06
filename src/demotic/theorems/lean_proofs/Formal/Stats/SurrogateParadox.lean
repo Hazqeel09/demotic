@@ -4,45 +4,42 @@ import Mathlib.Algebra.BigOperators.Field
 import Mathlib.Tactic
 
 /-!
-# Surrogate-Paradox Correlation Geometry, Simpson Reversal Cones, and Partial-Identification Bounds
+# Correlation Transitivity Cone, Mediation Identity, Simpson Reversal, Manski Bounds
 
-Complete Lean 4 / Mathlib formalization of:
-1. `surrogate_paradox_cone`: Exact 3×3 correlation-cone inequality
-   `|ρ_TY - ρ_TS ρ_SY| ≤ √((1 - ρ_TS²)(1 - ρ_SY²))` on any finite weighted probability space,
-   proving the exact necessary and sufficient sign-preservation barrier `ρ_TS² + ρ_SY² > 1`,
-   together with an explicit 4-point constructive witness attaining
-   `ρ_TY = ρ_TS ρ_SY - √((1 - ρ_TS²)(1 - ρ_SY²)) ≤ 0` for every `(ρ_TS, ρ_SY) ∈ (0, 1)²`
-   with `ρ_TS² + ρ_SY² ≤ 1`.
-2. `mediation_prentice_decomp`: Exact linear mediation / Prentice decomposition
-   `β_YT = β_YS_T * β_ST + β_YT_S` on centered orthogonal projections, proving sign preservation
-   under the Prentice criterion (`β_YT_S = 0`) and exact sign-reversal threshold for direct effects.
-3. `simpson_reversal_cone`: Exact two-stratum aggregation identity
-   `Δ_agg = p δ₁ + (1 - p) δ₂ + (p - q)(b₁ - b₂)`, impossibility of Simpson reversal under
-   balanced assignment (`p = q`), sharp minimum stratum-imbalance floor
-   `|p - q| > min(δ₁, δ₂) / |b₁ - b₂|`, and explicit reversal attainment witness.
-4. `manski_partial_id_bounds`: Exact Manski (1990) worst-case nonparametric mean and ATE
-   partial-identification sandwiches with exact widths `(b - a) q` and `(b - a)(q₁ + q₀)`,
-   exact sign-identifiability iff `(1 - q₁)(μ₁ - a) + (1 - q₀)(b - μ₀) > b - a`, and the
-   universal combined-missingness impossibility wall `q₁ + q₀ ≥ 1 → ATE_lower ≤ 0`.
-5. `confounding_bias_threshold`: Exact omitted-variable / unmeasured-confounding bias identity
-   `τ_naive = τ + γ ρ_TU`, proving that explaining away an apparent positive effect `τ_naive > 0`
-   requires `|γ| ≥ τ_naive` and `γ ρ_TU ≥ τ_naive`.
+Lean 4 / Mathlib formalization of five elementary quantitative statements that arise around the
+"surrogate paradox" literature. Honest scope:
+
+* `correlation_transitivity_cone` is the classical *correlation transitivity* constraint for three
+  standardized random variables (the 3×3 correlation matrix is positive semidefinite; Olkin 1981;
+  Langford, Schwertman & Owens 2001), with the attaining 4-point witnesses. It is a statement about
+  correlations only; it is not the causal surrogate paradox of Chen, Geng & Jia (2007), which concerns
+  potential outcomes and is not formalized here.
+* `mediation_prentice_decomp` takes the normal equation of the regression of `Y` on `(S, T)` for the
+  `T`-direction as a hypothesis (`horth`) and derives the usual product-plus-direct decomposition.
+* `simpson_reversal_cone` is two-stratum arithmetic with a necessary condition for a reversal and
+  one witness; no tightness of the necessary condition is claimed.
+* `manski_partial_id_bounds` gives the worst-case (Manski) mean and ATE bounds for outcomes in
+  `[a, b]` with a missing-data parametrization, together with attainment of each endpoint.
+* `confounding_bias_threshold` is an elementary consequence of `τ_naive = τ + γ ρ_TU` (taken as the
+  model) and `|ρ_TU| ≤ 1`.
 -/
 
 namespace Formal.Stats.SurrogateParadox
 
 open scoped BigOperators
 
-/-! ## Section 1: Exact 3×3 Correlation-Cone Surrogate Paradox Barrier -/
+/-! ## Section 1: 3×3 Correlation Transitivity Cone -/
 
 /-- Weighted inner product `∑ w_i f_i g_i` on a finite probability space. -/
 def wInner {ι : Type*} (s : Finset ι) (w f g : ι → ℝ) : ℝ :=
   ∑ i ∈ s, w i * f i * g i
 
-/-- Exact 3×3 correlation-cone inequality, sharp surrogate-paradox barrier `ρ_TS² + ρ_SY² > 1`,
-and explicit 4-point counterexample witness attaining negative `ρ_TY` whenever `ρ_TS² + ρ_SY² < 1`. -/
-theorem surrogate_paradox_cone :
-    -- (1) Universal correlation cone on any finite weighted probability space
+/-- Correlation transitivity cone (Olkin 1981). For standardized `T, S, Y` on a finite weighted space,
+`(ρ_TY - ρ_TS ρ_SY)^2 ≤ (1 - ρ_TS^2)(1 - ρ_SY^2)`; hence `ρ_TS, ρ_SY > 0` with `ρ_TS^2 + ρ_SY^2 > 1`
+forces `ρ_TY > 0`, and for every `ρ_TS, ρ_SY ∈ (0,1)` with `ρ_TS^2 + ρ_SY^2 ≤ 1` a 4-point uniform
+space attains `ρ_TY = ρ_TS ρ_SY - √((1 - ρ_TS^2)(1 - ρ_SY^2)) ≤ 0` (so the threshold is attained). -/
+theorem correlation_transitivity_cone :
+    -- (1) Correlation cone on any finite weighted probability space
     (∀ {ι : Type*} (s : Finset ι) (w T S Y : ι → ℝ),
       (∀ i ∈ s, 0 ≤ w i) →
       wInner s w T T = 1 → wInner s w S S = 1 → wInner s w Y Y = 1 →
@@ -56,7 +53,7 @@ theorem surrogate_paradox_cone :
     (∀ ρTS ρSY ρTY : ℝ, 0 < ρTS → ρTS ≤ 1 → 0 < ρSY → ρSY ≤ 1 →
       1 < ρTS ^ 2 + ρSY ^ 2 →
       (ρTY - ρTS * ρSY) ^ 2 ≤ (1 - ρTS ^ 2) * (1 - ρSY ^ 2) → 0 < ρTY) ∧
-    -- (3) Sharp necessity via explicit 4-point uniform witness on Fin 4:
+    -- (3) Necessity (attainment) via explicit 4-point uniform witness on Fin 4:
     --     for every ρ_TS, ρ_SY ∈ (0, 1) with ρ_TS² + ρ_SY² ≤ 1, there exist standardized
     --     (T, S, Y) achieving ρ_TY = ρ_TS ρ_SY - √((1 - ρ_TS²)(1 - ρ_SY²)) ≤ 0
     (∀ ρTS ρSY : ℝ, 0 < ρTS → ρTS < 1 → 0 < ρSY → ρSY < 1 → ρTS ^ 2 + ρSY ^ 2 ≤ 1 →
@@ -205,18 +202,19 @@ theorem surrogate_paradox_cone :
 
 /-! ## Section 2: Linear Mediation / Prentice Decomposition -/
 
-/-- Exact linear mediation decomposition `β_YT = β_YS_T * β_ST + β_YT_S` on centered weighted
-orthogonal projections, Prentice sign-preservation, and direct-effect reversal threshold. -/
+/-- Linear mediation identity. The hypothesis `horth` is the defining `T`-normal equation of the regression
+of `Y` on `(S, T)` (residual orthogonal to `T`); clause (1) is `horth` divided by `⟨T,T⟩`, so the content
+is algebra plus the sign corollaries. -/
 theorem mediation_prentice_decomp {ι : Type*} (s : Finset ι) (w T S Y : ι → ℝ)
     (βYST βYTS : ℝ) (hTT : 0 < wInner s w T T)
     (horth : wInner s w (fun i => Y i - βYST * S i - βYTS * T i) T = 0) :
     let βYT := wInner s w Y T / wInner s w T T
     let βST := wInner s w S T / wInner s w T T
-    -- (1) Exact total-effect mediation decomposition
+    -- (1) total-effect mediation decomposition
     (βYT = βYST * βST + βYTS) ∧
     -- (2) Prentice criterion (zero direct effect) guarantees sign preservation
     (βYTS = 0 → 0 < βYST → 0 < βST → 0 < βYT) ∧
-    -- (3) Exact direct-effect sign-reversal iff
+    -- (3) direct-effect sign-reversal iff
     (βYT < 0 ↔ βYTS < -βYST * βST) := by
   intro βYT βST
   have hcov : wInner s w Y T = βYST * wInner s w S T + βYTS * wInner s w T T := by
@@ -242,19 +240,20 @@ theorem mediation_prentice_decomp {ι : Type*} (s : Finset ι) (w T S Y : ι →
   · rw [hdecomp]
     constructor <;> intro h <;> linarith
 
-/-! ## Section 3: Exact Simpson's Paradox Reversal Cone -/
+/-! ## Section 3: Simpson Reversal -/
 
-/-- Exact two-stratum aggregation identity, impossibility under balanced assignment, sharp minimum
-stratum-imbalance floor `|p - q| > min(δ₁, δ₂) / |b₁ - b₂|`, and reversal attainment. -/
+/-- Two-stratum aggregation identity, no reversal under balanced assignment `p = q`, a necessary
+condition `min δ / |b₁ - b₂| < |p - q|` for a reversal, and one reversal witness. Tightness of the
+necessary condition is not claimed. -/
 theorem simpson_reversal_cone (b₁ b₂ δ₁ δ₂ p q : ℝ)
     (hδ₁ : 0 < δ₁) (hδ₂ : 0 < δ₂)
     (hp0 : 0 ≤ p) (hp1 : p ≤ 1) (_hq0 : 0 ≤ q) (_hq1 : q ≤ 1) :
     let Δagg := (p * (b₁ + δ₁) + (1 - p) * (b₂ + δ₂)) - (q * b₁ + (1 - q) * b₂)
-    -- (1) Exact aggregation decomposition
+    -- (1) aggregation decomposition
     (Δagg = p * δ₁ + (1 - p) * δ₂ + (p - q) * (b₁ - b₂)) ∧
     -- (2) Balanced assignment (p = q) rules out Simpson reversal with lower floor min(δ₁, δ₂)
     (p = q → min δ₁ δ₂ ≤ Δagg ∧ 0 < Δagg) ∧
-    -- (3) Sharp stratum-imbalance floor: reversal Δ_agg < 0 forces |p - q| * |b₁ - b₂| > min(δ₁, δ₂)
+    -- (3) Necessary stratum-imbalance condition: reversal Δ_agg < 0 forces |p - q| * |b₁ - b₂| > min(δ₁, δ₂)
     (Δagg < 0 → b₁ ≠ b₂ ∧ min δ₁ δ₂ / |b₁ - b₂| < |p - q|) ∧
     -- (4) Constructive reversal witness whenever b₁ - b₂ > δ₂ (at p = 0, q = 1)
     (δ₂ < b₁ - b₂ →
@@ -286,10 +285,13 @@ theorem simpson_reversal_cone (b₁ b₂ δ₁ δ₂ p q : ℝ)
   · intro hgt
     linarith
 
-/-! ## Section 4: Exact Manski Nonparametric Partial-Identification Bounds -/
+/-! ## Section 4: Manski Nonparametric Partial-Identification Bounds -/
 
-/-- Exact Manski (1990) worst-case mean and ATE partial-identification sandwiches, exact
-sign-identifiability characterization, and universal 50%-combined-missingness impossibility wall. -/
+/-- Manski-type worst-case bounds. Model: for arm `j` a fraction `q_j` of outcomes in `[a, b]` is missing;
+the observed mean `μobs_j` is identified and the missing-part mean `μmis_j ∈ [a, b]` is unrestricted.
+Then the mean and ATE lie in the stated intervals, each endpoint is attained by a choice of the
+missing means (clause 4), the ATE is positive-identified iff the stated inequality holds, and
+`q₁ + q₀ ≥ 1` makes positivity unidentifiable. -/
 theorem manski_partial_id_bounds (a b q₁ q₀ μobs₁ μobs₀ μmis₁ μmis₀ : ℝ)
     (hab : a < b)
     (hq₁0 : 0 ≤ q₁) (hq₁1 : q₁ ≤ 1) (hq₀0 : 0 ≤ q₀) (hq₀1 : q₀ ≤ 1)
@@ -301,13 +303,20 @@ theorem manski_partial_id_bounds (a b q₁ q₀ μobs₁ μobs₀ μmis₁ μmis
     let hi₁ := (1 - q₁) * μobs₁ + q₁ * b
     let lo₀ := (1 - q₀) * μobs₀ + q₀ * a
     let hi₀ := (1 - q₀) * μobs₀ + q₀ * b
-    -- (1) Exact sharp mean and ATE sandwiches
+    -- (1) Mean and ATE sandwiches with widths
     (lo₁ ≤ μ₁ ∧ μ₁ ≤ hi₁ ∧ hi₁ - lo₁ = (b - a) * q₁) ∧
     (lo₁ - hi₀ ≤ μ₁ - μ₀ ∧ μ₁ - μ₀ ≤ hi₁ - lo₀ ∧ (hi₁ - lo₀) - (lo₁ - hi₀) = (b - a) * (q₁ + q₀)) ∧
-    -- (2) Exact nonparametric positive-ATE sign-identifiability iff
+    -- (2) Positive-ATE sign-identifiability iff
     (0 < lo₁ - hi₀ ↔ b - a < (1 - q₁) * (μobs₁ - a) + (1 - q₀) * (b - μobs₀)) ∧
-    -- (3) Universal combined-missingness impossibility wall: q₁ + q₀ ≥ 1 → lo₁ - hi₀ ≤ 0
-    (1 ≤ q₁ + q₀ → lo₁ - hi₀ ≤ 0) := by
+    -- (3) Combined-missingness bound: q₁ + q₀ ≥ 1 → lo₁ - hi₀ ≤ 0
+    (1 ≤ q₁ + q₀ → lo₁ - hi₀ ≤ 0) ∧
+    -- (4) Attainment with fixed witnesses: the missing means (a, b) give the lower ATE endpoint and
+    -- (b, a) the upper one; a (resp. b) gives the lower (resp. upper) mean endpoint. Both are
+    -- admissible missing-part means because a ≤ a ≤ b and a ≤ b ≤ b.
+    ((a ≤ a ∧ a ≤ b) ∧ (a ≤ b ∧ b ≤ b) ∧
+     (1 - q₁) * μobs₁ + q₁ * a = lo₁ ∧ (1 - q₁) * μobs₁ + q₁ * b = hi₁ ∧
+     ((1 - q₁) * μobs₁ + q₁ * a) - ((1 - q₀) * μobs₀ + q₀ * b) = lo₁ - hi₀ ∧
+     ((1 - q₁) * μobs₁ + q₁ * b) - ((1 - q₀) * μobs₀ + q₀ * a) = hi₁ - lo₀) := by
   intro μ₁ μ₀ lo₁ hi₁ lo₀ hi₀
   have h1_lo : lo₁ ≤ μ₁ := by
     unfold lo₁ μ₁; nlinarith [hq₁0, hmis₁.1]
@@ -320,7 +329,7 @@ theorem manski_partial_id_bounds (a b q₁ q₀ μobs₁ μobs₀ μmis₁ μmis
   have hrew : lo₁ - hi₀ = (1 - q₁) * (μobs₁ - a) + (1 - q₀) * (b - μobs₀) - (b - a) := by
     unfold lo₁ hi₀; ring
   refine ⟨⟨h1_lo, h1_hi, by unfold hi₁ lo₁; ring⟩,
-    ⟨by linarith, by linarith, by unfold hi₁ lo₁ hi₀ lo₀; ring⟩, ?_, ?_⟩
+    ⟨by linarith, by linarith, by unfold hi₁ lo₁ hi₀ lo₀; ring⟩, ?_, ?_, ?_⟩
   · rw [hrew]; constructor <;> intro h <;> linarith
   · intro hmiss
     rw [hrew]
@@ -329,11 +338,12 @@ theorem manski_partial_id_bounds (a b q₁ q₀ μobs₁ μobs₀ μmis₁ μmis
     have h2 : (1 - q₀) * (b - μobs₀) ≤ (1 - q₀) * (b - a) :=
       mul_le_mul_of_nonneg_left (by linarith [hobs₀.1]) (by linarith)
     nlinarith [h1, h2, hab, hmiss]
+  · exact ⟨⟨le_refl a, le_of_lt hab⟩, ⟨le_of_lt hab, le_refl b⟩, rfl, rfl, rfl, rfl⟩
 
 /-! ## Section 5: Unmeasured-Confounding Sensitivity Threshold -/
 
-/-- Exact omitted-variable bias identity `τ_naive = τ + γ ρ_TU` and minimum confounder-strength
-floor required to explain away a positive observed effect. -/
+/-- Elementary consequence of the *modelled* bias identity `τ_naive = τ + γ ρ_TU` with `|ρ_TU| ≤ 1`:
+if `τ_naive > 0` and `τ ≤ 0` then `τ_naive ≤ γ ρ_TU ≤ |γ|`. -/
 theorem confounding_bias_threshold (τ γ ρTU : ℝ) (hρ : |ρTU| ≤ 1) :
     let τnaive := τ + γ * ρTU
     (τnaive - τ = γ * ρTU) ∧

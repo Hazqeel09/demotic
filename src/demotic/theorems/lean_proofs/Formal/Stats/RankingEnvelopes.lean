@@ -5,24 +5,30 @@ import Mathlib.Analysis.SpecialFunctions.Integrals.Basic
 import Mathlib.Analysis.Calculus.LHopital
 
 /-!
-# Sharp Ranking Envelopes Under Total Variation Overlap
+# Ranking envelopes under total variation overlap
 
-Complete Mathlib formalization of the unified sharp envelopes for ranking and early-enrichment
-metrics given class-conditional total variation distance `δ = TV(P, Q)` and positive prevalence
-`π ∈ (0, 1)`:
+Lean formalization of `results/separability-ceiling/PROOF.md`. Two kinds of statements:
 
-1. **Discrete & continuous two-sided ROC-AUC envelope**:
-   `(1 + δ) / 2 ≤ ROC-AUC*(P, Q) ≤ 1 / 2 + δ - δ^2 / 2`,
-   proved both algebraically for arbitrary finite distributions/scoring functions (resolving ties
-   by 1/2) and analytically for ROC curves, with explicit sharpness witnesses on `Fin 3` and `[0, 1]`.
-2. **Sharp two-sided PR-AUC (AUPRC) envelope**:
-   `π / (1 - (1 - π) δ) ≤ PR-AUC(π, t) ≤ δ + π (1 - δ) + π (1 - π) δ ln((1 - (1 - π) δ) / (π δ))`,
-   with the upper bound holding for every monotone ROC curve with `TV ≤ δ`, the lower bound
-   holding for every convex optimal ROC curve achieving `TV = δ` (via the sharp secant-integral
-   bound `∫₀¹ (t(r) / r) dr ≤ 1 - δ` and Jensen's inequality), and both bounds attained.
-3. **Sharp Top-`χ` Enrichment Factor ceiling**:
-   `EF_χ ≤ min(1 / χ, 1 / π, 1 + (1 - π) δ / χ)`, attained on the extremal curve.
-4. **Sharp population `BEDROC(α)` ceiling** and its `α → 0⁺` convergence to `1 / 2 + δ - δ^2 / 2`.
+**Distribution level (finite probability vectors `p`, `q`, `TV = finTV p q`).**
+* `finAUC_le_tv_ceiling`, `finAUC_ceiling_attained`: for every score, tie-averaged
+  Mann–Whitney `AUC ≤ 1/2 + TV - TV^2/2`, attained on three points.
+* `test_operating_point_feasible`, `recall_le_rMax_of_test`: every randomised test (in particular
+  every score threshold) has an operating point `(t, r)` with `0 ≤ t`, `r ≤ 1`, `r - t ≤ TV`, and
+  recall `r ≤ rMax π TV χ` at selected fraction `χ`.
+
+**Curve level (an abstract FPR-vs-recall curve `t` or recall-vs-fraction curve `R`).** The
+theorems take the feasibility constraint (`0 ≤ t`, `r - δ ≤ t r`, or `R ≤ rMax`) as a *hypothesis*:
+* ROC-AUC `≤ 1/2 + δ - δ^2/2` and, for convex curves through `(r₀, r₀ - δ)`, `≥ (1 + δ)/2`;
+* PR-AUC `≤ prAUCMax π δ` for all feasible curves; PR-AUC `≥ π/(1 - (1 - π) δ)` for convex curves
+  with `t 0 = 0`, `t 1 ≤ 1`, `t ≥ 0` and `t r₀ = r₀ - δ`;
+* EF `≤ efMax` at an operating point; population BEDROC `≤ bedrocMax` for `R ≤ rMax`;
+* "attained" at curve level means attained by the explicit abstract curve (`tMin`, `tLin`,
+  `rMax`), not by a proved pair of distributions.
+
+The link from a *whole* ROC curve of a score on finite `p`, `q` to these curve hypotheses, and the
+realisation of `tMin`, `tLin` and `rMax` by distributions, are **not formalized** here.
+The BEDROC normalisers `boltzPerf`, `boltzMin` are shown equal to the Boltzmann recall of the
+perfect and worst rankings (`boltzRecall_rPerf_eq`, `boltzRecall_rWorst_eq`).
 -/
 
 open scoped BigOperators
@@ -30,7 +36,7 @@ open MeasureTheory intervalIntegral Filter Topology
 
 namespace Solved.Stats.Ranking
 
-/-! ### Part 1: Discrete Mann–Whitney ROC-AUC sharp ceiling -/
+/-! ### Part 1: Discrete Mann–Whitney ROC-AUC ceiling -/
 
 /-- Pairwise Mann–Whitney kernel with `1/2` credit for ties. -/
 noncomputable def mwKernel (a b : ℝ) : ℝ :=
@@ -57,7 +63,7 @@ lemma mwKernel_add_symm (a b : ℝ) : mwKernel a b + mwKernel b a = 1 := by
 noncomputable def finAUC {α : Type*} [Fintype α] (p q s : α → ℝ) : ℝ :=
   ∑ x, ∑ y, p x * q y * mwKernel (s x) (s y)
 
-/-- **Theorem 1a (Discrete sharp ROC-AUC ceiling)**: For any finite probability distributions
+/-- **Theorem 1a (Discrete ROC-AUC ceiling)**: For any finite probability distributions
 `p, q` and any scoring function `s : α → ℝ`,
 `finAUC p q s ≤ 1 / 2 + TV(p, q) - TV(p, q)^2 / 2`. -/
 theorem finAUC_le_tv_ceiling {α : Type*} [Fintype α] {p q : α → ℝ} (s : α → ℝ)
@@ -129,7 +135,7 @@ theorem finAUC_le_tv_ceiling {α : Type*} [Fintype α] {p q : α → ℝ} (s : �
     simpa [ha_sum, hb_sum] using hbound a b ha0 hb0
   linarith
 
-/-- **Theorem 1b (Sharpness witness on `Fin 3`)**: For every `δ ∈ [0, 1]`, the three-point
+/-- **Theorem 1b (Attainment on `Fin 3`)**: For every `δ ∈ [0, 1]`, the three-point
 distributions `P = (0, 1 - δ, δ)` and `Q = (δ, 1 - δ, 0)` with score `0 < 1 < 2` have
 `TV(P, Q) = δ` and attain `finAUC P Q s = 1 / 2 + δ - δ^2 / 2`. -/
 theorem finAUC_ceiling_attained {δ : ℝ} (hδ0 : 0 ≤ δ) (hδ1 : δ ≤ 1) :
@@ -151,7 +157,7 @@ theorem finAUC_ceiling_attained {δ : ℝ} (hδ0 : 0 ≤ δ) (hδ1 : δ ≤ 1) :
     simp [p, q, s, Fin.sum_univ_three]
     ring
 
-/-! ### Part 2: Continuous ROC-curve envelope (two-sided sharp bounds) -/
+/-! ### Part 2: Continuous ROC-curve envelope (two-sided bounds) -/
 
 /-- Extremal minimum-FPR curve `t_min(r) = max(0, r - δ)` under `TV ≤ δ`. -/
 def tMin (δ r : ℝ) : ℝ := max 0 (r - δ)
@@ -257,7 +263,7 @@ lemma convex_fpr_le_chord {δ r₀ : ℝ} {t : ℝ → ℝ}
       dsimp only [w]; field_simp; ring
     linarith
 
-/-- **Theorem 2b (Sharp ROC-AUC lower bound on convex optimal ROC curves)**: Any convex FPR curve
+/-- **Theorem 2b (ROC-AUC lower bound on convex optimal ROC curves)**: Any convex FPR curve
 `t` on `[0, 1]` with `t 0 = 0`, `t 1 ≤ 1`, achieving `r₀ - t(r₀) = δ` at some `r₀ ∈ [δ, 1]`
 satisfies `(1 + δ) / 2 ≤ rocAUC t`, with equality attained by `tLin δ`. -/
 theorem rocAUC_ge_lower {δ r₀ : ℝ} {t : ℝ → ℝ}
@@ -350,7 +356,7 @@ theorem rocAUC_tLin (δ : ℝ) : rocAUC (tLin δ) = (1 + δ) / 2 := by
     ((continuous_const.sub (continuous_const.mul continuous_id)).intervalIntegrable 0 1)]
   ring
 
-/-! ### Part 3: Sharp Two-Sided PR-AUC (AUPRC) Envelope Given `(π, δ)` -/
+/-! ### Part 3: Two-Sided PR-AUC (AUPRC) Envelope Given `(π, δ)` -/
 
 /-- Pointwise precision as a function of recall `r` for prevalence `π` and FPR curve `t`. -/
 noncomputable def prec (π : ℝ) (t : ℝ → ℝ) (r : ℝ) : ℝ :=
@@ -360,11 +366,11 @@ noncomputable def prec (π : ℝ) (t : ℝ → ℝ) (r : ℝ) : ℝ :=
 noncomputable def prAUC (π : ℝ) (t : ℝ → ℝ) : ℝ :=
   ∫ r in (0 : ℝ)..1, prec π t r
 
-/-- Closed-form sharp upper envelope for `PR-AUC` at prevalence `π` and TV distance `δ`. -/
+/-- Closed-form upper envelope for `PR-AUC` at prevalence `π` and TV distance `δ`. -/
 noncomputable def prAUCMax (π δ : ℝ) : ℝ :=
   δ + π * (1 - δ) + π * (1 - π) * δ * Real.log ((1 - (1 - π) * δ) / (π * δ))
 
-/-- Closed-form sharp lower envelope for optimal `PR-AUC` at prevalence `π` and TV distance `δ`. -/
+/-- Closed-form lower envelope for optimal `PR-AUC` at prevalence `π` and TV distance `δ`. -/
 noncomputable def prAUCMin (π δ : ℝ) : ℝ :=
   π / (1 - (1 - π) * δ)
 
@@ -451,7 +457,7 @@ theorem prAUC_tMin {π δ : ℝ} (hπ0 : 0 < π) (hδ0 : 0 < δ) (hδ1 : δ ≤ 
   rw [hl, hr]
   ring
 
-/-- **Theorem 3a (Sharp PR-AUC upper bound)**: For any prevalence `π ∈ (0, 1)`, overlap
+/-- **Theorem 3a (PR-AUC upper bound)**: For any prevalence `π ∈ (0, 1)`, overlap
 `δ ∈ (0, 1]`, and any FPR curve `t` with `0 ≤ t r` and `r - δ ≤ t r` on `[0, 1]` whose precision
 is integrable on `[0, 1]`, `PR-AUC(π, t) ≤ prAUCMax π δ`. -/
 theorem prAUC_le_max {π δ : ℝ} {t : ℝ → ℝ}
@@ -627,7 +633,7 @@ theorem secant_integral_le {δ r₀ : ℝ} {t : ℝ → ℝ}
       linarith
     linarith
 
-/-- **Theorem 3b (Sharp PR-AUC lower bound on convex optimal ROC curves)**: For every prevalence
+/-- **Theorem 3b (PR-AUC lower bound on convex optimal ROC curves)**: For every prevalence
 `π ∈ (0, 1)`, overlap `δ ∈ (0, 1]`, and every convex FPR curve `t` on `[0, 1]` with `t 0 = 0`,
 `t 1 ≤ 1`, `0 ≤ t`, achieving `r₀ - t(r₀) = δ` at some `r₀ ∈ [δ, 1]`,
 `π / (1 - (1 - π) δ) ≤ PR-AUC(π, t)`. -/
@@ -759,13 +765,13 @@ theorem prAUC_tLin {π δ : ℝ} (hπ0 : 0 < π) (hπ1 : π < 1) (hδ1 : δ ≤ 
     exact measure_mono_null hsub measure_empty
   rw [hcongr]; simp
 
-/-! ### Part 4: Sharp Top-`χ` Enrichment Factor Ceiling -/
+/-! ### Part 4: Top-`χ` Enrichment Factor Ceiling -/
 
-/-- Exact sharp ceiling for Top-`χ` Enrichment Factor given prevalence `π` and TV overlap `δ`. -/
+/-- Exact ceiling for Top-`χ` Enrichment Factor given prevalence `π` and TV overlap `δ`. -/
 noncomputable def efMax (π δ χ : ℝ) : ℝ :=
   min (1 / χ) (min (1 / π) (1 + (1 - π) * δ / χ))
 
-/-- **Theorem 4a (Sharp Enrichment Factor ceiling)**: Any operating point `(t, r)` with
+/-- **Theorem 4a (Enrichment Factor ceiling)**: Any operating point `(t, r)` with
 `0 ≤ t`, `r ≤ 1`, `r - t ≤ δ`, and selected fraction `π r + (1 - π) t = χ` satisfies
 `r / χ ≤ efMax π δ χ`. -/
 theorem ef_le_max {π δ χ t r : ℝ} (hπ0 : 0 < π) (hπ1 : π < 1) (hχ0 : 0 < χ)
@@ -783,8 +789,10 @@ theorem ef_le_max {π δ χ t r : ℝ} (hπ0 : 0 < π) (hπ1 : π < 1) (hχ0 : 0
     rw [hrhs]
     exact div_le_div_of_nonneg_right hr_le (le_of_lt hχ0)
 
-/-- **Theorem 4b (Sharpness of `efMax`)**: The ceiling `efMax π δ χ` is attained by a feasible
-operating point on the extremal curve `tMin δ`. -/
+/-- **Theorem 4b (Attainment of `efMax` at a feasible operating point)**: the ceiling `efMax π δ χ`
+is attained by an operating point `(t, r)` with `0 ≤ t ≤ 1`, `0 ≤ r ≤ 1`, `r - t ≤ δ` and
+`π r + (1 - π) t = χ`. This point need not lie on the curve `tMin δ` (e.g. `r = 1` with
+`χ > 1 - (1 - π) δ` gives `t > tMin δ 1`); only feasibility is proved. -/
 theorem ef_max_attained {π δ χ : ℝ} (hπ0 : 0 < π) (hπ1 : π < 1)
     (hδ0 : 0 ≤ δ) (hχ0 : 0 < χ) (hχ1 : χ ≤ 1) :
     let r := min 1 (min (χ / π) (χ + (1 - π) * δ))
@@ -837,7 +845,7 @@ theorem ef_max_attained {π δ χ : ℝ} (hπ0 : 0 < π) (hπ1 : π < 1)
     · field_simp [ne_of_gt hχ0]
   exact ⟨ht0, ht1, hr0, hr1, hrt, hfrac, hef⟩
 
-/-! ### Part 5: Sharp Population `BEDROC(α)` Ceiling and `α → 0⁺` Limit -/
+/-! ### Part 5: Population `BEDROC(α)` Ceiling and `α → 0⁺` Limit -/
 
 /-- Extremal recall-vs-ranked-fraction curve `R_max(x) = min(1, x/π, x + (1-π)δ)`. -/
 noncomputable def rMax (π δ x : ℝ) : ℝ :=
@@ -864,7 +872,7 @@ noncomputable def boltzMin (α π : ℝ) : ℝ :=
 noncomputable def popBEDROC (α π : ℝ) (R : ℝ → ℝ) : ℝ :=
   (boltzRecall α R - boltzMin α π) / (boltzPerf α π - boltzMin α π)
 
-/-- Exact closed-form sharp `BEDROC(α)` ceiling given `(π, δ)`. -/
+/-- Exact closed-form `BEDROC(α)` ceiling given `(π, δ)`. -/
 noncomputable def bedrocMax (α π δ : ℝ) : ℝ :=
   (boltzMax α π δ - boltzMin α π) / (boltzPerf α π - boltzMin α π)
 
@@ -1020,7 +1028,7 @@ lemma boltzMin_lt_boltzPerf {α π : ℝ} (hα : 0 < α) (hπ0 : 0 < π) (hπ1 :
     rw [← Real.exp_add]; congr 1; ring
   nlinarith
 
-/-- **Theorem 5a (Sharp population `BEDROC(α)` ceiling)**: Any integrable recall curve `R`
+/-- **Theorem 5a (population `BEDROC(α)` ceiling)**: Any integrable recall curve `R`
 satisfying `R x ≤ rMax π δ x` on `[0, 1]` satisfies `popBEDROC α π R ≤ bedrocMax α π δ`,
 with equality at `rMax π δ`. -/
 theorem popBEDROC_le_max {α π δ : ℝ} {R : ℝ → ℝ}
@@ -1049,8 +1057,8 @@ theorem popBEDROC_rMax_eq {α π δ : ℝ} (hα : 0 < α) (hπ0 : 0 < π) (hπ1 
   unfold popBEDROC bedrocMax
   rw [boltzRecall_rMax_eq hα hπ0 hπ1 hδ0 hδ1]
 
-/-- **Theorem 5b (`α → 0⁺` convergence)**: As the Boltzmann exponent `α → 0⁺`, the sharp
-`BEDROC(α)` ceiling converges to the sharp ROC-AUC ceiling `1 / 2 + δ - δ^2 / 2` (independent
+/-- **Theorem 5b (`α → 0⁺` convergence)**: As the Boltzmann exponent `α → 0⁺`, the
+`BEDROC(α)` ceiling converges to the ROC-AUC ceiling `1 / 2 + δ - δ^2 / 2` (independent
 of the positive-class prevalence `π`). -/
 theorem bedrocMax_tendsto_rocAUC_ceiling {π δ : ℝ} (hπ0 : 0 < π) (hπ1 : π < 1) :
     Tendsto (fun α => bedrocMax α π δ) (𝓝[>] 0) (𝓝 (1 / 2 + δ - δ ^ 2 / 2)) := by
@@ -1198,5 +1206,137 @@ theorem bedrocMax_tendsto_rocAUC_ceiling {π δ : ℝ} (hπ0 : 0 < π) (hπ1 : �
   · simpa [hN0] using (hND 0).continuousAt.tendsto.mono_left (nhdsWithin_le_nhds (s := Set.Ioi 0))
   · simpa [hD0] using (hDD 0).continuousAt.tendsto.mono_left (nhdsWithin_le_nhds (s := Set.Ioi 0))
   · exact hlim1
+
+/-! ### Part 6: Links between finite distributions and the curve hypotheses; BEDROC normalisers -/
+
+/-- **Operating points of tests are TV-feasible.** For finite probability vectors `p` (positive
+class) and `q` (negative class) and any randomised test `φ : α → [0, 1]` (a threshold on any score,
+with arbitrary tie-breaking, is a special case), the operating point
+`(t, r) = (∑ φ q, ∑ φ p)` satisfies `0 ≤ t`, `r ≤ 1` and `r - t ≤ finTV p q`.
+This is the pointwise constraint (`ht_tv`, `hR_le`, `ef_le_max`) that the curve results take as a
+hypothesis. It does *not* by itself show that a whole ROC curve built from a score satisfies the
+curve-level hypotheses. -/
+theorem test_operating_point_feasible {α : Type*} [Fintype α] {p q φ : α → ℝ}
+    (hp0 : ∀ x, 0 ≤ p x) (hq0 : ∀ x, 0 ≤ q x)
+    (hp : ∑ x, p x = 1) (hq : ∑ x, q x = 1)
+    (hφ0 : ∀ x, 0 ≤ φ x) (hφ1 : ∀ x, φ x ≤ 1) :
+    0 ≤ ∑ x, φ x * q x ∧ ∑ x, φ x * p x ≤ 1 ∧
+      ∑ x, φ x * p x - ∑ x, φ x * q x ≤ finTV p q := by
+  refine ⟨Finset.sum_nonneg fun x _ => mul_nonneg (hφ0 x) (hq0 x), ?_,
+    sum_sub_le_finTV hp hq hφ0 hφ1⟩
+  calc ∑ x, φ x * p x ≤ ∑ x, p x :=
+        Finset.sum_le_sum fun x _ => by nlinarith [hφ1 x, hp0 x]
+    _ = 1 := hp
+
+/-- **Recall ceiling for any test on a finite pair.** With `π ∈ (0, 1)`, a test `φ` selects the
+fraction `χ = π r + (1 - π) t` of the population and achieves recall `r = ∑ φ p`; then
+`r ≤ rMax π (finTV p q) χ`, i.e. the pointwise hypothesis `R x ≤ rMax π δ x` of
+`popBEDROC_le_max` holds at every operating point of every test, with `δ = TV(p, q)`. -/
+theorem recall_le_rMax_of_test {α : Type*} [Fintype α] {p q φ : α → ℝ} {π : ℝ}
+    (hp0 : ∀ x, 0 ≤ p x) (hq0 : ∀ x, 0 ≤ q x)
+    (hp : ∑ x, p x = 1) (hq : ∑ x, q x = 1)
+    (hφ0 : ∀ x, 0 ≤ φ x) (hφ1 : ∀ x, φ x ≤ 1) (hπ0 : 0 < π) (hπ1 : π < 1) :
+    ∑ x, φ x * p x ≤
+      rMax π (finTV p q) (π * ∑ x, φ x * p x + (1 - π) * ∑ x, φ x * q x) := by
+  obtain ⟨ht0, hr1, hgap⟩ := test_operating_point_feasible hp0 hq0 hp hq hφ0 hφ1
+  set r := ∑ x, φ x * p x
+  set t := ∑ x, φ x * q x
+  unfold rMax
+  refine le_min hr1 (le_min ?_ ?_)
+  · rw [le_div_iff₀ hπ0]; nlinarith
+  · nlinarith
+
+/-- Perfect-ranking recall curve `R_perf(x) = min(1, x / π)`. -/
+noncomputable def rPerf (π x : ℝ) : ℝ := min 1 (x / π)
+
+/-- Worst-ranking recall curve `R_worst(x) = max(0, (x - (1 - π)) / π)`. -/
+noncomputable def rWorst (π x : ℝ) : ℝ := max 0 ((x - (1 - π)) / π)
+
+/-- `rPerf` is the case `δ = 1` of `rMax`. -/
+lemma rPerf_eq_rMax {π : ℝ} (hπ0 : 0 < π) (hπ1 : π < 1) : rPerf π = rMax π 1 := by
+  funext x
+  unfold rPerf rMax
+  rcases le_total x π with h | h
+  · have h1 : x / π ≤ 1 := (div_le_one hπ0).mpr h
+    have h2 : x / π ≤ x + (1 - π) * 1 := by
+      rw [div_le_iff₀ hπ0]; nlinarith
+    rw [min_eq_right h1, min_eq_left h2, min_eq_right h1]
+  · have h1 : 1 ≤ x / π := (one_le_div hπ0).mpr h
+    have h2 : 1 ≤ x + (1 - π) * 1 := by linarith
+    rw [min_eq_left h1, min_eq_left (le_min h1 h2)]
+
+/-- **`boltzPerf` is the Boltzmann recall of the perfect ranking**:
+`boltzRecall α (rPerf π) = boltzPerf α π`. -/
+theorem boltzRecall_rPerf_eq {α π : ℝ} (hα : 0 < α) (hπ0 : 0 < π) (hπ1 : π < 1) :
+    boltzRecall α (rPerf π) = boltzPerf α π := by
+  rw [rPerf_eq_rMax hπ0 hπ1, boltzRecall_rMax_eq hα hπ0 hπ1 (by norm_num) le_rfl]
+  unfold boltzMax boltzPerf
+  have h1 : 1 - (1 - π) * 1 = π := by ring
+  rw [h1, mul_one]
+  have hαne : α ≠ 0 := ne_of_gt hα
+  simp only [sub_self, zero_div, add_zero]
+
+/-- **`boltzMin` is the Boltzmann recall of the worst ranking**:
+`boltzRecall α (rWorst π) = boltzMin α π`. -/
+theorem boltzRecall_rWorst_eq {α π : ℝ} (hα : 0 < α) (hπ0 : 0 < π) (hπ1 : π < 1) :
+    boltzRecall α (rWorst π) = boltzMin α π := by
+  set c : ℝ := 1 - π with hc
+  have hc0 : 0 < c := by rw [hc]; linarith
+  have hc1 : c < 1 := by rw [hc]; linarith
+  have hαne : α ≠ 0 := ne_of_gt hα
+  have hπne : π ≠ 0 := ne_of_gt hπ0
+  have hcont : Continuous (fun x : ℝ => Real.exp (-α * x) * rWorst π x) := by
+    unfold rWorst
+    exact (Real.continuous_exp.comp (continuous_const.mul continuous_id)).mul
+      (continuous_const.max (((continuous_id.sub continuous_const).div_const π)))
+  have hsplit : ∫ x in (0 : ℝ)..1, Real.exp (-α * x) * rWorst π x
+      = (∫ x in (0 : ℝ)..c, Real.exp (-α * x) * rWorst π x)
+        + ∫ x in c..1, Real.exp (-α * x) * rWorst π x :=
+    (intervalIntegral.integral_add_adjacent_intervals
+      (hcont.intervalIntegrable 0 c) (hcont.intervalIntegrable c 1)).symm
+  have hzero : ∫ x in (0 : ℝ)..c, Real.exp (-α * x) * rWorst π x = 0 := by
+    have : ∀ x ∈ Set.uIcc (0 : ℝ) c, Real.exp (-α * x) * rWorst π x = 0 := by
+      intro x hx
+      rw [Set.uIcc_of_le hc0.le] at hx
+      have : (x - (1 - π)) / π ≤ 0 :=
+        div_nonpos_of_nonpos_of_nonneg (by rw [hc] at hx; linarith [hx.2]) hπ0.le
+      unfold rWorst
+      rw [max_eq_left this, mul_zero]
+    rw [intervalIntegral.integral_congr this]; simp
+  have hF : ∀ x : ℝ, HasDerivAt
+      (fun x => -(Real.exp (-α * x) * ((x - c) / (α * π) + 1 / (α ^ 2 * π))))
+      (Real.exp (-α * x) * ((x - c) / π)) x := by
+    intro x
+    have h1 : HasDerivAt (fun x : ℝ => -α * x) (-α) x := by
+      simpa using (hasDerivAt_id x).const_mul (-α)
+    have h2 : HasDerivAt (fun x : ℝ => Real.exp (-α * x)) (Real.exp (-α * x) * (-α)) x := h1.exp
+    have h3 : HasDerivAt (fun x : ℝ => (x - c) / (α * π) + 1 / (α ^ 2 * π)) (1 / (α * π)) x := by
+      have := (((hasDerivAt_id x).sub_const c).div_const (α * π)).add_const (1 / (α ^ 2 * π))
+      simpa using this
+    have h4 := (h2.mul h3).neg
+    convert h4 using 1
+    field_simp
+    ring
+  have hpiece : ∫ x in c..1, Real.exp (-α * x) * rWorst π x
+      = ∫ x in c..1, Real.exp (-α * x) * ((x - c) / π) := by
+    refine intervalIntegral.integral_congr fun x hx => ?_
+    rw [Set.uIcc_of_le hc1.le] at hx
+    have : 0 ≤ (x - (1 - π)) / π :=
+      div_nonneg (by rw [hc] at hx; linarith [hx.1]) hπ0.le
+    unfold rWorst
+    rw [max_eq_right this]
+  have hftc : ∫ x in c..1, Real.exp (-α * x) * ((x - c) / π)
+      = (-(Real.exp (-α * 1) * ((1 - c) / (α * π) + 1 / (α ^ 2 * π))))
+        - (-(Real.exp (-α * c) * ((c - c) / (α * π) + 1 / (α ^ 2 * π)))) :=
+    intervalIntegral.integral_eq_sub_of_hasDerivAt (fun x _ => hF x)
+      ((Continuous.intervalIntegrable (by fun_prop) c 1))
+  unfold boltzRecall boltzMin
+  rw [hsplit, hzero, hpiece, hftc, zero_add]
+  have hπc : 1 - c = π := by rw [hc]; ring
+  rw [hπc]
+  field_simp
+  ring_nf
+  have e2 : -(α * c) = -α + α * π := by rw [hc]; ring
+  rw [e2]
 
 end Solved.Stats.Ranking

@@ -159,11 +159,11 @@ class TestVendoredLean56Parity:
         assert res["manifest_sha256_pinned"] is True
         assert res["n_families_verified"] == 68
         assert res["n_families_total"] == 68
-        assert res["total_theorems_verified"] == 411
-        assert res["total_lemmas_verified"] == 146
-        assert res["total_declarations_verified"] == 557
+        assert res["total_theorems_verified"] == 693
+        assert res["total_lemmas_verified"] == 256
+        assert res["total_declarations_verified"] == 949
         assert res["lean_toolchain"] == "leanprover/lean4:v4.34.1"
-        assert res["lean_commit"] == "47d3a1e7ff1f03e7700b4a90c788c9b23171c387"
+        assert res["lean_commit"] == "fd7aec042333ac5f694fdd446dbb676ca7ca4889"
         assert res["failed"] == []
 
     def test_all_54_certifiers_cover_all_56_families_with_valid_provenance(self) -> None:

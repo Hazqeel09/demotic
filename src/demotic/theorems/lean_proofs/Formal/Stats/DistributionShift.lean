@@ -4,23 +4,27 @@ import Formal.Stats.GoodhartBounds
 /-!
 # Non-Asymptotic Distribution-Shift Generalization, Importance-Weight Variance, and Multi-Target Conflict
 
-Machine-checked Lean 4 / Mathlib formalization of exact non-asymptotic distribution-shift barriers,
+Machine-checked Lean 4 / Mathlib formalization of finite-space distribution-shift bounds,
 covariate-shift importance weighting, active target-domain anchoring, Kantorovich–Rubinstein
 coupling envelopes, and multi-target Bayes-conflict lower bounds on finite spaces.
 
 ## Main theorems
-1. `tv_risk_shift_envelope`: sharp oscillation total-variation risk-shift bound
+1. `tv_risk_shift_envelope`: oscillation total-variation risk-shift bound
    `|E_Q[ℓ] - E_P[ℓ]| ≤ (b - a) * TV(P, Q)` for `ℓ ∈ [a, b]`, with an explicit two-level witness
-   attaining exact equality for every `P, Q`.
+   attaining equality for every `P, Q`.
 2. `iw_variance_explosion`: exact covariate-shift importance-weighted risk unbiasedness, second-moment
    identity `E_P[(w ℓ)²] = E_Q[w ℓ²]`, variance decomposition
    `Var_P(w ℓ) = E_Q[(w - 1) ℓ²] + Var_Q(ℓ)`, two-sided second-moment/variance bounds
    `c² (1 + χ²(Q ‖ P)) ≤ E_P[(w ℓ)²]` and `c² (1 + χ²(Q ‖ P)) - (E_Q[ℓ])² ≤ Var_P(w ℓ)` for
    `0 ≤ c ≤ ℓ`, and exact Kish effective-sample variance factor `Var_P(w) = χ²(Q ‖ P)`.
-3. `ben_david_domain_adapt_bound`: sharp Ben-David domain adaptation risk bound
-   `R_Q(h) ≤ R_P(h) + TV(P, Q) + (R_P(h*) + R_Q(h*))` (sharp constant `1`), covariate-shift
-   specialization, and exact concept-drift impossibility lower bound
-   `R_P(h) + R_Q(h) ≥ ∑ x, min(P x, Q x) * |f_P x - f_Q x|` with exact attainment witness.
+3. `tv_domain_adapt_bound`: a total-variation triangle-inequality bound (NOT the `d_{HΔH}` bound of
+   Ben-David et al.)
+   `R_Q(h) ≤ R_P(h) + TV(P, Q) + (R_P(h*) + R_Q(h*))` for `[0, 1]`-valued `h, h*` with absolute loss,
+   the covariate-shift specialization, and the concept-drift lower bound
+   `R_P(h) + R_Q(h) ≥ ∑ x, min(P x, Q x) * |f_P x - f_Q x|` with an attaining witness;
+   `covariate_shift_tv_attained`: the constant `1` in front of `TV` is attained for covariate shift;
+   `ben_david_hdh_bound`: the d_{HΔH} bound of Ben-David et al. (2010; Lemma 3 with the proof of Thm 2, pp. 157-158) for a finite class `H` of
+   `{0,1}`-valued hypotheses on a finite space with `0-1` risk.
 4. `wasserstein1_risk_shift`: general Kantorovich–Rubinstein coupling shift bound
    `|E_Q[ℓ] - E_P[ℓ]| ≤ L * ∑ x, ∑ y, π(x, y) d(x, y)` for any coupling `π` and `L`-Lipschitz loss,
    plus an explicit optimal `0`-`1` coupling attaining cost `TV(P, Q)`.
@@ -30,10 +34,10 @@ coupling envelopes, and multi-target Bayes-conflict lower bounds on finite space
    conflict formula `C(π, P, y) = (1/2) ∑ s, ∑ t, π_s π_t E_P[(y_s - y_t)²]`.
 6. `active_anchoring_chi2_collapse`: for any mixture source `P_λ = (1 - λ) P + λ Q` (`λ ∈ (0, 1]`),
    universal support-independent variance cap `χ²(Q ‖ P_λ) ≤ (1 - λ) / λ` (equality iff disjoint
-   supports `∀ x, P x * Q x = 0` for `λ < 1`), exact linear contraction
+   supports `∀ x, P x * Q x = 0` for `λ < 1`), linear contraction
    `χ²(Q ‖ P_{λ₂}) ≤ ((1 - λ₂) / (1 - λ₁)) χ²(Q ‖ P_{λ₁})` for `0 < λ₁ ≤ λ₂ ≤ 1`, and
    `χ²(Q ‖ P_λ) ≤ (1 - λ) χ²(Q ‖ P)` whenever `P > 0`.
-7. `clipped_iw_bias_variance_tradeoff`: exact clipped importance-weighting bias-variance trade-off
+7. `clipped_iw_bias_variance_tradeoff`: clipped importance-weighting bias and variance bounds
    for `w_M = min(Q / P, M)` (`M > 0`, `0 ≤ ℓ ≤ B`):
    `0 ≤ E_Q[ℓ] - E_P[w_M ℓ] ≤ (B / (4 M)) (1 + χ²(Q ‖ P))` and
    `Var_P(w_M ℓ) ≤ E_P[(w_M ℓ)²] ≤ B² M`.
@@ -106,9 +110,9 @@ private lemma chi2_eq_sum_sq_div_sub_one {α : Type*} [Fintype α] {p q : α →
   simp_rw [hterm, Finset.sum_add_distrib, Finset.sum_sub_distrib, ← Finset.mul_sum, hq1, hp1]
   ring
 
-/-! ### Theorem 1: Sharp TV oscillation risk-shift envelope + exact attainment -/
+/-! ### Theorem 1: TV oscillation risk-shift envelope with attaining loss -/
 
-/-- **Theorem 1 (Sharp total-variation risk-shift envelope & exact attainment)**:
+/-- **Theorem 1 (Total-variation risk-shift envelope & attaining loss)**:
 For any finite distributions `p, q` and any loss `ℓ` bounded in `[a, b]`:
 1. `|E_q[ℓ] - E_p[ℓ]| ≤ (b - a) * TV(p, q)`,
 2. The two-level loss `ℓ*(x) = if p x ≤ q x then b else a` lies in `[a, b]` and attains exact
@@ -242,22 +246,24 @@ theorem iw_variance_explosion {α : Type*} [Fintype α]
     unfold finVar finChi2; rw [hmean_w]
   exact ⟨hunb, hsec, hvar, hfloor, hkish⟩
 
-/-! ### Theorem 3: Sharp Ben-David domain adaptation bound & concept-drift floor -/
+/-! ### Theorem 3: TV domain-adaptation bound, attainment, concept-drift floor, and Ben-David d_HΔH bound -/
 
 /-- Absolute-loss risk `R_p(h, f) = E_p[|h - f|]`. -/
 def absRisk {α : Type*} [Fintype α] (p h f : α → ℝ) : ℝ :=
   finMean p (fun x => |h x - f x|)
 
-/-- **Theorem 3 (Sharp Ben-David domain adaptation bound & concept-drift impossibility floor)**:
+/-- **Theorem 3 (TV domain-adaptation bound & concept-drift impossibility floor)**.
+This is a total-variation triangle-inequality argument for absolute loss; it is *not* the
+`d_{HΔH}` bound of Ben-David et al. (see `ben_david_hdh_bound` for that).
 For finite distributions `p, q` and target functions `f_p, f_q`:
 1. For any hypotheses `h, h* : α → [0, 1]`,
-   `R_q(h, f_q) ≤ R_p(h, f_p) + TV(p, q) + (R_p(h*, f_p) + R_q(h*, f_q))` (sharp constant `1`),
+   `R_q(h, f_q) ≤ R_p(h, f_p) + TV(p, q) + (R_p(h*, f_p) + R_q(h*, f_q))`,
 2. Under pure covariate shift (`f_p = f_q`) with `h, f_p : α → [0, 1]`,
    `R_q(h, f_p) ≤ R_p(h, f_p) + TV(p, q)`,
 3. **Concept-drift impossibility floor:** For EVERY hypothesis `h : α → ℝ`,
    `∑ x, min(p x, q x) * |f_p x - f_q x| ≤ R_p(h, f_p) + R_q(h, f_q)`,
    attained exactly by `h_opt(x) = if q x ≤ p x then f_p x else f_q x`. -/
-theorem ben_david_domain_adapt_bound {α : Type*} [Fintype α]
+theorem tv_domain_adapt_bound {α : Type*} [Fintype α]
     {p q : α → ℝ} (hp0 : ∀ x, 0 ≤ p x) (hp1 : ∑ x, p x = 1)
     (hq0 : ∀ x, 0 ≤ q x) (hq1 : ∑ x, q x = 1) (fP fQ : α → ℝ) :
     (∀ h hstar : α → ℝ, (∀ x, 0 ≤ h x ∧ h x ≤ 1) → (∀ x, 0 ≤ hstar x ∧ hstar x ≤ 1) →
@@ -335,6 +341,73 @@ theorem ben_david_domain_adapt_bound {α : Type*} [Fintype α]
     · push Not at h
       rw [min_eq_left (le_of_lt h), sub_self, abs_zero, mul_zero, add_zero, abs_sub_comm]
   exact ⟨hbd, hcov, hdrift, hatt⟩
+
+/-- **Attainment of the constant `1` in front of `TV` (covariate shift).** For all finite
+distributions `p, q` there are `[0, 1]`-valued `h, f` with
+`R_q(h, f) = R_p(h, f) + TV(p, q)`, so the covariate-shift bound
+`R_q(h, f) ≤ R_p(h, f) + c * TV(p, q)` of `tv_domain_adapt_bound` fails for every `c < 1`
+whenever `TV(p, q) > 0`. -/
+theorem covariate_shift_tv_attained {α : Type*} [Fintype α]
+    {p q : α → ℝ} (hp1 : ∑ x, p x = 1) (hq1 : ∑ x, q x = 1) :
+    ∃ h f : α → ℝ, (∀ x, 0 ≤ h x ∧ h x ≤ 1) ∧ (∀ x, 0 ≤ f x ∧ f x ≤ 1) ∧
+      absRisk q h f = absRisk p h f + finTV p q := by
+  obtain ⟨hrange, hatt⟩ := (tv_risk_shift_envelope hp1 hq1 (show (0 : ℝ) ≤ 1 by norm_num)).2
+  refine ⟨fun x => if p x ≤ q x then 1 else 0, fun _ => 0, hrange, fun _ => ⟨le_refl _, zero_le_one⟩, ?_⟩
+  have habs : ∀ x, |(if p x ≤ q x then (1 : ℝ) else 0) - 0| = if p x ≤ q x then 1 else 0 := by
+    intro x; split_ifs <;> simp
+  unfold absRisk
+  simp_rw [habs]
+  simp only [sub_zero, one_mul] at hatt
+  linarith
+
+/-! ### Ben-David et al. `d_{HΔH}` bound (finite class, finite space, `0-1` risk) -/
+
+/-- `P(g ≠ g')`: the `p`-probability that two `Bool`-valued hypotheses disagree. -/
+def disagree {α : Type*} [Fintype α] (p : α → ℝ) (g g' : α → Bool) : ℝ :=
+  ∑ x, if g x = g' x then 0 else p x
+
+/-- `(1/2) d_{HΔH}(p, q) = max_{g, g' ∈ H} |P_q(g ≠ g') - P_p(g ≠ g')|`
+(Ben-David et al. 2010 define `d_{HΔH} = 2 sup_{A ∈ HΔH} |Pr_p(A) - Pr_q(A)|`, where the sets
+of `HΔH` are exactly the disagreement sets `{x | g x ≠ g' x}`, `g, g' ∈ H`). -/
+noncomputable def halfDHH {α : Type*} [Fintype α] (H : Finset (α → Bool)) (hne : H.Nonempty)
+    (p q : α → ℝ) : ℝ :=
+  (H ×ˢ H).sup' (hne.product hne) (fun gg => |disagree q gg.1 gg.2 - disagree p gg.1 gg.2|)
+
+lemma disagree_tri {α : Type*} [Fintype α] {p : α → ℝ} (hp0 : ∀ x, 0 ≤ p x)
+    (a b c : α → Bool) : disagree p a c ≤ disagree p a b + disagree p b c := by
+  unfold disagree
+  rw [← Finset.sum_add_distrib]
+  refine Finset.sum_le_sum fun x _ => ?_
+  have := hp0 x
+  split_ifs <;> first | linarith | (exfalso; simp_all)
+
+lemma disagree_comm {α : Type*} [Fintype α] (p : α → ℝ) (a b : α → Bool) :
+    disagree p a b = disagree p b a := by
+  unfold disagree
+  exact Finset.sum_congr rfl fun x _ => by simp [eq_comm]
+
+/-- **Ben-David, Blitzer, Crammer, Kulesza, Pereira, Vaughan (2010), Lemma 3 combined with the proof of
+Theorem 2 (pp. 157-158)** (the population `d_{HΔH} + λ` bound; their Theorem 1 is the `d₁` bound), for a finite
+hypothesis class `H` of `Bool`-valued hypotheses on a finite space, source/target distributions
+`p, q` and labelling functions `fP, fQ`, with `0-1` risks `ε_p(h) = P_p(h ≠ fP)`,
+`ε_q(h) = P_q(h ≠ fQ)`: for every `h ∈ H` and every `h* ∈ H`,
+`ε_q(h) ≤ ε_p(h) + (1/2) d_{HΔH}(p, q) + (ε_p(h*) + ε_q(h*))`.
+(Taking `h*` a minimiser gives the usual `λ = min_{h* ∈ H} (ε_p(h*) + ε_q(h*))`.) -/
+theorem ben_david_hdh_bound {α : Type*} [Fintype α] {p q : α → ℝ}
+    (hp0 : ∀ x, 0 ≤ p x) (hq0 : ∀ x, 0 ≤ q x)
+    (H : Finset (α → Bool)) (hne : H.Nonempty) (fP fQ : α → Bool)
+    {h hs : α → Bool} (hh : h ∈ H) (hhs : hs ∈ H) :
+    disagree q h fQ ≤ disagree p h fP + halfDHH H hne p q
+      + (disagree p hs fP + disagree q hs fQ) := by
+  have hd : |disagree q h hs - disagree p h hs| ≤ halfDHH H hne p q :=
+    Finset.le_sup' (f := fun gg : (α → Bool) × (α → Bool) =>
+      |disagree q gg.1 gg.2 - disagree p gg.1 gg.2|) (b := (h, hs))
+      (Finset.mem_product.mpr ⟨hh, hhs⟩)
+  have h1 := disagree_tri hq0 h hs fQ
+  have h2 := (abs_le.mp hd).2
+  have h3 := disagree_tri hp0 h fP hs
+  rw [disagree_comm p fP hs] at h3
+  linarith
 
 /-! ### Theorem 4: Kantorovich–Rubinstein coupling shift bound & optimal discrete coupling -/
 
@@ -665,14 +738,16 @@ theorem multi_target_bayes_conflict {α β : Type*} [Fintype α] [Fintype β] [N
 def mixDist {α : Type*} (p q : α → ℝ) (lam : ℝ) (x : α) : ℝ :=
   (1 - lam) * p x + lam * q x
 
-/-- **Theorem 6 (Exact active target-domain anchoring `χ²`-collapse)**:
+/-- **Theorem 6 (Active target-domain anchoring `χ²` bounds)**: the mixture `P_λ` is the defensive
+importance-sampling mixture of Hesterberg (1995), `q` being the target density; the bound
+`χ²(Q ‖ P_λ) ≤ (1-λ)/λ` is the known weight bound `Q/P_λ ≤ 1/λ` in `χ²` form.
 For any finite distributions `p, q` (possibly with **disjoint supports**!) and anchor mixture
 `p_λ = (1 - λ) p + λ q` with `λ ∈ (0, 1]`:
 1. **Universal support-independent variance cap:** `χ²(q ‖ p_λ) ≤ (1 - λ) / λ` (guaranteeing
    Kish effective sample size `n_eff ≥ λ n` regardless of the original shift),
 2. **Exact sharpness characterization (for `λ < 1`):** `χ²(q ‖ p_λ) = (1 - λ) / λ` if and only if
    `p` and `q` have disjoint supports (`∀ x, p x * q x = 0`),
-3. **Exact linear contraction in anchor fraction:** for `0 < λ₁ ≤ λ₂ ≤ 1` with `λ₁ < 1`,
+3. **Linear contraction in anchor fraction:** for `0 < λ₁ ≤ λ₂ ≤ 1` with `λ₁ < 1`,
    `χ²(q ‖ p_{λ₂}) ≤ ((1 - λ₂) / (1 - λ₁)) * χ²(q ‖ p_{λ₁}) ≤ χ²(q ‖ p_{λ₁})`,
 4. **Contraction relative to unanchored source:** whenever `p > 0`,
    `χ²(q ‖ p_λ) ≤ (1 - λ) * χ²(q ‖ p)`. -/
@@ -827,12 +902,12 @@ theorem active_anchoring_chi2_collapse {α : Type*} [Fintype α]
     linarith
   exact ⟨hcap, hsharp, hcontract, hrel⟩
 
-/-! ### Theorem 7: Clipped importance-weighting bias-variance trade-off -/
+/-! ### Theorem 7: Clipped importance-weighting bias and variance bounds -/
 
-/-- **Theorem 7 (Exact clipped importance-weighting bias-variance trade-off)**:
+/-- **Theorem 7 (Clipped importance-weighting bias and variance bounds; defensive/clipped weights as in Ionides 2008, Hesterberg 1995)**:
 For source `p > 0`, target `q`, bounded nonnegative loss `0 ≤ ℓ(x) ≤ B`, and clipping threshold
 `M > 0`, define the clipped weight `w_M(x) = min(q(x) / p(x), M)`. Then:
-1. **Exact non-negative bias identity & sharp 1/(4M) tail bound:**
+1. **Non-negative bias and `1/(4M)` tail bound (no attainment claimed):**
    `0 ≤ E_q[ℓ] - E_p[w_M * ℓ] ≤ (B / (4 * M)) * (1 + χ²(q ‖ p))`,
 2. **Distribution-free clipped variance cap:**
    `Var_p(w_M * ℓ) ≤ E_p[(w_M * ℓ)²] ≤ B² * M`. -/

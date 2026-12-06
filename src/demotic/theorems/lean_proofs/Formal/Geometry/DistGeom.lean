@@ -1,3 +1,5 @@
+import Mathlib.Analysis.Matrix.Order
+import Mathlib.Analysis.InnerProductSpace.PiL2
 import Mathlib.Analysis.InnerProductSpace.Basic
 import Mathlib.Analysis.SpecialFunctions.Sqrt
 import Mathlib.LinearAlgebra.Dimension.Finrank
@@ -6,27 +8,29 @@ import Mathlib.Algebra.BigOperators.Field
 import Mathlib.Tactic
 
 /-!
-# Euclidean Distance Matrix Realizability, Metric Repair, and Sharp TM-Score–RMSD Geometry
+# Euclidean distance matrices (Schoenberg), triangle repair, and TM-score of a fixed profile
 
-Complete Lean 4 / Mathlib formalization of:
-1. `schoenberg_gram_psd`: Exact Schoenberg–Young–Householder centered-Gram reconstruction from
-   squared Euclidean distance matrices `G_ij = -(1/2)(D_ij - D_i· - D_·j + D_··)`, exact
-   negative-type condition `∑_{i,j} v_i v_j D_ij = -2 ‖∑_i v_i x_i‖² ≤ 0` for zero-sum `v`,
-   exact Gram positive semidefiniteness `∑_{i,j} v_i v_j G_ij = ‖∑_i v_i y_i‖² ≥ 0`, and
-   exact trace-distance identity `(1/(2n)) ∑_{i,j} D_ij = ∑_i ‖y_i‖²`.
-2. `triangle_repair_floor`: Exact 3-point metric-violation minimum repair obstruction: when
-   `δ = d₁₃ - d₁₂ - d₂₃ > 0`, EVERY triangle-consistent repair satisfies `‖d̃ - d‖₂² ≥ δ²/3`
-   and `‖d̃ - d‖_∞ ≥ δ/3`, with unique simultaneous attainment at `(d₁₂ + δ/3, d₂₃ + δ/3, d₁₃ - δ/3)`.
-3. `simplex_dimension_wall`: Exact regular-simplex dimension obstruction proving no `d + 2`
-   equidistant points with distance `a > 0` exist in `ℝ^d`, together with the sharp average
-   pairwise squared-distance ceiling `(1/(n(n-1))) ∑_{i≠j} ‖x_i - x_j‖² ≤ (2n/(n-1)) R²`.
-4. `tm_score_rmsd_envelope`: Exact sharp two-sided TM-score vs. RMSD envelope for any `L ≥ 1`
-   and scale `d₀ > 0`:
-   `1 / (1 + RMSD² / d₀²) ≤ TM ≤ 1 - 1/L + 1 / (L (1 + L RMSD² / d₀²))`,
-   with exact equality iff all `d_i` are equal (lower) or at most one `d_i > 0` (upper),
-   quantifying exact outlier blindness of TM-score relative to RMSD.
-5. `rg_superposition_floor`: Exact radius-of-gyration lower floor for rigid-body alignment over
-   every linear isometry `R`: `|R_g(X) - R_g(Y)| ≤ √(∑ w_i ‖X_i - R Y_i‖²)`.
+Formalizes, in real inner-product spaces or `ℝⁿ`:
+1. `schoenberg_gram_psd` (easy direction): for points `x_i`, the squared-distance matrix has
+   negative type, the double-centred Gram reconstruction `G = -½ J D J` holds and is positive
+   semidefinite, plus the trace identity `∑ D_ij = 2 n ∑ ‖y_i‖²`.
+   `schoenberg_realizability` (converse, Section 6): a symmetric zero-diagonal `D` with
+   `-½ J D J` positive semidefinite, equivalently of negative type, is the squared-distance
+   matrix of `n` points of `ℝⁿ` (Schoenberg 1935; Young-Householder 1938).
+2. `triangle_repair_floor`: for a single violated triangle `d₁₃ > d₁₂ + d₂₃` with
+   `δ = d₁₃ - d₁₂ - d₂₃`, every triple satisfying only that one inequality has `ℓ₂²`-distance
+   `≥ δ²/3` and `ℓ_∞`-distance `≥ δ/3` from `d`; both are attained at
+   `(d₁₂ + δ/3, d₂₃ + δ/3, d₁₃ - δ/3)`. Uniqueness of the minimiser and other triangle
+   constraints are not treated.
+3. `simplex_dimension_wall`: no `d + 2` points of `ℝ^d` are pairwise at equal positive distance;
+   and `n` points in a ball of radius `R` have average off-diagonal squared distance at most
+   `2n R²/(n-1)` (attainment not formalized).
+4. `tm_score_rmsd_envelope`: for ONE FIXED non-negative deviation profile `d : Fin L → ℝ` and a
+   free scale `d₀ > 0`, with `TM(d) = (1/L) ∑ 1/(1 + (d_i/d₀)²)` (the aligned length and the
+   normalisation length coincide, no maximisation over superpositions, `d₀` not tied to `L`):
+   `1/(1 + RMSD²/d₀²) ≤ TM ≤ 1 - 1/L + 1/(L (1 + L RMSD²/d₀²))`; the lower bound is an equality
+   iff all `d_i` are equal, and the upper bound is attained by single-outlier profiles.
+5. `rg_superposition_floor`: `|R_g(X) - R_g(Y)| ≤ RMSD(X, R Y)` for every linear isometry `R`.
 -/
 
 namespace Formal.Geometry.DistGeom
@@ -35,8 +39,10 @@ open scoped BigOperators RealInnerProductSpace
 
 /-! ## Section 1: Schoenberg–Young–Householder Centered-Gram Reconstruction -/
 
-/-- Exact Schoenberg–Young–Householder centered-Gram reconstruction, negative-type condition,
-Gram positive semidefiniteness, and trace identity in any real inner product space. -/
+/-- Easy direction of Schoenberg's theorem (Schoenberg 1935; Young-Householder 1938): negative type,
+centered-Gram reconstruction,
+Gram positive semidefiniteness and a trace identity, for any points in a real inner product space.
+The converse is `schoenberg_realizability`. -/
 theorem schoenberg_gram_psd {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E]
     {n : ℕ} (hn : 0 < n) (x : Fin n → E) :
     let xbar : E := ((n : ℝ)⁻¹) • ∑ k : Fin n, x k
@@ -158,7 +164,7 @@ theorem schoenberg_gram_psd {E : Type*} [NormedAddCommGroup E] [InnerProductSpac
 
 /-! ## Section 2: 3-Point Metric Triangle-Violation Minimum Repair Floor -/
 
-/-- Exact 3-point triangle-inequality repair obstruction: when `δ = d₁₃ - d₁₂ - d₂₃ > 0`,
+/-- 3-point triangle-inequality repair floor (only the one violated inequality is imposed): when `δ = d₁₃ - d₁₂ - d₂₃ > 0`,
 every triangle-consistent repair incurs squared `ℓ₂` cost `≥ δ² / 3` and `ℓ_∞` cost `≥ δ / 3`,
 both simultaneously attained by `(d₁₂ + δ/3, d₂₃ + δ/3, d₁₃ - δ/3)`. -/
 theorem triangle_repair_floor (d₁₂ d₂₃ d₁₃ : ℝ) (hviol : d₁₂ + d₂₃ < d₁₃) :
@@ -167,7 +173,7 @@ theorem triangle_repair_floor (d₁₂ d₂₃ d₁₃ : ℝ) (hviol : d₁₂ +
     (∀ t₁₂ t₂₃ t₁₃ : ℝ, t₁₃ ≤ t₁₂ + t₂₃ →
       δ ^ 2 / 3 ≤ (t₁₂ - d₁₂) ^ 2 + (t₂₃ - d₂₃) ^ 2 + (t₁₃ - d₁₃) ^ 2 ∧
       δ / 3 ≤ max (|t₁₂ - d₁₂|) (max (|t₂₃ - d₂₃|) (|t₁₃ - d₁₃|))) ∧
-    -- (2) Unique simultaneous attainment at (d₁₂ + δ/3, d₂₃ + δ/3, d₁₃ - δ/3)
+    -- (2) Simultaneous attainment of both floors at (d₁₂ + δ/3, d₂₃ + δ/3, d₁₃ - δ/3)
     (let r₁₂ := d₁₂ + δ / 3
      let r₂₃ := d₂₃ + δ / 3
      let r₁₃ := d₁₃ - δ / 3
@@ -209,14 +215,14 @@ theorem triangle_repair_floor (d₁₂ d₂₃ d₁₃ : ℝ) (hviol : d₁₂ +
 
 /-! ## Section 3: Regular-Simplex Dimension Obstruction & Pairwise-Distance Ceiling -/
 
-/-- Exact regular-simplex dimension obstruction: no `d + 2` points in `ℝ^d` can all be at equal
+/-- Regular-simplex dimension obstruction: no `d + 2` points in `ℝ^d` can all be at equal
 positive distance `a > 0`; and in any real inner product space, `n ≥ 2` points of radius `≤ R`
 have average off-diagonal squared distance at most `(2 n / (n - 1)) R²`. -/
 theorem simplex_dimension_wall (d : ℕ) (a : ℝ) (ha : 0 < a) :
     -- (1) No d + 2 equidistant points exist in ℝ^d (EuclideanSpace ℝ (Fin d))
     (¬ ∃ x : Fin (d + 2) → (Fin d → ℝ),
       ∀ i j : Fin (d + 2), i ≠ j → ∑ r : Fin d, (x i r - x j r) ^ 2 = a ^ 2) ∧
-    -- (2) Sharp average pairwise squared-distance ceiling in any real inner product space
+    -- (2) Average pairwise squared-distance ceiling in any real inner product space
     (∀ {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E]
       {n : ℕ}, 2 ≤ n → ∀ (R : ℝ), 0 ≤ R → ∀ (x : Fin n → E),
       (∀ i : Fin n, ‖x i‖ ≤ R) →
@@ -371,22 +377,23 @@ theorem simplex_dimension_wall (d : ℕ) (a : ℝ) (ha : 0 < a) :
       field_simp [ne_of_gt hn1_r]
     linarith [hD_le, hrhs]
 
-/-! ## Section 4: Sharp Two-Sided TM-Score vs. RMSD Envelope -/
+/-! ## Section 4: Two-sided envelope for the TM-score of a fixed deviation profile -/
 
-/-- Exact sharp two-sided TM-score vs. RMSD envelope for any `L ≥ 1` and scale `d₀ > 0`,
-with exact equality conditions characterizing uniform deviations (lower) and single-outlier
-blindness (upper). -/
+/-- Two-sided envelope between RMSD and the TM-score of ONE FIXED deviation profile (free `d₀ > 0`,
+no maximisation over superpositions, `L` = aligned = normalisation length),
+with the equality case characterised for uniform deviations (lower) and attainment by single-outlier
+profiles (upper). -/
 theorem tm_score_rmsd_envelope {L : ℕ} (hL : 0 < L) (d₀ : ℝ) (hd₀ : 0 < d₀)
     (d : Fin L → ℝ) (hd_nn : ∀ i : Fin L, 0 ≤ d i) :
     let rmsdSq : ℝ := (∑ i : Fin L, (d i) ^ 2) / (L : ℝ)
     let tm : ℝ := (∑ i : Fin L, (1 + (d i / d₀) ^ 2)⁻¹) / (L : ℝ)
     let ubar : ℝ := rmsdSq / d₀ ^ 2
-    -- (1) Exact Jensen lower bound: TM ≥ 1 / (1 + RMSD² / d₀²), equal iff all d_i are equal
+    -- (1) Jensen lower bound: TM ≥ 1 / (1 + RMSD² / d₀²), equal iff all d_i are equal
     ((1 + ubar)⁻¹ ≤ tm ∧
       (tm = (1 + ubar)⁻¹ ↔ ∀ i j : Fin L, d i = d j)) ∧
-    -- (2) Exact outlier-blindness upper ceiling: TM ≤ 1 - 1/L + 1 / (L (1 + L RMSD² / d₀²))
+    -- (2) Upper bound: TM ≤ 1 - 1/L + 1 / (L (1 + L RMSD² / d₀²))
     (tm ≤ 1 - 1 / (L : ℝ) + 1 / ((L : ℝ) * (1 + (L : ℝ) * ubar))) ∧
-    -- (3) Exact attainment of upper ceiling by a single-outlier profile (d_0 = √L · r, d_{i>0} = 0)
+    -- (3) Attainment of the upper bound by a single-outlier profile (d_0 = √L · r, d_{i>0} = 0)
     (∀ r : ℝ, 0 ≤ r →
       let dout : Fin L → ℝ := fun i => if i.val = 0 then √(L : ℝ) * r else 0
       (∑ i : Fin L, (dout i) ^ 2) / (L : ℝ) = r ^ 2 ∧
@@ -630,5 +637,182 @@ theorem rg_superposition_floor {E : Type*} [NormedAddCommGroup E] [InnerProductS
     nlinarith [hrgX_sq, hrgY_sq, hcs]
   have habs_sq : |rgX - rgY| ^ 2 ≤ rmsd ^ 2 := by rwa [sq_abs]
   nlinarith [habs_sq, abs_nonneg (rgX - rgY), Real.sqrt_nonneg (∑ i : Fin n, w i * ‖X i - R (Y i)‖ ^ 2)]
+
+
+/-! ## Section 6: Schoenberg's embedding theorem (converse direction)
+
+For a symmetric zero-diagonal real matrix `D` on `Fin n` (`n ≥ 1`), the following are equivalent
+(Schoenberg 1935; Young-Householder 1938; Gower 1966):
+(a) `D i j = ‖x i - x j‖²` for some points `x : Fin n → ℝⁿ`;
+(b) `∑ v_i v_j D_ij ≤ 0` for every `v` with `∑ v_i = 0` (negative type);
+(c) the double-centred matrix `G = -½ J D J` is positive semidefinite.
+`(a) → (b)` and `(a) → (c)` come from `schoenberg_gram_psd` above; the new content is
+`(c) → (a)`, proved with Mathlib's factorization `G = Aᴴ A` of positive semidefinite matrices
+(`CStarAlgebra.nonneg_iff_eq_star_mul_self`), and `(b) → (c)`, an algebraic identity. -/
+
+open scoped MatrixOrder
+
+/-- Double-centred matrix `-½ (D_ij - D_i· - D_·j + D_··)` of a square array `D`
+(row means, column means, grand mean). -/
+noncomputable def dcGram {n : ℕ} (D : Fin n → Fin n → ℝ) (i j : Fin n) : ℝ :=
+  -(1 / 2 : ℝ) * (D i j - (∑ k : Fin n, D i k) / n - (∑ k : Fin n, D k j) / n +
+    (∑ k : Fin n, ∑ l : Fin n, D k l) / (n : ℝ) ^ 2)
+
+lemma dcGram_dist {n : ℕ} (hn : 0 < n) (D : Fin n → Fin n → ℝ)
+    (hs : ∀ i j, D i j = D j i) (hd : ∀ i, D i i = 0) (i j : Fin n) :
+    dcGram D i i + dcGram D j j - 2 * dcGram D i j = D i j := by
+  have hn' : (n : ℝ) ≠ 0 := Nat.cast_ne_zero.mpr hn.ne'
+  have e1 : ∑ k : Fin n, D k i = ∑ k : Fin n, D i k := Finset.sum_congr rfl (fun k _ => hs k i)
+  have e2 : ∑ k : Fin n, D k j = ∑ k : Fin n, D j k := Finset.sum_congr rfl (fun k _ => hs k j)
+  unfold dcGram
+  rw [e1, e2, hd i, hd j]
+  field_simp
+  ring
+
+/-- Quadratic form of the double-centred matrix equals `-½` times the quadratic form of `D` at
+the centred vector `v - mean(v)`. -/
+lemma dcGram_quad {n : ℕ} (hn : 0 < n) (D : Fin n → Fin n → ℝ)
+    (hs : ∀ i j, D i j = D j i) (v : Fin n → ℝ) :
+    ∑ i : Fin n, ∑ j : Fin n, v i * v j * dcGram D i j =
+      -(1 / 2 : ℝ) * ∑ i : Fin n, ∑ j : Fin n,
+        (v i - (∑ k : Fin n, v k) / n) * (v j - (∑ k : Fin n, v k) / n) * D i j := by
+  have hn' : (n : ℝ) ≠ 0 := Nat.cast_ne_zero.mpr hn.ne'
+  obtain ⟨r, hr⟩ : ∃ r : Fin n → ℝ, ∀ i, r i = (∑ k : Fin n, D i k) / n := ⟨_, fun _ => rfl⟩
+  obtain ⟨S, hS⟩ : ∃ S : ℝ, S = ∑ k : Fin n, v k := ⟨_, rfl⟩
+  have hrow : ∀ i, ∑ k : Fin n, D i k = n * r i := by
+    intro i; rw [hr i]; field_simp
+  have hcol : ∀ j, ∑ k : Fin n, D k j = n * r j := by
+    intro j; rw [← hrow j]; exact Finset.sum_congr rfl (fun k _ => hs k j)
+  obtain ⟨R, hR⟩ : ∃ R : ℝ, R = ∑ i : Fin n, r i := ⟨_, rfl⟩
+  have htot : ∑ k : Fin n, ∑ l : Fin n, D k l = n * R := by
+    simp_rw [hrow]; rw [hR, Finset.mul_sum]
+  obtain ⟨A, hA⟩ : ∃ A : ℝ, A = ∑ i : Fin n, v i * r i := ⟨_, rfl⟩
+  obtain ⟨T, hT⟩ : ∃ T : ℝ, T = ∑ i : Fin n, ∑ j : Fin n, v i * v j * D i j := ⟨_, rfl⟩
+  have hG : ∀ i j, dcGram D i j = -(1 / 2 : ℝ) * (D i j - r i - r j + R / n) := by
+    intro i j
+    unfold dcGram
+    rw [hcol j, htot, ← hr i]
+    field_simp
+  have H1 : ∑ i : Fin n, ∑ j : Fin n, v i * v j * r i = A * S := by
+    rw [hA, hS, Finset.sum_mul_sum]
+    exact Finset.sum_congr rfl (fun i _ => Finset.sum_congr rfl (fun j _ => by ring))
+  have H2 : ∑ i : Fin n, ∑ j : Fin n, v i * v j * r j = S * A := by
+    rw [hA, hS, Finset.sum_mul_sum]
+    exact Finset.sum_congr rfl (fun i _ => Finset.sum_congr rfl (fun j _ => by ring))
+  have H3 : ∑ i : Fin n, v i * ∑ j : Fin n, v j = S * S := by
+    rw [hS, ← Finset.sum_mul]
+  have hL : ∑ i : Fin n, ∑ j : Fin n, v i * v j * dcGram D i j =
+      -(1 / 2 : ℝ) * (T - 2 * S * A + S ^ 2 * (R / n)) := by
+    have hterm : ∀ i j : Fin n, v i * v j * dcGram D i j =
+        -(1 / 2 : ℝ) * (v i * v j * D i j) + (1 / 2 : ℝ) * (v i * v j * r i) +
+          (1 / 2 : ℝ) * (v i * v j * r j) - (1 / 2 : ℝ) * (R / n) * (v i * v j) := by
+      intro i j; rw [hG]; ring
+    simp_rw [hterm]
+    simp only [Finset.sum_add_distrib, Finset.sum_sub_distrib, ← Finset.mul_sum]
+    rw [← hT, H1, H2, H3]
+    ring
+  have hRHS : ∑ i : Fin n, ∑ j : Fin n,
+      (v i - S / n) * (v j - S / n) * D i j = T - 2 * S * A + S ^ 2 * (R / n) := by
+    have hterm : ∀ i j : Fin n, (v i - S / n) * (v j - S / n) * D i j =
+        v i * v j * D i j - (S / n) * (v i * D i j) - (S / n) * (v j * D i j) +
+          (S / n) ^ 2 * D i j := by
+      intro i j; ring
+    simp_rw [hterm]
+    simp only [Finset.sum_add_distrib, Finset.sum_sub_distrib, ← Finset.mul_sum]
+    have E1 : ∑ i : Fin n, v i * ∑ j : Fin n, D i j = n * A := by
+      rw [hA, Finset.mul_sum]
+      refine Finset.sum_congr rfl (fun i _ => ?_)
+      rw [hrow]; ring
+    have E2 : ∑ i : Fin n, ∑ j : Fin n, v j * D i j = n * A := by
+      rw [Finset.sum_comm, hA, Finset.mul_sum]
+      refine Finset.sum_congr rfl (fun j _ => ?_)
+      rw [← Finset.mul_sum, hcol]; ring
+    have E3 : ∑ i : Fin n, ∑ j : Fin n, D i j = n * R := htot
+    rw [← hT, E1, E2, E3]
+    field_simp
+    ring
+  rw [hL, ← hS, hRHS]
+
+/-- **Schoenberg's embedding theorem (Schoenberg 1935; Young-Householder 1938).**
+For `n ≥ 1` and a symmetric real array `D` with zero diagonal, the following are equivalent:
+`D` is a squared Euclidean distance matrix of `n` points of `ℝⁿ`; `D` has negative type
+(`∑ v_i v_j D_ij ≤ 0` whenever `∑ v_i = 0`); the double-centred matrix is positive semidefinite
+(`∑ v_i v_j G_ij ≥ 0` for all `v`). Embedding dimension `≤ n` here (rank considerations are
+not formalized). -/
+theorem schoenberg_realizability {n : ℕ} (hn : 0 < n) (D : Fin n → Fin n → ℝ)
+    (hs : ∀ i j, D i j = D j i) (hd : ∀ i, D i i = 0) :
+    ((∃ x : Fin n → EuclideanSpace ℝ (Fin n), ∀ i j, D i j = ‖x i - x j‖ ^ 2) ↔
+      (∀ v : Fin n → ℝ, 0 ≤ ∑ i : Fin n, ∑ j : Fin n, v i * v j * dcGram D i j)) ∧
+    ((∃ x : Fin n → EuclideanSpace ℝ (Fin n), ∀ i j, D i j = ‖x i - x j‖ ^ 2) ↔
+      (∀ v : Fin n → ℝ, ∑ i : Fin n, v i = 0 →
+        ∑ i : Fin n, ∑ j : Fin n, v i * v j * D i j ≤ 0)) := by
+  have hn_ne : (n : ℝ) ≠ 0 := Nat.cast_ne_zero.mpr hn.ne'
+  -- (a) → (b)
+  have hab : (∃ x : Fin n → EuclideanSpace ℝ (Fin n), ∀ i j, D i j = ‖x i - x j‖ ^ 2) →
+      (∀ v : Fin n → ℝ, ∑ i : Fin n, v i = 0 →
+        ∑ i : Fin n, ∑ j : Fin n, v i * v j * D i j ≤ 0) := by
+    rintro ⟨x, hx⟩ v hv
+    have hDx : D = fun i j => ‖x i - x j‖ ^ 2 := by funext i j; exact hx i j
+    subst hDx
+    exact ((schoenberg_gram_psd hn x).1 v hv).2
+  -- (b) → (c)
+  have hbc : (∀ v : Fin n → ℝ, ∑ i : Fin n, v i = 0 →
+        ∑ i : Fin n, ∑ j : Fin n, v i * v j * D i j ≤ 0) →
+      (∀ v : Fin n → ℝ, 0 ≤ ∑ i : Fin n, ∑ j : Fin n, v i * v j * dcGram D i j) := by
+    intro hb v
+    rw [dcGram_quad hn D hs v]
+    have hu : ∑ i : Fin n, (v i - (∑ k : Fin n, v k) / n) = 0 := by
+      rw [Finset.sum_sub_distrib, Finset.sum_const, Finset.card_univ, Fintype.card_fin,
+        nsmul_eq_mul]
+      field_simp
+      ring
+    have := hb (fun i => v i - (∑ k : Fin n, v k) / n) hu
+    linarith
+  -- (c) → (a)
+  have hca : (∀ v : Fin n → ℝ, 0 ≤ ∑ i : Fin n, ∑ j : Fin n, v i * v j * dcGram D i j) →
+      ∃ x : Fin n → EuclideanSpace ℝ (Fin n), ∀ i j, D i j = ‖x i - x j‖ ^ 2 := by
+    intro hc
+    let M : Matrix (Fin n) (Fin n) ℝ := Matrix.of (dcGram D)
+    have hMsymm : ∀ i j, dcGram D i j = dcGram D j i := by
+      intro i j
+      have e1 : ∑ k : Fin n, D i k = ∑ k : Fin n, D k i :=
+        Finset.sum_congr rfl (fun k _ => hs i k)
+      have e2 : ∑ k : Fin n, D j k = ∑ k : Fin n, D k j :=
+        Finset.sum_congr rfl (fun k _ => hs j k)
+      unfold dcGram
+      rw [hs i j, ← e1, ← e2]
+      ring
+    have hherm : M.IsHermitian := by
+      ext i j
+      simp [M, Matrix.conjTranspose_apply, hMsymm i j]
+    have hpsd : M.PosSemidef := by
+      refine Matrix.PosSemidef.of_dotProduct_mulVec_nonneg hherm (fun v => ?_)
+      have := hc v
+      simp only [star_trivial, dotProduct, Matrix.mulVec, M, Matrix.of_apply]
+      calc (0 : ℝ) ≤ ∑ i : Fin n, ∑ j : Fin n, v i * v j * dcGram D i j := this
+        _ = _ := by
+          refine Finset.sum_congr rfl (fun i _ => ?_)
+          rw [Finset.mul_sum]
+          exact Finset.sum_congr rfl (fun j _ => by ring)
+    obtain ⟨a, ha⟩ := CStarAlgebra.nonneg_iff_eq_star_mul_self.mp hpsd.nonneg
+    have hMij : ∀ i j, dcGram D i j = ∑ k : Fin n, a k i * a k j := by
+      intro i j
+      have := congrFun (congrFun ha i) j
+      simpa [M, Matrix.mul_apply, Matrix.star_apply, Matrix.conjTranspose_apply] using this
+    refine ⟨fun i => WithLp.toLp 2 (fun k => a k i), fun i j => ?_⟩
+    rw [EuclideanSpace.real_norm_sq_eq]
+    have hexp : ∑ k : Fin n, ((WithLp.toLp 2 (fun k => a k i) - WithLp.toLp 2 (fun k => a k j) :
+        EuclideanSpace ℝ (Fin n)) k) ^ 2 = dcGram D i i + dcGram D j j - 2 * dcGram D i j := by
+      rw [hMij i i, hMij j j, hMij i j]
+      have hk : ∀ k : Fin n, (a k i - a k j) ^ 2 =
+          a k i * a k i + a k j * a k j - 2 * (a k i * a k j) := fun k => by ring
+      simp only [PiLp.sub_apply, hk]
+      rw [Finset.sum_sub_distrib, Finset.sum_add_distrib, ← Finset.mul_sum]
+    rw [dcGram_dist hn D hs hd i j] at hexp
+    exact hexp.symm
+  have h1 : (∃ x : Fin n → EuclideanSpace ℝ (Fin n), ∀ i j, D i j = ‖x i - x j‖ ^ 2) ↔
+      (∀ v : Fin n → ℝ, ∑ i : Fin n, v i = 0 →
+        ∑ i : Fin n, ∑ j : Fin n, v i * v j * D i j ≤ 0) := ⟨hab, fun h => hca (hbc h)⟩
+  exact ⟨⟨fun h => hbc (hab h), hca⟩, h1⟩
 
 end Formal.Geometry.DistGeom

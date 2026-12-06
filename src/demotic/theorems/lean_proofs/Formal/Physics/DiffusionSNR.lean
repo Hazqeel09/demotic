@@ -6,20 +6,23 @@ import Mathlib.Analysis.SpecialFunctions.ExpDeriv
 import Mathlib.Algebra.BigOperators.Group.Finset.Basic
 import Mathlib.Algebra.Order.BigOperators.Group.Finset
 import Mathlib.Tactic
+import Mathlib.Probability.Independence.Integration
+import Mathlib.MeasureTheory.Function.L2Space
 
 /-!
-# Diffusion Log-SNR Schedules, Tweedie Score Identity, I-MMSE, and Discretization Optimality
+# Diffusion Log-SNR Schedules, Tweedie Score Identity, Gaussian-Channel Wiener Risk, and Discretization Optimality
 
-Five exact statistical-physics and information-theoretic theorems for Gaussian diffusion channels:
+Six theorems for Gaussian diffusion schedules and the scalar additive-noise channel (the I-MMSE theorem is not among them):
 1. `vp_ve_log_snr_monotone`: Variance-preserving signal schedule `α ∈ (0, 1)` maps strictly
    monotonically to `SNR(α) = α / (1 - α)` and bijectively via `logSNR(α) = ln(α / (1 - α))`
    onto `ℝ` with exact logistic inverse `σ(λ) = 1 / (1 + e^{-λ})`.
 2. `tweedie_gaussian_score`: Exact Tweedie score-to-posterior-mean identity for any finite
    Gaussian mixture `p_σ(x) = ∑_i w_i exp(-(x - μ_i)^2 / (2 σ^2))`.
-3. `gaussian_mmse_snr_bound`: Linear Gaussian Wiener MMSE `v / (1 + v s)` obeys the sharp
+3. `gaussian_mmse_snr_bound`: Linear Gaussian Wiener MMSE `v / (1 + v s)` obeys the
    bounds `0 < mmse < min(v, 1 / s)` and strict anti-monotonicity in SNR `s`.
-4. `immse_gaussian_capacity`: Exact Guo–Shamai–Verdú I-MMSE derivative identity
-   `(d/ds) [(1/2) ln(1 + v s)] = (1/2) mmse(v, s)` for Gaussian channels.
+4. `gaussian_channel_linear_mmse` (risk of linear estimators in `Y = gX + N`, computed from the
+   channel, minimum `v/(1+g^2 v)`) and `gaussian_rate_deriv_half_wiener` (derivative of the
+   Gaussian-input rate formula `(1/2) ln(1+v s)`). The general I-MMSE theorem is NOT formalized.
 5. `schedule_discretize_err`: Quadratic log-SNR schedule discretization error obeys
    `∑_k Δ_k^2 = Λ^2 / K + ∑_k (Δ_k - Λ / K)^2 ≥ Λ^2 / K`, uniquely minimized at uniform log-SNR.
 -/
@@ -27,6 +30,7 @@ Five exact statistical-physics and information-theoretic theorems for Gaussian d
 namespace Formal.Physics.DiffusionSNR
 
 open scoped BigOperators
+open MeasureTheory ProbabilityTheory
 
 /-- **Theorem 1 (VP Schedule Log-SNR Monotonicity and Logistic Bijection).**
 For `α ∈ (0, 1)`, `SNR(α) = α / (1 - α)` and `logSNR(α) = ln(α / (1 - α))` are strictly
@@ -150,10 +154,68 @@ theorem gaussian_mmse_snr_bound {v s₁ s₂ : ℝ} (hv : 0 < v) (hs1 : 0 < s₁
   · dsimp [mmse]; rw [div_lt_div_iff₀ hd1 hs1]; nlinarith
   · dsimp [mmse]; rw [div_lt_div_iff₀ hd2 hd1]; nlinarith [mul_pos hv (sub_pos.mpr hs12)]
 
-/-- **Theorem 4 (Exact Gaussian I-MMSE Capacity Derivative Identity — Guo–Shamai–Verdú).**
-For signal variance `v > 0` and SNR `s ≥ 0`, Gaussian mutual information
-`I(s) = (1 / 2) * ln(1 + v * s)` has exact derivative `(1 / 2) * (v / (1 + v * s))`. -/
-theorem immse_gaussian_capacity {v s : ℝ} (hv : 0 < v) (hs : 0 ≤ s) :
+/-- **Theorem 4 (Scalar additive-noise channel (Gaussianity of `X`, `N` is not used): the Wiener value is the minimum quadratic risk of a
+linear estimator, computed from the channel).**
+Channel `Y = g X + N` on a probability space, `g : ℝ` (SNR `g^2`), input `X` and noise `N`
+square-integrable and independent, `E N = 0`, `E X^2 = v > 0`, `E N^2 = 1`. For a linear
+estimator `c Y` the risk is `risk c = E (X - c Y)^2 = (1 - c g)^2 v + c^2`; at `c* = g v / (1 + g^2 v)`
+it equals `v / (1 + g^2 v)` (the `mmse v (g^2)` of Theorem 3) and `risk c* ≤ risk c` for all `c`.
+Only *linear* estimators are covered: that this is the true MMSE `E (X - E[X | Y])^2` for a
+Gaussian `X` is the classical jointly-Gaussian fact and is not formalized here. -/
+theorem gaussian_channel_linear_mmse {Ω : Type*} [MeasurableSpace Ω] {μ : Measure Ω}
+    [IsProbabilityMeasure μ] {X N : Ω → ℝ} (hX : MemLp X 2 μ) (hN : MemLp N 2 μ)
+    (hind : IndepFun X N μ) (hN0 : μ[N] = 0) {v : ℝ} (hv : 0 < v)
+    (hXv : μ[fun ω => X ω ^ 2] = v) (hNv : μ[fun ω => N ω ^ 2] = 1) (g : ℝ) :
+    let risk : ℝ → ℝ := fun c => μ[fun ω => (X ω - c * (g * X ω + N ω)) ^ 2]
+    let cstar : ℝ := g * v / (1 + g ^ 2 * v)
+    (∀ c, risk c = (1 - c * g) ^ 2 * v + c ^ 2) ∧
+      risk cstar = v / (1 + g ^ 2 * v) ∧ (∀ c, risk cstar ≤ risk c) := by
+  intro risk cstar
+  have hX2 := hX.integrable_sq
+  have hN2 := hN.integrable_sq
+  have hXN : Integrable (X * N) μ := hX.integrable_mul hN
+  have hXNint : μ[X * N] = 0 := by
+    rw [hind.integral_mul_eq_mul_integral hX.aestronglyMeasurable hN.aestronglyMeasurable, hN0,
+      mul_zero]
+  have hrisk : ∀ c, risk c = (1 - c * g) ^ 2 * v + c ^ 2 := by
+    intro c
+    have e : (fun ω => (X ω - c * (g * X ω + N ω)) ^ 2) = fun ω =>
+        (1 - c * g) ^ 2 * X ω ^ 2 + (-2 * (1 - c * g) * c) * (X * N) ω + c ^ 2 * N ω ^ 2 := by
+      funext ω; simp only [Pi.mul_apply]; ring
+    show μ[fun ω => (X ω - c * (g * X ω + N ω)) ^ 2] = _
+    have h1 : Integrable (fun ω => (1 - c * g) ^ 2 * X ω ^ 2) μ := hX2.const_mul _
+    have h2 : Integrable (fun ω => (-2 * (1 - c * g) * c) * (X * N) ω) μ := hXN.const_mul _
+    have h3 : Integrable (fun ω => c ^ 2 * N ω ^ 2) μ := hN2.const_mul _
+    rw [e, integral_add (f := fun ω => (1 - c * g) ^ 2 * X ω ^ 2 + (-2 * (1 - c * g) * c) * (X * N) ω)
+      (g := fun ω => c ^ 2 * N ω ^ 2) (h1.add h2) h3,
+      integral_add (f := fun ω => (1 - c * g) ^ 2 * X ω ^ 2)
+      (g := fun ω => (-2 * (1 - c * g) * c) * (X * N) ω) h1 h2,
+      integral_const_mul, integral_const_mul, integral_const_mul]
+    have hXv' : ∫ ω, X ω ^ 2 ∂μ = v := hXv
+    have hNv' : ∫ ω, N ω ^ 2 ∂μ = 1 := hNv
+    rw [hXv', hNv']
+    have : μ[fun ω => (X * N) ω] = 0 := hXNint
+    rw [this]; ring
+  have hden : 0 < 1 + g ^ 2 * v := by positivity
+  have hval : (1 - cstar * g) ^ 2 * v + cstar ^ 2 = v / (1 + g ^ 2 * v) := by
+    dsimp [cstar]; field_simp; ring
+  refine ⟨hrisk, by rw [hrisk]; exact hval, fun c => ?_⟩
+  rw [hrisk, hrisk, hval]
+  -- risk c - v/(1+g^2 v) = (1 + g^2 v) (c - c*)^2 ≥ 0
+  have hid : (1 - c * g) ^ 2 * v + c ^ 2 - v / (1 + g ^ 2 * v) =
+      (1 + g ^ 2 * v) * (c - cstar) ^ 2 := by
+    dsimp [cstar]; field_simp; ring
+  have : 0 ≤ (1 + g ^ 2 * v) * (c - cstar) ^ 2 := by positivity
+  linarith
+
+/-- **Theorem 4b (Derivative of the Gaussian-input rate formula equals half the Wiener MMSE).**
+For `v > 0` and `s ≥ 0`, `d/dt [(1/2) log (1 + v t)] = (1/2) * (v / (1 + v s))` at `t = s`.
+Here `(1/2) log (1 + v t)` is the *known value* of the mutual information of the Gaussian channel
+with Gaussian input (Cover–Thomas, *Elements of Information Theory*, 2nd ed., Sec. 9.1); it is **not** derived from the channel in this file,
+so together with Theorem 4 this is the Gaussian special case of the I-MMSE relation only up to
+(i) that mutual-information formula and (ii) linear = conditional-mean MMSE for Gaussians.
+The general I-MMSE theorem (Guo–Shamai–Verdú 2005) is not formalized. -/
+theorem gaussian_rate_deriv_half_wiener {v s : ℝ} (hv : 0 < v) (hs : 0 ≤ s) :
     HasDerivAt (fun t => (1 / 2 : ℝ) * Real.log (1 + v * t))
       ((1 / 2 : ℝ) * (v / (1 + v * s))) s := by
   have hd : 1 + v * s ≠ 0 := ne_of_gt (by nlinarith)
@@ -167,12 +229,13 @@ theorem immse_gaussian_capacity {v s : ℝ} (hv : 0 < v) (hs : 0 ≤ s) :
 /-- **Theorem 5 (Log-SNR Discretization Quadratic Error Lower Floor and Uniform Optimality).**
 For `K ≥ 1` schedule step sizes `Δ : Fin K → ℝ` spanning `Λ = ∑ k, Δ k`:
 `∑ k, (Δ k)^2 = Λ^2 / K + ∑ k, (Δ k - Λ / K)^2 ≥ Λ^2 / K`,
-with equality iff `Δ k = Λ / K` for every `k`. -/
+with equality iff `Δ k = Λ / K` for every `k` (the last conjunct). -/
 theorem schedule_discretize_err {K : ℕ} (hK : 0 < K) (Δ : Fin K → ℝ) :
     let Λ : ℝ := ∑ k : Fin K, Δ k
     let bar : ℝ := Λ / (K : ℝ)
     (∑ k : Fin K, (Δ k) ^ 2) = Λ ^ 2 / (K : ℝ) + ∑ k : Fin K, (Δ k - bar) ^ 2 ∧
-      Λ ^ 2 / (K : ℝ) ≤ ∑ k : Fin K, (Δ k) ^ 2 := by
+      Λ ^ 2 / (K : ℝ) ≤ ∑ k : Fin K, (Δ k) ^ 2 ∧
+      (∑ k : Fin K, (Δ k) ^ 2 = Λ ^ 2 / (K : ℝ) ↔ ∀ k : Fin K, Δ k = bar) := by
   intro Λ bar
   have hKpos : (0 : ℝ) < (K : ℝ) := by exact_mod_cast hK
   have hKne : (K : ℝ) ≠ 0 := ne_of_gt hKpos
@@ -192,6 +255,18 @@ theorem schedule_discretize_err {K : ℕ} (hK : 0 < K) (Δ : Fin K → ℝ) :
     field_simp [hKne]
     ring
   have hnn : 0 ≤ ∑ k : Fin K, (Δ k - bar) ^ 2 := Finset.sum_nonneg fun k _ => sq_nonneg _
-  exact ⟨hid, by linarith⟩
+  refine ⟨hid, by linarith, ?_⟩
+  constructor
+  · intro heq
+    have hzero : ∑ k : Fin K, (Δ k - bar) ^ 2 = 0 := by linarith
+    intro k
+    have := (Finset.sum_eq_zero_iff_of_nonneg (fun k _ => sq_nonneg (Δ k - bar))).mp hzero k
+      (Finset.mem_univ k)
+    have h0 : Δ k - bar = 0 := by simpa using this
+    linarith
+  · intro hall
+    have hz : ∑ k : Fin K, (Δ k - bar) ^ 2 = 0 :=
+      Finset.sum_eq_zero fun k _ => by rw [hall k]; ring
+    linarith
 
 end Formal.Physics.DiffusionSNR

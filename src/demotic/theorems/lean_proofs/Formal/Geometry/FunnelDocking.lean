@@ -4,33 +4,30 @@ import Mathlib.Analysis.SpecialFunctions.Sqrt
 import Mathlib.Tactic
 
 /-!
-# Conical Funnel Docking Capture, Self-Jamming Friction, Restitution, and Magnetic Basin Barriers
+# Conical funnel wall: friction, capture region, and elementary supporting lemmas
 
-Five exact contact-mechanics and rigid-body capture-geometry theorems:
-1. `friction_jamming_wall`: On a funnel wall tilted by half-angle `β ∈ (0, π/2)` from vertical
-   with Coulomb friction `μ > 0`, tangential gravity overcomes static friction
-   (`g (cos β - μ sin β) > 0`) iff `tan β < 1 / μ`; whenever `1 / μ ≤ tan β`, the body jams.
-2. `ballistic_rim_capture`: Cutting thrust at drop height `h_d ≥ 0` with downward speed `v_z ≥ 0`
-   and outward radial speed `v_r ≥ 0` gives exact free-fall time
-   `t_fall = (-v_z + √(v_z^2 + 2 g h_d)) / g` solving `(1/2) g t^2 + v_z t = h_d`, with rim
-   capture condition `e_r + v_r t_fall ≤ R_f - r_b`.
-3. `inelastic_bounce_ceil`: Under restitution `e ∈ [0, 1)`, normal rebound height
-   `e^2 (h_d + v₀^2 / (2 g))` stays strictly below funnel depth `H_f` iff
-   `e^2 (2 g h_d + v₀^2) < 2 g H_f`, and strictly contracts whenever `h_d + v₀^2 / (2 g) > 0`.
-4. `magnetic_pull_in_rad`: With inverse-square magnetic centering force `F_m(r) = C_m / (r^2 + d₀^2)`
-   against Coulomb friction `μ m g > 0`, net pull-in `F_m(r) > μ m g` holds iff
-   `r^2 < C_m / (μ m g) - d₀^2`.
-5. `funnel_depth_tradeoff`: Combining non-jamming (`tan β < 1 / μ`) with funnel height
-   `H_f = R_eff / tan β` (`R_eff = R_f - r_b > 0`) enforces strict minimum depth `μ R_eff < H_f`.
+Part II is the main content (a 2D contact model stated in its docstring):
+* `reaches_throat_iff`: reachability of a point at distance `L` along a wall under constant
+  acceleration `a` and entry speed `v₀`, both directions.
+* `funnel_capture_region`: the capture region `(r, v₀)` of a conical wall with Coulomb friction.
+* `funnel_capture_radius`: its closed form `r - r_t ≤ v₀² / (2 g (μ - cot β))` in the jamming
+  regime.
+
+Part I (elementary supporting lemmas, original names kept):
+1. `friction_jamming_wall`: `g (cos β - μ sin β) > 0 ↔ tan β < 1/μ`.
+2. `ballistic_rim_capture`: root and monotonicity of the free-fall time.
+3. `inelastic_bounce_ceil`: algebraic reformulation of `e² E₀ < H_f` (not a collision model).
+4. `magnetic_pull_in_rad`: inequality rearrangement for an assumed force law.
+5. `funnel_depth_tradeoff`: `μ R < R / tan β` from `tan β < 1/μ`.
 -/
 
 namespace Formal.Geometry.FunnelDocking
 
-/-- **Theorem 1 (Static Friction Self-Jamming Obstruction on a Conical Funnel Wall).**
-For gravity `g > 0`, funnel wall half-angle `β ∈ (0, π / 2)` from vertical, and Coulomb friction
-`μ > 0`:
-(a) Net downward sliding acceleration `g * (cos β - μ * sin β) > 0 ↔ tan β < 1 / μ`;
-(b) Permanent static jamming `g * (cos β - μ * sin β) ≤ 0 ↔ 1 / μ ≤ tan β`. -/
+/-- **Theorem 1 (Sign of `g (cos β - μ sin β)` versus `tan β` and `1/μ`).**
+For `g, μ > 0` and `β ∈ (0, π / 2)`:
+(a) `0 < g * (cos β - μ * sin β) ↔ tan β < 1 / μ`;
+(b) `g * (cos β - μ * sin β) ≤ 0 ↔ 1 / μ ≤ tan β`.
+Physical reading (incline with Coulomb friction) is in PROOF.md. -/
 theorem friction_jamming_wall {g β μ : ℝ}
     (hg : 0 < g) (hβ0 : 0 < β) (hβpi : β < Real.pi / 2) (hμ : 0 < μ) :
     (0 < g * (Real.cos β - μ * Real.sin β) ↔ Real.tan β < 1 / μ) ∧
@@ -60,14 +57,10 @@ theorem friction_jamming_wall {g β μ : ℝ}
       linarith
   exact ⟨h1, h2⟩
 
-/-- **Theorem 2 (Drop-Height & Lateral-Velocity Ballistic Funnel Aperture Capture).**
-Dropping from height `h_d ≥ 0` under gravity `g > 0` with downward speed `v_z ≥ 0` and outward
-radial speed `v_r ≥ 0`, the exact free-fall time `t_fall = (-v_z + √(v_z^2 + 2 g h_d)) / g`
-satisfies:
-(a) `0 ≤ t_fall`;
-(b) Exact vertical kinematic equation `(1 / 2) * g * t_fall^2 + v_z * t_fall = h_d`;
-(c) Monotonicity: larger drop height `h_d ≤ h'_d` increases fall time `t_fall ≤ t'_fall`
-    and outward radial drift `e_r + v_r * t_fall ≤ e_r + v_r * t'_fall`. -/
+/-- **Theorem 2 (Nonnegative root of `g t²/2 + v_z t = h_d` and its monotonicity).**
+For `g > 0`, `0 ≤ h_d ≤ h'_d`, `v_z, v_r ≥ 0`, `t = (-v_z + √(v_z² + 2 g h_d)) / g` satisfies
+(a) `0 ≤ t`; (b) `g t² / 2 + v_z t = h_d`; (c) `t ≤ t'` for the same expression at `h'_d`, hence
+`e_r + v_r t ≤ e_r + v_r t'`. No capture condition is stated. -/
 theorem ballistic_rim_capture {g hd hd' vz vr er : ℝ}
     (hg : 0 < g) (hhd : 0 ≤ hd) (hhd' : hd ≤ hd') (hvz : 0 ≤ vz) (hvr : 0 ≤ vr) :
     let tfall : ℝ := (-vz + Real.sqrt (vz ^ 2 + 2 * g * hd)) / g
@@ -98,13 +91,11 @@ theorem ballistic_rim_capture {g hd hd' vz vr er : ℝ}
     linarith
   exact ⟨ht_nn, hkin, ht_le, hdrift⟩
 
-/-- **Theorem 3 (Inelastic Bounce-Out Energy Ceiling).**
-For normal coefficient of restitution `e ∈ [0, 1)`, drop height `h_d ≥ 0`, initial speed `v₀ ≥ 0`,
-gravity `g > 0`, and funnel depth `H_f > 0`:
-(a) Rebound height stays strictly below rim depth `e^2 * (h_d + v₀^2 / (2 g)) < H_f` iff
-    `e^2 * (2 g h_d + v₀^2) < 2 g H_f`;
-(b) Strict energy dissipation: whenever `0 < h_d + v₀^2 / (2 g)`,
-    `e^2 * (h_d + v₀^2 / (2 g)) < h_d + v₀^2 / (2 g)`. -/
+/-- **Theorem 3 (Algebra of the quantity `e² (h_d + v₀² / (2 g))`).**
+For `0 ≤ e < 1`, `g > 0`, with `E₀ = h_d + v₀² / (2 g)`:
+(a) `e² E₀ < H_f ↔ e² (2 g h_d + v₀²) < 2 g H_f`;
+(b) `0 < E₀ → e² E₀ < E₀`.
+This is a rearrangement of inequalities; no collision or rebound model is proved. -/
 theorem inelastic_bounce_ceil {e hd v0 g Hf : ℝ}
     (he0 : 0 ≤ e) (he1 : e < 1) (hg : 0 < g) :
     let E0 : ℝ := hd + v0 ^ 2 / (2 * g)
@@ -130,10 +121,9 @@ theorem inelastic_bounce_ceil {e hd v0 g Hf : ℝ}
     have he2 : e ^ 2 < 1 := by nlinarith
     nlinarith
 
-/-- **Theorem 4 (Magnetic Pull-In vs. Coulomb Friction Centering Basin).**
-With inverse-square magnetic centering force `F_m(r) = C_m / (r^2 + d₀^2)` (`C_m > 0, d₀ > 0`)
-and static friction threshold `F_fric = μ * m * g > 0`:
-`F_m(r) > F_fric ↔ r^2 < C_m / F_fric - d₀^2`. -/
+/-- **Theorem 4 (Rearrangement of `F < C / (r² + d₀²)`).**
+For `d₀, F > 0`: `F < C / (r² + d₀²) ↔ r² < C / F - d₀²`.
+(`C` is `C_m`; the force law is an assumption of the motivating model, not derived.) -/
 theorem magnetic_pull_in_rad {Cm d0 Ffric r : ℝ}
     (_hCm : 0 < Cm) (hd0 : 0 < d0) (hF : 0 < Ffric) :
     Ffric < Cm / (r ^ 2 + d0 ^ 2) ↔ r ^ 2 < Cm / Ffric - d0 ^ 2 := by
@@ -149,10 +139,8 @@ theorem magnetic_pull_in_rad {Cm d0 Ffric r : ℝ}
     rw [lt_div_iff₀ hF] at h1
     linarith
 
-/-- **Theorem 5 (Minimum Funnel Depth vs. Hover Error Anti-Jamming Trade-Off).**
-For effective hover capture radius `R_eff = R_f - r_b > 0`, Coulomb friction `μ > 0`, and
-cone half-angle `β ∈ (0, π / 2)` obeying anti-jamming `tan β < 1 / μ`, the conical funnel depth
-`H_f = R_eff / tan β` must strictly exceed `μ * R_eff`. -/
+/-- **Theorem 5 (`tan β < 1/μ` gives `μ R < R / tan β`).**
+For `R, μ > 0`, `β ∈ (0, π / 2)` with `tan β < 1 / μ`: `μ * R < R / tan β`. -/
 theorem funnel_depth_tradeoff {Reff μ β : ℝ}
     (hR : 0 < Reff) (hμ : 0 < μ) (hβ0 : 0 < β) (hβpi : β < Real.pi / 2)
     (hnojam : Real.tan β < 1 / μ) :
@@ -166,5 +154,116 @@ theorem funnel_depth_tradeoff {Reff μ β : ℝ}
   have h1 : μ * Real.tan β < 1 := by
     rw [lt_div_iff₀ hμ] at hnojam; linarith
   nlinarith
+
+
+/-! ## Part II: capture region of a conical funnel wall (2D contact model)
+
+Contact model (stated assumptions, not derived): a point mass moves in a vertical plane along a
+straight funnel wall that makes half-angle `β` with the vertical; gravity `g`; Coulomb friction
+coefficient `μ` with static and kinetic coefficients equal; the mass stays in contact with the wall
+and has tangential (down-slope) speed `v₀ ≥ 0` at the point where it meets the wall, which is at
+down-slope distance `L` from the throat.  While sliding, the down-slope acceleration is
+`a = g (cos β - μ sin β)`.  If the speed reaches zero and `a ≤ 0` the mass stays at rest (static
+friction suffices exactly when `a ≤ 0`).  No impact, rotation or normal bounce is modelled. -/
+
+/-- Down-slope acceleration of a sliding point mass on the funnel wall. -/
+noncomputable def slideAcc (g β μ : ℝ) : ℝ := g * (Real.cos β - μ * Real.sin β)
+
+/-- The mass, starting at speed `v₀` and sliding with acceleration `a`, arrives at down-slope
+distance `L`: at some time `t ≥ 0` the position `v₀ t + a t² / 2` equals `L` and the speed
+`v₀ + a t` is still nonnegative (so it has not stopped before; the speed is affine in time, so it
+is nonnegative on all of `[0, t]`). -/
+def ReachesThroat (v₀ a L : ℝ) : Prop :=
+  ∃ t : ℝ, 0 ≤ t ∧ 0 ≤ v₀ + a * t ∧ v₀ * t + a * t ^ 2 / 2 = L
+
+/-- **Theorem 6 (Reachability along a wall under constant acceleration; both directions).**
+For `v₀ ≥ 0`, `L > 0`: `ReachesThroat v₀ a L ↔ (0 < v₀ ∨ 0 < a) ∧ 0 ≤ v₀² + 2 a L`.
+In particular with `v₀ = 0` the mass reaches `L` iff `a > 0`, and with `a < 0` (and `v₀ > 0`) iff
+`2 (-a) L ≤ v₀²`; the boundary `2 (-a) L = v₀²` is included (the speed at arrival is not part of
+the statement). -/
+theorem reaches_throat_iff {v₀ a L : ℝ} (hv : 0 ≤ v₀) (hL : 0 < L) :
+    ReachesThroat v₀ a L ↔ (0 < v₀ ∨ 0 < a) ∧ 0 ≤ v₀ ^ 2 + 2 * a * L := by
+  constructor
+  · rintro ⟨t, ht, hvt, hpos⟩
+    have hD : v₀ ^ 2 + 2 * a * L = (v₀ + a * t) ^ 2 := by rw [← hpos]; ring
+    refine ⟨?_, by rw [hD]; positivity⟩
+    by_contra hcon
+    push Not at hcon
+    have hv0 : v₀ = 0 := le_antisymm hcon.1 hv
+    rw [hv0] at hpos
+    nlinarith [sq_nonneg t, hcon.2]
+  · rintro ⟨hva, hD⟩
+    by_cases ha : a = 0
+    · subst ha
+      have hv0 : 0 < v₀ := by
+        rcases hva with h | h
+        · exact h
+        · exact absurd h (lt_irrefl _)
+      refine ⟨L / v₀, by positivity, by simpa using hv, ?_⟩
+      field_simp; ring
+    · have hsq := Real.sq_sqrt hD
+      have hs0 := Real.sqrt_nonneg (v₀ ^ 2 + 2 * a * L)
+      have hsv : (Real.sqrt (v₀ ^ 2 + 2 * a * L)) ^ 2 - v₀ ^ 2 = 2 * a * L := by linarith
+      refine ⟨(Real.sqrt (v₀ ^ 2 + 2 * a * L) - v₀) / a, ?_, ?_, ?_⟩
+      · rcases lt_or_gt_of_ne ha with hneg | hpos
+        · apply div_nonneg_of_nonpos _ hneg.le
+          have : Real.sqrt (v₀ ^ 2 + 2 * a * L) ≤ v₀ :=
+            Real.sqrt_le_iff.mpr ⟨hv, by nlinarith⟩
+          linarith
+        · apply div_nonneg _ hpos.le
+          have : v₀ ≤ Real.sqrt (v₀ ^ 2 + 2 * a * L) :=
+            Real.le_sqrt_of_sq_le (by nlinarith)
+          linarith
+      · rw [mul_div_cancel₀ _ ha]; linarith
+      · field_simp
+        nlinarith [hsv]
+
+/-- **Theorem 7 (Capture region of a conical funnel wall).**
+For `g > 0`, `β ∈ (0, π/2)`, `μ > 0`, throat radius `0 < r_t < r` and entry speed `v₀ ≥ 0` at the
+wall point of radial coordinate `r` (down-slope distance `L = (r - r_t) / sin β` from the throat):
+the mass reaches the throat iff
+`(0 < v₀ ∨ tan β < 1/μ) ∧ 0 ≤ v₀² + 2 g (cot β - μ) (r - r_t)`.
+Consequently: if `tan β < 1/μ`, every entry point and speed is captured; if `tan β ≥ 1/μ`,
+nothing is captured from rest (`v₀ = 0`); the radius formula for `tan β > 1/μ` is
+`funnel_capture_radius`. -/
+theorem funnel_capture_region {g β μ r rt v₀ : ℝ} (hg : 0 < g) (hβ0 : 0 < β)
+    (hβpi : β < Real.pi / 2) (hμ : 0 < μ) (hrt : rt < r) (hv : 0 ≤ v₀) :
+    ReachesThroat v₀ (slideAcc g β μ) ((r - rt) / Real.sin β) ↔
+      (0 < v₀ ∨ Real.tan β < 1 / μ) ∧
+        0 ≤ v₀ ^ 2 + 2 * g * (Real.cos β / Real.sin β - μ) * (r - rt) := by
+  have hsin : 0 < Real.sin β := Real.sin_pos_of_pos_of_lt_pi hβ0 (by linarith [Real.pi_pos])
+  have hL : 0 < (r - rt) / Real.sin β := div_pos (by linarith) hsin
+  have hfr := (friction_jamming_wall (g := g) hg hβ0 hβpi hμ).1
+  rw [reaches_throat_iff hv hL]
+  have hid : 2 * slideAcc g β μ * ((r - rt) / Real.sin β)
+      = 2 * g * (Real.cos β / Real.sin β - μ) * (r - rt) := by
+    unfold slideAcc; field_simp
+  rw [hid]
+  have hacc : 0 < slideAcc g β μ ↔ Real.tan β < 1 / μ := hfr
+  rw [hacc]
+
+/-- **Theorem 8 (Capture radius in the jamming regime).**
+If `cot β < μ` (equivalently `tan β > 1/μ`) and `v₀ > 0`, then the mass entering the wall at radial
+coordinate `r > r_t` with speed `v₀` reaches the throat iff
+`r - r_t ≤ v₀² / (2 g (μ - cot β))`; equality is included in the iff (arrival speed is not part of the statement). -/
+theorem funnel_capture_radius {g β μ r rt v₀ : ℝ} (hg : 0 < g) (hβ0 : 0 < β)
+    (hβpi : β < Real.pi / 2) (hrt : rt < r) (hv : 0 < v₀)
+    (hjam : Real.cos β / Real.sin β < μ) :
+    ReachesThroat v₀ (slideAcc g β μ) ((r - rt) / Real.sin β) ↔
+      r - rt ≤ v₀ ^ 2 / (2 * g * (μ - Real.cos β / Real.sin β)) := by
+  have hsin : 0 < Real.sin β := Real.sin_pos_of_pos_of_lt_pi hβ0 (by linarith [Real.pi_pos])
+  have hL : 0 < (r - rt) / Real.sin β := div_pos (by linarith) hsin
+  rw [reaches_throat_iff hv.le hL]
+  have hid : 2 * slideAcc g β μ * ((r - rt) / Real.sin β)
+      = 2 * g * (Real.cos β / Real.sin β - μ) * (r - rt) := by
+    unfold slideAcc; field_simp
+  rw [hid]
+  have hden : 0 < 2 * g * (μ - Real.cos β / Real.sin β) := by
+    have : 0 < μ - Real.cos β / Real.sin β := by linarith
+    positivity
+  rw [le_div_iff₀ hden]
+  constructor
+  · rintro ⟨_, h⟩; nlinarith
+  · intro h; exact ⟨Or.inl hv, by nlinarith⟩
 
 end Formal.Geometry.FunnelDocking

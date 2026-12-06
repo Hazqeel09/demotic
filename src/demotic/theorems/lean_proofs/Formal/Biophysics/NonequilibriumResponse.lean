@@ -9,14 +9,14 @@ import Mathlib.Analysis.SpecialFunctions.ExpDeriv
 import Mathlib.Algebra.BigOperators.Field
 
 /-!
-# Exact Finite-Perturbation Nonlinear Response Bounds for Nonequilibrium Steady States
+# Finite-Perturbation Response Bounds for Rank-1 Tree-Partitioned Steady States and Markov Rings
 
 Formalization of `results/nonequilibrium-nonlinear-response/PROOF.md`.
 
 For any rank-1 kinetic-barrier perturbation `s ↦ c * s` (`c = exp(-ΔB) > 0`) of a nonequilibrium
 steady-state observable
 `r(s) = (a₀ + a₁ s) / ((a₀ + b₀) + (a₁ + b₁) s)`
-whose tree-partitioned weights obey the thermodynamic cycle-affinity ratio bound
+whose tree-partitioned weights obey the cross-ratio hypothesis H_F (a bound by the cycle affinity only for the ring, Theorem 6)
 `exp(-F) * (a₀ b₁) ≤ a₁ b₀ ≤ exp(F) * (a₀ b₁)` (`F ≥ 0`), let
 `u := max (√c) (1 / √c) = exp(|ΔB| / 2) ≥ 1` and `t := exp(F / 2) ≥ 1`. We prove:
 
@@ -29,12 +29,13 @@ whose tree-partitioned weights obey the thermodynamic cycle-affinity ratio bound
 3. **Exact two-tanh nonlinear occupancy-shift ceiling & simultaneous attainment**:
    `|r(c s) - r(s)| ≤ tanh(|ΔB| / 4) * tanh(F / 4)`,
    attained simultaneously with the odds-ratio ceiling by explicit positive weights.
-4. **Infinitesimal Owen–Gingrich–Horowitz (2020) bound for arbitrary state-subset observables**:
+4. **Infinitesimal limit of the rank-1 bound** (same form as the Owen–Gingrich–Horowitz 2020 bound,
+   proved here only under the rank-1 cross-ratio hypothesis, not for general networks):
    `|s r'(s)| ≤ r(s)(1 - r(s)) * tanh(F / 4) ≤ (1 / 4) * tanh(F / 4)`.
 5. **Multi-edge sequential composition law** for `m` perturbed barriers.
-6. **Minimum thermodynamic affinity cost** for switching `r(s) ≤ θ_off` to `r(c s) ≥ θ_on`:
+6. **Minimum cross-ratio parameter F** for switching `r(s) ≤ θ_off` to `r(c s) ≥ θ_on`:
    `√R_req < u` and `F ≥ 2 ln((u √R_req - 1) / (u - √R_req))`.
-7. **First-principles continuous-time Markov `N`-ring theorem**: explicit Kirchhoff spanning-tree
+7. **Continuous-time Markov `N`-ring theorem (ring only; general networks are not covered)**: explicit Kirchhoff spanning-tree
    weights satisfy exact master-equation stationarity (`∑_j (π_j W_{ji} - π_i W_{ij}) = 0`) and
    obey `exp(-|F|) a₀ b₁ ≤ a₁ b₀ ≤ exp(|F|) a₀ b₁` for every non-trivial state subset `A`.
 -/
@@ -211,7 +212,7 @@ lemma core_nonlinear_odds_ratio {a₀ b₀ a₁ b₁ u t : ℝ}
 
 /-- **Theorem 1b (Exact finite-perturbation nonlinear odds-ratio ceiling)**:
 For any positive tree-partitioned weights `(a₀, b₀, a₁, b₁)` satisfying the two-sided
-thermodynamic cycle-affinity bound `exp(-F) a₀ b₁ ≤ a₁ b₀ ≤ exp(F) a₀ b₁` (`F ≥ 0`),
+cross-ratio hypothesis H_F `exp(-F) a₀ b₁ ≤ a₁ b₀ ≤ exp(F) a₀ b₁` (`F ≥ 0`),
 any baseline `s > 0`, and any finite perturbation factor `c > 0`, with
 `u = max (√c) (1 / √c)` and `t = exp(F / 2)`:
 `r(c s)(1 - r(s)) ≤ ((1 + u t) / (u + t))² * r(s)(1 - r(c s))`. -/
@@ -566,12 +567,14 @@ theorem nonlinear_bounds_attained {c F : ℝ} (hc : 1 ≤ c) :
     field_simp [h1, h2]
     ring
 
-/-! ### Part 3: Infinitesimal Owen–Gingrich–Horowitz Bound, Composition Law, and Energy Cost -/
+/-! ### Part 3: Infinitesimal Rank-1 Bound, Composition Law, and Energy Cost -/
 
-/-- **Theorem 3 (Infinitesimal Owen–Gingrich–Horowitz 2020 bound for arbitrary state subsets)**:
+/-- **Theorem 3 (infinitesimal limit of the rank-1 bound; same form as the OGH 2020 bound)**.
+This is proved only under the rank-1 cross-ratio hypothesis below; it is not the general-network
+Owen–Gingrich–Horowitz theorem.
 For any positive tree-partitioned weights obeying `exp(-F) a₀ b₁ ≤ a₁ b₀ ≤ exp(F) a₀ b₁` and any `s > 0`,
 `|s r'(s)| ≤ r(s)(1 - r(s)) * tanh(F / 4) ≤ (1 / 4) * tanh(F / 4)`. -/
-theorem infinitesimal_ogh_bound {a₀ b₀ a₁ b₁ s F : ℝ}
+theorem infinitesimal_rank1_bound {a₀ b₀ a₁ b₁ s F : ℝ}
     (ha₀ : 0 < a₀) (hb₀ : 0 < b₀) (ha₁ : 0 < a₁) (hb₁ : 0 < b₁)
     (hs : 0 < s) (hF : 0 ≤ F)
     (haff_lo : Real.exp (-F) * (a₀ * b₁) ≤ a₁ * b₀)
@@ -851,12 +854,12 @@ theorem multi_edge_composition {m : ℕ} (r : Fin (m + 1) → ℝ) (K : Fin m �
   have hlo := diff_le_of_sq_odds (le_of_lt (hr0 (Fin.last m))) hprod_ge1 hbwd
   exact ⟨by linarith, hup⟩
 
-/-- **Theorem 5 (Minimum thermodynamic affinity cost for a finite-perturbation switch)**:
+/-- **Theorem 5 (Minimum cross-ratio parameter F for a finite-perturbation switch)**:
 Switching active occupancy from `r(s) ≤ θ_off` to `r(c s) ≥ θ_on` (`0 < θ_off < θ_on < 1`)
 via a single-edge perturbation of strength `u = max (√c) (1 / √c)` requires:
 1. hard kinetic capacity `√R_req < u` (where `R_req = θ_on (1 - θ_off) / (θ_off (1 - θ_on))`),
    whenever `F < ∞`, and
-2. minimum cycle affinity `F ≥ 2 ln((u √R_req - 1) / (u - √R_req))`. -/
+2. minimum cross-ratio parameter `F` `F ≥ 2 ln((u √R_req - 1) / (u - √R_req))`. -/
 theorem min_affinity_for_switch {a₀ b₀ a₁ b₁ s c F θ_off θ_on : ℝ}
     (ha₀ : 0 < a₀) (hb₀ : 0 < b₀) (ha₁ : 0 < a₁) (hb₁ : 0 < b₁)
     (hs : 0 < s) (hc : 0 < c) (hF : 0 ≤ F)
@@ -931,7 +934,7 @@ theorem min_affinity_for_switch {a₀ b₀ a₁ b₁ s c F θ_off θ_on : ℝ}
   rw [Real.log_exp] at hlog
   linarith
 
-/-! ### Part 4: First-Principles Continuous-Time Markov `N`-Ring Theorem -/
+/-! ### Part 4: Continuous-Time Markov `N`-Ring Theorem -/
 
 /-- Position of vertex `v` along the `N`-ring (`N = n + 2`) opened by deleting edge `m`
 (between `m` and `m + 1`): `pos = 0` at `m + 1` and `pos = n + 1` at `m`. -/

@@ -4,10 +4,10 @@ import Mathlib.Algebra.Order.BigOperators.Group.Finset
 import Formal.Stats.Divergence
 
 /-!
-# Assay Reproducibility Attenuation, Optional Stopping, and Anytime-Valid e-Value Barriers
+# Assay Reproducibility Attenuation, Optional Stopping, and e-Value Barriers
 
-Complete Lean 4 / Mathlib formalization of five quantitative laws governing measurement
-reliability, experimental benchmarking ceilings, and sequential anytime-valid inference:
+Lean 4 / Mathlib formalization, on finite probability spaces, of laws governing measurement
+reliability, benchmarking ceilings, optional stopping and e-values:
 
 1. `spearman_brown_icc_inversion`: Exact Shrout–Fleiss `ICC(1, k)` Spearman–Brown prophecy
    formula `k ρ / (1 + (k - 1) ρ)`, exact minimum-replicate inversion
@@ -15,16 +15,17 @@ reliability, experimental benchmarking ceilings, and sequential anytime-valid in
 2. `assay_noise_r2_ceiling`: Exact assay-noise attenuation identity
    `R^2(Ŷ, Y_obs) = ρ_Y * R^2(Ŷ, Y_true) ≤ ρ_Y` for noisy targets `Y_obs = Y_true + ε`
    uncorrelated with signal and predictor, plus exact MSE noise floor `MSE ≥ Var(ε)`.
-3. `ville_maximal_inequality`: First-principles proof of Doob's optional stopping theorem
-   and Ville's maximal inequality `P(∃ t ≤ T, M_t ≥ c) ≤ E[M_0] / c` for any nonnegative
-   supermartingale on a finite discrete-time filtration.
+3. `optional_stopping_bounded`: Doob's optional stopping inequality `E[M_τ] ≤ E[M_0]` for a
+   supermartingale and ARBITRARY stopping time `τ` on a finite filtration;
+   `ville_maximal_inequality`: optional stopping at the first-passage time of level `c` and
+   the finite-horizon maximal inequality `P(∃ t ≤ T, M_t ≥ c) ≤ E[M_0] / c` for nonnegative
+   supermartingales (natural filtration).
 4. `evalue_gro_and_mixture_regret`: Convex-mixture and independent-product `e`-value
    merging, Growth-Rate Optimal (GRO / Kelly) exact ceiling `E_Q[ln E] ≤ KL(Q ‖ P)`
-   uniquely saturated by the likelihood ratio `E* = Q / P`, and the exact logarithmic
+   saturated by the likelihood ratio `E* = Q / P`, and the exact logarithmic
    hindsight regret bound `max_m (E_Q[ln E_m] + ln w_m) ≤ E_Q[ln (∑ w_m E_m)] ≤ KL(Q ‖ P)`.
-5. `peeking_pvalue_inflation`: Explicit 2-step sequential peeking counterexample proving
-   that optional stopping inflates naive fixed-horizon level-`α` Type-I error from `α` to
-   `2 α - α^2 > α` for every `α ∈ (0, 1)`.
+5. `peeking_pvalue_inflation`: for two INDEPENDENT level-`α` stages, rejecting if either stage
+   rejects has probability `2 α - α^2 > α` (arithmetic on independent stages).
 -/
 
 namespace Formal.Stats.Reliability
@@ -273,13 +274,14 @@ noncomputable def hittingTime {Ω : Type*} {T : ℕ} (M : Fin (T + 1) → Ω →
       (by obtain ⟨t, ht⟩ := h; exact ⟨t, Finset.mem_filter.mpr ⟨Finset.mem_univ t, ht⟩⟩)
     else Fin.last T
 
-/-- **Theorem 22.3 (Finite-Filtration Optional Stopping & Ville's Maximal Inequality).**
+/-- **Theorem 22.3 (First-passage optional stopping & finite-horizon Ville maximal inequality).**
 Let `(Ω, p)` be a finite probability space (`p ≥ 0`), `M : Fin (T + 1) → Ω → ℝ` be a
 nonnegative process (`M t ω ≥ 0`), and suppose `M` is a supermartingale with respect to
 its natural filtration (on every event `S` measurable at time `t`, meaning membership in `S`
 depends only on `(M 0, ..., M t)`, we have `∑_{ω ∈ S} p ω * M (t+1) ω ≤ ∑_{ω ∈ S} p ω * M t ω`).
 Then for every threshold `c > 0`:
-1. **Optional Stopping:** `∑_ω p ω * M (hittingTime M c ω) ω ≤ ∑_ω p ω * M 0 ω`;
+1. **Optional stopping at the first-passage time `hittingTime M c`** (the general stopping-time
+   statement is `optional_stopping_bounded`): `∑_ω p ω * M (hittingTime M c ω) ω ≤ ∑_ω p ω * M 0 ω`;
 2. **Ville's Maximal Inequality:**
    `∑_{ω : ∃ t, c ≤ M t ω} p ω ≤ (∑_ω p ω * M 0 ω) / c`. -/
 theorem ville_maximal_inequality {Ω : Type*} [Fintype Ω] [DecidableEq Ω] {T : ℕ}
@@ -427,6 +429,85 @@ theorem ville_maximal_inequality {Ω : Type*} [Fintype Ω] [DecidableEq Ω] {T :
         Finset.sum_le_univ_sum_of_nonneg (fun ω => mul_nonneg (hp0 ω) (hM0 _ ω))
     _ ≤ ∑ ω : Ω, p ω * M 0 ω := hopt
 
+/-! ### Part 3b: Optional stopping for arbitrary bounded stopping times -/
+
+/-- **Optional stopping (Doob) for an arbitrary stopping time on a finite filtration.**
+Let `(Ω, p)` be a finite measure space (`p ≥ 0`), `Y : Fin (T + 1) → Ω → γ` the observed
+process generating the filtration `ℱ_t = σ(Y_0, …, Y_t)` (an event is `ℱ_t`-measurable iff
+membership depends only on `(Y_0 ω, …, Y_t ω)`), and `M : Fin (T + 1) → Ω → ℝ` a
+supermartingale for it: `∑_{ω ∈ S} p ω M_{t+1} ω ≤ ∑_{ω ∈ S} p ω M_t ω` for every
+`ℱ_t`-measurable `S` and `t < T`. Let `τ : Ω → Fin (T + 1)` be any stopping time, i.e.
+`{τ > t}` is `ℱ_t`-measurable for every `t < T`. Then `E[M_τ] ≤ E[M_0]`.
+No nonnegativity of `M` and no normalisation of `p` is needed; `M` need not be adapted.
+(Doob 1953, Ch. VII; Williams 1991, Thm 10.10 for bounded `τ`.) The proof writes
+`M_τ = M_0 + ∑_{t < T} 1{τ > t} (M_{t+1} - M_t)` and applies the supermartingale
+inequality to each measurable event `{τ > t}`. -/
+theorem optional_stopping_bounded {Ω γ : Type*} [Fintype Ω] {T : ℕ}
+    (p : Ω → ℝ) (Y : Fin (T + 1) → Ω → γ) (M : Fin (T + 1) → Ω → ℝ)
+    (hsuper : ∀ (t : ℕ) (ht : t < T) (S : Finset Ω),
+      (∀ ω₁ ω₂ : Ω, (∀ s : Fin (T + 1), s.val ≤ t → Y s ω₁ = Y s ω₂) → (ω₁ ∈ S ↔ ω₂ ∈ S)) →
+      ∑ ω ∈ S, p ω * M ⟨t + 1, by omega⟩ ω ≤ ∑ ω ∈ S, p ω * M ⟨t, by omega⟩ ω)
+    (τ : Ω → Fin (T + 1))
+    (hτ : ∀ t : ℕ, t < T → ∀ ω₁ ω₂ : Ω,
+      (∀ s : Fin (T + 1), s.val ≤ t → Y s ω₁ = Y s ω₂) →
+      (t < (τ ω₁).val ↔ t < (τ ω₂).val)) :
+    ∑ ω : Ω, p ω * M (τ ω) ω ≤ ∑ ω : Ω, p ω * M 0 ω := by
+  classical
+  let Mn : ℕ → Ω → ℝ := fun n ω => M ⟨min n T, by omega⟩ ω
+  have hMn_lt : ∀ t (ht : t < T) ω, Mn t ω = M ⟨t, by omega⟩ ω := by
+    intro t ht ω
+    simp only [Mn]
+    congr 1
+    exact Fin.ext (Nat.min_eq_left ht.le)
+  have hMn_le : ∀ t (ht : t ≤ T) ω, Mn t ω = M ⟨t, by omega⟩ ω := by
+    intro t ht ω
+    simp only [Mn]
+    congr 1
+    exact Fin.ext (Nat.min_eq_left ht)
+  have htele : ∀ ω, M (τ ω) ω = M 0 ω +
+      ∑ t ∈ Finset.range T, (if t < (τ ω).val then Mn (t + 1) ω - Mn t ω else 0) := by
+    intro ω
+    have hτle : (τ ω).val ≤ T := Nat.le_of_lt_succ (τ ω).isLt
+    have hrange : (Finset.range T).filter (fun t => t < (τ ω).val) = Finset.range (τ ω).val := by
+      ext t
+      simp only [Finset.mem_filter, Finset.mem_range]
+      omega
+    rw [← Finset.sum_filter, hrange, Finset.sum_range_sub (fun t => Mn t ω) (τ ω).val]
+    have h1 : Mn (τ ω).val ω = M (τ ω) ω := by
+      rw [hMn_le _ hτle ω]
+    have h0 : Mn 0 ω = M 0 ω := by
+      rw [hMn_le 0 (Nat.zero_le _) ω]; rfl
+    rw [h1, h0]; ring
+  have hstep : ∀ t ∈ Finset.range T,
+      ∑ ω : Ω, p ω * (if t < (τ ω).val then Mn (t + 1) ω - Mn t ω else 0) ≤ 0 := by
+    intro t ht
+    have htT : t < T := Finset.mem_range.mp ht
+    let S : Finset Ω := Finset.univ.filter (fun ω => t < (τ ω).val)
+    have hmeas : ∀ ω₁ ω₂ : Ω, (∀ s : Fin (T + 1), s.val ≤ t → Y s ω₁ = Y s ω₂) →
+        (ω₁ ∈ S ↔ ω₂ ∈ S) := by
+      intro ω₁ ω₂ h
+      simp only [S, Finset.mem_filter, Finset.mem_univ, true_and]
+      exact hτ t htT ω₁ ω₂ h
+    have h := hsuper t htT S hmeas
+    have e1 : ∑ ω : Ω, p ω * (if t < (τ ω).val then Mn (t + 1) ω - Mn t ω else 0) =
+        ∑ ω ∈ S, p ω * (Mn (t + 1) ω - Mn t ω) := by
+      rw [Finset.sum_filter]
+      exact Finset.sum_congr rfl (fun ω _ => by split_ifs <;> simp)
+    rw [e1]
+    have e2 : ∀ ω, Mn (t + 1) ω = M ⟨t + 1, by omega⟩ ω := fun ω => hMn_le (t + 1) (by omega) ω
+    have e3 : ∀ ω, Mn t ω = M ⟨t, by omega⟩ ω := fun ω => hMn_lt t htT ω
+    simp_rw [mul_sub, Finset.sum_sub_distrib, e2, e3]
+    linarith
+  calc ∑ ω : Ω, p ω * M (τ ω) ω
+      = ∑ ω : Ω, p ω * M 0 ω + ∑ t ∈ Finset.range T, ∑ ω : Ω,
+          p ω * (if t < (τ ω).val then Mn (t + 1) ω - Mn t ω else 0) := by
+        simp_rw [htele, mul_add, Finset.sum_add_distrib, Finset.mul_sum]
+        rw [Finset.sum_comm]
+    _ ≤ ∑ ω : Ω, p ω * M 0 ω + 0 := by
+        gcongr
+        exact Finset.sum_nonpos hstep
+    _ = ∑ ω : Ω, p ω * M 0 ω := add_zero _
+
 /-! ### Part 4: e-Value Merging, GRO Kelly Optimality & Logarithmic Mixture Regret -/
 
 /-- **Theorem 22.4 (`e`-Value Merging, GRO Optimality, and Logarithmic Mixture Regret).**
@@ -534,12 +615,13 @@ theorem evalue_gro_and_mixture_regret {Ω : Type*} [Fintype Ω] {M : ℕ}
 
 /-! ### Part 5: Explicit 2-Step Optional-Stopping p-Value Inflation Counterexample -/
 
-/-- **Theorem 22.5 (Sequential Peeking Type-I Error Inflation of Fixed-Horizon `p`-Values).**
+/-- **Theorem 22.5 (Peeking at two independent stages).**
 Consider two independent stages (modelled on `Bool × Bool` with product distribution
 `P(b₁, b₂) = p(b₁) * p(b₂)` where `p(true) = α`, `p(false) = 1 - α`, `α ∈ (0, 1)`).
 Each individual stage rejects with exact probability `α`, yet optional stopping upon seeing
 rejection at either stage 1 or stage 2 inflates the Type-I error to `2 α - α^2 > α` strictly
-(contrast with Ville's inequality in Theorem 22.3, which holds uniformly across all stages). -/
+(a statement about independent stages only; contrast with Ville's inequality in Theorem 22.3,
+which controls a test supermartingale at all times simultaneously). -/
 theorem peeking_pvalue_inflation {α : ℝ} (hα0 : 0 < α) (hα1 : α < 1) :
     let pStage : Bool → ℝ := fun b => if b then α else 1 - α
     let P2 : Bool × Bool → ℝ := fun x => pStage x.1 * pStage x.2

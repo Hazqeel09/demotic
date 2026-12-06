@@ -1,12 +1,15 @@
+import Mathlib.Analysis.Matrix.Order
 import Mathlib.Analysis.Matrix.PosDef
 import Mathlib.Algebra.Order.Star.Real
 import Mathlib.LinearAlgebra.Matrix.SchurComplement
 import Mathlib.Analysis.SpecialFunctions.Log.Deriv
 import Mathlib.Analysis.SpecialFunctions.Pow.Real
 import Mathlib.Analysis.Calculus.LocalExtr.Basic
+import Mathlib.Topology.Instances.Matrix
+import Mathlib.Topology.Order.Compact
 
 /-!
-# Information-Geometric Active Experimental Design, Kiefer–Wolfowitz Duality, and Batch Correlation Loss
+# Optimal Experimental Design: Rank-one Updates, Kiefer–Wolfowitz Equivalence, Submodular Greedy Bound
 
 Machine-checked Lean 4 / Mathlib formalization of optimal experimental design and Gaussian-process /
 Bayesian linear active learning in `ℝ^d`:
@@ -16,8 +19,9 @@ Bayesian linear active learning in `ℝ^d`:
    reduction `uᵀ A⁻¹ u - uᵀ (A + v vᵀ)⁻¹ u = (uᵀ A⁻¹ v)² / (1 + vᵀ A⁻¹ v) ≥ 0`.
 2. `matrix_det_lemma`: exact rank-1 matrix determinant lemma `det(A + u vᵀ) = det(A)(1 + vᵀ A⁻¹ u)`
    and exact Gaussian mutual-information gain `ΔI(v | A) = (1/2) ln(1 + vᵀ A⁻¹ v)`.
-3. `mi_monotone_submodular`: exact monotonicity and diminishing-returns submodularity of Gaussian
-   mutual information under rank-1 precision updates, with exact vanishing iff `v ⊥_{A⁻¹} w`.
+3. `mi_monotone_submodular`: one-step comparison of the gains of `v` before/after adding `w` (Gaussian
+   MI marginal gain is nonnegative and does not increase; equality iff `v ⊥_{A⁻¹} w`). The set-function
+   statement is `gaussian_mi_set_function_monotone_submodular` (Part 6).
 4. `two_candidate_corr_loss`: exact 2-candidate batch mutual-information formula
    `det(A + v₁ v₁ᵀ + v₂ v₂ᵀ) / det(A) = (1 + s₁)(1 + s₂) - ρ² s₁ s₂` and exact correlation loss.
 5. `batch_mi_subadditive`: Hadamard / subadditivity batch information ceiling
@@ -29,9 +33,13 @@ Bayesian linear active learning in `ℝ^d`:
 7. `kiefer_wolfowitz_equiv`: complete **Kiefer–Wolfowitz Equivalence Theorem** (1960) on finite
    design spaces: universal minimax variance lower bound `max_x φ(x)ᵀ M(w)⁻¹ φ(x) ≥ d`, exact
    directional derivative `(d/dt) ln det((1 - t) M + t φ(x) φ(x)ᵀ)|₀ = φ(x)ᵀ M⁻¹ φ(x) - d`, and
-   exact equivalence **D-optimality ↔ G-optimality** (`max_x φ(x)ᵀ M(w*)⁻¹ φ(x) = d`).
-8. `a_opt_d_opt_trace_chain`: exact information-geometric A-opt / D-opt / trace chain
-   `(1/d) tr(Λ⁻¹) ≥ (det Λ)^(-1/d) ≥ ((1/d) tr(Λ))⁻¹` for every `Λ ≻ 0`.
+   equivalence **D-optimality ↔ G-optimality** (`max_x φ(x)ᵀ M(w*)⁻¹ φ(x) = d`); `exists_d_optimal_design`
+   proves existence of a D-optimal design (compactness of the simplex) when some design has `M ≻ 0`.
+8. `a_opt_d_opt_trace_chain`: the AM-GM-type A-opt / D-opt / trace chain
+   `(1/d) tr(Λ⁻¹) ≥ (det Λ)^(-1/d) ≥ ((1/d) tr(Λ))⁻¹` for every `Λ ≻ 0` (no equality case stated).
+9. `greedy_submodular_ratio` (Nemhauser–Wolsey–Fisher greedy bound for abstract monotone submodular
+   `f`), `gaussian_mi_set_function_monotone_submodular` (`S ↦ ½ ln det(A + ∑_S v vᵀ)/det A` is
+   normalized monotone submodular on finite sets) and `greedy_gaussian_mi_ratio` (their combination).
 -/
 
 open scoped BigOperators Matrix
@@ -339,7 +347,7 @@ theorem matrix_det_lemma {n : Type*} [Fintype n] [DecidableEq n] :
     rw [hdet, mul_div_cancel_left₀ _ (ne_of_gt hA.det_pos)]
   exact ⟨hdet, hmi⟩
 
-/-- **Theorem 3 (Monotonicity & diminishing-returns submodularity of Gaussian mutual information)**:
+/-- **Theorem 3 (One-step monotonicity & diminishing returns of Gaussian MI under rank-1 updates)**:
 For any positive definite `A ≻ 0` and any two designs `v, w ∈ ℝ^n`:
 1. `0 ≤ mutualInfoGain A (A + v vᵀ)` (monotonicity),
 2. `mutualInfoGain (A + w wᵀ) (A + w wᵀ + v vᵀ) ≤ mutualInfoGain A (A + v vᵀ)` (submodularity),
@@ -576,7 +584,7 @@ theorem equicorrelated_batch_mi {k : ℕ} (hk : 0 < k) {s : ℝ} (hs : 0 < s) :
 
 /-! ### Part 3: Kiefer–Wolfowitz Equivalence Theorem (D-Optimality ↔ G-Optimality) -/
 
-/-- **Theorem 7 (Kiefer–Wolfowitz Equivalence Theorem on finite design spaces)**:
+/-- **Theorem 7 (Kiefer–Wolfowitz Equivalence Theorem on finite design spaces; Kiefer–Wolfowitz 1960)**:
 For any finite design space `α`, feature map `φ : α → n → ℝ`, and design weighting `w : α → ℝ`
 (`w x ≥ 0`, `∑ w x = 1`) with positive definite information matrix `M = infoMatrix φ w ≻ 0`:
 1. **(Universal trace identity & G-optimality floor):**
@@ -768,12 +776,11 @@ theorem kiefer_wolfowitz_equiv {α n : Type*} [Fintype α] [Nonempty α] [Fintyp
       (Real.log_nonpos_iff (le_of_lt (div_pos hM'.det_pos hM.det_pos))).mp hlog_le0
     exact (div_le_one hM.det_pos).mp hdiv_le1
 
-/-! ### Part 4: Information-Geometric A-Optimality vs. D-Optimality Trade-Off -/
+/-! ### Part 4: A-Optimality, D-Optimality and Trace Chain -/
 
-/-- **Theorem 8 (Exact A-opt / D-opt / total-Fisher-trace chain)**:
+/-- **Theorem 8 (A-opt / D-opt / trace chain, AM-GM on eigenvalues)**:
 For every positive definite posterior precision matrix `Λ ≻ 0` on `ℝ^d` (`d = card n ≥ 1`):
-`((1/d) tr(Λ))⁻¹ ≤ (det Λ)^(-(1/d)) ≤ (1/d) tr(Λ⁻¹)`,
-with equality in the upper bound iff `Λ` is isotropic (all eigenvalues equal). -/
+`((1/d) tr(Λ))⁻¹ ≤ (det Λ)^(-(1/d)) ≤ (1/d) tr(Λ⁻¹)`. Equality cases are not stated. -/
 theorem a_opt_d_opt_trace_chain {n : Type*} [Fintype n] [Nonempty n] [DecidableEq n]
     {Λ : Matrix n n ℝ} (hΛ : Λ.PosDef) :
     let d : ℝ := (Fintype.card n : ℝ)
@@ -846,13 +853,13 @@ theorem a_opt_d_opt_trace_chain {n : Type*} [Fintype n] [Nonempty n] [DecidableE
 
 /-! ### Part 5: Nemhauser–Wolsey–Fisher Greedy Submodular Optimality Guarantee -/
 
-/-- **Theorem 9 (Exact finite-`k` and universal `1 - 1/e` greedy submodular optimality)**:
+/-- **Theorem 9 (Finite-`k` and universal `1 - 1/e` greedy submodular guarantee)**:
 For any monotone submodular set function `f : Finset α → ℝ` with `f ∅ = 0` (such as Gaussian
-mutual information by `mi_monotone_submodular`), any ground set `U`, any target subset `O ⊆ U`
+mutual information, see `gaussian_mi_set_function_monotone_submodular`), any ground set `U`, any target subset `O ⊆ U`
 of cardinality `k ≥ 1`, and any greedy sequence `S : ℕ → Finset α` with `S 0 = ∅` and
 `S (t + 1) = insert (x t) (S t)` where `x t` attains the maximum marginal gain over `U`:
 1. One-step contraction: `f O - f (S (t + 1)) ≤ (1 - 1 / k) * (f O - f (S t))`,
-2. Exact `m`-step ratio: `f (S m) ≥ (1 - (1 - 1 / k)^m) * f O`,
+2. `m`-step ratio: `f (S m) ≥ (1 - (1 - 1 / k)^m) * f O`,
 3. Universal `k`-step constant: `f (S k) ≥ (1 - Real.exp (-1)) * f O`. -/
 theorem greedy_submodular_ratio {α : Type*} [DecidableEq α]
     (f : Finset α → ℝ) (hf0 : f ∅ = 0)
@@ -928,5 +935,198 @@ theorem greedy_submodular_ratio {α : Type*} [DecidableEq α]
       mul_le_mul_of_nonneg_right (by linarith) hfO_nn
     exact le_trans h4 (hm_bound O.card)
   exact ⟨hstep, hm_bound, hexp_bound⟩
+
+
+/-! ### Part 6: Gaussian mutual information as a monotone submodular set function -/
+
+/-- Precision matrix after observing the designs `v i`, `i ∈ S`: `A + ∑_{i ∈ S} v_i v_iᵀ`. -/
+def precisionOf {ι n : Type*} [Fintype n] (A : Matrix n n ℝ) (v : ι → n → ℝ)
+    (S : Finset ι) : Matrix n n ℝ :=
+  A + ∑ i ∈ S, rankOne (v i)
+
+/-- Gaussian mutual-information gain `½ ln (det(A + ∑_{i∈S} v_i v_iᵀ) / det A)` as a set
+function of the index set `S`. -/
+noncomputable def gaussianMI {ι n : Type*} [Fintype n] [DecidableEq n]
+    (A : Matrix n n ℝ) (v : ι → n → ℝ) (S : Finset ι) : ℝ :=
+  mutualInfoGain A (precisionOf A v S)
+
+lemma precisionOf_empty {ι n : Type*} [Fintype n] (A : Matrix n n ℝ) (v : ι → n → ℝ) :
+    precisionOf A v ∅ = A := by
+  simp [precisionOf]
+
+lemma precisionOf_insert {ι n : Type*} [Fintype n] [DecidableEq ι] (A : Matrix n n ℝ)
+    (v : ι → n → ℝ) {S : Finset ι} {x : ι} (hx : x ∉ S) :
+    precisionOf A v (insert x S) = precisionOf A v S + rankOne (v x) := by
+  simp only [precisionOf, Finset.sum_insert hx]
+  abel
+
+lemma precisionOf_posDef {ι n : Type*} [Fintype n] [DecidableEq ι] {A : Matrix n n ℝ}
+    (hA : A.PosDef) (v : ι → n → ℝ) (S : Finset ι) : (precisionOf A v S).PosDef := by
+  induction S using Finset.induction_on with
+  | empty => rw [precisionOf_empty]; exact hA
+  | insert a S ha ih =>
+    rw [precisionOf_insert A v ha]
+    exact posDef_add_rankOne ih (v a)
+
+/-- Marginal gain of a new design `x ∉ S`: `½ ln (1 + v_xᵀ (A + ∑_S v v ᵀ)⁻¹ v_x)`. -/
+lemma gaussianMI_insert {ι n : Type*} [Fintype n] [DecidableEq n] [DecidableEq ι]
+    {A : Matrix n n ℝ} (hA : A.PosDef) (v : ι → n → ℝ) {S : Finset ι} {x : ι} (hx : x ∉ S) :
+    gaussianMI A v (insert x S)
+      = gaussianMI A v S
+        + (1 / 2 : ℝ) * Real.log (1 + quadForm (precisionOf A v S)⁻¹ (v x) (v x)) := by
+  have hP := precisionOf_posDef hA v S
+  have hdet := (matrix_det_lemma.2 hP (v x)).1
+  have hq : 0 ≤ quadForm (precisionOf A v S)⁻¹ (v x) (v x) :=
+    posDef_quadForm_nonneg (Matrix.posDef_inv_iff.mpr hP) _
+  have hdA : 0 < A.det := hA.det_pos
+  have hdP : 0 < (precisionOf A v S).det := hP.det_pos
+  unfold gaussianMI mutualInfoGain
+  rw [precisionOf_insert A v hx, hdet]
+  have hsplit : (precisionOf A v S).det * (1 + quadForm (precisionOf A v S)⁻¹ (v x) (v x))
+      / A.det = (precisionOf A v S).det / A.det
+        * (1 + quadForm (precisionOf A v S)⁻¹ (v x) (v x)) := by ring
+  rw [hsplit, Real.log_mul (ne_of_gt (div_pos hdP hdA)) (ne_of_gt (by linarith))]
+  ring
+
+/-- Adding designs only lowers the quadratic form of the inverse precision. -/
+lemma quadForm_inv_precisionOf_anti {ι n : Type*} [Fintype n] [DecidableEq n] [DecidableEq ι]
+    {A : Matrix n n ℝ} (hA : A.PosDef) (v : ι → n → ℝ) (S : Finset ι) (u : n → ℝ) :
+    ∀ D : Finset ι, Disjoint S D →
+      quadForm (precisionOf A v (S ∪ D))⁻¹ u u ≤ quadForm (precisionOf A v S)⁻¹ u u := by
+  intro D
+  induction D using Finset.induction_on with
+  | empty => intro _; simp
+  | insert a D ha ih =>
+    intro hdisj
+    have hdisj' : Disjoint S D := Finset.disjoint_of_subset_right (Finset.subset_insert _ _) hdisj
+    have haS : a ∉ S := fun h => Finset.disjoint_left.mp hdisj h (Finset.mem_insert_self a D)
+    have haSD : a ∉ S ∪ D := by simp [haS, ha]
+    rw [Finset.union_insert, precisionOf_insert A v haSD]
+    have hP := precisionOf_posDef hA v (S ∪ D)
+    have := (sherman_morrison_update hP (v a) u).2.2
+    linarith [ih hdisj']
+
+lemma gaussianMI_mono_union {ι n : Type*} [Fintype n] [DecidableEq n] [DecidableEq ι]
+    {A : Matrix n n ℝ} (hA : A.PosDef) (v : ι → n → ℝ) (S : Finset ι) :
+    ∀ D : Finset ι, Disjoint S D → gaussianMI A v S ≤ gaussianMI A v (S ∪ D) := by
+  intro D
+  induction D using Finset.induction_on with
+  | empty => intro _; simp
+  | insert a D ha ih =>
+    intro hdisj
+    have hdisj' : Disjoint S D := Finset.disjoint_of_subset_right (Finset.subset_insert _ _) hdisj
+    have haS : a ∉ S := fun h => Finset.disjoint_left.mp hdisj h (Finset.mem_insert_self a D)
+    have haSD : a ∉ S ∪ D := by simp [haS, ha]
+    rw [Finset.union_insert, gaussianMI_insert hA v haSD]
+    have hq : 0 ≤ quadForm (precisionOf A v (S ∪ D))⁻¹ (v a) (v a) :=
+      posDef_quadForm_nonneg (Matrix.posDef_inv_iff.mpr (precisionOf_posDef hA v _)) _
+    have hlog : 0 ≤ Real.log (1 + quadForm (precisionOf A v (S ∪ D))⁻¹ (v a) (v a)) :=
+      Real.log_nonneg (by linarith)
+    linarith [ih hdisj']
+
+/-- **Theorem 3' (Gaussian mutual information is a normalized monotone submodular set
+function)**: For `A ≻ 0` and a finite family of designs `v : ι → ℝⁿ`, the set function
+`S ↦ gaussianMI A v S = ½ ln (det(A + ∑_{i∈S} v_i v_iᵀ) / det A)` on finite subsets of `ι`
+satisfies `f ∅ = 0`, monotonicity `S ⊆ T → f S ≤ f T`, and diminishing returns
+`S ⊆ T → f (insert x T) - f T ≤ f (insert x S) - f S` for every `x`. This is exactly the
+hypothesis shape of `greedy_submodular_ratio`. (Known for Gaussian processes: Srinivas et al. 2012,
+§2 and §5.1, citing Krause–Guestrin 2005; greedy step: Nemhauser et al. 1978.) -/
+theorem gaussian_mi_set_function_monotone_submodular {ι n : Type*} [Fintype n] [DecidableEq n]
+    [DecidableEq ι] {A : Matrix n n ℝ} (hA : A.PosDef) (v : ι → n → ℝ) :
+    gaussianMI A v ∅ = 0
+      ∧ (∀ S T : Finset ι, S ⊆ T → gaussianMI A v S ≤ gaussianMI A v T)
+      ∧ (∀ S T : Finset ι, S ⊆ T → ∀ x : ι,
+          gaussianMI A v (insert x T) - gaussianMI A v T
+            ≤ gaussianMI A v (insert x S) - gaussianMI A v S) := by
+  have h0 : gaussianMI A v ∅ = 0 := by
+    unfold gaussianMI mutualInfoGain
+    rw [precisionOf_empty, div_self (ne_of_gt hA.det_pos), Real.log_one, mul_zero]
+  have hmono : ∀ S T : Finset ι, S ⊆ T → gaussianMI A v S ≤ gaussianMI A v T := by
+    intro S T hST
+    have := gaussianMI_mono_union hA v S (T \ S) Finset.disjoint_sdiff
+    rwa [Finset.union_sdiff_of_subset hST] at this
+  refine ⟨h0, hmono, fun S T hST x => ?_⟩
+  by_cases hxT : x ∈ T
+  · rw [Finset.insert_eq_of_mem hxT, sub_self]
+    linarith [hmono S (insert x S) (Finset.subset_insert _ _)]
+  · have hxS : x ∉ S := fun h => hxT (hST h)
+    rw [gaussianMI_insert hA v hxT, gaussianMI_insert hA v hxS]
+    have hanti := quadForm_inv_precisionOf_anti hA v S (v x) (T \ S) Finset.disjoint_sdiff
+    rw [Finset.union_sdiff_of_subset hST] at hanti
+    have hq : 0 ≤ quadForm (precisionOf A v T)⁻¹ (v x) (v x) :=
+      posDef_quadForm_nonneg (Matrix.posDef_inv_iff.mpr (precisionOf_posDef hA v T)) _
+    have hlog := Real.log_le_log (by linarith) (by linarith : 1 + quadForm (precisionOf A v T)⁻¹ (v x) (v x)
+      ≤ 1 + quadForm (precisionOf A v S)⁻¹ (v x) (v x))
+    linarith
+
+/-- **Corollary (greedy guarantee for Gaussian mutual information)**: the finite-`k` and
+`1 - 1/e` greedy guarantees of `greedy_submodular_ratio` hold for `f = gaussianMI A v`, i.e.
+for greedy selection of designs maximising the mutual-information gain over a candidate set. -/
+theorem greedy_gaussian_mi_ratio {ι n : Type*} [Fintype n] [DecidableEq n] [DecidableEq ι]
+    {A : Matrix n n ℝ} (hA : A.PosDef) (v : ι → n → ℝ)
+    (U O : Finset ι) (hOU : O ⊆ U) (hk : 0 < O.card)
+    (S : ℕ → Finset ι) (hS0 : S 0 = ∅)
+    (hgreedy : ∀ t : ℕ, ∀ x ∈ U,
+      gaussianMI A v (insert x (S t)) - gaussianMI A v (S t)
+        ≤ gaussianMI A v (S (t + 1)) - gaussianMI A v (S t)) :
+    let k : ℝ := (O.card : ℝ)
+    (∀ t : ℕ, gaussianMI A v O - gaussianMI A v (S (t + 1))
+        ≤ (1 - 1 / k) * (gaussianMI A v O - gaussianMI A v (S t)))
+      ∧ (∀ m : ℕ, (1 - (1 - 1 / k) ^ m) * gaussianMI A v O ≤ gaussianMI A v (S m))
+      ∧ ((1 - Real.exp (-1)) * gaussianMI A v O ≤ gaussianMI A v (S O.card)) := by
+  obtain ⟨h0, hmono, hsub⟩ := gaussian_mi_set_function_monotone_submodular hA v
+  exact greedy_submodular_ratio (gaussianMI A v) h0 hmono
+    (fun S T hST x => hsub S T hST x) U O hOU hk S hS0 hgreedy
+
+/-! ### Part 7: Existence of a D-optimal design -/
+
+/-- The design information matrix is positive semidefinite for nonnegative weights. -/
+lemma infoMatrix_posSemidef {α n : Type*} [Fintype α] [Fintype n] (φ : α → n → ℝ)
+    {w : α → ℝ} (hw : ∀ x, 0 ≤ w x) : (infoMatrix φ w).PosSemidef := by
+  unfold infoMatrix
+  exact Matrix.posSemidef_sum _ fun x _ => (rankOne_posSemidef (φ x)).smul (hw x)
+
+lemma infoMatrix_continuous {α n : Type*} [Fintype α] [Fintype n] (φ : α → n → ℝ) :
+    Continuous (fun w : α → ℝ => infoMatrix φ w) := by
+  unfold infoMatrix
+  exact continuous_finsetSum _ fun x _ => (continuous_apply x).smul continuous_const
+
+/-- **Theorem 7' (Existence of a D-optimal design)**: Let `φ : α → ℝⁿ` on a finite nonempty
+design space. If some design on the simplex has positive definite information matrix, then there
+is a design `w*` on the simplex with `M(w*) ≻ 0` that maximises `det M(w)` over **all** designs
+`w` on the simplex. Together with `kiefer_wolfowitz_equiv` this gives a D-optimal design whose
+maximal prediction variance equals `d`. -/
+theorem exists_d_optimal_design {α n : Type*} [Fintype α] [Nonempty α] [Fintype n]
+    [DecidableEq n] (φ : α → n → ℝ)
+    (hspan : ∃ w₀ : α → ℝ, (∀ x, 0 ≤ w₀ x) ∧ ∑ x, w₀ x = 1 ∧ (infoMatrix φ w₀).PosDef) :
+    ∃ w : α → ℝ, (∀ x, 0 ≤ w x) ∧ ∑ x, w x = 1 ∧ (infoMatrix φ w).PosDef
+      ∧ ∀ w' : α → ℝ, (∀ y, 0 ≤ w' y) → ∑ y, w' y = 1 →
+          (infoMatrix φ w').det ≤ (infoMatrix φ w).det := by
+  obtain ⟨w₀, hw₀0, hw₀1, hw₀pd⟩ := hspan
+  let K : Set (α → ℝ) := {w | (∀ x, 0 ≤ w x) ∧ ∑ x, w x = 1}
+  have hclosed : IsClosed K := by
+    have hK : K = (⋂ x, {f : α → ℝ | 0 ≤ f x}) ∩ {f | ∑ x, f x = 1} := by
+      ext f; simp [K]
+    rw [hK]
+    exact (isClosed_iInter fun i => isClosed_le continuous_const (continuous_apply i)).inter
+      (isClosed_eq (continuous_finsetSum _ fun i _ => continuous_apply i) continuous_const)
+  have hsub : K ⊆ Set.pi Set.univ (fun _ => Set.Icc (0 : ℝ) 1) := by
+    intro w hw i _
+    refine ⟨hw.1 i, ?_⟩
+    calc w i ≤ ∑ x, w x := Finset.single_le_sum (fun x _ => hw.1 x) (Finset.mem_univ i)
+      _ = 1 := hw.2
+  have hcompact : IsCompact K :=
+    IsCompact.of_isClosed_subset (isCompact_univ_pi fun _ => isCompact_Icc) hclosed hsub
+  have hne : K.Nonempty := ⟨w₀, hw₀0, hw₀1⟩
+  have hcont : Continuous (fun w : α → ℝ => (infoMatrix φ w).det) :=
+    ((infoMatrix_continuous φ).matrix_det)
+  obtain ⟨w, hwK, hwmax⟩ := hcompact.exists_isMaxOn hne hcont.continuousOn
+  have hdet_ge : (infoMatrix φ w₀).det ≤ (infoMatrix φ w).det :=
+    isMaxOn_iff.mp hwmax w₀ ⟨hw₀0, hw₀1⟩
+  have hdet_pos : 0 < (infoMatrix φ w).det := lt_of_lt_of_le hw₀pd.det_pos hdet_ge
+  have hpsd : (infoMatrix φ w).PosSemidef := infoMatrix_posSemidef φ hwK.1
+  refine ⟨w, hwK.1, hwK.2, hpsd.posDef_iff_det_ne_zero.mpr (ne_of_gt hdet_pos), ?_⟩
+  intro w' hw'0 hw'1
+  exact isMaxOn_iff.mp hwmax w' ⟨hw'0, hw'1⟩
 
 end Solved.Stats.Design

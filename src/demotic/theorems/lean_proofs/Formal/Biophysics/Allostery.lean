@@ -4,27 +4,23 @@ import Mathlib.Analysis.Convex.Deriv
 import Mathlib.Analysis.Convex.Jensen
 
 /-!
-# Quantitative Barriers in Allosteric Cooperativity and Multi-Domain Coupling
+# Allosteric cooperativity and multi-domain coupling: formal statements
 
-Exact analytic theorems governing concerted (MWC), sequential (KNF), and ensemble
-(EAM) allosteric mechanisms:
+Lean 4 / Mathlib statements for concerted (MWC), sequential (KNF) and ensemble (EAM) allosteric
+models. Attribution and novelty are discussed in `results/allosteric-coupling-barriers/PROOF.md`.
 
-1. `mwc_hill_ceiling_and_rigidity`: Exact Law-of-Total-Variance decomposition of the
-   `n`-site Monod–Wyman–Changeux (MWC) Hill slope, strict positive-cooperativity rigidity
-   (`1 ≤ n_H(x) < n`), exact two-defect algebraic remainder, and the universal sharp
-   ceiling `n_H(x) ≤ 1 + (n - 1) * ((1 - √c) / (1 + √c))^2` uniquely attained at
-   `x = c^(-1/2)` and `L = c^(-n/2)`.
-2. `knf_mwc_cooperativity_sep`: Exact 2-site Koshland–Némethy–Filmer (KNF) Hill slope
-   and global extremum `2√ω / (1 + √ω)`, proving that negative cooperativity (`n_H < 1`)
-   is strictly realized by KNF (`ω < 1`) and universally impossible for MWC of any size.
-3. `eam_coupling_shift_ceiling`: Exact 4-state Ensemble Allosteric Model (EAM) population
-   shift factorization and sharp thermodynamic ceiling `|ΔP_B| ≤ tanh(|ln γ| / 4)`,
-   uniquely attained at symmetric intrinsic poising `K_B = γ^(-1/2)`.
-4. `cascade_attenuation_bound`: Exact `m`-link serial allosteric domain-chain signal
-   attenuation ceiling `|ΔP_out| ≤ ∏_j tanh(|J_j| / 4)` with exact sharp attainment.
-5. `cascade_uniform_budget_opt`: Strict concavity of `u ↦ ln(tanh u)` on `(0, ∞)`,
-   proving that uniform inter-domain coupling allocation maximizes long-range allosteric
-   signal transmission under a fixed total coupling free-energy budget.
+1. `mwc_hill_ceiling_and_rigidity`: for the `n`-site MWC model, a variance decomposition of the
+   Hill slope, `1 ≤ n_H < n`, the ceiling `n_H ≤ 1 + (n-1)((1-√c)/(1+√c))²` and its equality case
+   `x = c^(-1/2)`, `L = c^(-n/2)`.
+2. `knf_mwc_cooperativity_sep`: the two-site KNF Hill slope, its extremum `2√ω/(1+√ω)`, and
+   `n_H < 1` for `ω < 1` (impossible in MWC).
+3. `eam_coupling_shift_ceiling`: 4-state EAM factorization and `|ΔP_B| ≤ tanh(|ln γ|/4)` with
+   equality iff `K_B = γ^(-1/2)` (for `γ ≠ 1`).
+4. `cascade_shift_markov`, `cascade_attenuation_bound`: the end-to-end shift of a serial binary
+   Markov chain equals the product of link shifts (derived by induction, `chainProb_diff`); the
+   product is bounded by `∏ tanh(|J_j|/4)` with equality at `K_j = exp(-J_j/2)`.
+5. `cascade_uniform_budget_opt`, `cascade_uniform_budget_unique`: `∏ tanh u_j ≤ tanh(ū)^m` and
+   equality iff all `u_j` are equal (strict concavity of `ln tanh` on `(0,∞)`).
 -/
 
 namespace Formal.Biophysics.Allostery
@@ -653,7 +649,7 @@ lemma linkShift_bound_and_rigidity {K γ : ℝ} (hK : 0 < K) (hγ : 0 < γ) :
 For any 4-state EAM with `K_A, K_B, γ > 0` and effector activity `α ≥ 0`:
 1. Exact factorization: `P_B(α) - P_B(0) = (P_A(α) - P_A(0)) * linkShift K_B γ`;
 2. Sharp thermodynamic ceiling: `|P_B(α) - P_B(0)| ≤ |linkShift K_B γ| ≤ tanh(|ln γ| / 4)`
-   (note the exact factor `1/4`, not `1/2`, per coupling free energy `ΔG_int = -RT ln γ`);
+   (with `γ = exp(-ΔG_int/RT)`, i.e. `tanh(|ΔG_int|/(4RT))`);
 3. Unique attainment of the saturating link ceiling `|linkShift K_B γ| = tanh(|ln γ| / 4)`
    for `γ ≠ 1` iff domain `B` is symmetrically poised at `K_B = γ^(-1/2)`. -/
 theorem eam_coupling_shift_ceiling {KA KB γ α : ℝ}
@@ -699,10 +695,11 @@ theorem eam_coupling_shift_ceiling {KA KB γ α : ℝ}
 
 /-! ### Part 4: Multi-Domain Allosteric Cascade Attenuation & Optimal Budget Allocation -/
 
-/-- End-to-end conditional probability shift across an `m`-link serial binary Markov allosteric
-chain with effective renormalized domain equilibria `K_j > 0` and inter-domain coupling
-factors `γ_j = exp(J_j) > 0`: by the exact Markov telescoping product,
-`P(s_m = 1 | s_0 = 1) - P(s_m = 1 | s_0 = 0) = ∏_j linkShift (K j) (γ j)`. -/
+/-- Product of the link shifts of an `m`-link serial chain with link equilibria `K_j > 0` and
+coupling factors `γ_j = exp(J_j) > 0`. `cascade_shift_markov` shows that this product equals the
+end-to-end difference `P(s_m = 1 | s_0 = 1) - P(s_m = 1 | s_0 = 0)` in the serial binary Markov
+chain whose link `j` has `P(s_j = 1 | s_{j-1} = 1) = K_jγ_j/(1+K_jγ_j)` and
+`P(s_j = 1 | s_{j-1} = 0) = K_j/(1+K_j)` (modelling assumption: chain/Markov structure). -/
 noncomputable def cascadeShift {m : ℕ} (K γ : Fin m → ℝ) : ℝ :=
   ∏ j : Fin m, linkShift (K j) (γ j)
 
@@ -722,7 +719,37 @@ lemma prod_le_prod_nonneg {ι : Type*} [DecidableEq ι] (s : Finset ι) {f g : �
           (fun i hi => hfg i (Finset.mem_insert_of_mem hi)))
       hps hga
 
-/-- **Theorem 16.4 (Multi-Domain Allosteric Cascade Attenuation & Exact Poising Sharpness).**
+/-- Probability that the final state is `1`, for a serial binary Markov chain given as a list of
+links `(a0, a1)`, where `a_s` is the probability that the next state is `1` given the current
+state `s`; `start` is the initial state. -/
+def chainProb : List (ℝ × ℝ) → Bool → ℝ
+  | [], s => if s then 1 else 0
+  | (a0, a1) :: l, s =>
+    (if s then a1 else a0) * chainProb l true + (1 - (if s then a1 else a0)) * chainProb l false
+
+/-- Markov composition of two-state kernels multiplies the slopes `a1 - a0`:
+`P(end = 1 | start = 1) - P(end = 1 | start = 0) = ∏ (a1 - a0)`. -/
+theorem chainProb_diff (l : List (ℝ × ℝ)) :
+    chainProb l true - chainProb l false = (l.map fun a => a.2 - a.1).prod := by
+  induction l with
+  | nil => simp [chainProb]
+  | cons a l ih =>
+    obtain ⟨a0, a1⟩ := a
+    simp only [chainProb, ite_true, Bool.false_eq_true, ite_false, List.map_cons, List.prod_cons]
+    rw [← ih]; ring
+
+/-- The link `(K/(1+K), Kγ/(1+Kγ))` has slope `linkShift K γ`, so the serial chain built from
+links `j = 0..m-1` has end-to-end shift `cascadeShift K γ` (for `0 < K_j`, `0 < γ_j` the
+probabilities are valid). -/
+theorem cascade_shift_markov {m : ℕ} (K γ : Fin m → ℝ) :
+    chainProb (List.ofFn fun j => (K j / (1 + K j), K j * γ j / (1 + K j * γ j))) true
+      - chainProb (List.ofFn fun j => (K j / (1 + K j), K j * γ j / (1 + K j * γ j))) false
+      = cascadeShift K γ := by
+  rw [chainProb_diff, List.map_ofFn, List.prod_ofFn]
+  unfold cascadeShift linkShift
+  rfl
+
+/-- **Theorem 16.4 (Cascade ceiling and its attainment at the poised equilibria).**
 For any `m`-link serial allosteric chain with positive renormalized equilibria `K_j > 0`
 and coupling energies `J_j ∈ ℝ` (`γ_j = exp(J_j)`):
 1. Universal cascade ceiling: `|cascadeShift K (fun j => exp (J j))| ≤ ∏_j tanh(|J_j| / 4)`;
@@ -761,8 +788,8 @@ lemma tanh_pos_of_pos' {u : ℝ} (hu : 0 < u) : 0 < Real.tanh u := by
   rw [Real.tanh_eq_sinh_div_cosh]
   exact div_pos (Real.sinh_pos_iff.mpr hu) (Real.cosh_pos u)
 
-lemma concaveOn_log_tanh :
-    ConcaveOn ℝ (Set.Ioi (0 : ℝ)) (fun u => Real.log (Real.tanh u)) := by
+lemma strictConcaveOn_log_tanh :
+    StrictConcaveOn ℝ (Set.Ioi (0 : ℝ)) (fun u => Real.log (Real.tanh u)) := by
   have hstrict : StrictConcaveOn ℝ (Set.Ioi (0 : ℝ)) (fun u => Real.log (Real.tanh u)) := by
     refine StrictAntiOn.strictConcaveOn_of_deriv (convex_Ioi 0) ?_ ?_
     · intro u hu
@@ -810,14 +837,17 @@ lemma concaveOn_log_tanh :
             < Real.sinh y * Real.cosh x := mul_lt_mul_of_pos_right hs_lt hcx
           _ ≤ Real.sinh y * Real.cosh y := mul_le_mul_of_nonneg_left hc_le (le_of_lt hsy)
       exact one_div_lt_one_div_of_lt (mul_pos hsx hcx) hprod_lt
-  exact hstrict.concaveOn
+  exact hstrict
+
+lemma concaveOn_log_tanh :
+    ConcaveOn ℝ (Set.Ioi (0 : ℝ)) (fun u => Real.log (Real.tanh u)) :=
+  strictConcaveOn_log_tanh.concaveOn
 
 /-- **Theorem 16.5 (Uniform Inter-Domain Coupling Budget Optimality).**
 For any `m ≥ 1` serial allosteric interfaces with positive coupling strengths `u_j = |J_j|/4 > 0`
 and average coupling `u_bar = (1/m) ∑_j u_j`, the product of single-link ceilings obeys
 `∏_{j=1}^m tanh(u_j) ≤ (tanh(u_bar))^m`.
-Thus distributing a fixed total inter-domain coupling free-energy budget uniformly across all
-interfaces uniquely maximizes the achievable end-to-end allosteric signal transmission. -/
+(Uniqueness of the equality case is `cascade_uniform_budget_unique`.) -/
 theorem cascade_uniform_budget_opt {m : ℕ} (hm : 0 < m) (u : Fin m → ℝ) (hu : ∀ j, 0 < u j) :
     ∏ j : Fin m, Real.tanh (u j) ≤
       (Real.tanh ((∑ j : Fin m, u j) / (m : ℝ))) ^ m := by
@@ -855,5 +885,51 @@ theorem cascade_uniform_budget_opt {m : ℕ} (hm : 0 < m) (u : Fin m → ℝ) (h
       (Real.tanh ((∑ j : Fin m, u j) / (m : ℝ))) ^ m := by
     rw [Real.exp_nat_mul, Real.exp_log ht_avg_pos]
   linarith [hexp, hlhs, hrhs]
+
+/-- Equality case of `cascade_uniform_budget_opt`: with all `u_j > 0`, the product equals
+`tanh(ū)^m` exactly when all `u_j` coincide. So, among allocations with a given sum, the uniform
+allocation is the unique maximizer of the product bound. -/
+theorem cascade_uniform_budget_unique {m : ℕ} (hm : 0 < m) (u : Fin m → ℝ) (hu : ∀ j, 0 < u j) :
+    ∏ j : Fin m, Real.tanh (u j) = (Real.tanh ((∑ j : Fin m, u j) / (m : ℝ))) ^ m
+      ↔ ∀ j k : Fin m, u j = u k := by
+  have hmR : (0 : ℝ) < (m : ℝ) := by exact_mod_cast hm
+  have hw : ∀ j ∈ (Finset.univ : Finset (Fin m)), (0 : ℝ) < 1 / (m : ℝ) := fun _ _ => by positivity
+  have hw_sum : ∑ _j : Fin m, (1 / (m : ℝ)) = 1 := by
+    simp [Finset.sum_const, nsmul_eq_mul, ne_of_gt hmR]
+  have hmem : ∀ j ∈ (Finset.univ : Finset (Fin m)), u j ∈ Set.Ioi (0 : ℝ) := fun j _ => hu j
+  have hiff := strictConcaveOn_log_tanh.map_sum_eq_iff_of_pos hw hw_sum hmem
+  simp only [smul_eq_mul] at hiff
+  have havg : ∑ j : Fin m, (1 / (m : ℝ)) * u j = (∑ j : Fin m, u j) / (m : ℝ) := by
+    rw [← Finset.mul_sum]; ring
+  have hmul : ∑ j : Fin m, (1 / (m : ℝ)) * Real.log (Real.tanh (u j)) =
+      (∑ j : Fin m, Real.log (Real.tanh (u j))) / (m : ℝ) := by
+    rw [← Finset.mul_sum]; ring
+  rw [havg, hmul] at hiff
+  have havg_pos : 0 < (∑ j : Fin m, u j) / (m : ℝ) :=
+    div_pos (Finset.sum_pos (fun j _ => hu j) (Finset.univ_nonempty_iff.mpr ⟨⟨0, hm⟩⟩)) hmR
+  have ht_pos : ∀ j : Fin m, 0 < Real.tanh (u j) := fun j => tanh_pos_of_pos' (hu j)
+  have ht_avg_pos : 0 < Real.tanh ((∑ j : Fin m, u j) / (m : ℝ)) := tanh_pos_of_pos' havg_pos
+  have hprod_pos : 0 < ∏ j : Fin m, Real.tanh (u j) := Finset.prod_pos fun j _ => ht_pos j
+  have hlog : Real.log (∏ j : Fin m, Real.tanh (u j)) = ∑ j : Fin m, Real.log (Real.tanh (u j)) :=
+    Real.log_prod (fun j _ => ne_of_gt (ht_pos j))
+  have key : ∏ j : Fin m, Real.tanh (u j) = (Real.tanh ((∑ j : Fin m, u j) / (m : ℝ))) ^ m
+      ↔ Real.log (Real.tanh ((∑ j : Fin m, u j) / (m : ℝ)))
+        = (∑ j : Fin m, Real.log (Real.tanh (u j))) / (m : ℝ) := by
+    constructor
+    · intro h
+      have := congrArg Real.log h
+      rw [hlog, Real.log_pow] at this
+      field_simp; linarith
+    · intro h
+      have h2 : ∑ j : Fin m, Real.log (Real.tanh (u j))
+          = (m : ℝ) * Real.log (Real.tanh ((∑ j : Fin m, u j) / (m : ℝ))) := by
+        rw [h]; field_simp
+      apply Real.log_injOn_pos (Set.mem_Ioi.mpr hprod_pos)
+        (Set.mem_Ioi.mpr (pow_pos ht_avg_pos m))
+      rw [hlog, h2, Real.log_pow]
+  rw [key, hiff]
+  constructor
+  · intro h j k; exact h (Finset.mem_univ j) (Finset.mem_univ k)
+  · intro h j _ k _; exact h j k
 
 end Formal.Biophysics.Allostery

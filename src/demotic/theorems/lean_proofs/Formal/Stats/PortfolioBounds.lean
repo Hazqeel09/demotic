@@ -5,26 +5,25 @@ import Mathlib.Analysis.SpecialFunctions.ExpDeriv
 import Mathlib.Data.Finset.Card
 
 /-!
-# Sharp Envelopes and Submodular Optimality Guarantees for Correlated Hit Portfolios
+# Submodular certificates, pairwise union bounds and exchangeable hit-portfolio envelopes
 
-Complete Mathlib formalization of `results/correlated-portfolio-bounds/PROOF.md`:
+Lean formalization of the results in `results/correlated-portfolio-bounds/PROOF.md`, on finite
+probability spaces (weights `μ : Ω → ℝ`, `μ ≥ 0`) and finite families of events
+`H : ι → Finset Ω`.
 
-1. **Submodularity, Online Optimality Certificate & Greedy `(1 - 1/e)` Guarantee**:
-   For any finite probability distribution `μ` and arbitrary correlated hit events
-   `H : ι → Finset Ω`, the portfolio hit probability `F(S) = μ(⋃ i ∈ S, H i)` is monotone
-   and submodular; every candidate portfolio `S` certifies an explicit data-dependent upper
-   bound on the unknown optimum `F(S*)`, and greedy selection of size `k` achieves both
-   `(1 - (1 - 1/k)^k) F(S*)` and `(1 - 1/e) F(S*)`.
-2. **Pairwise-Correlation Bounds (Dawson–Sankoff, Chung–Erdős, Hunter–Worsley)**:
-   - Sharp Dawson–Sankoff (1967) inequality: `F(S) ≥ (2 / (m + 1)) S₁ - (2 / (m (m + 1))) S₂`
-     for every integer `m ≥ 1`.
-   - Chung–Erdős (1952) second-moment inequality: `F(S) ≥ S₁^2 / (S₁ + 2 S₂)`.
-   - Hunter–Worsley chain upper bound: `F(S) ≤ ∑ p_r - ∑ p_{r, r+1}`.
-3. **Sharp Two-Sided Moment Envelope for Exchangeable Correlated Hit Portfolios**:
-   For every finite exchangeable latent-factor model `Q : Ω → [0, 1]` with mean `p ∈ (0, 1)`
-   and pairwise hit correlation `ρ = Var(Q) / (p (1 - p)) ∈ [0, 1]`, and every `k ≥ 1`:
-   `(p / (p + ρ (1 - p))) * (1 - (1 - p)^k (1 - ρ)^k) ≤ 1 - E[(1 - Q)^k] ≤ 1 - (1 - p) (1 - p (1 - ρ))^(k - 1)`,
-   with exact attainment by explicit two-point latent distributions.
+1. **Submodularity, online certificate, greedy guarantee.** `F(S) = μ(⋃ i ∈ S, H i)` is monotone
+   submodular; any set `S` certifies an upper bound on `F(S*)`; greedy selection achieves
+   `(1 - (1 - 1/k)^k) F(S*)` (Nemhauser–Wolsey–Fisher 1978) and hence `(1 - 1/e) F(S*)`.
+2. **Pairwise union bounds.** Dawson–Sankoff (every integer `m ≥ 1`, and the maximising
+   `m* = ⌊2S₂/S₁⌋ + 1` among them), Chung–Erdős, and the Hunter–Worsley spanning-tree upper
+   bound (parent-function form); the path case is `chain_union_upper`. Attainment of the
+   Dawson–Sankoff bound is *not* formalized.
+3. **Exchangeable envelope.** For a finite latent distribution `Q : Ω → [0, 1]` with mean `p` and
+   variance `ρ p (1 - p)`, for all `k ≥ 1`:
+   `(p / (p + ρ (1 - p))) (1 - (1 - p)^k (1 - ρ)^k) ≤ 1 - E[(1 - Q)^k]
+      ≤ 1 - (1 - p) (1 - p (1 - ρ))^(k - 1)`,
+   and two explicit two-point laws (chosen before `k`) attain the upper and lower sides for every
+   `k ≥ 1`.
 -/
 
 open scoped BigOperators
@@ -175,7 +174,7 @@ theorem greedy_submodular_guarantee {ι : Type*} [DecidableEq ι] {f : Finset ι
     mul_le_mul_of_nonneg_right (by linarith) hf_star_nn
   exact ⟨hpart1, le_trans hpart2 hpart1⟩
 
-/-! ### Part 2: Pairwise-Correlation Bounds (Dawson–Sankoff, Chung–Erdős, Hunter–Worsley) -/
+/-! ### Part 2: Pairwise-Correlation Bounds (Dawson–Sankoff, Chung–Erdős, Hunter–Worsley tree) -/
 
 /-- Count of hit events occurring at state `ω` within portfolio `S`. -/
 def hitCount {ι Ω : Type*} [DecidableEq Ω] (H : ι → Finset Ω) (S : Finset ι) (ω : Ω) : ℕ :=
@@ -241,7 +240,7 @@ lemma sum_hitCount_pairs_eq_two_S2 {ι Ω : Type*} [Fintype Ω] [DecidableEq ι]
   congr 1
   ext ω; simp
 
-/-- **Theorem 2a (Sharp Dawson–Sankoff 1967 inequality)**: For any non-negative probability
+/-- **Theorem 2a (Dawson–Sankoff 1967 inequality)**: For any non-negative probability
 weights `μ`, any finite family of events `H`, and every positive integer `m ≥ 1`,
 `(2 / (m + 1)) S₁ - (1 / (m (m + 1))) (2 S₂) ≤ F(S)`. -/
 theorem dawson_sankoff_lower {ι Ω : Type*} [Fintype Ω] [DecidableEq ι] [DecidableEq Ω]
@@ -371,25 +370,36 @@ theorem chung_erdos_lower {ι Ω : Type*} [Fintype Ω] [DecidableEq ι] [Decidab
   rw [hlhs, hr1, hr2] at hcs
   exact hcs
 
-/-- **Theorem 2c (Hunter–Worsley chain upper bound)**: For any ordered sequence of `k` events
-`A 0, ..., A (k - 1)`,
-`μ(⋃_{r < k} A r) ≤ ∑_{r < k} μ(A r) - ∑_{r < k - 1} μ(A r ∩ A (r + 1))`. -/
-theorem hunter_worsley_chain_upper {Ω : Type*} [DecidableEq Ω]
+/-- **Hunter–Worsley spanning-tree upper bound** (Hunter 1976; Worsley 1982), in parent-function
+form. Let `A 0, ..., A k` be events and let `par r` (for `r : Fin k`) be the parent of vertex
+`r.succ`, with `par r ≤ r.castSucc`. Then the edges `{par r, r.succ}` form a spanning tree on the
+vertices `0, ..., k` (every tree can be labelled so that each vertex's parent has a smaller label)
+and
+`μ(⋃ A r) ≤ ∑ μ(A r) - ∑_{r : Fin k} μ(A (par r) ∩ A r.succ)`. -/
+theorem hunter_worsley_tree_upper {Ω : Type*} [DecidableEq Ω]
     {μ : Ω → ℝ} (hμ : ∀ ω, 0 ≤ μ ω) :
-    ∀ (k : ℕ) (A : Fin (k + 1) → Finset Ω),
+    ∀ (k : ℕ) (A : Fin (k + 1) → Finset Ω) (par : Fin k → Fin (k + 1)),
+      (∀ r : Fin k, par r ≤ r.castSucc) →
       ∑ ω ∈ Finset.univ.biUnion A, μ ω
         ≤ (∑ r : Fin (k + 1), ∑ ω ∈ A r, μ ω)
-          - ∑ r : Fin k, ∑ ω ∈ A r.castSucc ∩ A r.succ, μ ω := by
+          - ∑ r : Fin k, ∑ ω ∈ A (par r) ∩ A r.succ, μ ω := by
   intro k
   induction k with
   | zero =>
-    intro A
+    intro A par _
     simp
   | succ m ih =>
-    intro A
+    intro A par hpar
     let A' : Fin (m + 1) → Finset Ω := fun r => A r.castSucc
-    have hih := ih A'
-    -- Split biUnion over Fin (m + 2) into biUnion over Fin (m + 1) union A (last (m + 1))
+    let par' : Fin m → Fin (m + 1) := fun r =>
+      ⟨(par r.castSucc).val, by
+        have h := hpar r.castSucc
+        have h2 : (par r.castSucc).val ≤ r.val := h
+        omega⟩
+    have hpar' : ∀ r : Fin m, par' r ≤ r.castSucc := fun r => by
+      have h := hpar r.castSucc
+      exact h
+    have hih := ih A' par' hpar'
     have hunion : (Finset.univ : Finset (Fin (m + 2))).biUnion A
         = (Finset.univ : Finset (Fin (m + 1))).biUnion A' ∪ A (Fin.last (m + 1)) := by
       ext ω
@@ -401,27 +411,104 @@ theorem hunter_worsley_chain_upper {Ω : Type*} [DecidableEq Ω]
       · rintro (⟨j, hj⟩ | hlast)
         · exact ⟨j.castSucc, hj⟩
         · exact ⟨Fin.last (m + 1), hlast⟩
-    -- Inclusion-exclusion on two sets: μ(U ∪ B) = μ(U) + μ(B) - μ(U ∩ B)
-    set U := (Finset.univ : Finset (Fin (m + 1))).biUnion A'
-    set B := A (Fin.last (m + 1))
+    set U := (Finset.univ : Finset (Fin (m + 1))).biUnion A' with hU
+    set B := A (Fin.last (m + 1)) with hB
     have hie : ∑ ω ∈ U ∪ B, μ ω = ∑ ω ∈ U, μ ω + ∑ ω ∈ B, μ ω - ∑ ω ∈ U ∩ B, μ ω := by
       linarith [Finset.sum_union_inter (s₁ := U) (s₂ := B) (f := μ)]
-    have hsub_inter : A (Fin.last m).castSucc ∩ B ⊆ U ∩ B :=
-      Finset.inter_subset_inter_right (Finset.subset_biUnion_of_mem A' (Finset.mem_univ (Fin.last m)))
-    have hinter_le : ∑ ω ∈ A (Fin.last m).castSucc ∩ B, μ ω ≤ ∑ ω ∈ U ∩ B, μ ω :=
+    -- the parent of the last vertex lies in the earlier vertices
+    have hparlast : par (Fin.last m) ≤ (Fin.last m).castSucc := hpar (Fin.last m)
+    have hmem : A (par (Fin.last m)) ⊆ U := by
+      have hv : (par (Fin.last m)).val < m + 1 := by
+        have h : (par (Fin.last m)).val ≤ m := hparlast
+        omega
+      have hj : (⟨(par (Fin.last m)).val, hv⟩ : Fin (m + 1)).castSucc = par (Fin.last m) :=
+        Fin.ext rfl
+      have := Finset.subset_biUnion_of_mem A'
+        (Finset.mem_univ (⟨(par (Fin.last m)).val, hv⟩ : Fin (m + 1)))
+      simpa only [A', hj] using this
+    have hsub_inter : A (par (Fin.last m)) ∩ B ⊆ U ∩ B :=
+      Finset.inter_subset_inter_right hmem
+    have hinter_le : ∑ ω ∈ A (par (Fin.last m)) ∩ B, μ ω ≤ ∑ ω ∈ U ∩ B, μ ω :=
       Finset.sum_le_sum_of_subset_of_nonneg hsub_inter fun ω _ _ => hμ ω
     have hsum1 : ∑ r : Fin (m + 2), ∑ ω ∈ A r, μ ω
         = (∑ r : Fin (m + 1), ∑ ω ∈ A' r, μ ω) + ∑ ω ∈ B, μ ω := by
       rw [Fin.sum_univ_castSucc]
-    have hsum2 : ∑ r : Fin (m + 1), ∑ ω ∈ A r.castSucc ∩ A r.succ, μ ω
-        = (∑ r : Fin m, ∑ ω ∈ A' r.castSucc ∩ A' r.succ, μ ω)
-          + ∑ ω ∈ A (Fin.last m).castSucc ∩ B, μ ω := by
+    have hsum2 : ∑ r : Fin (m + 1), ∑ ω ∈ A (par r) ∩ A r.succ, μ ω
+        = (∑ r : Fin m, ∑ ω ∈ A' (par' r) ∩ A' r.succ, μ ω)
+          + ∑ ω ∈ A (par (Fin.last m)) ∩ B, μ ω := by
       rw [Fin.sum_univ_castSucc]
       rfl
     rw [hunion, hie, hsum1, hsum2]
     linarith
 
-/-! ### Part 3: Sharp Two-Sided Moment Envelope for Exchangeable Correlated Portfolios -/
+/-- Path (chain) special case of `hunter_worsley_tree_upper`: for an ordered sequence of events
+`A 0, ..., A k`,
+`μ(⋃ A r) ≤ ∑ μ(A r) - ∑_{r < k} μ(A r.castSucc ∩ A r.succ)`. This is the spanning *path*
+`0 - 1 - ... - k`, one of the trees covered by Hunter's bound; it is not the optimised
+(maximum-weight spanning tree) bound. -/
+theorem chain_union_upper {Ω : Type*} [DecidableEq Ω]
+    {μ : Ω → ℝ} (hμ : ∀ ω, 0 ≤ μ ω) (k : ℕ) (A : Fin (k + 1) → Finset Ω) :
+    ∑ ω ∈ Finset.univ.biUnion A, μ ω
+      ≤ (∑ r : Fin (k + 1), ∑ ω ∈ A r, μ ω)
+        - ∑ r : Fin k, ∑ ω ∈ A r.castSucc ∩ A r.succ, μ ω :=
+  hunter_worsley_tree_upper hμ k A (fun r => r.castSucc) (fun _ => le_rfl)
+
+/-- Optimal choice of `m` in the Dawson–Sankoff bound. For `S₁ > 0` and `T ≥ 0` (here `T = 2 S₂`),
+write `g m = 2 S₁/(m+1) - T/(m(m+1))`. With `m* = ⌊T/S₁⌋ + 1`, `g m ≤ g m*` for every integer
+`m ≥ 1`. -/
+theorem dawson_sankoff_optimal_m {S1 T : ℝ} (hS1 : 0 < S1) (hT : 0 ≤ T) {m : ℕ} (hm : 0 < m) :
+    (2 / ((m : ℝ) + 1)) * S1 - (1 / ((m : ℝ) * ((m : ℝ) + 1))) * T
+      ≤ (2 / (((⌊T / S1⌋₊ + 1 : ℕ) : ℝ) + 1)) * S1
+        - (1 / (((⌊T / S1⌋₊ + 1 : ℕ) : ℝ) * (((⌊T / S1⌋₊ + 1 : ℕ) : ℝ) + 1))) * T := by
+  set n : ℕ := ⌊T / S1⌋₊ + 1 with hn
+  set x : ℝ := T / S1 with hx
+  have hx0 : 0 ≤ x := div_nonneg hT hS1.le
+  have hTx : T = x * S1 := by rw [hx]; field_simp
+  have h1 : (n : ℝ) - 1 ≤ x := by
+    have := Nat.floor_le hx0
+    rw [hn]; push_cast; linarith
+  have h2 : x < (n : ℝ) := by
+    have := Nat.lt_floor_add_one x
+    rw [hn]; push_cast; linarith
+  have hn1 : (1 : ℝ) ≤ n := by rw [hn]; push_cast; linarith [Nat.cast_nonneg (α := ℝ) ⌊x⌋₊]
+  have hm1 : (1 : ℝ) ≤ m := by exact_mod_cast hm
+  have hmpos : (0 : ℝ) < m := by linarith
+  have hnpos : (0 : ℝ) < n := by linarith
+  rw [hTx]
+  have key : ((2 * m - x) / ((m : ℝ) * (m + 1))) ≤ (2 * n - x) / ((n : ℝ) * (n + 1)) := by
+    rw [div_le_div_iff₀ (by positivity) (by positivity)]
+    rcases lt_trichotomy (m : ℝ) n with hlt | heq | hgt
+    · -- m < n, so m ≤ n - 1
+      have hmn : (m : ℝ) + 1 ≤ n := by
+        have : m + 1 ≤ n := by exact_mod_cast (by exact_mod_cast hlt : m < n)
+        exact_mod_cast this
+      have : 0 ≤ ((n : ℝ) - m) * (x * (n + m + 1) - 2 * n * m) := by
+        apply mul_nonneg (by linarith)
+        nlinarith [mul_nonneg (sub_nonneg.mpr h1) (by linarith : (0 : ℝ) ≤ n + m + 1),
+          mul_nonneg (by linarith : (0 : ℝ) ≤ n - m - 1) hnpos.le,
+          mul_nonneg (by linarith : (0 : ℝ) ≤ n - m - 1) hmpos.le]
+      nlinarith [this]
+    · rw [heq]
+    · have hmn : (n : ℝ) + 1 ≤ m := by
+        have : n + 1 ≤ m := by exact_mod_cast (by exact_mod_cast hgt : n < m)
+        exact_mod_cast this
+      have : 0 ≤ ((m : ℝ) - n) * (2 * n * m - x * (n + m + 1)) := by
+        apply mul_nonneg (by linarith)
+        nlinarith [mul_nonneg (sub_nonneg.mpr h2.le) (by linarith : (0 : ℝ) ≤ n + m + 1),
+          mul_nonneg (by linarith : (0 : ℝ) ≤ m - n - 1) hnpos.le]
+      nlinarith [this]
+  have e1 : (2 / ((m : ℝ) + 1)) * S1 - (1 / ((m : ℝ) * ((m : ℝ) + 1))) * (x * S1)
+      = S1 * ((2 * m - x) / ((m : ℝ) * (m + 1))) := by field_simp
+  have e2 : (2 / ((n : ℝ) + 1)) * S1 - (1 / ((n : ℝ) * ((n : ℝ) + 1))) * (x * S1)
+      = S1 * ((2 * n - x) / ((n : ℝ) * (n + 1))) := by field_simp
+  rw [e1]
+  have e2' : (2 / (((⌊T / S1⌋₊ + 1 : ℕ) : ℝ) + 1)) * S1
+        - (1 / (((⌊T / S1⌋₊ + 1 : ℕ) : ℝ) * (((⌊T / S1⌋₊ + 1 : ℕ) : ℝ) + 1))) * (x * S1)
+      = S1 * ((2 * n - x) / ((n : ℝ) * (n + 1))) := e2
+  rw [e2']
+  exact mul_le_mul_of_nonneg_left key hS1.le
+
+/-! ### Part 3: Two-Sided Moment Envelope for Exchangeable Correlated Portfolios -/
 
 /-- Exact polynomial identity for the lower Hermite quadratic touching `x^k` at `x₁`:
 `x^k - (k - 1) x₁^(k - 2) x^2 + (k - 2) x₁^(k - 1) x ≥ 0` for all `x ≥ 0`, `x₁ ≥ 0`, `k ≥ 2`. -/
@@ -545,7 +632,7 @@ lemma upper_hermite_poly_nonneg {x x₀ : ℝ} (hx0 : 0 ≤ x) (hx1 : x ≤ 1)
   push_cast at hx_id hbound ⊢
   linarith
 
-/-- **Theorem 3a (Sharp upper envelope for exchangeable correlated hit portfolios)**:
+/-- **Theorem 3a (Upper envelope for exchangeable correlated hit portfolios)**:
 For any finite latent-factor distribution `(Ω, μ)` with conditional hit probabilities `Q : Ω → [0, 1]`,
 mean `E[Q] = p ∈ (0, 1)`, and intra-class correlation `ρ ∈ [0, 1]`
 (so `Var(Q) = ρ p (1 - p)`), every portfolio size `k ≥ 1` satisfies
@@ -606,7 +693,7 @@ theorem exchangeable_portfolio_upper {Ω : Type*} [Fintype Ω]
         _ = m * x₁ ^ (k - 1) := by rw [hpow]; ring
     linarith
 
-/-- **Theorem 3b (Sharp lower envelope for exchangeable correlated hit portfolios)**:
+/-- **Theorem 3b (Lower envelope for exchangeable correlated hit portfolios)**:
 Under the exact same hypotheses as `exchangeable_portfolio_upper`,
 `(p / (p + ρ (1 - p))) * (1 - (1 - p)^k (1 - ρ)^k) ≤ 1 - E[(1 - Q)^k]`. -/
 theorem exchangeable_portfolio_lower {Ω : Type*} [Fintype Ω]
@@ -684,20 +771,24 @@ theorem exchangeable_portfolio_lower {Ω : Type*} [Fintype Ω]
       dsimp only [m, x₀]; ring
     linarith
 
-/-- **Theorem 3c (Exact attainment of both exchangeable portfolio bounds on `Bool`)**:
-For every `p ∈ (0, 1)`, `ρ ∈ [0, 1]`, and `k ≥ 1`, explicit two-point latent distributions on
-`Bool` have mean `p`, variance `ρ p (1 - p)`, and attain equality in both the upper and lower
-envelopes. -/
-theorem exchangeable_bounds_attained {p ρ : ℝ} {k : ℕ}
-    (hp0 : 0 < p) (hp1 : p < 1) (hρ0 : 0 ≤ ρ) (hρ1 : ρ ≤ 1) (hk : 1 ≤ k) :
+/-- **Theorem 3c (Attainment of both exchangeable portfolio bounds, with `k`-independent
+witnesses, on `Bool`)**: for every `p ∈ (0, 1)` and `ρ ∈ [0, 1]` there exist two-point latent
+distributions (`μ`, `Q` on `Bool`, fixed before `k` is chosen) with mean `p` and variance
+`ρ p (1 - p)` such that, for **every** `k ≥ 1`, the first attains equality in the upper envelope
+and the second (a different distribution) attains equality in the lower envelope. -/
+theorem exchangeable_bounds_attained {p ρ : ℝ}
+    (hp0 : 0 < p) (hp1 : p < 1) (hρ0 : 0 ≤ ρ) (hρ1 : ρ ≤ 1) :
     (∃ μ Q : Bool → ℝ,
       (∀ ω, 0 ≤ μ ω) ∧ (∑ ω, μ ω = 1) ∧ (∀ ω, 0 ≤ Q ω) ∧ (∀ ω, Q ω ≤ 1) ∧
       (∑ ω, μ ω * Q ω = p) ∧ (∑ ω, μ ω * (Q ω - p) ^ 2 = ρ * p * (1 - p)) ∧
-      1 - ∑ ω, μ ω * (1 - Q ω) ^ k = 1 - (1 - p) * (1 - p * (1 - ρ)) ^ (k - 1)) ∧
+      ∀ k : ℕ, 1 ≤ k →
+        1 - ∑ ω, μ ω * (1 - Q ω) ^ k = 1 - (1 - p) * (1 - p * (1 - ρ)) ^ (k - 1)) ∧
     (∃ μ Q : Bool → ℝ,
       (∀ ω, 0 ≤ μ ω) ∧ (∑ ω, μ ω = 1) ∧ (∀ ω, 0 ≤ Q ω) ∧ (∀ ω, Q ω ≤ 1) ∧
       (∑ ω, μ ω * Q ω = p) ∧ (∑ ω, μ ω * (Q ω - p) ^ 2 = ρ * p * (1 - p)) ∧
-      1 - ∑ ω, μ ω * (1 - Q ω) ^ k = (p / (p + ρ * (1 - p))) * (1 - (1 - p) ^ k * (1 - ρ) ^ k)) := by
+      ∀ k : ℕ, 1 ≤ k →
+        1 - ∑ ω, μ ω * (1 - Q ω) ^ k
+          = (p / (p + ρ * (1 - p))) * (1 - (1 - p) ^ k * (1 - ρ) ^ k)) := by
   have hx1_pos : 0 < 1 - p * (1 - ρ) := by nlinarith
   have hden_pos : 0 < p + ρ * (1 - p) := by nlinarith
   constructor
@@ -716,7 +807,8 @@ theorem exchangeable_bounds_attained {p ρ : ℝ} {k : ℕ}
       field_simp [ne_of_gt hx1_pos]; ring
     · simp only [Fintype.sum_bool, μ, Q, w1, ↓reduceIte, Bool.false_eq_true]
       field_simp [ne_of_gt hx1_pos]; ring
-    · simp only [Fintype.sum_bool, μ, Q, w1, ↓reduceIte, Bool.false_eq_true, sub_self,
+    · intro k hk
+      simp only [Fintype.sum_bool, μ, Q, w1, ↓reduceIte, Bool.false_eq_true, sub_self,
         zero_pow (by omega : k ≠ 0), mul_zero, zero_add]
       have hpow : (1 - p * (1 - ρ)) ^ k = (1 - p * (1 - ρ)) * (1 - p * (1 - ρ)) ^ (k - 1) := by
         rw [← pow_succ']; congr 1; omega
@@ -737,7 +829,8 @@ theorem exchangeable_bounds_attained {p ρ : ℝ} {k : ℕ}
       field_simp [ne_of_gt hden_pos]; ring
     · simp only [Fintype.sum_bool, μ, Q, w1, ↓reduceIte, Bool.false_eq_true]
       field_simp [ne_of_gt hden_pos]; ring
-    · simp only [Fintype.sum_bool, μ, Q, w1, ↓reduceIte, Bool.false_eq_true, sub_zero, one_pow,
+    · intro k hk
+      simp only [Fintype.sum_bool, μ, Q, w1, ↓reduceIte, Bool.false_eq_true, sub_zero, one_pow,
         mul_one]
       have hsub : 1 - (1 - (1 - p) * (1 - ρ)) = (1 - p) * (1 - ρ) := by ring
       rw [hsub, mul_pow]

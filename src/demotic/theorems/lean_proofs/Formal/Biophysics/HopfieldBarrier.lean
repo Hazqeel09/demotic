@@ -9,7 +9,7 @@ import Mathlib.Algebra.BigOperators.Field
 import Mathlib.Data.Fintype.Pi
 
 /-!
-# Multi-Species Equilibrium Hopfield Barriers and Therapeutic-Window Limits
+# Multi-Species Equilibrium Hopfield Barriers and Occupancy-Threshold Limits
 
 Formalization of `results/equilibrium-hopfield-barrier/PROOF.md`.
 
@@ -20,11 +20,13 @@ For thermodynamic-equilibrium input-output response functions of `n`-site (or mu
 1. **Exact double-sum semilog derivative identity**:
    `D(x)² * (x r'(x)) = ∑_{i,j} (i - j) α_i (β_j - α_j) x^{i+j}`.
 2. **Pointwise occupancy–sharpness Hopfield barrier**:
-   `-n r(x)(1 - r(x)) ≤ x r'(x) ≤ n r(x)(1 - r(x))` for all `x > 0`, strengthening
-   Stephan's (2026) global bound `|x r'(x)| ≤ n / 4`.
+   `-n r(x)(1 - r(x)) ≤ x r'(x) ≤ n r(x)(1 - r(x))` for all `x > 0`. It implies the global bound
+   `|x r'(x)| ≤ n / 4` (Stephan 2026, Corollary 3.3) and is stronger than the pointwise bound
+   `(n/2) √(r(1-r))` of Stephan (2026), Remark 3.4. "Hopfield barrier" is the name used by Estrada
+   et al. (2016); Hopfield (1974) is the kinetic-proofreading paper and does not state this bound.
 3. **Single-point Hill rigidity**: equality `x₀ r'(x₀) = n r(x₀)(1 - r(x₀))` at a single point
    `x₀ > 0` with `0 < r(x₀) < 1` forces `r(x) = β_n x^n / (β_0 + β_n x^n)` identically on `(0, ∞)`.
-4. **Superselectivity–occupancy conservation law**:
+4. **Superselectivity–occupancy inequality**:
    `x r'(x) / r(x) + n r(x) ≤ n` whenever `r(x) > 0`.
 5. **Multi-species finite-fold odds-ratio Hopfield barrier** across arbitrary `m` ligands
    (simultaneously handling activating `x'_k > x_k` and repressing `x'_k < x_k` inputs):
@@ -34,7 +36,7 @@ For thermodynamic-equilibrium input-output response functions of `n`-site (or mu
    `|r(x') - r(x)| ≤ (√C - 1) / (√C + 1) = tanh((1/4) ∑_k cap_k |ln(x'_k / x_k)|)`,
    attained simultaneously with the odds-ratio barrier by an explicit two-corner equilibrium
    logic-gate Hill witness.
-7. **Minimum valency / therapeutic-window architectural lower bound**:
+7. **minimum-valency lower bound for an occupancy threshold pair**:
    achieving `r(x_on) ≥ θ_on` and `r(x_off) ≤ θ_off` at equilibrium forces
    `ln((θ_on (1 - θ_off)) / (θ_off (1 - θ_on))) ≤ ∑_k cap_k |ln(x_on_k / x_off_k)|`.
 -/
@@ -359,7 +361,7 @@ theorem pointwise_sharpness_rigidity {n : ℕ} (hn : 0 < n) {α β : Fin (n + 1)
   unfold polyResp
   rw [hN_eq, hD_eq]
 
-/-- **Theorem 1e (Global Hopfield barrier `|x r'(x)| ≤ n / 4` and equality characterization)**:
+/-- **Theorem 1e (Global Hopfield barrier `|x r'(x)| ≤ n / 4`)**:
 Immediate corollary of `pointwise_sharpness_bound` and `pointwise_sharpness_rigidity`. -/
 theorem global_hopfield_barrier {n : ℕ} {α β : Fin (n + 1) → ℝ}
     (hα : ∀ i, 0 ≤ α i) (hαβ : ∀ i, α i ≤ β i) {x : ℝ} (hx : 0 < x)
@@ -374,7 +376,7 @@ theorem global_hopfield_barrier {n : ℕ} {α β : Fin (n + 1) → ℝ}
     _ ≤ (n : ℝ) * (1 / 4) := mul_le_mul_of_nonneg_left hquad hn0
     _ = (n : ℝ) / 4 := by ring
 
-/-- **Theorem 2 (Superselectivity–occupancy conservation law)**:
+/-- **Theorem 2 (Superselectivity–occupancy inequality)**:
 For every equilibrium `n`-site response with `r(x) > 0`, the Martinez-Veracoechea–Frenkel
 superselectivity `α_sel(x) = x r'(x) / r(x)` obeys `α_sel(x) + n r(x) ≤ n`. -/
 theorem superselectivity_tradeoff {n : ℕ} {α β : Fin (n + 1) → ℝ}
@@ -388,7 +390,7 @@ theorem superselectivity_tradeoff {n : ℕ} {α β : Fin (n + 1) → ℝ}
     linarith
   linarith
 
-/-! ### Part 2: Multi-Species Finite-Fold Odds-Ratio Barrier and Therapeutic-Window Limits -/
+/-! ### Part 2: Multi-Species Finite-Fold Odds-Ratio Barrier and Occupancy-Threshold Limits -/
 
 /-- Multi-species equilibrium polynomial `∑_{i ≤ cap} c_i ∏_k x_k^{i_k}`. -/
 noncomputable def multiPoly {m : ℕ} (cap : Fin m → ℕ)
@@ -944,11 +946,11 @@ theorem multi_hopfield_attained {m : ℕ} (cap : Fin m → ℕ)
     · rw [hrx, hrx']
       ring
 
-/-- **Theorem 5 (Minimum valency / therapeutic-window architectural lower bound)**:
+/-- **Theorem 5 (minimum-valency lower bound for an occupancy threshold pair)**:
 If an `m`-species equilibrium network achieves on-target occupancy `r(x_on) ≥ θ_on` and off-target
 occupancy `r(x_off) ≤ θ_off` (`0 < θ_off < 1`, `0 < θ_on < 1`), then
 `ln((θ_on (1 - θ_off)) / (θ_off (1 - θ_on))) ≤ ∑_k cap_k |ln(x_on_k / x_off_k)|`. -/
-theorem therapeutic_window_valency {m : ℕ} (cap : Fin m → ℕ)
+theorem occupancy_threshold_valency {m : ℕ} (cap : Fin m → ℕ)
     {α β : (∀ k : Fin m, Fin (cap k + 1)) → ℝ}
     (hα : ∀ i, 0 ≤ α i) (hαβ : ∀ i, α i ≤ β i)
     {x_off x_on : Fin m → ℝ} (hoff : ∀ k, 0 < x_off k) (hon : ∀ k, 0 < x_on k)

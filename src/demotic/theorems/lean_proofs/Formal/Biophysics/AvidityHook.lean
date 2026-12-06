@@ -5,35 +5,22 @@ import Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic
 import Mathlib.Tactic
 
 /-!
-# Ternary Complex Hook-Effect and Multivalent Avidity Barriers
+# Ternary complex hook effect and multivalent avidity
 
-Complete Lean 4 / Mathlib formalization of:
-1. `ternary_hook_peak_and_symmetry`: Exact three-body equilibrium effective ternary affinity
-   `K_eff(L) = α * L / ((K₁ + L) * (K₂ + L))`, global peak at `L* = √(K₁ K₂)` with strict
-   uniqueness, exact global log-concentration symmetry `K_eff(L* exp u) = K_eff(L* exp (-u))`,
-   exact physical Douglass quadratic equilibrium root `x(L) ∈ (0, min A B)` with strict
-   monotonicity in `K_eff`, exact universal finite-concentration peak at `L*`, exact symmetric
-   `A = B` closed-form ternary yield, and sharp universal ceiling `x / min A B ≤ K_eff * max A B / (1 + K_eff * max A B)`.
-2. `hook_window_width_and_cooperativity`: Exact relative prozone/hook-effect profile
-   `K_eff(L* exp u) / K_eff(L*) = (ρ + 2) / (ρ + 2 cosh u)` with asymmetry parameter
-   `ρ = (K₁ + K₂) / √(K₁ K₂) ≥ 2`, exact `cosh u` window characterization, universal minimum
-   half-max window `cosh u ≤ 3` (attained iff `K₁ = K₂`), and exact absolute cooperativity
-   threshold `α ≥ κ₀ (√K₁ + √K₂)²` for achieving ternary threshold `κ₀`.
-3. `bivalent_chelate_avidity_law`: Exact 4-state bivalent chelate partition function, apparent
-   dissociation constant `K_app = K_d² / (2 K_d + C_eff)`, exact avidity enhancement
-   `β = 2 + C_eff / K_d`, statistical vs. quadratic chelate phase transition at `C_eff = 2 K_d`,
-   and exact chelate-crosslinking hook ceiling `f_chelate(L) ≤ C_eff / (C_eff + 4 K_d)`
-   uniquely attained at `L = K_d` (requiring `C_eff > 4 K_d` to exceed 50% chelation).
-4. `avidity_selectivity_amplification_ceiling`: Exact bivalent selectivity law
-   `S_biv = S_mono² * (2 K₁ + C_eff) / (2 K₂ + C_eff)`, proving strict bounds
-   `S_mono < S_biv < S_mono²` for all `C_eff > 0` and `K₂ > K₁ > 0`, exact linear fractional
-   gain identity `(S_biv - S_mono) / (S_mono² - S_mono) = C_eff / (C_eff + 2 K₂)` (governed
-   by the off-target `K₂`), and exact log-midpoint theorem `S_biv(2 √(K₁ K₂)) = S_mono^(3/2)`.
-5. `multivalent_chelate_threshold`: Exact `m`-valent chelate dissociation law
-   `K_m = K_d * (K_d / C_eff)^(m - 1)`, proving the exact recruitment phase transition at
-   `C_eff = K_d` (strictly improving iff `C_eff > K_d`), universal per-arm free-energy ceiling
-   `((m - 1) / m) * ln(C_eff / K_d) < ln(C_eff / K_d)`, and `m`-valent selectivity ceiling
-   `S_mono^m`.
+Contents (see `results/avidity-hook-barriers/PROOF.md`):
+1. `ternary_hook_peak_symmetry`: with *free* ligand `L` as the variable, the effective ternary
+   constant `K_eff(L) = α L / ((K₁ + L)(K₂ + L))`, the root `x` of `x = K_eff (A - x)(B - x)` in
+   `[0, min A B)`, its maximum at `L* = √(K₁ K₂)`, log-symmetry about `L*`, and a ceiling.
+   Maximization over *total* ligand is not claimed (see `ternary_mass_balance`).
+2. `hook_window_cooperativity`: cosh profile of `K_eff(L* e^u) / K_eff(L*)` and the
+   cooperativity threshold for an absolute floor on `K_eff`.
+3. `bivalent_chelate_avidity_law`: formulas for `K_app = K_d² / (2 K_d + C_eff)` and the chelate
+   fraction of the 4-state box (`bivalent_partition_low_ligand` ties `K_app` to the box).
+4. `avidity_selectivity_ceiling`: selectivity ratios from `K_app`.
+5. `multivalent_chelate_threshold`: for the *modelling assumption* `K_m = K_d (K_d / C_eff)^(m-1)`
+   (`multivalentKd_chain`), the recruitment threshold `C_eff > K_d`, per-arm free energy and `S^m`.
+6. `ternary_mass_balance`: uniqueness of the physical root, free partner concentrations, and the
+   total-ligand mass balance behind the effective equation.
 -/
 
 namespace Formal.Biophysics.AvidityHook
@@ -165,8 +152,9 @@ lemma ternaryConc_strict_mono (κ₁ κ₂ A B : ℝ) (hκ₁ : 0 < κ₁) (hκ�
     lt_of_lt_of_le (mul_lt_mul_of_pos_right hlt hpos) (mul_le_mul_of_nonneg_left hprod (le_of_lt hκ₂))
   linarith
 
-/-- Exact three-body Hook-Effect peak, strict uniqueness, global log-concentration symmetry,
-exact symmetric closed-form yield, and universal finite-concentration ternary ceiling. -/
+/-- Hook-effect peak in the FREE ligand concentration `L` (not total ligand): `K_eff` and the
+physical root `x` are maximal exactly at `L = √(K₁ K₂)`, symmetric under `L ↦ L*²/L`, bounded by a
+ceiling, with a closed form for `A = B`. -/
 theorem ternary_hook_peak_symmetry (α K₁ K₂ A B : ℝ)
     (hα : 0 < α) (hK₁ : 0 < K₁) (hK₂ : 0 < K₂) (hA : 0 < A) (hB : 0 < B) :
     let Lstar := √(K₁ * K₂)
@@ -321,7 +309,7 @@ lemma one_le_cosh_aux (u : ℝ) : 1 ≤ cosh u := by
   have hmul : exp u * exp (-u) = 1 := by rw [← exp_add]; simp
   nlinarith [sq_nonneg (exp u - 1), hmul, hpos]
 
-/-- Exact relative prozone/hook-effect profile, minimum half-max window, and cooperativity
+/-- Relative hook profile in free ligand, half-max window, and cooperativity
 threshold for achieving an absolute ternary-affinity floor `κ₀`. -/
 theorem hook_window_cooperativity (α K₁ K₂ : ℝ)
     (hα : 0 < α) (hK₁ : 0 < K₁) (hK₂ : 0 < K₂) :
@@ -444,12 +432,12 @@ bivalent chelate, and doubly-occupied bis-monovalent). -/
 noncomputable def chelateFrac (Kd Ceff L : ℝ) : ℝ :=
   (L / Kd) * (Ceff / Kd) / (1 + (2 + Ceff / Kd) * (L / Kd) + (L / Kd) ^ 2)
 
-/-- Exact 4-state bivalent chelate avidity law, phase transition at `C_eff = 2 K_d`, and exact
+/-- 4-state bivalent chelate formulas: `K_d / K_app`, regime bounds around `C_eff = 2 K_d`, and the
 chelate-crosslinking hook ceiling `C_eff / (C_eff + 4 K_d)` uniquely attained at `L = K_d`. -/
 theorem bivalent_chelate_avidity_law (Kd Ceff : ℝ) (hKd : 0 < Kd) (hCeff : 0 < Ceff) :
     -- (1) Exact avidity enhancement factor β = K_d / K_d^app = 2 + C_eff / K_d
     (Kd / bivalentKdApp Kd Ceff = 2 + Ceff / Kd) ∧
-    -- (2) Sharp phase transition at C_eff = 2 K_d: statistical ceiling vs. quadratic chelate regime
+    -- (2) Bounds on either side of C_eff = 2 K_d
     (Ceff ≤ 2 * Kd → Kd / bivalentKdApp Kd Ceff ≤ 4) ∧
     (2 * Kd ≤ Ceff → Kd ^ 2 / (2 * Ceff) ≤ bivalentKdApp Kd Ceff ∧
       bivalentKdApp Kd Ceff < Kd ^ 2 / Ceff) ∧
@@ -510,8 +498,8 @@ theorem bivalent_chelate_avidity_law (Kd Ceff : ℝ) (hKd : 0 < Kd) (hCeff : 0 <
 
 /-! ## Section 4: Bivalent Selectivity Amplification Ceiling -/
 
-/-- Exact bivalent selectivity amplification ceiling, off-target-governed linear fractional gain,
-and exact geometric-midpoint exponent `3/2` at `C_eff = 2 √(K₁ K₂)`. -/
+/-- Bivalent selectivity formulas: off-target-governed linear fractional gain,
+and geometric-midpoint exponent `3/2` at `C_eff = 2 √(K₁ K₂)`. -/
 theorem avidity_selectivity_ceiling (K₁ K₂ Ceff : ℝ)
     (hK₁ : 0 < K₁) (hK₂ : 0 < K₂) (hsep : K₁ < K₂) (hCeff : 0 < Ceff) :
     let Smono := K₂ / K₁
@@ -579,8 +567,8 @@ theorem avidity_selectivity_ceiling (K₁ K₂ Ceff : ℝ)
 noncomputable def multivalentKd (Kd Ceff : ℝ) (m : ℕ) : ℝ :=
   Kd * (Kd / Ceff) ^ (m - 1)
 
-/-- Exact `m`-valent chelate recruitment phase transition at `C_eff = K_d`, strict diminishing
-returns on per-arm avidity free energy, and `m`-valent selectivity scaling `S_mono^m`. -/
+/-- For the stepwise-closing model `multivalentKd`: recruitment threshold `C_eff > K_d`, diminishing
+returns on per-arm free energy, and selectivity scaling `S_mono^m`. -/
 theorem multivalent_chelate_threshold (Kd₁ Kd₂ Ceff : ℝ) (m : ℕ)
     (hKd₁ : 0 < Kd₁) (hKd₂ : 0 < Kd₂) (hCeff : 0 < Ceff) (hm : 2 ≤ m) :
     -- (1) Exact recruitment threshold: m-valent chelate improves over monomer iff C_eff > K_d
@@ -634,5 +622,103 @@ theorem multivalent_chelate_threshold (Kd₁ Kd₂ Ceff : ℝ) (m : ℕ)
     field_simp [ne_of_gt hKd₁, ne_of_gt hCeff]
     rw [div_pow, div_pow, div_pow]
     field_simp [ne_of_gt hKd₁, ne_of_gt hCeff]
+
+/-! ## Section 6: Explicit species model behind the ternary equation and the 4-state box
+
+The theorems above use the effective equation `x = K_eff(L) (A - x)(B - x)` and the formulas
+`bivalentKdApp`, `multivalentKd` as given. The statements below connect them to explicit
+mass-action species models. The ternary statement is for *free* ligand `L`; the total ligand
+required to hold free ligand `L` is the mass-balance quantity `Ltot` below, and the maximization
+statements in `ternary_hook_peak_symmetry` are over free `L`, not over total ligand. -/
+
+/-- **Ternary species model and ligand mass balance (free-ligand parametrization).**
+Take total partner concentrations `A, B > 0`, binary dissociation constants `K₁, K₂`,
+cooperativity `α`, and free ligand `L > 0`. Let `x = ternaryConc (keff α K₁ K₂ L) A B`.
+Define the free partner concentrations `a = (A - x) K₁ / (K₁ + L)`,
+`b = (B - x) K₂ / (K₂ + L)` and the total ligand `Ltot = L + aL/K₁ + bL/K₂ + x`. Then
+(1) `x` is the only solution of `y = K_eff (A - y)(B - y)` with `0 ≤ y < min(A, B)`;
+(2) `a, b > 0`; (3) `x = α L a b / (K₁ K₂)` (ternary mass action with cooperativity `α`);
+(4) `A = a + aL/K₁ + x` and `B = b + bL/K₂ + x` (partner mass balance);
+(5) `L + x < Ltot` (ligand bound in complexes is strictly positive, so total ligand exceeds free
+ligand). Monotonicity of `L ↦ Ltot` is not proved here. -/
+theorem ternary_mass_balance (α K₁ K₂ A B L : ℝ)
+    (hα : 0 < α) (hK₁ : 0 < K₁) (hK₂ : 0 < K₂) (hA : 0 < A) (hB : 0 < B) (hL : 0 < L) :
+    let κ := keff α K₁ K₂ L
+    let x := ternaryConc κ A B
+    let a := (A - x) * K₁ / (K₁ + L)
+    let b := (B - x) * K₂ / (K₂ + L)
+    (∀ y : ℝ, 0 ≤ y → y < A → y < B → y = κ * (A - y) * (B - y) → y = x) ∧
+    (0 < a ∧ 0 < b) ∧
+    (x = α * L * a * b / (K₁ * K₂)) ∧
+    (A = a + a * L / K₁ + x) ∧ (B = b + b * L / K₂ + x) ∧
+    (L + x < L + a * L / K₁ + b * L / K₂ + x) := by
+  intro κ x a b
+  have hκ : 0 < κ := by
+    unfold κ keff
+    positivity
+  obtain ⟨hx_pos, hxA, hxB, hxmass⟩ := ternaryConc_solves κ A B hκ hA hB
+  have hAx : 0 < A - x := by linarith
+  have hBx : 0 < B - x := by linarith
+  have ha : 0 < a := by unfold a; positivity
+  have hb : 0 < b := by unfold b; positivity
+  refine ⟨?_, ⟨ha, hb⟩, ?_, ?_, ?_, ?_⟩
+  · intro y hy0 hyA hyB hymass
+    by_contra hne
+    have hfac : (y - x) * (κ * (y + x) - (1 + κ * (A + B))) = 0 := by
+      linear_combination hxmass - hymass
+    have hne' : y - x ≠ 0 := sub_ne_zero.mpr hne
+    have hzero : κ * (y + x) - (1 + κ * (A + B)) = 0 := by
+      rcases mul_eq_zero.1 hfac with h | h
+      · exact absurd h hne'
+      · exact h
+    nlinarith [mul_pos hκ (sub_pos.2 hxA), mul_pos hκ (sub_pos.2 hyB)]
+  · have hmass : x = κ * (A - x) * (B - x) := hxmass
+    have hκdef : κ = α * L / ((K₁ + L) * (K₂ + L)) := rfl
+    have hKL₁ : K₁ + L ≠ 0 := by positivity
+    have hKL₂ : K₂ + L ≠ 0 := by positivity
+    have : α * L * a * b / (K₁ * K₂) = κ * (A - x) * (B - x) := by
+      unfold a b
+      rw [hκdef]
+      field_simp
+    rw [this]; exact hmass
+  · unfold a; field_simp; ring
+  · unfold b; field_simp; ring
+  · have h1 : 0 < a * L / K₁ := by positivity
+    have h2 : 0 < b * L / K₂ := by positivity
+    linarith
+
+/-- 4-state bivalent binding box: statistical weights of unbound (`1`), singly bound (two
+orientations, `2 L/K_d`), chelate (`(L/K_d)(C_eff/K_d)`) and doubly occupied
+(`(L/K_d)²`) states; `chelateFrac` is the chelate weight over this partition function. -/
+noncomputable def bivalentPartition (Kd Ceff L : ℝ) : ℝ :=
+  1 + (2 + Ceff / Kd) * (L / Kd) + (L / Kd) ^ 2
+
+/-- **The apparent dissociation constant is the low-ligand limit of the 4-state box.**
+For `L > 0`, `(Z(L) - 1) / L = 1 / K_app + L / K_d²`, so `1 / K_app = lim_{L → 0} (Z - 1)/L`
+with `K_app = bivalentKdApp`; and `chelateFrac` is the chelate weight divided by `Z`. -/
+theorem bivalent_partition_low_ligand (Kd Ceff L : ℝ) (hKd : 0 < Kd) (hCeff : 0 < Ceff)
+    (hL : 0 < L) :
+    (bivalentPartition Kd Ceff L - 1) / L = 1 / bivalentKdApp Kd Ceff + L / Kd ^ 2 ∧
+    chelateFrac Kd Ceff L = ((L / Kd) * (Ceff / Kd)) / bivalentPartition Kd Ceff L := by
+  have hden : 0 < 2 * Kd + Ceff := by positivity
+  refine ⟨?_, rfl⟩
+  unfold bivalentPartition bivalentKdApp
+  field_simp
+  ring
+
+/-- **Modelling assumption.** The fully bound `m`-valent chelate is modelled by one
+intermolecular association (`K_d`) followed by `m - 1` intramolecular closing steps, each with
+association constant `C_eff / K_d` and no statistical factors. This lemma records the resulting
+form and its `m = 2` instance `K_d² / C_eff` (the large-`C_eff` idealization of the 4-state
+`bivalentKdApp`, which is strictly smaller: see `bivalent_chelate_avidity_law`). -/
+theorem multivalentKd_chain (Kd Ceff : ℝ) (m : ℕ) (hKd : 0 < Kd) (hCeff : 0 < Ceff) :
+    multivalentKd Kd Ceff m = Kd / (Ceff / Kd) ^ (m - 1) ∧
+      multivalentKd Kd Ceff 2 = Kd ^ 2 / Ceff := by
+  unfold multivalentKd
+  refine ⟨?_, ?_⟩
+  · rw [div_pow, div_pow]
+    field_simp
+  · simp
+    field_simp
 
 end Formal.Biophysics.AvidityHook

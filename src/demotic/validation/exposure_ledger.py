@@ -625,8 +625,8 @@ class MerkleExposureLedger:
 
         Couples the tamper-evident exposure count ``M`` directly to:
         - ``Formal/Stats/NoisyBisect.lean`` (``exposure_bonferroni``): Ville barrier ``M / alpha``.
-        - ``Formal/Stats/LeaderboardFit.lean`` (``adaptive_probe_ceil``): adaptive probing bias
-          ``sigma * sqrt(2 * ln(M) / n)``.
+        - ``Formal/Stats/LeaderboardFit.lean`` (``probe_ceiling_threshold_iff`` &
+          ``max_subgaussian_expectation``): adaptive probing bias ``sigma * sqrt(2 * ln(M) / n)``.
         - MS-15 Self-Pricing Foreclosure: when ``target_effect_size``, ``sigma``, and ``n_panel_samples``
           are provided, evaluates ``certify_attainability`` at the current exposure count ``M`` and flags
           ``foreclosed=True`` if the panel can no longer detect the planned effect.
@@ -704,7 +704,7 @@ class MerkleExposureLedger:
             actionable_fix=fix,
             assumptions=(
                 "Lean 4 exposure_bonferroni (NoisyBisect.lean): M-query Ville barrier = M / alpha",
-                "Lean 4 adaptive_probe_ceil (LeaderboardFit.lean): probe bias <= sigma * sqrt(2 * ln(M) / n)",
+                "Lean 4 probe_ceiling_threshold_iff (LeaderboardFit.lean): probe bias <= sigma * sqrt(2 * ln(M) / n)",
             ),
             metrics={
                 "ledger_id": self.ledger_id,

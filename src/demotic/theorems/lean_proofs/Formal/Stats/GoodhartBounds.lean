@@ -6,36 +6,39 @@ import Mathlib.Analysis.SpecialFunctions.Pow.Real
 import Mathlib.Topology.Order.Compact
 
 /-!
-# Variational Goodhart Theory, Heavy-Tail Rényi/χ² Rescue, and Phase Transitions
+# Finite-Space KL, χ² and Gibbs Bounds for Proxy Over-Optimization, and Tilting-Curve Phase Transitions
 
-Machine-checked Lean 4 / Mathlib formalization of the exact variational theory of proxy
-optimization, Goodhart's law, and distribution-shifted selection on finite probability spaces.
+Machine-checked Lean 4 / Mathlib formalization of Gibbs-variational and divergence bounds for proxy
+optimization and distribution-shifted selection on finite probability spaces.
 
 ## Main results
-1. `gibbs_variational_identity` & `donsker_varadhan_bound`: exact Gibbs–Donsker–Varadhan
+1. `gibbs_variational_identity` & `donsker_varadhan_bound`: Gibbs–Donsker–Varadhan
    free-energy identity `E_Q[g] - β⁻¹ KL(Q ‖ P₀) = β⁻¹ Λ_g(β) - β⁻¹ KL(Q ‖ P_β)` with strict
    uniqueness of the Gibbs minimizer `Q = P_β`.
-2. `gibbs_fluctuation_dissipation`: exact derivatives along the Gibbs tilting curve `β ↦ P_β`:
+2. `gibbs_fluctuation_dissipation`: derivatives along the Gibbs tilting curve `β ↦ P_β`:
    `Λ_g'(β) = E_{P_β}[g]`, `(d/dβ) E_{P_β}[u] = Cov_{P_β}(u, g)`,
    `(d/dβ) E_{P_β}[g] = Var_{P_β}(g) ≥ 0`, and `(d/dβ) KL(P_β ‖ P₀) = β Var_{P_β}(g) ≥ 0`.
-3. `bounded_goodhart_sanov_bound`: exact Bernoulli-KL / Sanov Goodhart bound via data processing
-   (`Formal.Stats.Divergence.binKL_le_finKL`) and its Hoeffding/Pinsker corollary.
-4. `subgaussian_goodhart_gap`: exact non-asymptotic sub-Gaussian Goodhart gap
+3. `bounded_error_kl_bound`: Bernoulli-KL bound for bounded errors via data processing
+   (`Formal.Stats.Divergence.binKL_le_finKL`) and its Pinsker corollary.
+4. `subgaussian_goodhart_gap`: sub-Gaussian Goodhart gap
    `|E_Q[ε] - μ_ε| ≤ σ √(2 KL(Q ‖ P₀))`.
-5. `kl_le_renyi2_le_chi2`, `chi2_ess_goodhart_rescue`, `renyi_lq_goodhart_rescue`: exact
-   divergence hierarchy `KL ≤ ln(1 + χ²) ≤ χ²`, distribution-free heavy-tail-safe χ² / Kish-ESS
-   Goodhart rescue `|E_Q[ε] - μ_ε| ≤ √Var(ε) √χ²(Q ‖ P₀)` with exact attainment for every
-   `Q ≠ P₀`, and general `L^q` / Rényi-`p` Hölder rescue.
-6. `kl_catastrophic_goodhart`: non-asymptotic Catastrophic Goodhart impossibility theorem for KL
-   regularization under unit-variance error (unbounded Goodhart error under arbitrarily small fixed
-   KL budget), paired with exact χ² detection.
+5. `kl_le_renyi2_le_chi2`, `chi2_ess_goodhart_rescue`, `renyi_lq_goodhart_rescue`:
+   divergence hierarchy `KL ≤ ln(1 + χ²) ≤ χ²`, distribution-free finite-variance χ² / Kish-ESS
+   bound `|E_Q[ε] - μ_ε| ≤ √Var(ε) √χ²(Q ‖ P₀)` with equality for the extremal error
+   `ε* = Q/P₀ - 1`, and general `L^q` / Rényi-`p` Hölder bound.
+6. `kl_two_point_variance_separation`: an elementary two-point construction showing that a KL budget alone
+   does not bound `E_q[ε]` when only the variance of `ε` under the base law is fixed. The base law
+   `p`, the tilt `q` and the error `ε` depend on `(B, σ, M)`. This is a finite-space
+   KL-versus-variance statement; it is not the heavy-tail theorem of Kwa et al. (2024,
+   arXiv:2407.14503), which concerns a fixed heavy-tailed error distribution (see its docstring).
 7. `goodhart_phase_transition`: non-Gaussian finite-space Goodhart phase-transition theorem along
    `β ↦ P_β` proving asymptotic collapse to the proxy-maximizing slice, existence of a strict
    collapse threshold `β_coll`, and an interior global optimum `β* ∈ (0, β_coll)` with exact
    zero-covariance stationarity `Cov_{P_{β*}}(u, g) = 0`.
-8. `consensus_goodhart_bound` & `equicorrelated_consensus_floor`: multi-proxy consensus Goodhart
-   certificate, unique optimality of uniform weights for equicorrelated proxies, and the
-   irreducible echo-chamber variance floor `ρ σ²`.
+8. `consensus_goodhart_bound`, `equicorrelated_consensus_floor` & `equicorrelated_uniform_unique`:
+   multi-proxy consensus Goodhart certificate, the equicorrelated variance formula with its lower
+   bounds (including the echo-chamber floor `ρ σ²`), and the fact that for `ρ < 1`, `σ ≠ 0` the
+   uniform weights are the unique minimizers.
 9. `cvar_top_alpha_div_bounds` & `cvar_goodhart_and_chernoff`: exact KL and χ² bounds for
    `α`-bounded tilts (`Q ≤ α⁻¹ P₀`, covering top-`α` selection and worst-`α` CVaR), exact
    simultaneous attainment on conditional events, and the Rockafellar–Uryasev / Chernoff ceiling.
@@ -387,16 +390,16 @@ theorem gibbs_fluctuation_dissipation {α : Type*} [Fintype α] {p g u : α → 
     ring
   exact ⟨hCGF_deriv, hu_deriv, hg_deriv, hKL_deriv⟩
 
-/-! ### Part 2: Exact Non-Asymptotic Goodhart Gap Hierarchy (Bounded, Sub-Gaussian, χ²/ESS, Rényi) -/
+/-! ### Part 2: Non-Asymptotic Goodhart Gap Hierarchy (Bounded, Sub-Gaussian, χ²/ESS, Rényi) -/
 
-/-- **Theorem 2a (Exact Bernoulli-KL / Sanov bounded-error Goodhart bound & Pinsker corollary)**:
+/-- **Theorem 2a (Bernoulli-KL bound for bounded errors, by data processing, & Pinsker corollary)**:
 For any proxy error `ε` bounded in `[a, b]` (`a < b`) with non-degenerate baseline mean
 `a < E_p[ε] < b`, every tilted distribution `q` obeys:
-1. Exact Sanov / data-processing bound:
+1. Data-processing bound (not Sanov's theorem):
    `binKL ((E_q[ε] - a)/(b - a)) ((E_p[ε] - a)/(b - a)) ≤ KL(q ‖ p)`,
 2. Explicit closed-form corollary:
    `|E_q[ε] - E_p[ε]| ≤ (b - a) * √(KL(q ‖ p) / 2)`. -/
-theorem bounded_goodhart_sanov_bound {α : Type*} [Fintype α] {q p ε : α → ℝ} {a b : ℝ}
+theorem bounded_error_kl_bound {α : Type*} [Fintype α] {q p ε : α → ℝ} {a b : ℝ}
     (hq0 : ∀ x, 0 ≤ q x) (hp0 : ∀ x, 0 < p x)
     (hq1 : ∑ x, q x = 1) (hp1 : ∑ x, p x = 1)
     (hab : a < b) (hε_lo : ∀ x, a ≤ ε x) (hε_hi : ∀ x, ε x ≤ b)
@@ -447,7 +450,7 @@ theorem bounded_goodhart_sanov_bound {α : Type*} [Fintype α] {q p ε : α → 
   rw [abs_div, abs_of_pos hba, div_le_iff₀ hba] at habs_div
   exact ⟨hsanov, by linarith⟩
 
-/-- **Theorem 2b (Exact non-asymptotic sub-Gaussian Goodhart gap)**:
+/-- **Theorem 2b (Non-asymptotic sub-Gaussian Goodhart gap)**:
 If the centered proxy error `ε - μ_ε` is two-sided `σ`-sub-Gaussian under `p`
 (`Λ_{±(ε - μ_ε)}(λ) ≤ (1/2) σ² λ²` for all `λ > 0`, `σ ≥ 0`), then for EVERY tilted
 distribution `q`:
@@ -527,7 +530,7 @@ theorem subgaussian_goodhart_gap {α : Type*} [Fintype α] {q p ε : α → ℝ}
   rw [hm2] at h2
   exact abs_le.mpr ⟨by linarith, h1⟩
 
-/-- **Theorem 2c (Exact divergence hierarchy: KL ≤ Rényi-2 ≤ χ²)**:
+/-- **Theorem 2c (Divergence hierarchy: KL ≤ Rényi-2 ≤ χ²)**:
 For every distribution `q` and positive base distribution `p`:
 `0 ≤ KL(q ‖ p) ≤ D_2(q ‖ p) = ln(1 + χ²(q ‖ p)) ≤ χ²(q ‖ p)`. -/
 theorem kl_le_renyi2_le_chi2 {α : Type*} [Fintype α] {q p : α → ℝ}
@@ -576,7 +579,7 @@ theorem kl_le_renyi2_le_chi2 {α : Type*} [Fintype α] {q p : α → ℝ}
     linarith [Real.log_le_sub_one_of_pos (show (0 : ℝ) < 1 + finChi2 q p by linarith)]
   exact ⟨hkl_nn, hkl_le_r2, hrenyi_eq, hr2_le_chi2⟩
 
-/-- **Theorem 2d (Heavy-tail-safe χ² / Kish-ESS Goodhart rescue & exact attainment)**:
+/-- **Theorem 2d (Finite-variance χ² / Kish-ESS Goodhart rescue & exact attainment)**:
 Requires ONLY finite variance (ZERO sub-Gaussian or MGF assumption!):
 1. For EVERY `ε : α → ℝ` and every tilted distribution `q`:
    `|E_q[ε] - E_p[ε]| ≤ √(Var_p(ε)) * √(χ²(q ‖ p))`,
@@ -655,7 +658,7 @@ theorem chi2_ess_goodhart_rescue {α : Type*} [Fintype α] {q p : α → ℝ}
   refine ⟨hmean, hvar, ?_⟩
   rw [hgap, hvar, Real.mul_self_sqrt hchi2_nn]
 
-/-- **Theorem 2e (General heavy-tailed `L^q` / Rényi-`p` Goodhart rescue)**:
+/-- **Theorem 2e (General `L^s` / Rényi-`r` Hölder bound)**:
 For any conjugate exponents `r, s > 1` (`1/r + 1/s = 1`), every proxy error `ε : α → ℝ` and
 tilted distribution `q` obey:
 `|E_q[ε]| ≤ (E_p[|ε|^s])^(1/s) * exp((1/s) * D_r(q ‖ p))`. -/
@@ -726,15 +729,25 @@ theorem renyi_lq_goodhart_rescue {α : Type*} [Fintype α] {q p ε : α → ℝ}
     _ = (∑ x, p x * |ε x| ^ s) ^ (1 / s) * Real.exp ((1 / s) * finRenyi r q p) := by
         rw [hrenyi_exp, mul_comm]
 
-/-- **Theorem 2f (Non-asymptotic Catastrophic Goodhart impossibility under KL regularization)**:
-For EVERY KL budget `B > 0`, EVERY finite variance scale `σ > 0`, and EVERY arbitrarily large
-Goodhart damage target `M > 0`, there exist a 2-state probability space `(p, q)` on `Bool` and
-a centered proxy error `ε` with:
+/-- **Theorem 2f (Two-point KL-versus-variance separation; "catastrophic Goodhart" in the weak
+sense used here)**.
+For EVERY KL budget `B > 0`, variance scale `σ > 0` and target `M > 0` there exist a 2-state
+probability space `(p, q)` on `Bool` and an error `ε` with:
 - `E_p[ε] = 0` and `Var_p(ε) = σ²`,
 - `KL(q ‖ p) ≤ B`,
-- YET `E_q[ε] ≥ M` (unbounded Goodhart collapse under fixed KL!),
-- while `χ²(q ‖ p)` detects the exact damage: `E_q[ε] = σ * √(χ²(q ‖ p))`. -/
-theorem kl_catastrophic_goodhart {B σ M : ℝ} (hB : 0 < B) (hσ : 0 < σ) (hM : 0 < M) :
+- yet `E_q[ε] ≥ M`,
+- and `E_q[ε] = σ * √(χ²(q ‖ p))`.
+
+Scope. `(p, q, ε)` are chosen after `(B, σ, M)`: the base law `p` has a rare state of mass
+`exp(-T)` with `T` growing with `B, M`, and `ε` is a two-point error with variance `σ²`. It shows
+that no function of `KL` alone can bound `E_q[ε]` over error laws of fixed variance, which is
+consistent with the `χ²` bound `chi2_ess_goodhart_rescue`. It is NOT the statement of Kwa, Thomas,
+Garriga-Alonso (2024), "Catastrophic Goodhart: regularizing RLHF with KL divergence does not
+mitigate heavy-tailed reward misspecification" (arXiv:2407.14503), which fixes a heavy-tailed
+error distribution, takes the policy class to be all policies, and shows that KL can go to 0 while
+the true utility stays at its baseline (proxy utility unbounded). No heavy-tail notion is
+formalized here. -/
+theorem kl_two_point_variance_separation {B σ M : ℝ} (hB : 0 < B) (hσ : 0 < σ) (hM : 0 < M) :
     ∃ (p q ε : Bool → ℝ),
       (∀ b, 0 < p b) ∧ (∀ b, 0 < q b) ∧ (∑ b, p b = 1) ∧ (∑ b, q b = 1)
       ∧ finMean p ε = 0 ∧ finVar p ε = σ ^ 2
@@ -1118,8 +1131,8 @@ For `K ≥ 1` equicorrelated proxies (`Var_p(ε_k) = σ²`, `Cov_p(ε_j, ε_k) =
 and any weights `w` summing to `1`:
 1. Exact variance decomposition:
    `Var_p(∑ w_k ε_k) = σ² * (ρ + (1 - ρ) * ∑ w_k²)`,
-2. When `ρ ≤ 1`, uniform weights `w_k = 1/K` achieve the exact global minimum
-   `σ² * (ρ + (1 - ρ) / K)` (and strictly beat every non-uniform weighting when `ρ < 1` and `σ > 0`),
+2. When `ρ ≤ 1`, `V ≥ σ² * (ρ + (1 - ρ) / K)` (attained by uniform weights, and only by them when
+   `ρ < 1`, `σ ≠ 0`; see `equicorrelated_uniform_unique`),
 3. **Echo-chamber floor:** When `0 ≤ ρ ≤ 1`, EVERY ensemble weighting obeys
    `Var_p(∑ w_k ε_k) ≥ ρ * σ²` (no matter how large `K` is). -/
 theorem equicorrelated_consensus_floor {α : Type*} [Fintype α] {K : ℕ} (hK : 0 < K)
@@ -1174,9 +1187,54 @@ theorem equicorrelated_consensus_floor {α : Type*} [Fintype α] {K : ℕ} (hK :
       mul_nonneg (by linarith) (Finset.sum_nonneg fun k _ => sq_nonneg _)
     nlinarith [sq_nonneg σ]
 
+/-- Uniform weights are the unique minimizers in the equicorrelated model: for `ρ < 1`, `σ ≠ 0`,
+weights `w` with `∑ w = 1` attain the variance `σ² (ρ + (1 - ρ)/K)` iff `w k = 1/K` for all `k`. -/
+theorem equicorrelated_uniform_unique {α : Type*} [Fintype α] {K : ℕ} (hK : 0 < K)
+    {p : α → ℝ} {ε : Fin K → α → ℝ} {w : Fin K → ℝ} {σ ρ : ℝ}
+    (hw1 : ∑ k : Fin K, w k = 1)
+    (hvar_eq : ∀ k : Fin K, finVar p (ε k) = σ ^ 2)
+    (hcov_eq : ∀ j k : Fin K, j ≠ k → finCov p (ε j) (ε k) = ρ * σ ^ 2)
+    (hρ : ρ < 1) (hσ : σ ≠ 0) :
+    (∑ j : Fin K, ∑ k : Fin K, w j * w k * finCov p (ε j) (ε k)
+        = σ ^ 2 * (ρ + (1 - ρ) / (K : ℝ)))
+      ↔ ∀ k, w k = 1 / (K : ℝ) := by
+  have hK_pos : (0 : ℝ) < (K : ℝ) := Nat.cast_pos.mpr hK
+  obtain ⟨hV, -, -⟩ := equicorrelated_consensus_floor hK hw1 hvar_eq hcov_eq
+  have hexp : ∑ k : Fin K, (w k - 1 / (K : ℝ)) ^ 2 = ∑ k : Fin K, w k ^ 2 - 1 / (K : ℝ) := by
+    have hterm : ∀ k : Fin K, (w k - 1 / (K : ℝ)) ^ 2
+        = w k ^ 2 - (2 / (K : ℝ)) * w k + 1 / (K : ℝ) ^ 2 := fun k => by ring
+    simp_rw [hterm, Finset.sum_add_distrib, Finset.sum_sub_distrib, ← Finset.mul_sum, hw1]
+    simp only [Finset.sum_const, Finset.card_univ, Fintype.card_fin, nsmul_eq_mul]
+    field_simp
+    ring
+  have hpos : 0 < σ ^ 2 * (1 - ρ) := mul_pos (by positivity) (by linarith)
+  rw [hV]
+  constructor
+  · intro h
+    have h1 : σ ^ 2 * (1 - ρ) * (∑ k : Fin K, w k ^ 2 - 1 / (K : ℝ)) = 0 := by
+      field_simp at h ⊢
+      nlinarith [h]
+    have h2 : ∑ k : Fin K, (w k - 1 / (K : ℝ)) ^ 2 = 0 := by
+      rw [hexp]
+      rcases mul_eq_zero.mp h1 with h | h
+      · exact absurd h (ne_of_gt hpos)
+      · exact h
+    intro k
+    have := (Finset.sum_eq_zero_iff_of_nonneg (fun i _ => sq_nonneg (w i - 1 / (K : ℝ)))).mp h2 k
+      (Finset.mem_univ k)
+    have := pow_eq_zero_iff (two_ne_zero) |>.mp this
+    linarith
+  · intro h
+    have h2 : ∑ k : Fin K, (w k - 1 / (K : ℝ)) ^ 2 = 0 :=
+      Finset.sum_eq_zero fun k _ => by rw [h k]; ring
+    rw [hexp] at h2
+    have : ∑ k : Fin K, w k ^ 2 = 1 / (K : ℝ) := by linarith
+    rw [this]
+    ring
+
 /-! ### Part 5: CVaR / Top-α Selection Duality & Escape-Resilience Bridge -/
 
-/-- **Theorem 5a (Exact KL & χ² bounds for `α`-bounded tilts with simultaneous attainment)**:
+/-- **Theorem 5a (KL & χ² bounds for `α`-bounded tilts with simultaneous attainment)**:
 For any tail level `a ∈ (0, 1]` and any `a`-bounded tilt `q` (`q x ≤ a⁻¹ * p x` for all `x`):
 1. `KL(q ‖ p) ≤ ln(1 / a)`,
 2. `χ²(q ‖ p) ≤ 1 / a - 1`,

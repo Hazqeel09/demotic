@@ -3,12 +3,12 @@ import Mathlib.Analysis.SpecialFunctions.Pow.Real
 import Mathlib.Analysis.Convex.SpecificFunctions.Pow
 
 /-!
-# Exact Sample Requirements for Certifying a Bounded Violation Rate
+# Sample Requirements for Certifying a Bounded Violation Rate
 
 Complete Mathlib formalization of `results/certification-samples/PROOF.md`:
-1. Exact admissibility and minimality of `n*(α, δ) = ⌈ln δ / ln(1 - α)⌉` on the zero-violation class.
+1. Admissibility and minimality of `n*(α, δ) = ⌈ln δ / ln(1 - α)⌉` on the zero-violation class.
 2. Information-theoretic detection lower bounds for arbitrary (possibly randomized) two-point
-   Bernoulli tests via both Pinsker's inequality and the sharp Bretagnolle–Huber inequality.
+   Bernoulli tests via both Pinsker's inequality and the Bretagnolle–Huber inequality.
 3. Quantitative separation between rate-bounding and rate-detection: at `n = n*(α, δ)`, the
    zero-violation probability at a doubled rate `2α` is strictly below `δ^2` (hence separation
    between `α` and `2α` is strictly below `δ`), while certification probability at a genuinely
@@ -23,7 +23,7 @@ namespace Solved.Stats.Certification
 noncomputable def minTrials (α δ : ℝ) : ℕ :=
   Nat.ceil (Real.log δ / Real.log (1 - α))
 
-/-- **Theorem 1**: Exact equivalence `(1 - α)^n ≤ δ ↔ ln δ / ln(1 - α) ≤ n`. -/
+/-- **Theorem 1**: Equivalence `(1 - α)^n ≤ δ ↔ ln δ / ln(1 - α) ≤ n`. -/
 theorem zero_violation_iff {α δ : ℝ} (hα0 : 0 < α) (hα1 : α < 1)
     (hδ0 : 0 < δ) (n : ℕ) :
     (1 - α) ^ n ≤ δ ↔ Real.log δ / Real.log (1 - α) ≤ (n : ℝ) := by
@@ -82,7 +82,7 @@ theorem detection_lower_bound_pinsker {p₁ p₂ δ : ℝ} {n : ℕ}
       (fun b _ => bernPMF_pos hp₂0 hp₂1 b), finKL_bern]
   linarith
 
-/-- **Theorem 3b (Sharp Bretagnolle–Huber detection lower bound)**: Under the same hypotheses as
+/-- **Theorem 3b (Bretagnolle–Huber detection lower bound)**: Under the same hypotheses as
 `detection_lower_bound_pinsker`, every randomized test satisfies
 `ln(1 / (4 δ (1 - δ))) ≤ n · kl(p₁ ‖ p₂)`. -/
 theorem detection_lower_bound_bh {p₁ p₂ δ : ℝ} {n : ℕ}
@@ -115,6 +115,42 @@ theorem detection_lower_bound_bh {p₁ p₂ δ : ℝ} {n : ℕ}
   rw [Real.log_exp] at hlog
   rw [one_div, Real.log_inv]
   linarith
+
+/-- The zero-violation probability of `n` i.i.d. `Bernoulli(p)` trials, taken from the actual
+product law `iidLaw`, is `(1 - p)^n`. -/
+theorem zero_violation_prob_eq (p : ℝ) (n : ℕ) :
+    iidLaw n (bernPMF p) (fun _ => false) = (1 - p) ^ n := by
+  simp [iidLaw, bernPMF]
+
+/-- **Worst case of the zero-violation test over the non-compliant region (Theorem 1, first claim).**
+For `α < 1` (in particular for `0 < α < 1`) and every `n`, the number `(1 - α)^n` is the greatest value of
+`P_p(0 violations) = (1 - p)^n` over `p ∈ [α, 1]`; i.e. `sup_{p ≥ α} P_p(0 violations) = (1 - α)^n`,
+attained at `p = α`. The probability is read off the product law `iidLaw n (bernPMF p)`. -/
+theorem zero_violation_sup {α : ℝ} (hα1 : α < 1) (n : ℕ) :
+    IsGreatest {v : ℝ | ∃ p : ℝ, α ≤ p ∧ p ≤ 1 ∧
+        v = iidLaw n (bernPMF p) (fun _ => false)} ((1 - α) ^ n) := by
+  constructor
+  · exact ⟨α, le_refl _, le_of_lt hα1, (zero_violation_prob_eq α n).symm⟩
+  · rintro v ⟨p, hαp, hp1, rfl⟩
+    rw [zero_violation_prob_eq]
+    exact pow_le_pow_left₀ (by linarith) (by linarith) n
+
+/-- **Worst-case sample-size specification of the zero-violation rule (PROOF.md Result 2).**
+For `0 < α < 1`, `0 < δ < 1`, with `n = minTrials α δ`: every `p ∈ [α, 1]` has zero-violation
+probability `≤ δ` at `n` trials, and for every `m < n` some `p ∈ [α, 1]` (namely `p = α`) has
+zero-violation probability `> δ`. So `n` is the least sample size, within the zero-violation
+rule, whose worst-case false-certification probability over `p ≥ α` is `≤ δ`. -/
+theorem zero_violation_minimal_sample {α δ : ℝ} (hα0 : 0 < α) (hα1 : α < 1) (hδ0 : 0 < δ) :
+    (∀ p : ℝ, α ≤ p → p ≤ 1 →
+        iidLaw (minTrials α δ) (bernPMF p) (fun _ => false) ≤ δ) ∧
+    (∀ m < minTrials α δ, ∃ p : ℝ, α ≤ p ∧ p ≤ 1 ∧
+        δ < iidLaw m (bernPMF p) (fun _ => false)) := by
+  obtain ⟨hle, hmin⟩ := minTrials_spec hα0 hα1 hδ0
+  refine ⟨fun p hαp hp1 => ?_, fun m hm => ⟨α, le_refl _, le_of_lt hα1, ?_⟩⟩
+  · rw [zero_violation_prob_eq]
+    exact le_trans (pow_le_pow_left₀ (by linarith) (by linarith) _) hle
+  · rw [zero_violation_prob_eq]
+    exact hmin m hm
 
 /-- Strict log-ratio bound: `ln(1 - 2α) / ln(1 - α) > 2` for `0 < α < 1/2`. -/
 theorem log_ratio_doubled_gt_two {α : ℝ} (hα0 : 0 < α) (hαhalf : α < 1 / 2) :

@@ -6,29 +6,32 @@ import Mathlib.Algebra.Order.BigOperators.Group.Finset
 import Mathlib.Algebra.BigOperators.Field
 
 /-!
-# Discrete-Time Thermodynamic Uncertainty Relations: Counterexamples and Sharp Bounds
+# Discrete-Time Thermodynamic Uncertainty Relations
 
-Complete Lean 4 / Mathlib formalization resolving the discrete-time breakdown of the
-continuous-time Thermodynamic Uncertainty Relation (TUR) and proving the exact hierarchy
-of universally valid discrete-time precision–dissipation barriers:
+Lean 4 / Mathlib formalization, on a finite trajectory space with a time-reversal involution, of:
 
-1. `continuous_tur_counterexample`: Exact closed-form continuous-time TUR product
-   `(V_J / μ_J^2) * Σ = 4 u / sinh(2 u) < 2` for EVERY non-equilibrium 2-state discrete
-   jump (`p ∈ (1/2, 1)`), with explicit rational witness `p = 9/10` violating `≥ 2`
-   (and approaching `0` arbitrarily closely as `p → 1⁻`).
-2. `triangular_discrimination_tur`: Exact Vincze–Le Cam triangular-discrimination discrete
-   TUR `μ_J^2 / (V_J + μ_J^2) ≤ (1/2) Δ(P, P̃) = ∑ μ_sym(ω) tanh^2(σ(ω)/2)`, with exact
-   attainment by the optimal hyperbolic-tangent current `J*(ω) = tanh(σ(ω)/2)`.
-3. `linear_second_moment_tur`: Universal discrete linear second-moment TUR
-   `μ_J^2 / (V_J + μ_J^2) ≤ (1/2) Δ(P, P̃) ≤ Σ / 2`, proving that adding `μ_J^2` to the
-   denominator rescues the linear `Σ/2` bound unconditionally for all discrete-time systems.
-4. `tight_fluctuation_tur`: Exact tightest possible fluctuation-theorem TUR (Timpanaro–
-   Guarnieri–Goold–Landi) proved via supporting-tangent concavity of `2u tanh u ↦ tanh^2 u`:
-   whenever `Σ ≤ 2 u_0 tanh u_0` (`u_0 ≥ 0`), `μ_J^2 / (V_J + μ_J^2) ≤ tanh^2 u_0` and
-   `μ_J^2 / V_J ≤ sinh^2 u_0`, uniquely saturated by the 2-state Bernoulli jump chain.
-5. `discrete_exponential_tur`: Exact Hasegawa–Van Vu exponential discrete TUR
-   `μ_J^2 / V_J ≤ (exp(Σ) - 1) / 2` and minimum entropy production `Σ ≥ ln(1 + 2 μ_J^2 / V_J)`,
-   derived via the sharp scalar inequality `ln(cosh(2u)) ≤ 2u tanh u`.
+1. `continuous_tur_counterexample`: the product `(V_J / μ_J^2) * Σ = 4 u / sinh(2 u) < 2` for
+   every non-equilibrium 2-state jump `p ∈ (1/2, 1)`. So the continuous-time form
+   `(V_J / μ_J^2) Σ ≥ 2` does not hold in discrete time. This is the known observation of
+   Proesmans and Van den Broeck (EPL 119 (2017) 20001); the continuous-time TUR itself is not
+   contradicted (it concerns continuous-time Markov jump processes).
+2. `triangular_discrimination_tur`: `μ_J^2 ≤ (1/2) Δ(P, P̃) (V_J + μ_J^2)` for antisymmetric
+   `J`, with equality for the current `J* = (P - P̃)/(P + P̃)` (a maximizing current; uniqueness
+   of the maximizer is not claimed).
+3. `linear_second_moment_tur`: `(1/2) Δ(P, P̃) ≤ Σ / 2`, hence `μ_J^2 ≤ (Σ/2)(V_J + μ_J^2)`.
+4. `tight_fluctuation_tur`: whenever `Σ ≤ 2 u_0 tanh u_0`, `(1/2) Δ ≤ tanh^2 u_0` and
+   `μ_J^2 ≤ sinh^2 u_0 V_J` (the bound of Timpanaro-Guarnieri-Goold-Landi 2019). The bound is
+   attained by the 2-state jump with `p = e^{u_0}/(e^{u_0}+e^{-u_0})`; uniqueness of the
+   attaining ensemble is not claimed.
+5. `discrete_exponential_tur`: `μ_J^2 / V_J ≤ (exp(Σ) - 1) / 2` and `Σ ≥ ln(1 + 2 μ_J^2 / V_J)`
+   (Hasegawa and Van Vu 2019), via `ln(cosh(2u)) ≤ 2u tanh u`.
+6. `multi_current_snr_ceiling`: for `k` pairwise `μ_sym`-orthogonal antisymmetric currents,
+   `∑_a μ_a^2 / (V_a + μ_a^2) ≤ (1/2) Δ ≤ tanh^2 u_0 < 1`, and simultaneous
+   `SNR_a^2 ≥ s` forces `s ≤ tanh^2 u_0 / (k - tanh^2 u_0) < 1 / (k - 1)`.
+7. `multi_channel_snr_approaches_ceiling`: `k` disjoint strongly biased binary channels achieve
+   simultaneous `SNR^2 > 1/(k-1) - ε` for every `ε > 0`; so, among ensembles with `k` pairwise
+   `μ_sym`-orthogonal antisymmetric currents, `1/(k-1)` is the supremum of simultaneous SNR²
+   (without orthogonality there is no such ceiling: `k` copies of one current have SNR² unbounded).
 -/
 
 namespace Formal.Physics.DiscreteTUR
@@ -352,7 +355,8 @@ For EVERY non-equilibrium 1-step discrete jump `p ∈ (1/2, 1)` on `Ω = Bool` w
 1. Exact moments & dissipation: `μ_J = 2p - 1`, `V_J = 4p(1-p)`, `Σ = (2p - 1) ln(p / (1 - p))`;
 2. Exact continuous-time TUR product:
    `(V_J / μ_J^2) * Σ = 4 u / sinh(2 u) < 2` where `u = (1/2) ln(p / (1 - p)) > 0`
-   (refuting the continuous-time bound `(V_J / μ_J^2) * Σ ≥ 2` for EVERY `p ∈ (1/2, 1)`);
+   (so the continuous-time form `(V_J / μ_J^2) * Σ ≥ 2` fails for EVERY `p ∈ (1/2, 1)` in discrete
+   time; known: Proesmans and Van den Broeck 2017);
 3. Concrete rational witness at `p = 9/10`: `(V_J / μ_J^2) * Σ = (9/20) ln 9 < 1 < 2`. -/
 theorem continuous_tur_counterexample {p : ℝ} (hp1 : (1 : ℝ) / 2 < p) (hp2 : p < 1) :
     let P := binDist p
@@ -472,12 +476,12 @@ theorem continuous_tur_counterexample {p : ℝ} (hp1 : (1 : ℝ) / 2 < p) (hp2 :
 
 /-! ### Part 2: Vincze–Le Cam Triangular Discrimination & Linear Second-Moment TUR -/
 
-/-- **Theorem 17.2 (Vincze–Le Cam Triangular-Discrimination Discrete TUR & Optimal Current).**
+/-- **Theorem 17.2 (Vincze–Le Cam Triangular-Discrimination Discrete TUR & a Maximizing Current).**
 For any finite trajectory space `Ω` with reversal involution `τ`, strictly positive path
 distribution `P`, and antisymmetric current `J(τ ω) = -J(ω)`:
 1. `μ_J^2 ≤ ((1/2) Δ(P, P̃)) * M_2 = ((1/2) Δ(P, P̃)) * (V_J + μ_J^2)`, hence whenever
    `M_2 > 0`, `μ_J^2 / (V_J + μ_J^2) ≤ (1/2) Δ(P, P̃)`;
-2. Exact optimality: the hyperbolic-tangent current `J*(ω) = (P(ω) - P(τ ω)) / (P(ω) + P(τ ω))`
+2. Attainment: the hyperbolic-tangent current `J*(ω) = (P(ω) - P(τ ω)) / (P(ω) + P(τ ω))`
    is antisymmetric and achieves `μ_{J*} = M_{2,J*} = (1/2) Δ(P, P̃)`, saturating the bound
    `μ_{J*}^2 / (V_{J*} + μ_{J*}^2) = (1/2) Δ(P, P̃)` whenever `Δ(P, P̃) > 0`. -/
 theorem triangular_discrimination_tur {Ω : Type*} [Fintype Ω] (τ : Ω → Ω)
@@ -613,7 +617,7 @@ theorem linear_second_moment_tur {Ω : Type*} [Fintype Ω] (τ : Ω → Ω)
     rw [this]; exact Finset.sum_nonneg (fun ω _ => mul_nonneg (le_of_lt (hPpos ω)) (sq_nonneg _))
   exact ⟨htri_le, le_trans h1 (mul_le_mul_of_nonneg_right htri_le hm2_nonneg)⟩
 
-/-! ### Part 3: Tightest Fluctuation-Theorem TUR & Exponential Discrete TUR -/
+/-! ### Part 3: Fluctuation-Theorem TUR & Exponential Discrete TUR -/
 
 /-- Supporting-tangent inequality for the concave curve `g(u) = 2u tanh u ↦ h(u) = tanh^2 u`. -/
 lemma tanh_sq_supporting_tangent {u₀ : ℝ} (hu₀ : 0 < u₀) (u : ℝ) (hu : 0 ≤ u) :
@@ -722,13 +726,13 @@ lemma tanh_sq_supporting_tangent {u₀ : ℝ} (hu₀ : 0 < u₀) (u : ℝ) (hu :
   dsimp only [q] at hq_le
   linarith
 
-/-- **Theorem 17.4 (Tightest Fluctuation-Theorem Discrete TUR & Exact 2-State Saturation).**
+/-- **Theorem 17.4 (Fluctuation-Theorem Discrete TUR with 2-State Attainment).**
 For any finite trajectory space with reversal involution `τ`, strictly positive path
 distribution `P` (`∑ P = 1`), antisymmetric current `J`, and parameter `u₀ ≥ 0` with
 `Σ ≤ 2 u₀ tanh u₀`:
 1. `(1/2) Δ(P, P̃) ≤ tanh^2 u₀`, hence `μ_J^2 ≤ tanh^2 u₀ * (V_J + μ_J^2)`;
-2. Equivalently, `μ_J^2 ≤ sinh^2 u₀ * V_J` (sharp Timpanaro–Guarnieri–Goold–Landi TUR);
-3. Exact attainment: the 2-state jump chain `p = exp(u₀) / (exp(u₀) + exp(-u₀))` achieves
+2. Equivalently, `μ_J^2 ≤ sinh^2 u₀ * V_J` (the Timpanaro–Guarnieri–Goold–Landi bound);
+3. Attainment (not uniqueness): the 2-state jump chain `p = exp(u₀) / (exp(u₀) + exp(-u₀))` achieves
    `Σ = 2 u₀ tanh u₀` and `μ_J^2 = sinh^2 u₀ * V_J` simultaneously. -/
 theorem tight_fluctuation_tur {Ω : Type*} [Fintype Ω] (τ : Ω → Ω)
     (hτ : Function.Involutive τ) (P J : Ω → ℝ)
@@ -927,12 +931,12 @@ theorem discrete_exponential_tur {Ω : Type*} [Fintype Ω] (τ : Ω → Ω)
 
 /-! ### Part 4: Multi-Current Orthogonal Precision-Sum & Dissipation-Independent Ceiling -/
 
-/-- **Theorem 17.6 (Multi-Current Orthogonal Precision Saturation & `1/(k-1)` Ceiling).**
+/-- **Theorem 17.6 (Multi-Current Orthogonal Precision-Sum Bound & `1/(k-1)` Ceiling).**
 Suppose `J : Fin k → Ω → ℝ` is a family of `k` antisymmetric currents that are pairwise
 orthogonal under the symmetrized trajectory measure `μ_sym`:
 `∑ ω, μ_sym(ω) * J_a(ω) * J_b(ω) = 0` for `a ≠ b`, with positive second moments `M_{2,a} > 0`.
 Then:
-1. **Exact Bessel Precision-Sum Ceiling:**
+1. **Bessel Precision-Sum Ceiling:**
    `∑_{a=1}^k μ_{J_a}^2 / (V_{J_a} + μ_{J_a}^2) ≤ (1/2) Δ(P, P̃) < 1`;
 2. **Fluctuation-Theorem Multi-Current Ceiling:** whenever `Σ ≤ 2 u₀ tanh u₀` (`u₀ ≥ 0`),
    `∑_{a=1}^k μ_{J_a}^2 / (V_{J_a} + μ_{J_a}^2) ≤ tanh^2 u₀`;
@@ -1120,5 +1124,138 @@ theorem multi_current_snr_ceiling {Ω : Type*} [Fintype Ω] [Nonempty Ω] {k : �
     linarith
   · rw [div_lt_div_iff₀ hden_pos (by linarith)]
     nlinarith [ht2_lt1, hkR]
+
+/-! ### Part 5: `k` disjoint biased binary channels approach the `1/(k-1)` ceiling -/
+
+/-- Path distribution on `k` disjoint binary channels, each chosen with probability `1/k` and then
+jumping with the 2-state law `binDist p`. -/
+noncomputable def channelDist (k : ℕ) (p : ℝ) (ω : Fin k × Bool) : ℝ := binDist p ω.2 / k
+
+/-- Time reversal on `k` channels: flip the jump direction within the channel. -/
+def channelRev (k : ℕ) (ω : Fin k × Bool) : Fin k × Bool := (ω.1, !ω.2)
+
+/-- Current `a`: the antisymmetric jump current of channel `a`, zero in all other channels. -/
+def channelCurrent (k : ℕ) (a : Fin k) (ω : Fin k × Bool) : ℝ := if ω.1 = a then binCurrent ω.2 else 0
+
+lemma channel_moments {k : ℕ} (hk : 0 < k) {p : ℝ} (a : Fin k) :
+    meanCurrent (channelDist k p) (channelCurrent k a) = (2 * p - 1) / k ∧
+    secondMoment (channelDist k p) (channelCurrent k a) = 1 / k := by
+  have hk' : (k : ℝ) ≠ 0 := by positivity
+  constructor
+  · unfold meanCurrent channelDist channelCurrent
+    rw [Fintype.sum_prod_type]
+    simp only [Fintype.sum_bool, binDist, binCurrent]
+    rw [Finset.sum_eq_single a]
+    · simp; field_simp; ring
+    · intro c _ hc; simp [hc]
+    · simp
+  · unfold secondMoment channelDist channelCurrent
+    rw [Fintype.sum_prod_type]
+    simp only [Fintype.sum_bool, binDist, binCurrent]
+    rw [Finset.sum_eq_single a]
+    · simp; field_simp; ring
+    · intro c _ hc; simp [hc]
+    · simp
+
+/-- Elementary estimate: for `k ≥ 2` and `r ≤ 1` with `k (1 - r) < ε (k - 1)^2`,
+`1 / (k - 1) - ε < r / (k - r)`. -/
+lemma snr_ratio_close {k r ε : ℝ} (hk : 2 ≤ k) (hr1 : r ≤ 1) (hε : 0 < ε)
+    (hsmall : k * (1 - r) < ε * (k - 1) ^ 2) : 1 / (k - 1) - ε < r / (k - r) := by
+  have hk1 : 0 < k - 1 := by linarith
+  have hkr : 0 < k - r := by linarith
+  have hdiff : 1 / (k - 1) - r / (k - r) = k * (1 - r) / ((k - r) * (k - 1)) := by
+    field_simp; ring
+  have hlt : k * (1 - r) / ((k - r) * (k - 1)) < ε := by
+    rw [div_lt_iff₀ (mul_pos hkr hk1)]
+    nlinarith [mul_pos hk1 hk1, sq_nonneg (k - 1), mul_pos hε hk1]
+  linarith
+
+/-- **Approach to the `1/(k-1)` ceiling (attainment in the limit; orthogonal currents only).**
+For every `k ≥ 2` and `ε > 0` there is a bias `p ∈ (1/2, 1)` such that the ensemble of `k`
+disjoint binary channels (`channelDist k p`) with the `k` channel currents satisfies all
+hypotheses of `multi_current_snr_ceiling` (positive `P`, `∑ P = 1`, antisymmetric currents,
+`μ_sym`-orthogonal, positive second moments) and every channel has `V_a > 0` and
+`SNR_a² = μ_a² / V_a > 1/(k-1) - ε`. With `multi_current_snr_ceiling` (`SNR² < 1/(k-1)`), the
+supremum of simultaneously achievable SNR² over ensembles with `k` pairwise `μ_sym`-orthogonal antisymmetric currents is exactly `1/(k-1)`,
+and it is not attained. -/
+theorem multi_channel_snr_approaches_ceiling {k : ℕ} (hk : 2 ≤ k) {ε : ℝ} (hε : 0 < ε) :
+    ∃ p : ℝ, 1 / 2 < p ∧ p < 1 ∧
+      (∀ ω, 0 < channelDist k p ω) ∧ ∑ ω, channelDist k p ω = 1 ∧
+      Function.Involutive (channelRev k) ∧
+      (∀ a ω, channelCurrent k a (channelRev k ω) = -channelCurrent k a ω) ∧
+      (∀ a, 0 < secondMoment (channelDist k p) (channelCurrent k a)) ∧
+      (∀ a b, a ≠ b → ∑ ω, symDist (channelRev k) (channelDist k p) ω *
+          channelCurrent k a ω * channelCurrent k b ω = 0) ∧
+      (∀ a, 0 < varCurrent (channelDist k p) (channelCurrent k a) ∧
+        1 / ((k : ℝ) - 1) - ε <
+          meanCurrent (channelDist k p) (channelCurrent k a) ^ 2 /
+            varCurrent (channelDist k p) (channelCurrent k a)) := by
+  have hkpos : 0 < k := by omega
+  have hkR : (2 : ℝ) ≤ k := by exact_mod_cast hk
+  have hk0 : (0 : ℝ) < k := by linarith
+  have hk1 : (0 : ℝ) < (k : ℝ) - 1 := by linarith
+  -- choose δ = 1 - p small
+  set δ : ℝ := min (1 / 4) (ε * ((k : ℝ) - 1) ^ 2 / (8 * k)) with hδ
+  have hδpos : 0 < δ := lt_min (by norm_num) (by positivity)
+  have hδ1 : δ ≤ 1 / 4 := min_le_left _ _
+  have hδ2 : δ ≤ ε * ((k : ℝ) - 1) ^ 2 / (8 * k) := min_le_right _ _
+  refine ⟨1 - δ, by linarith, by linarith, ?_⟩
+  set p : ℝ := 1 - δ with hp
+  have hp0 : 0 < p := by linarith
+  have hp1 : 0 < 1 - p := by linarith
+  have hmom := fun a : Fin k => channel_moments hkpos (p := p) a
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro ω
+    unfold channelDist
+    cases hb : ω.2 <;> simp [binDist, hb] <;> positivity
+  · unfold channelDist
+    rw [Fintype.sum_prod_type]
+    simp only [Fintype.sum_bool, binDist]
+    simp
+    field_simp
+    ring
+  · intro ω; simp [channelRev]
+  · intro a ω
+    unfold channelCurrent channelRev
+    by_cases h : ω.1 = a <;> simp [h, binCurrent]
+    cases ω.2 <;> simp [binCurrent]
+  · intro a; rw [(hmom a).2]; positivity
+  · intro a b hab
+    unfold channelCurrent
+    refine Finset.sum_eq_zero fun ω _ => ?_
+    by_cases ha : ω.1 = a
+    · have hb : ω.1 ≠ b := fun h => hab (ha.symm.trans h)
+      simp [hb]
+    · simp [ha]
+  · intro a
+    have hmean := (hmom a).1
+    have hsecond := (hmom a).2
+    set r : ℝ := (2 * p - 1) ^ 2 with hr
+    have hr1 : r ≤ 1 := by nlinarith
+    have hr0 : 0 ≤ r := sq_nonneg _
+    have hvar : varCurrent (channelDist k p) (channelCurrent k a) = (k - r) / (k : ℝ) ^ 2 := by
+      unfold varCurrent; rw [hsecond, hmean]; field_simp; ring
+    have hvpos : 0 < varCurrent (channelDist k p) (channelCurrent k a) := by
+      rw [hvar]; apply div_pos <;> [linarith; positivity]
+    refine ⟨hvpos, ?_⟩
+    have hsnr : meanCurrent (channelDist k p) (channelCurrent k a) ^ 2 /
+        varCurrent (channelDist k p) (channelCurrent k a) = r / (k - r) := by
+      rw [hvar, hmean]
+      have hkr : (k : ℝ) - r ≠ 0 := by linarith
+      field_simp
+      rw [hr]
+    rw [hsnr]
+    refine snr_ratio_close hkR hr1 hε ?_
+    -- 1 - r = 4 p (1 - p) ≤ 4 δ
+    have h1r : 1 - r ≤ 4 * δ := by
+      have : 1 - r = 4 * p * (1 - p) := by rw [hr]; ring
+      rw [this]; have : 1 - p = δ := by rw [hp]; ring
+      rw [this]; nlinarith
+    have hδ3 : 8 * (k : ℝ) * δ ≤ ε * ((k : ℝ) - 1) ^ 2 := by
+      have := (le_div_iff₀ (by positivity : (0 : ℝ) < 8 * k)).mp hδ2
+      linarith
+    have h5 := mul_le_mul_of_nonneg_left h1r hk0.le
+    have h6 : 0 < ε * ((k : ℝ) - 1) ^ 2 := by positivity
+    nlinarith [h5, h6, hδ3]
 
 end Formal.Physics.DiscreteTUR

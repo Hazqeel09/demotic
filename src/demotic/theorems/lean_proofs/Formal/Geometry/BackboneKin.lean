@@ -3,10 +3,10 @@ import Mathlib
 /-!
 # Discrete Backbone Kinematics, Loop-Closure Rigidity, and Fenchel Curvature
 
-Formalizes exact reachability envelopes for fixed-bond-length kinematic chains,
+Formalizes necessary reachability bounds (with attained endpoints) for fixed-bond-length chains,
 two-link cosine loop closure, three-bond fixed-angle dihedral span, the discrete
 Fenchel total-turning-angle theorem (`∑ θ_i ≥ 2π`) in any real inner-product space,
-and the exact lever-arm displacement bound under dihedral torsion rotation.
+and the chord displacement bound for a planar rotation (dihedral lever arm). Classical results.
 -/
 
 open scoped BigOperators
@@ -14,7 +14,7 @@ open Finset
 
 namespace Formal.Geometry.BackboneKin
 
-/-- **Theorem 1 (Exact Kinematic Chain Reachability Annulus).**
+/-- **Theorem 1 (Necessary reachability bounds for a fixed-bond-length chain).**
 For any finite `n`-link chain of step vectors `v : Fin n → E` with fixed bond lengths
 `b i = ‖v i‖`, the end-to-end span `R = ‖∑ i, v i‖` satisfies both the outer triangle
 ceiling `R ≤ ∑ i, b i` and the inner reverse-triangle obstruction
@@ -40,7 +40,51 @@ theorem chain_reachability_bounds {E : Type*} [SeminormedAddCommGroup E]
       Finset.add_sum_erase Finset.univ (fun i => ‖v i‖) (Finset.mem_univ k)
     linarith
 
-/-- **Theorem 2 (Exact Two-Link Cosine Loop-Closure Criterion).**
+
+/-- **Both endpoints of the reachability bounds are attained (collinear configurations).**
+In a real inner-product space containing a unit vector `e`, for any lengths `b i ≥ 0` there is a
+chain with `‖v i‖ = b i` and `‖∑ v i‖ = ∑ b i`; and if `b k ≥ ∑_{i ≠ k} b i`, a chain with
+`‖v i‖ = b i` and `‖∑ v i‖ = 2 b k - ∑ b i`. So the upper bound is always attained, and the lower
+bound `2 b k - ∑ b i` is attained exactly in the situation `b k ≥ ∑_{i ≠ k} b i` (when no bond
+dominates, that lower bound is negative and the true minimum, `0`, is NOT formalized).
+Intermediate values are NOT
+formalized here (for the two-link chain see `two_link_cosine_closure`). -/
+theorem chain_reachability_endpoints {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E]
+    (e : E) (he : ‖e‖ = 1) {n : ℕ} (b : Fin n → ℝ) (hb : ∀ i, 0 ≤ b i) :
+    (∃ v : Fin n → E, (∀ i, ‖v i‖ = b i) ∧ ‖∑ i : Fin n, v i‖ = ∑ i : Fin n, b i) ∧
+    (∀ k : Fin n, ∑ i ∈ Finset.univ.erase k, b i ≤ b k →
+      ∃ v : Fin n → E, (∀ i, ‖v i‖ = b i) ∧
+        ‖∑ i : Fin n, v i‖ = 2 * b k - ∑ i : Fin n, b i) := by
+  constructor
+  · refine ⟨fun i => b i • e, fun i => ?_, ?_⟩
+    · rw [norm_smul, he, mul_one, Real.norm_eq_abs, abs_of_nonneg (hb i)]
+    · rw [← Finset.sum_smul, norm_smul, he, mul_one, Real.norm_eq_abs,
+        abs_of_nonneg (Finset.sum_nonneg fun i _ => hb i)]
+  · intro k hk
+    let c : Fin n → ℝ := fun i => if i = k then b k else -b i
+    refine ⟨fun i => c i • e, fun i => ?_, ?_⟩
+    · by_cases h : i = k
+      · subst h
+        simp only [c, ite_true]
+        rw [norm_smul, he, mul_one, Real.norm_eq_abs, abs_of_nonneg (hb i)]
+      · simp only [c, h, ite_false]
+        rw [norm_smul, he, mul_one, Real.norm_eq_abs, abs_neg, abs_of_nonneg (hb i)]
+    · have hsplitc : ∑ i : Fin n, c i = b k - ∑ i ∈ Finset.univ.erase k, b i := by
+        rw [← Finset.add_sum_erase Finset.univ c (Finset.mem_univ k)]
+        have h1 : c k = b k := by simp [c]
+        have h2 : ∑ i ∈ Finset.univ.erase k, c i = -∑ i ∈ Finset.univ.erase k, b i := by
+          rw [← Finset.sum_neg_distrib]
+          refine Finset.sum_congr rfl fun i hi => ?_
+          have : i ≠ k := (Finset.mem_erase.mp hi).1
+          simp [c, this]
+        rw [h1, h2]; ring
+      have hsum : b k + ∑ i ∈ Finset.univ.erase k, b i = ∑ i : Fin n, b i :=
+        Finset.add_sum_erase Finset.univ b (Finset.mem_univ k)
+      rw [← Finset.sum_smul, norm_smul, he, mul_one, Real.norm_eq_abs, hsplitc,
+        abs_of_nonneg (by linarith)]
+      linarith
+
+/-- **Theorem 2 (Two-link cosine loop-closure criterion; law of cosines).**
 Given fixed bond lengths `b₁, b₂ > 0` and target end-to-end distance `R ≥ 0`, there exists
 an interior bond angle `θ ∈ [0, π]` realizing the triangle law `R² = b₁² + b₂² - 2 b₁ b₂ cos θ`
 if and only if `|b₁ - b₂| ≤ R ≤ b₁ + b₂`. -/
@@ -91,7 +135,7 @@ noncomputable def threeBondSqDist (b₁ b₂ b₃ θ₁ θ₂ φ : ℝ) : ℝ :=
     (b₃ * Real.sin θ₂ * Real.sin φ) ^ 2 +
     (b₁ * Real.cos θ₁ + b₂ + b₃ * Real.cos θ₂) ^ 2
 
-/-- **Theorem 3 (Exact Three-Bond Fixed-Angle Dihedral Reachability Span).**
+/-- **Theorem 3 (Three-bond fixed-angle chain: end-to-end distance as a function of the dihedral).**
 For fixed bond lengths `b₁, b₂, b₃ ≥ 0` and turning angles `θ₁, θ₂ ∈ [0, π]`, the squared
 end-to-end distance `R²(φ)` satisfies the exact cosine law `R²(φ) = A - B cos φ` with
 `B = 2 b₁ b₃ sin θ₁ sin θ₂ ≥ 0`, and attains its exact cis (`φ = 0`) minimum and
@@ -205,7 +249,7 @@ lemma sphDist_triangle {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ
 def nextIdx {n : ℕ} (hn : 0 < n) (i : Fin n) : Fin n :=
   ⟨(i.val + 1) % n, Nat.mod_lt _ hn⟩
 
-/-- **Theorem 4 (Discrete Fenchel Total-Turning-Angle Theorem in Any Dimension).**
+/-- **Theorem 4 (Discrete Fenchel theorem: total turning angle of a closed polygon, any inner-product space; Fenchel 1929, Milnor 1950).**
 For any closed polygonal loop of `n ≥ 2` segments in any real inner-product space with
 positive bond lengths `b i > 0`, unit tangent directions `‖u i‖ = 1`, and loop closure
 `∑ i, b i • u i = 0`, the total turning angle satisfies `2π ≤ ∑ i, arccos ⟪u i, u (i+1)⟫`. -/
@@ -508,10 +552,10 @@ theorem discrete_fenchel_closed {E : Type*} [NormedAddCommGroup E] [InnerProduct
     exact mul_pos (hb i) (hpos_ip i)
   linarith
 
-/-- **Theorem 5 (Exact Dihedral Torsion Lever-Arm Displacement Bound).**
-Rotating a vector `r` by dihedral angle `Δφ` about a unit axis `a` (`‖a‖ = 1`) via the
-Rodrigues orthogonal decomposition `r = r_∥ + r_⊥` (`r_⊥ ⊥ a`) produces an exact
-chord displacement `‖r' - r‖ = 2 ‖r_⊥‖ |sin (Δφ / 2)| ≤ ‖r_⊥‖ |Δφ|`. -/
+/-- **Theorem 5 (Chord displacement of a rotation in a plane: lever-arm bound).**
+For `r = r_∥ + r_⊥` and `r' = r_∥ + cos Δφ • r_⊥ + sin Δφ • e` with `e ⊥ r_⊥` and
+`‖e‖ = ‖r_⊥‖` (in `ℝ³`, `e = a × r_⊥` is Rodrigues' rotation about a unit axis `a`; no axis is
+part of this statement), the chord is `‖r' - r‖ = 2 ‖r_⊥‖ |sin (Δφ / 2)| ≤ ‖r_⊥‖ |Δφ|`. -/
 theorem torsion_lever_arm_bound {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E]
     (r_par r_perp e_orth : E) (Δφ : ℝ)
     (h1 : @inner ℝ E _ r_perp e_orth = 0) (h2 : ‖e_orth‖ = ‖r_perp‖) :
