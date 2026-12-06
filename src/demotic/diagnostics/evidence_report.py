@@ -30,7 +30,13 @@ from typing import Literal
 
 from demotic.core.evidence import ClaimTier, EvidenceClaim, audit_evidence_claims
 from demotic.core.pose import Pose
-from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload, hash_pose
+from demotic.core.provenance import (
+    ProvenanceStamp,
+    _package_version,
+    capture_provenance,
+    hash_payload,
+    hash_pose,
+)
 from demotic.dbtl.ledger import AssayMeasurement
 from demotic.types import DemoticError
 
@@ -490,7 +496,7 @@ def build_candidate_evidence_report(
     cohort_id: str,
     generation_spec_version: str,
     predictor_version: str = "unspecified",
-    scoring_version: str = "demotic==0.10.0",
+    scoring_version: str | None = None,
     checks: Sequence[CandidateCheckResult],
     repeated_predictions: Sequence[RepeatedPredictionSummary] = (),
     control_panel: ControlPanelSummary | None = None,
@@ -510,6 +516,7 @@ def build_candidate_evidence_report(
         raise ConsistencyError("candidate_id must be non-empty.")
     if not cohort_id.strip() or not generation_spec_version.strip():
         raise ConsistencyError("Both cohort_id and generation_spec_version must be explicitly labeled.")
+    resolved_scoring_version = scoring_version or f"demotic=={_package_version('demotic', '0.17.0')}"
 
     seq_raw = sequence if sequence is not None else (
         "/".join(pose.sequence(c) for c in pose.chains) if pose is not None else ""
@@ -684,7 +691,7 @@ def build_candidate_evidence_report(
         cohort_id=cohort_id,
         generation_spec_version=generation_spec_version,
         predictor_version=predictor_version,
-        scoring_version=scoring_version,
+        scoring_version=resolved_scoring_version,
         checks=tuple(checks),
         n_passed=n_pass,
         n_failed=n_fail,

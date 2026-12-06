@@ -33,7 +33,12 @@ from typing import Any, Literal
 
 import numpy as np
 
-from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
+from demotic.core.provenance import (
+    ProvenanceStamp,
+    _package_version,
+    capture_provenance,
+    hash_payload,
+)
 from demotic.core.system import AssayCondition
 from demotic.core.utils import atomic_write_json, wilson_ci95
 from demotic.dbtl.ledger import (
@@ -78,6 +83,10 @@ def _parse_utc_aware(ts: str, *, field_name: str = "timestamp") -> datetime:
     return dt.astimezone(UTC)
 
 
+def _default_software_version() -> str:
+    return f"demotic=={_package_version('demotic', '0.17.0')}"
+
+
 @dataclass(frozen=True)
 class ProspectiveStudyProtocol:
     """Registered pre-experiment prospective validation study specification."""
@@ -93,7 +102,7 @@ class ProspectiveStudyProtocol:
     replicate_policy: ReplicatePolicy = "primary_only"
     missingness_policy: str = "report_both_overall_yield_and_assay_evaluable"
     stopping_criteria: str = ""
-    software_version: str = "demotic==0.10.0"
+    software_version: str = field(default_factory=_default_software_version)
     model_version: str = ""
     config_hash: str = ""
     blinded_id_map: dict[str, str] = field(default_factory=dict)  # blinded_id -> design_id
@@ -131,7 +140,7 @@ class ProspectiveStudyProtocol:
             replicate_policy=d.get("replicate_policy", "primary_only"),
             missingness_policy=str(d.get("missingness_policy", "report_both_overall_yield_and_assay_evaluable")),
             stopping_criteria=str(d.get("stopping_criteria", "")),
-            software_version=str(d.get("software_version", "demotic==0.10.0")),
+            software_version=str(d.get("software_version", _default_software_version())),
             model_version=str(d.get("model_version", "")),
             config_hash=str(d.get("config_hash", "")),
             blinded_id_map={str(k): str(v) for k, v in dict(d.get("blinded_id_map", {})).items()},

@@ -516,16 +516,175 @@ METHOD_PROVENANCE_REGISTRY: dict[str, MethodProvenance] = {
     ),
     "preregistered_fgl_eprocess": MethodProvenance(
         method_id="preregistered_fgl_eprocess",
-        named_method="Predictable One-Sided Self-Normalized / Bounded-Betting Paired E-Process",
-        citation="Howard, Ramdas, McAuliffe & Sekhon (2021) Ann. Stat. 49:1055; Waudby-Smith & Ramdas (2024) JRSS-B",
+        named_method="Order-Invariant Bounded-Betting Mixture Capital Paired E-Process",
+        citation="Waudby-Smith & Ramdas (2024) JRSS-B 86:1-27; Howard et al. (2021) Ann. Stat. 49:1055",
         fidelity="faithful",
         validation_scope="retrospective_held_out",
         known_approximations=(
-            "Uses strictly predictable F_{i-1}-measurable betting weights on canonically ordered paired differences "
-            "with one-sided negative-tail variance control so heavy positive wins cannot collapse the e-value.",
+            "Integrates exact linear betting factors 1 + lambda * z_i over a deterministic grid of "
+            "lambda in [0, 1) on bounded rescaled differences z_i in [-1, 1], giving an exact "
+            "permutation-invariant nonnegative supermartingale under H0: E[d_i] <= 0.",
         ),
         reference_anchors=(
-            "Exact supermartingale validity E[M_n] <= 1 under H0: E[d_i] <= 0 with Ville P(exists n: M_n >= 1/alpha) <= alpha",
+            "Exact supermartingale validity E[E_n] <= 1 under H0: E[d_i] <= 0 with Ville P(sup_t E_t >= 1/alpha) <= alpha even on skewed bounded nulls",
+        ),
+    ),
+    "molprobity_clashscore": MethodProvenance(
+        method_id="molprobity_clashscore",
+        named_method="MolProbity-Style Non-Bonded Steric Clashscore (All-Atom & Heavy-Atom Modes)",
+        citation="Word et al. (1999) J. Mol. Biol. 285:1735; Williams et al. (2018) Protein Sci. 27:293",
+        fidelity="approximate",
+        validation_scope="retrospective_held_out",
+        known_approximations=(
+            "Uses exact 1-2/1-3/1-4 covalent exclusion CSR graph and 0.40 A overlap threshold (0.60 A H-bond allowance), "
+            "but hydrogens built by tmol do not undergo Reduce-style Asn/Gln/His flip optimization; use heavy_atoms_only=True "
+            "for un-reduced crystallographic coordinates.",
+        ),
+        reference_anchors=(
+            "Matches independent scipy cKDTree non-bonded overlap evaluation identically on 1BRS and 2PTC",
+        ),
+    ),
+    "ramachandran_lovell_approx": MethodProvenance(
+        method_id="ramachandran_lovell_approx",
+        named_method="5-Class Rectangular Lovell-Inspired Ramachandran Classifier",
+        citation="Inspired by Lovell et al. (2003) Proteins 50:437-450 (Richardson Top8000)",
+        fidelity="approximate",
+        validation_scope="retrospective_held_out",
+        known_approximations=(
+            "Uses axis-aligned rectangular favored/allowed regions across 5 residue classes (general, Ile/Val, pre-Pro, Pro, Gly) "
+            "rather than kernel-density Top8000 probability contours; cis X-Pro peptide bonds are indexed to residue i+1.",
+        ),
+        reference_anchors=(
+            "1VFB crystal structure: 0 non-Pro cis peptide bonds (Ser7-Pro8 and Thr94-Pro95 correctly classified as cis-Pro)",
+        ),
+    ),
+    "dockq_v2": MethodProvenance(
+        method_id="dockq_v2",
+        named_method="DockQ Interface Quality Score (fnat, iRMSD, LRMSD)",
+        citation="Basu & Wallner (2016) PLOS ONE 11:e0161879; Mirabello & Wallner (2024) Bioinformatics",
+        fidelity="faithful",
+        validation_scope="retrospective_held_out",
+        known_approximations=(
+            "Evaluates standard DockQ formula (fnat + 1/(1+(iRMSD/1.5)^2) + 1/(1+(LRMSD/8.5)^2))/3 "
+            "on matched chain/residue keys between model and native reference.",
+        ),
+        reference_anchors=(
+            "Exact identity DockQ=1.0, fnat=1.0, iRMSD=0.0, LRMSD=0.0 on self-aligned 2PTC and 1BRS complexes",
+        ),
+    ),
+    "lddt_superposition_free": MethodProvenance(
+        method_id="lddt_superposition_free",
+        named_method="Superposition-Free Local Distance Difference Test (lDDT)",
+        citation="Mariani et al. (2013) Bioinformatics 29:2722-2728",
+        fidelity="faithful",
+        validation_scope="retrospective_held_out",
+        known_approximations=(
+            "Evaluates standard 15 A inclusion radius and (0.5, 1.0, 2.0, 4.0) A thresholds over index-matched atoms.",
+        ),
+        reference_anchors=(
+            "Exact equivalence between sparse cKDTree and dense O(N^2) Mariani (2013) formulation to 1e-15 on 1BRS",
+        ),
+    ),
+    "tm_score_index_matched": MethodProvenance(
+        method_id="tm_score_index_matched",
+        named_method="Index-Matched TM-Score with Iterative TM-Weighted Kabsch Superposition",
+        citation="Zhang & Skolnick (2004) Proteins 57:702-710",
+        fidelity="approximate",
+        validation_scope="retrospective_held_out",
+        known_approximations=(
+            "Uses multi-window seeding and iterative TM-weighted Kabsch refinement over pre-aligned 1-to-1 CA indices; "
+            "does not perform sequence-independent structural alignment (TM-align).",
+        ),
+        reference_anchors=(
+            "Exact d0(L) = 1.24 * cbrt(L - 15) - 1.8 scaling (floor 0.5 A) and TM=1.0 on identical coordinates",
+        ),
+    ),
+    "hbonds_and_buns": MethodProvenance(
+        method_id="hbonds_and_buns",
+        named_method="Chemically Typed Geometric Hydrogen Bonds & Buried Unsatisfied Polars (BUNS/dBUNS)",
+        citation="McDonald & Thornton (1994) J. Mol. Biol. 238:777; Coventry & Baker (2021) Protein Sci.",
+        fidelity="approximate",
+        validation_scope="retrospective_held_out",
+        known_approximations=(
+            "Excludes non-acceptor protonated nitrogens (backbone N, Lys NZ, Arg NE/NH1/NH2, Asn ND2, Gln NE2, protonated His) "
+            "and uses strict <= 3.5 A salt-bridge proximity for BUNS satisfaction; does not model explicit solvent bridges.",
+        ),
+    ),
+    "boltzmann_reweighting": MethodProvenance(
+        method_id="boltzmann_reweighting",
+        named_method="Self-Normalized Boltzmann Importance-Sampling Reweighting & Kish ESS",
+        citation="Torrie & Valleau (1977) J. Comput. Phys. 23:187; Kish (1965) Survey Sampling",
+        fidelity="faithful",
+        validation_scope="retrospective_held_out",
+        known_approximations=(
+            "Explicitly distinguishes proposal-temperature Boltzmann ensembles (uniform weights at T == T_0, no double-counting) "
+            "from uniform-proposal ensembles and explicit log-proposal densities; self-normalized IS carries O(1/ESS) finite-sample bias.",
+        ),
+        reference_anchors=(
+            "1D harmonic oscillator at 300 K: <E>=0.294 kcal/mol vs analytical k_B T / 2 = 0.298 kcal/mol",
+        ),
+    ),
+    "monomer_stability_suite": MethodProvenance(
+        method_id="monomer_stability_suite",
+        named_method="Rosetta beta2016 Monomer Stability, P-SEA Secondary Structure & Hydrophobic Core Audit",
+        citation="Alford et al. (2017) JCTC 13:3031; Park et al. (2016) JCTC 12:6201; Labesse et al. (1997) P-SEA",
+        fidelity="approximate",
+        validation_scope="retrospective_held_out",
+        known_approximations=(
+            "Uses empirical ~1.74 REU / k_B T scaling (Park et al. 2016 / Alford et al. 2017) for bound-vs-unbound "
+            "Boltzmann fold-stability heuristics and P-SEA CA-geometry secondary structure assignment.",
+        ),
+        reference_anchors=(
+            "1UBQ native crystal structure: P-SEA H=14.5%, E=34.2%, positive core packing, stable folded classification",
+        ),
+    ),
+    "openmm_md_stability": MethodProvenance(
+        method_id="openmm_md_stability",
+        named_method="OpenMM AMBER ff14SB Implicit-GBn2 / Explicit-TIP3P MD Stability & MM-GBSA",
+        citation="Eastman et al. (2023) J. Phys. Chem. B 128:109 (OpenMM 8); Maier et al. (2015) ff14SB",
+        fidelity="approximate",
+        validation_scope="retrospective_held_out",
+        known_approximations=(
+            "Short sub-nanosecond probes (< 100 ps) carry explicit is_short_probe warnings and cannot certify long-timescale "
+            "unbinding kinetics; implicit MM-GBSA isolates partner chains A+B to exclude spectator chains and restraints.",
+        ),
+    ),
+    "mlip_analytical_nonbonded_proxy": MethodProvenance(
+        method_id="mlip_analytical_nonbonded_proxy",
+        named_method="Float64 Differentiable Lennard-Jones + Screened-Coulomb Analytical Fallback Proxy",
+        citation="Classical UFF/AMBER-inspired non-bonded fallback (NOT a trained quantum MLIP)",
+        fidelity="inspired_by",
+        validation_scope="synthetic_decoys_only",
+        known_approximations=(
+            "Built-in zero-checkpoint fallback uses element-level partial charges and LJ/Coulomb terms in float64 "
+            "(provably conservative forces for testing/smoke runs; always flagged is_classical_proxy=True). "
+            "Install HyFF/MACE/UMA/AIMNet2 via ASEMLIPBackend or HyFFBackend for genuine DFT-level energies.",
+        ),
+    ),
+    "posebusters_ligand_eval": MethodProvenance(
+        method_id="posebusters_ligand_eval",
+        named_method="PoseBusters Chemical-Validity & Symmetry-Corrected Pocket-Aligned Ligand RMSD",
+        citation="Buttenschoen, Morris & Deane (2024) Chem. Sci. 15:3130-3139",
+        fidelity="faithful",
+        validation_scope="retrospective_held_out",
+        known_approximations=(
+            "Checks RDKit sanitization, connectivity, bond lengths/angles, internal & protein clashes, and aromatic/double-bond "
+            "planarity alongside full RDKit graph-automorphism symmetry-corrected RMSD.",
+        ),
+        reference_anchors=(
+            "Exact automorphism invariance on symmetric benzene/biphenyl ligands (sym-RMSD=0.0 A under ring flip)",
+        ),
+    ),
+    "kinematics_se3_pocs": MethodProvenance(
+        method_id="kinematics_se3_pocs",
+        named_method="Zero-Parameter SE(3) POCS/SHAKE-RATTLE CA-Backbone Kinematics Projector",
+        citation="Ryckaert, Ciccotti & Berendsen (1977) J. Comput. Phys. 23:327 (SHAKE); Von Neumann POCS",
+        fidelity="approximate",
+        validation_scope="synthetic_decoys_only",
+        known_approximations=(
+            "Projects sequential CA-CA distances (preserving cis-Pro ~2.95 A and skipping missing-density res_id breaks) "
+            "and translates each residue's sidechain/backbone atoms rigidly by its CA displacement; does not independently "
+            "rebuild peptide-plane C(i)-N(i+1) bonds.",
         ),
     ),
 }

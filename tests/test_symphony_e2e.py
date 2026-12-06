@@ -34,7 +34,9 @@ UBQ = FIXTURES / "1UBQ.pdb"
 
 
 def test_strict_acyclic_layered_dag_and_report_harmony() -> None:
-    """CI architectural guard: single-source PACKAGE_LAYERS, zero upward imports, zero elementary cycles, 100% to_dict()."""
+    """CI architectural guard: single-source PACKAGE_LAYERS, zero upward imports (all import forms), zero cycles, 100% to_dict()."""
+    import networkx as nx
+
     from demotic.types import PACKAGE_LAYERS
 
     root = Path(__file__).resolve().parents[1] / "src" / "demotic"
@@ -43,22 +45,65 @@ def test_strict_acyclic_layered_dag_and_report_harmony() -> None:
     unmapped: set[str] = set()
     missing_to_dict: list[str] = []
 
+    def _record_edge(rel: Path, src_pkg: str, target_pkg: str, expr: str) -> None:
+        if src_pkg == "__init__" or not target_pkg or target_pkg == src_pkg:
+            return
+        if target_pkg not in PACKAGE_LAYERS:
+            return
+        edges[src_pkg].add(target_pkg)
+        src_l = PACKAGE_LAYERS.get(src_pkg, -1)
+        tgt_l = PACKAGE_LAYERS.get(target_pkg, 999)
+        if tgt_l > src_l:
+            violations.append(f"{rel} ({src_pkg}:L{src_l}) -> {expr} ({target_pkg}:L{tgt_l})")
+
     for py in sorted(root.rglob("*.py")):
         rel = py.relative_to(root)
         parts = rel.parts
         pkg = "__init__" if len(parts) == 1 and parts[0] == "__init__.py" else parts[0].replace(".py", "")
         if pkg != "__init__" and pkg not in PACKAGE_LAYERS:
             unmapped.add(pkg)
+        # Current module path components relative to demotic (e.g. ["analysis", "metrics"])
+        mod_parts = list(parts[:-1]) + ([] if parts[-1] == "__init__.py" else [parts[-1][:-3]])
         tree = ast.parse(py.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("demotic."):
-                target_pkg = node.module.split(".")[1]
-                if pkg != "__init__" and target_pkg != pkg:
-                    edges[pkg].add(target_pkg)
-                    src_l = PACKAGE_LAYERS.get(pkg, -1)
-                    tgt_l = PACKAGE_LAYERS.get(target_pkg, 999)
-                    if tgt_l > src_l:
-                        violations.append(f"{rel} ({pkg}:L{src_l}) -> {node.module} ({target_pkg}:L{tgt_l})")
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name.startswith("demotic."):
+                        tgt = alias.name.split(".")[1]
+                        _record_edge(rel, pkg, tgt, f"import {alias.name}")
+            elif isinstance(node, ast.ImportFrom):
+                if node.level and node.level > 0:
+                    # Resolve relative import inside src/demotic/
+                    pkg_prefix = mod_parts[:-1] if parts[-1] != "__init__.py" else mod_parts
+                    up = node.level - 1
+                    base = pkg_prefix[: max(0, len(pkg_prefix) - up)]
+                    if node.module:
+                        full = base + node.module.split(".")
+                        if full:
+                            _record_edge(rel, pkg, full[0], f"from {'.' * node.level}{node.module}")
+                    else:
+                        for alias in node.names:
+                            full = base + [alias.name]
+                            if full:
+                                _record_edge(rel, pkg, full[0], f"from {'.' * node.level} import {alias.name}")
+                elif node.module == "demotic":
+                    for alias in node.names:
+                        _record_edge(rel, pkg, alias.name, f"from demotic import {alias.name}")
+                elif node.module and node.module.startswith("demotic."):
+                    tgt = node.module.split(".")[1]
+                    _record_edge(rel, pkg, tgt, f"from {node.module}")
+            elif isinstance(node, ast.Call):
+                # Catch importlib.import_module("demotic.foo...")
+                fn = node.func
+                is_import_mod = (
+                    (isinstance(fn, ast.Attribute) and fn.attr == "import_module")
+                    or (isinstance(fn, ast.Name) and fn.id == "import_module")
+                )
+                if is_import_mod and node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+                    mod_arg = node.args[0].value
+                    if mod_arg.startswith("demotic."):
+                        tgt = mod_arg.split(".")[1]
+                        _record_edge(rel, pkg, tgt, f"import_module({mod_arg!r})")
             elif isinstance(node, ast.ClassDef) and node.name.endswith("Report"):
                 methods = {n.name for n in node.body if isinstance(n, ast.FunctionDef)}
                 if "to_dict" not in methods:
@@ -68,19 +113,13 @@ def test_strict_acyclic_layered_dag_and_report_harmony() -> None:
     assert not violations, f"Layered DAG violations detected: {violations}"
     assert not missing_to_dict, f"Report classes missing to_dict(): {missing_to_dict}"
 
-    # Verify ZERO elementary cycles across the entire inter-package dependency graph
-    all_nodes = sorted(set(edges.keys()) | {v for vs in edges.values() for v in vs})
-    elementary_cycles: set[tuple[str, ...]] = set()
-    for start in all_nodes:
-        stack: list[tuple[str, list[str]]] = [(start, [start])]
-        while stack:
-            u, path = stack.pop()
-            for v in sorted(edges[u]):
-                if v == start:
-                    elementary_cycles.add(tuple(path + [v]))
-                elif v not in path and v > start:
-                    stack.append((v, path + [v]))
-    assert not elementary_cycles, f"Circular package dependencies detected: {sorted(elementary_cycles)}"
+    # Verify ZERO elementary cycles via networkx.simple_cycles across the full package dependency graph
+    g = nx.DiGraph()
+    for u, vs in edges.items():
+        for v in vs:
+            g.add_edge(u, v)
+    cycles = sorted(tuple(c) for c in nx.simple_cycles(g))
+    assert not cycles, f"Circular package dependencies detected: {cycles}"
 
 
 def test_end_to_end_binder_campaign_symphony(tmp_path: Path) -> None:

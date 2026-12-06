@@ -216,7 +216,7 @@ def _portfolio_hit_prob(
         return 0.0
     if len(all_p) == 1:
         return float(all_p[0])
-    from demotic.diagnostics.portfolio import evaluate_joint_hit_probability
+    from demotic.validation.funnel import evaluate_joint_hit_probability
 
     m = len(all_p)
     sim = np.full((m, m), float(assumed_similarity), dtype=np.float64)

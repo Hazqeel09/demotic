@@ -45,21 +45,24 @@ from demotic.types import EnergyValue
 
 WaterSiteClass = Literal["bridging_favorable", "polar_satisfied", "frustrated_apolar_cavity"]
 
-# Wesson & Eisenberg (1992) Atomic Solvation Parameters in cal / (mol * A^2)
-# Positive ASP = unfavorable to expose to water (favorable to bury, dSASA < 0 -> dG < 0)
-# Negative ASP = favorable to expose to water (unfavorable desolvation penalty when buried, dSASA < 0 -> dG > 0)
+# Wesson & Eisenberg (1992) Protein Sci. 1:227 Atomic Solvation Parameters in cal / (mol * A^2)
+# Core protein atom types (C, S, N, O, N_POS, O_NEG) follow Wesson & Eisenberg (1992) Table 1.
+# Organic ligand extensions (P, F, CL, BR, I) are heuristic polar/lipophilic approximations.
+# IMPORTANT: ASP desolvation computes the solvent-transfer free energy term ONLY and does NOT
+# subtract compensating intermolecular H-bond or electrostatic stabilization across the interface.
 _ASP_CAL_MOL_A2: dict[str, float] = {
-    "C": 12.0,
-    "S": -18.0,
+    "C": 12.0,        # Wesson & Eisenberg (1992)
+    "S": -18.0,       # Wesson & Eisenberg (1992)
+    "N": -116.0,      # Wesson & Eisenberg (1992)
+    "O": -116.0,      # Wesson & Eisenberg (1992)
+    "N_POS": -186.0,  # Wesson & Eisenberg (1992): Lys NZ, Arg NH1/NH2/NE
+    "O_NEG": -175.0,  # Wesson & Eisenberg (1992): Asp OD1/OD2, Glu OE1/OE2
+    # Heuristic ligand heteroatom extensions (not in original W&E 1992 protein table):
     "P": -116.0,
-    "N": -116.0,
-    "O": -116.0,
     "F": -20.0,
     "CL": 8.0,
     "BR": 8.0,
     "I": 10.0,
-    "N_POS": -186.0,  # Lys NZ, Arg NH1/NH2/NE
-    "O_NEG": -175.0,  # Asp OD1/OD2, Glu OE1/OE2
 }
 
 _VDW_RADII: dict[str, float] = {

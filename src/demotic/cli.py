@@ -89,7 +89,8 @@ def score(
     console.print(table)
     if openmm_check:
         omm_d = payload["openmm_gbn2"]
-        assert isinstance(omm_d, dict)
+        if not isinstance(omm_d, dict):
+            raise RuntimeError(f"Expected dict for openmm_gbn2 payload, got {type(omm_d).__name__}.")
         console.print(
             f"[bold green]OpenMM AMBER ff14SB + GBn2:[/bold green] "
             f"{omm_d['total_kcal_mol']:.2f} kcal/mol "
@@ -1269,7 +1270,7 @@ def confirm_subset_cmd(
 
 @app.command("capabilities")
 def capabilities_cmd(
-    include_schemas: Annotated[bool, typer.Option("--include-schemas", help="Include full JSON schemas for all 95 MCP tools.")] = False,
+    include_schemas: Annotated[bool, typer.Option("--include-schemas", help="Include full JSON schemas for all 98 MCP tools.")] = False,
 ) -> None:
     """Emit Demotic's SHA-256-fingerprinted machine-readable capability manifest (for DeepSeek & ARAH)."""
     tb = dm.AgentToolbox(dm.AgentWorkspace(default_device="cpu"))

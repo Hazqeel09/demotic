@@ -108,7 +108,8 @@ def _run_batched_mutations(
     partner_a_mask: np.ndarray | None = None
     partner_b_mask: np.ndarray | None = None
     if mode == "binding":
-        assert interface is not None
+        if interface is None:
+            raise ValueError("mode='binding' requires an explicit `interface` specification.")
         pa, pb = _parse_interface_spec(pose, interface)
         partner_a_mask = ChainSelector(pa).apply(pose)
         partner_b_mask = ChainSelector(pb).apply(pose)
@@ -167,7 +168,8 @@ def _run_batched_mutations(
 
     # Pre-build partner tensors for binding mode
     if mode == "binding":
-        assert partner_a_mask is not None and partner_b_mask is not None
+        if partner_a_mask is None or partner_b_mask is None:
+            raise RuntimeError("Partner masks were not initialized for mode='binding'.")
         t_pa = torch.zeros((n_total, max_blocks), dtype=torch.bool, device=dev)
         t_pb = torch.zeros((n_total, max_blocks), dtype=torch.bool, device=dev)
         t_pa[:, :n_res] = torch.as_tensor(partner_a_mask, device=dev)

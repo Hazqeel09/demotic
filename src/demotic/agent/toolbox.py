@@ -2551,7 +2551,8 @@ class AgentToolbox:
                 return compute_clashscore(p).clashscore
             if m == "packstat":
                 return compute_packstat(p).packstat
-            assert inp.interface is not None
+            if inp.interface is None:
+                raise ValueError(f"Metric {m!r} requires `interface` to be specified.")
             if m == "sc_value":
                 pa, pb = parse_interface_spec(p, inp.interface)
                 return compute_shape_complementarity(p, list(pa), list(pb)).sc
@@ -3137,7 +3138,8 @@ class AgentToolbox:
                     prepare_ligands=inp.prepare_ligands,
                 )
             )
-            assert load_resp.pose_id is not None
+            if load_resp.pose_id is None:
+                raise RuntimeError("load_pose succeeded without returning a pose_id.")
             pid = load_resp.pose_id
         elif inp.pose_id:
             pid = inp.pose_id

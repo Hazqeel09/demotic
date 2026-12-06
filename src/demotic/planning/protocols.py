@@ -334,7 +334,8 @@ def evaluate_bindcraft_filters(
     sole_blocker = failed_req[0].metric if len(failed_req) == 1 else None
     next_tool = failed_req[0].suggested_tool if failed_req else None
 
-    # Map binding energy & frustrated polar roughness onto FunnelDocking.lean capture margin
+    # Heuristic dimensionless scaling mapping Rosetta dG & polar/steric roughness into
+    # FunnelDocking.lean capture parameters (not calibrated physical free-energy-landscape slopes).
     dg_mag = max(0.1, -eval_metrics.get("dG_separated", -10.0) / 10.0)
     roughness = max(0.05, 0.1 * eval_metrics.get("delta_unsat_hbonds", 1.0) + 0.02 * eval_metrics.get("clashscore", 0.0))
     funnel_cert = certify_docking_funnel(
@@ -363,6 +364,12 @@ def evaluate_bindcraft_filters(
         summary=summary,
         provenance=capture_provenance(
             input_sha256=pose_sha if pose is not None else hash_payload(eval_metrics),
-            parameters={"preset": preset_label, "n_gates": len(rules)},
+            parameters={
+                "preset": preset_label,
+                "n_gates": len(rules),
+                "funnel_inputs_heuristic_scaling": True,
+                "funnel_slope_tan_beta_heuristic": round(dg_mag, 4),
+                "roughness_friction_mu_heuristic": round(roughness, 4),
+            },
         ),
     )

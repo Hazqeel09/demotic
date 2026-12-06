@@ -192,12 +192,14 @@ def evaluate_ligand_posebusters(
     glob_sym, _, _ = symmetry_corrected_ligand_rmsd(mol, pred_lig @ r_glob.T + t_glob, ref_lig)
 
     checks: dict[str, bool] = {}
+    sanitization_error: str | None = None
     mol_copy = Chem.Mol(mol)
     try:
         Chem.SanitizeMol(mol_copy)
         checks["sanitization"] = True
-    except Exception:
+    except Exception as exc:
         checks["sanitization"] = False
+        sanitization_error = f"{type(exc).__name__}: {exc}"
 
     checks["all_atoms_connected"] = len(Chem.GetMolFrags(mol_copy)) == 1
     checks["finite_coords"] = bool(np.all(np.isfinite(pred_lig)))
@@ -316,7 +318,9 @@ def evaluate_ligand_posebusters(
     summary = (
         f"PoseBusters 2024: {'SUCCESS' if joint_ok else 'FAILED'} — "
         f"pocket sym-RMSD={pkt_sym:.3f} A (naive={pkt_naive:.3f} A, {n_auto} automorphisms), "
-        f"pb_chemical_valid={pb_valid}, rmsd_le_{rmsd_success_threshold_A:g}A={rmsd_ok}."
+        f"pb_chemical_valid={pb_valid}, rmsd_le_{rmsd_success_threshold_A:g}A={rmsd_ok}"
+        + (f"; sanitization_error={sanitization_error}" if sanitization_error else "")
+        + "."
     )
     return PoseBustersReport(
         pocket_aligned_ligand_rmsd_A=pkt_sym,
@@ -333,7 +337,11 @@ def evaluate_ligand_posebusters(
         summary=summary,
         provenance=capture_provenance(
             input_sha256=hash_payload({"n_lig": int(n_at), "n_ca": int(n_ca), "pkt_sym": round(pkt_sym, 5)}),
-            parameters={"pocket_cutoff_A": pocket_cutoff_A, "rmsd_threshold_A": rmsd_success_threshold_A},
+            parameters={
+                "pocket_cutoff_A": pocket_cutoff_A,
+                "rmsd_threshold_A": rmsd_success_threshold_A,
+                "sanitization_error": sanitization_error,
+            },
         ),
     )
 

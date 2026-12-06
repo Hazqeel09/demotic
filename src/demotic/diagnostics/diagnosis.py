@@ -54,7 +54,7 @@ class GateCheck:
     category: Literal[
         "geometry", "interface", "ligand", "confidence", "developability", "solvation", "antibody", "stability"
     ]
-    value: float
+    value: float | None
     threshold_desc: str
     status: GateStatus
     citation: str
@@ -64,7 +64,7 @@ class GateCheck:
         return {
             "name": self.name,
             "category": self.category,
-            "value": round(self.value, 4),
+            "value": round(self.value, 4) if self.value is not None else None,
             "threshold": self.threshold_desc,
             "status": self.status,
             "citation": self.citation,
@@ -236,8 +236,9 @@ class DiagnosticReport:
             ]
         )
         for g in self.gates:
+            val_s = f"{g.value:.3f}" if g.value is not None else "N/A"
             lines.append(
-                f"| `{g.name}` | {g.category} | {g.value:.3f} | {g.threshold_desc} | "
+                f"| `{g.name}` | {g.category} | {val_s} | {g.threshold_desc} | "
                 f"**{g.status.upper()}** | {g.citation} |"
             )
 
@@ -414,12 +415,7 @@ class DesignDoctor:
 
         conf_rep: ConfidenceReport | None = None
         if pae is not None and self.interface is not None:
-            p_arr = (
-                plddt
-                if plddt is not None
-                else np.full(n_res, 90.0, dtype=np.float64)
-            )
-            conf_rep = compute_interface_confidence(pose, pae, p_arr, self.interface)
+            conf_rep = compute_interface_confidence(pose, pae, plddt, self.interface)
 
         # 3. Literature-backed quality gates
         gates: list[GateCheck] = [

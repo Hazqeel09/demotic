@@ -281,18 +281,44 @@ def _in_box(phi: float, psi: float, boxes: Sequence[tuple[float, float, float, f
     return any(pmin <= phi <= pmax and qmin <= psi <= qmax for pmin, pmax, qmin, qmax in boxes)
 
 
-# Richardson Top8000 / Lovell et al. (2003) favored & allowed Ramachandran regions (degrees)
+# Rectangular approximation basins inspired by Richardson Top8000 / Lovell et al. (2003) (degrees).
+# Note: uses axis-aligned rectangular bounds across 5 residue classes (general, Ile/Val, pre-Pro, Pro, Gly)
+# rather than kernel-density Top8000 probability contours; see METHOD_PROVENANCE_REGISTRY['ramachandran_lovell_approx'].
 _GEN_FAVORED = (
-    (-180.0, -45.0, 90.0, 180.0),   # beta-sheet & PPII
+    (-180.0, -45.0, 90.0, 180.0),     # beta-sheet & PPII
     (-180.0, -45.0, -180.0, -150.0),  # beta wraparound
-    (-135.0, -35.0, -65.0, 45.0),   # right-handed alpha & 3_10 helix
-    (30.0, 105.0, -15.0, 85.0),     # left-handed alpha
+    (-135.0, -35.0, -65.0, 45.0),     # right-handed alpha & 3_10 helix
+    (45.0, 75.0, 15.0, 65.0),         # tight Lovell left-handed alpha favored core only
 )
 _GEN_ALLOWED = (
     (-180.0, -30.0, 50.0, 180.0),
     (-180.0, -30.0, -180.0, -120.0),
     (-180.0, -20.0, -90.0, 60.0),
     (15.0, 130.0, -60.0, 110.0),
+)
+# Beta-branched Ile/Val have tighter steric boundaries around alpha/beta basins (Lovell 2003)
+_ILE_VAL_FAVORED = (
+    (-175.0, -50.0, 100.0, 180.0),
+    (-175.0, -50.0, -180.0, -160.0),
+    (-115.0, -45.0, -60.0, 20.0),
+)
+_ILE_VAL_ALLOWED = (
+    (-180.0, -35.0, 70.0, 180.0),
+    (-180.0, -35.0, -180.0, -140.0),
+    (-150.0, -30.0, -80.0, 50.0),
+    (35.0, 95.0, 0.0, 75.0),
+)
+# Pre-Proline residues experience severe C_delta steric restriction in the right-handed alpha region
+_PREPRO_FAVORED = (
+    (-175.0, -50.0, 95.0, 180.0),
+    (-175.0, -50.0, -180.0, -155.0),
+    (-110.0, -50.0, -55.0, 5.0),
+)
+_PREPRO_ALLOWED = (
+    (-180.0, -35.0, 55.0, 180.0),
+    (-180.0, -35.0, -180.0, -135.0),
+    (-150.0, -35.0, -80.0, 35.0),
+    (40.0, 90.0, 15.0, 75.0),
 )
 _PRO_FAVORED = (
     (-95.0, -40.0, 105.0, 180.0),
@@ -320,7 +346,11 @@ _GLY_ALLOWED = (
 
 
 def compute_ramachandran(pose: Pose) -> RamachandranReport:
-    """Compute backbone (phi, psi, omega) angles and Richardson/Lovell Ramachandran classification."""
+    """Compute backbone (phi, psi, omega) angles and 5-class rectangular Lovell-inspired Ramachandran basins.
+
+    Classifies residues into Gly, Pro, pre-Pro, Ile/Val, and general basins using rectangular
+    approximations inspired by Lovell et al. (2003) (distinct from full kernel-density Top8000 contours).
+    """
     arr = pose.to_atom_array()
     phi_rad, psi_rad, omega_rad = struc.dihedral_backbone(arr)
     phi_deg = np.rad2deg(phi_rad)
@@ -358,10 +388,19 @@ def compute_ramachandran(pose: Pose) -> RamachandranReport:
             continue
         n_eval += 1
 
+        next_is_pro_same_chain = (
+            (i + 1) < len(residues)
+            and residues[i + 1].chain_id == res.chain_id
+            and residues[i + 1].res_name == "PRO"
+        )
         if res.res_name == "GLY":
             fav_boxes, all_boxes = _GLY_FAVORED, _GLY_ALLOWED
         elif res.res_name == "PRO":
             fav_boxes, all_boxes = _PRO_FAVORED, _PRO_ALLOWED
+        elif next_is_pro_same_chain:
+            fav_boxes, all_boxes = _PREPRO_FAVORED, _PREPRO_ALLOWED
+        elif res.res_name in ("ILE", "VAL"):
+            fav_boxes, all_boxes = _ILE_VAL_FAVORED, _ILE_VAL_ALLOWED
         else:
             fav_boxes, all_boxes = _GEN_FAVORED, _GEN_ALLOWED
 
@@ -445,6 +484,30 @@ def compute_rmsd(
     return float(np.sqrt(np.mean(np.sum((p - q) ** 2, axis=1))))
 
 
+def _weighted_kabsch_transform(
+    mobile: np.ndarray,
+    reference: np.ndarray,
+    weights: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Exact weighted Kabsch SVD superposition minimizing ``sum_i w_i ||R p_i + t - q_i||^2``."""
+    w = np.asarray(weights, dtype=np.float64)
+    w_sum = float(np.sum(w))
+    if w_sum <= 1e-15:
+        return kabsch_transform(mobile, reference)
+    wn = w / w_sum
+    c_p = np.sum(mobile * wn[:, None], axis=0)
+    c_q = np.sum(reference * wn[:, None], axis=0)
+    p_c = mobile - c_p
+    q_c = reference - c_q
+    cov = (p_c * wn[:, None]).T @ q_c
+    u, _, vt = np.linalg.svd(cov)
+    d = float(np.linalg.det(vt.T @ u.T))
+    sign = np.diag([1.0, 1.0, -1.0 if d < 0.0 else 1.0])
+    r_mat = vt.T @ sign @ u.T
+    t_vec = c_q - c_p @ r_mat.T
+    return r_mat, t_vec
+
+
 def compute_tm_score(
     mobile: Pose,
     reference: Pose,
@@ -452,10 +515,11 @@ def compute_tm_score(
     mobile_selector: ResidueSelector | None = None,
     reference_selector: ResidueSelector | None = None,
 ) -> float:
-    """Compute exact Zhang & Skolnick (2004) length-normalized TM-score in ``[0, 1]``.
+    """Compute index-matched TM-score (Zhang & Skolnick 2004) in ``[0, 1]`` via multi-window & TM-weighted Kabsch.
 
-    Uses iterative weighted Kabsch superposition (matching TM-align's multi-scale
-    fragment seed + IRLS refinement) normalized by reference length ``L_target``.
+    Uses multi-window fragment seeding and iterative TM-weighted Kabsch refinement normalized by
+    reference length ``L_target`` over pre-aligned 1-to-1 residue indices (distinct from
+    sequence-independent structural alignment in TM-align).
     """
     p = _extract_atoms(mobile, mobile_selector, ("CA",))
     q = _extract_atoms(reference, reference_selector, ("CA",))
@@ -490,15 +554,10 @@ def compute_tm_score(
         if tm > best_tm:
             best_tm = tm
 
-        # Iterative weighted Kabsch refinement using TM weights 1 / (1 + d^2 / d0^2)
+        # Iterative TM-weighted Kabsch refinement using weights w_i = 1 / (1 + d_i^2 / d0^2)
         for _ in range(5):
-            # Subset points within adaptive threshold 2 * d0 (fallback to closest 50%)
-            close = d2 <= (4.0 * d0_sq)
-            if int(close.sum()) < 3:
-                order = np.argsort(d2)
-                close = np.zeros(n, dtype=bool)
-                close[order[: max(3, n // 2)]] = True
-            r_mat, t_vec = kabsch_transform(p[close], q[close])
+            tm_weights = 1.0 / (1.0 + d2 / d0_sq)
+            r_mat, t_vec = _weighted_kabsch_transform(p, q, tm_weights)
             tm_new, d2 = _score_from_rt(r_mat, t_vec)
             if tm_new > best_tm:
                 best_tm = tm_new

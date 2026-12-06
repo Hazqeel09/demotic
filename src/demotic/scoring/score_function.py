@@ -310,7 +310,8 @@ class ScoreFunction:
         coords = pose.coords_batched.detach().clone().requires_grad_(True)
         energy = mod(coords).sum()
         energy.backward()
-        assert coords.grad is not None
+        if coords.grad is None:
+            raise RuntimeError("Autograd did not populate coordinate gradients during score_with_grad().")
         return float(energy.item()), coords.grad[0].detach().clone()
 
 

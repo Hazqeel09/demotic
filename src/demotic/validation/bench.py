@@ -21,6 +21,7 @@ from scipy.stats import norm
 from demotic.analysis.confidence import ConfidenceReport
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload, hash_pose
+from demotic.core.utils import atomic_write_text
 from demotic.theorems import (
     TheoremCertificate,
     certify_sample_complexity,
@@ -939,7 +940,7 @@ class CalibrationBench:
             ],
             "provenance": self.provenance.to_dict(),
         }
-        out.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        atomic_write_text(out, json.dumps(payload, indent=2))
         return out
 
 

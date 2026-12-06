@@ -298,7 +298,8 @@ def check_reproducibility(
             common_keys = set(flat.keys()) if common_keys is None else (common_keys & set(flat.keys()))
         raw_runs.append(item_runs)
 
-    assert common_keys is not None and len(common_keys) > 0
+    if common_keys is None or len(common_keys) == 0:
+        raise ValueError("No shared numeric metric keys found across repeated prediction runs.")
     ordered_keys = sorted(common_keys)
 
     per_metric: dict[str, MetricDeterminismStats] = {}

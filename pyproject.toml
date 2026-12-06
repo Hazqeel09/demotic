@@ -1,7 +1,7 @@
 [project]
 name = "demotic"
-version = "0.16.0"
-description = "Source-available (Modified MIT), GPU-native, differentiable, Glass-Box & proof-carrying macromolecular modeling, design, virtual-cell co-design, and interface analysis platform"
+version = "0.17.0"
+description = "Source-available (Modified MIT; free for academia & organizations <= $100K/mo revenue, 5% commercial profit-sharing above), GPU-native, differentiable, Glass-Box & proof-carrying macromolecular modeling, design, virtual-cell co-design, and interface analysis platform"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.12,<3.14"
@@ -31,15 +31,17 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
+    # Exact pin required for tmol.atom_array_from_pose_stack Biotite 2.0 API compatibility
     "biotite==2.0.0",
     "freesasa>=2.2.1",
-    "gemmi>=0.7.5",
+    "networkx>=3.0",
     "numpy>=2.1.0",
     "openmm>=8.6.0",
     "pandas>=2.2.0",
     "pdbfixer>=1.12.0",
     "pillow>=10.0.0",
     "pydantic>=2.9.0",
+    "rdkit>=2024.3.1",
     "rich>=13.9.0",
     "scipy>=1.14.0",
     "tmol>=1.0.0",
@@ -68,6 +70,13 @@ ligand = [
 cellgemma = [
     "transformers>=4.48.0",
     "accelerate>=1.0.0",
+    "huggingface-hub>=0.26.0",
+]
+mlip = [
+    "ase>=3.23.0",
+]
+metrics = [
+    "scikit-learn>=1.5.0",
 ]
 
 [dependency-groups]

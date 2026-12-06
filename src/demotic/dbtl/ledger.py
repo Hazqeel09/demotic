@@ -515,7 +515,8 @@ class DBTLLedger:
             self._load()
 
     def _load(self) -> None:
-        assert self.path is not None
+        if self.path is None:
+            raise RuntimeError("DBTLLedger._load() called with path=None.")
         for line in self.path.read_text(encoding="utf-8").splitlines():
             s = line.strip()
             if not s:

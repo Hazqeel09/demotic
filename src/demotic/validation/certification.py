@@ -489,7 +489,9 @@ def certify(
     cliffs = _cliffs_delta(pos, neg)
     cohens = _cohens_d(pos, neg)
 
-    # Stratified bootstrap 95% CI on ROC-AUC
+    # Stratified BCa (Bias-Corrected and Accelerated, Efron 1987) bootstrap 95% CI on ROC-AUC
+    from scipy.stats import norm as _scipy_norm
+
     rng = np.random.default_rng(seed)
     n_pos = len(pos)
     n_neg = len(neg)
@@ -498,7 +500,31 @@ def certify(
         p_s = pos[rng.integers(0, n_pos, size=n_pos)]
         n_s = neg[rng.integers(0, n_neg, size=n_neg)]
         boot_aucs[b] = _exact_roc_auc(p_s, n_s)
-    ci_low, ci_high = (float(np.quantile(boot_aucs, 0.025)), float(np.quantile(boot_aucs, 0.975)))
+
+    # BCa bias correction z0 and jackknife acceleration a_hat (falls back cleanly to percentile if degenerate)
+    prop_less = float(np.mean(boot_aucs < auc)) + 0.5 * float(np.mean(boot_aucs == auc))
+    if 1e-4 < prop_less < 1.0 - 1e-4 and n_pos >= 2 and n_neg >= 2 and float(np.std(boot_aucs)) > 1e-12:
+        z0 = float(_scipy_norm.ppf(prop_less))
+        # Stratified jackknife leave-one-out AUC values across positives and negatives
+        jk_pos = np.array([_exact_roc_auc(np.delete(pos, i), neg) for i in range(n_pos)], dtype=np.float64)
+        jk_neg = np.array([_exact_roc_auc(pos, np.delete(neg, j)) for j in range(n_neg)], dtype=np.float64)
+        u_pos = float(np.mean(jk_pos)) - jk_pos
+        u_neg = float(np.mean(jk_neg)) - jk_neg
+        num = float(np.sum(u_pos**3)) / (n_pos**3) + float(np.sum(u_neg**3)) / (n_neg**3)
+        den = (float(np.sum(u_pos**2)) / (n_pos**2) + float(np.sum(u_neg**2)) / (n_neg**2)) ** 1.5
+        acc = (num / (6.0 * den)) if den > 1e-15 else 0.0
+        z_lo = float(_scipy_norm.ppf(0.025))
+        z_hi = float(_scipy_norm.ppf(0.975))
+        d_lo = 1.0 - acc * (z0 + z_lo)
+        d_hi = 1.0 - acc * (z0 + z_hi)
+        if abs(d_lo) > 1e-9 and abs(d_hi) > 1e-9:
+            q_lo = float(np.clip(_scipy_norm.cdf(z0 + (z0 + z_lo) / d_lo), 0.0, 1.0))
+            q_hi = float(np.clip(_scipy_norm.cdf(z0 + (z0 + z_hi) / d_hi), 0.0, 1.0))
+            ci_low, ci_high = (float(np.quantile(boot_aucs, q_lo)), float(np.quantile(boot_aucs, q_hi)))
+        else:
+            ci_low, ci_high = (float(np.quantile(boot_aucs, 0.025)), float(np.quantile(boot_aucs, 0.975)))
+    else:
+        ci_low, ci_high = (float(np.quantile(boot_aucs, 0.025)), float(np.quantile(boot_aucs, 0.975)))
 
     # Permutation test for H0: AUC = 0.5 (two-sided when direction was inferred from data!)
     pooled = np.concatenate([pos, neg])

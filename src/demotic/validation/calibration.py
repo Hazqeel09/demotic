@@ -117,7 +117,8 @@ class ScoreCalibrator:
 
     def _raw_predict_oriented(self, s_ori: np.ndarray) -> np.ndarray:
         if self.method == "platt":
-            assert self.platt_slope is not None and self.platt_intercept is not None
+            if self.platt_slope is None or self.platt_intercept is None:
+                raise RuntimeError("Platt calibrator is missing fitted platt_slope/platt_intercept.")
             z = (s_ori - self.score_mean) / self.score_std
             return _sigmoid(self.platt_slope * z + self.platt_intercept)
         kx = np.asarray(self.iso_x, dtype=np.float64)
@@ -175,7 +176,8 @@ class ScoreCalibrator:
             cal_logit = target_logit
 
         if self.method == "platt":
-            assert self.platt_slope is not None and self.platt_intercept is not None
+            if self.platt_slope is None or self.platt_intercept is None:
+                raise RuntimeError("Platt calibrator is missing fitted platt_slope/platt_intercept.")
             if self.platt_slope <= 1e-9:
                 ori_thr = float("inf")
             else:

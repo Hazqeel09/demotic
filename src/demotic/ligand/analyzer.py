@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -184,7 +185,13 @@ class LigandInterfaceAnalyzer:
             smi = next(iter(smi_map.values()))
             props = compute_ligand_properties(smi)
             n_heavy = max(props.n_heavy_atoms, 1)
-        except Exception:
+        except Exception as exc:
+            warnings.warn(
+                f"Ligand SMILES/RDKit property extraction failed for {lig_res.pdb_label} ({lig_res.res_name}): "
+                f"{exc}; falling back to coordinate heavy-atom count for ligand_efficiency.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
             arr = lig_pose.to_atom_array()
             n_heavy = max(int(np.sum(~np.isin(arr.element, ["H", "D"]))), 1)
 

@@ -23,116 +23,21 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
-from scipy.stats import norm, qmc
 
 from demotic.analysis.metrics import compute_tm_score
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_payload
 from demotic.diagnostics.campaign import _sequence_identity
 from demotic.theorems import TheoremCertificate, certify_portfolio_correlation
+from demotic.validation.funnel import _nearest_spd_correlation, evaluate_joint_hit_probability
 
-
-def _nearest_spd_correlation(corr: np.ndarray, eps: float = 1e-6) -> np.ndarray:
-    """Project a symmetric matrix with unit diagonal onto the nearest SPD correlation matrix."""
-    sym = 0.5 * (corr + corr.T)
-    eigvals, eigvecs = np.linalg.eigh(sym)
-    eigvals_clipped = np.maximum(eigvals, eps)
-    spd = (eigvecs * eigvals_clipped) @ eigvecs.T
-    d = np.sqrt(np.maximum(np.diag(spd), eps))
-    out = spd / np.outer(d, d)
-    out = 0.5 * (out + out.T)
-    np.fill_diagonal(out, 1.0)
-    return np.clip(out, -1.0, 1.0)
-
-
-def evaluate_joint_hit_probability(
-    probs: Sequence[float] | np.ndarray,
-    sim_matrix: np.ndarray,
-    *,
-    correlation: float = 0.85,
-    n_qmc_samples: int = 4096,
-    seed: int = 42,
-) -> float:
-    """Evaluate order-invariant Gaussian-copula ``P(>= 1 hit)`` for a subset of designs.
-
-    Exact analytical boundaries:
-    - ``m == 0`` -> ``0.0``
-    - ``m == 1`` -> ``p_0``
-    - ``correlation == 0`` or all off-diagonal similarities ``== 0`` -> exact ``1 - prod(1 - p_i)``
-    - ``correlation == 1`` and all off-diagonal similarities ``== 1`` -> exact ``max(p_i)``
-    - General case: canonicalized Sobol quasi-Monte Carlo integration of the multivariate normal
-      orthant probability ``1 - P(Z_1 > t_1, ..., Z_m > t_m)`` (100% invariant to input ordering!).
-    """
-    p_raw = np.asarray(probs, dtype=np.float64)
-    if not np.all(np.isfinite(p_raw)):
-        raise ValueError("probs must contain only finite probabilities in [0, 1] (no NaN/Inf).")
-    p = np.clip(p_raw, 0.0, 1.0)
-    m = len(p)
-    if m == 0:
-        return 0.0
-    if m == 1:
-        return float(p[0])
-    if np.any(p >= 1.0 - 1e-12):
-        return 1.0
-    if np.all(p <= 1e-12):
-        return 0.0
-
-    sim_raw = np.asarray(sim_matrix, dtype=np.float64)
-    if sim_raw.shape != (m, m):
-        raise ValueError(f"sim_matrix shape {sim_raw.shape} does not match len(probs)={m}.")
-    if not np.all(np.isfinite(sim_raw)):
-        raise ValueError("sim_matrix must contain only finite numbers.")
-    # Symmetrize BEFORE checking boundaries or canonicalizing so asymmetric inputs are handled identically
-    sim = np.clip(0.5 * (sim_raw + sim_raw.T), 0.0, 1.0)
-    np.fill_diagonal(sim, 1.0)
-
-    rho = float(np.clip(correlation, 0.0, 1.0))
-    off_mask = ~np.eye(m, dtype=bool)
-    off_vals = sim[off_mask]
-    # Exact identical clones (sim == 1.0) share identical failure modes regardless of background rho < 1.0
-    if float(np.min(off_vals)) >= 1.0 - 1e-9:
-        return float(np.max(p))
-    if rho <= 1e-12 or float(np.max(off_vals)) <= 1e-12:
-        return float(1.0 - np.prod(1.0 - p))
-
-    # 1-WL color refinement canonicalization (permutation-invariant for generic weighted graphs;
-    # note: graphs that are 1-WL indistinguishable such as C6 vs 2*K3 may retain minor QMC variance).
-    colors: list[tuple[object, ...]] = [(round(float(p[i]), 10),) for i in range(m)]
-    for _ in range(min(m, 6)):
-        new_colors: list[tuple[object, ...]] = []
-        for i in range(m):
-            nbr_sig = tuple(
-                sorted((round(float(sim[i, j]), 8), colors[j]) for j in range(m) if j != i)
-            )
-            new_colors.append((colors[i], nbr_sig))
-        uniq = sorted(set(new_colors), reverse=True)
-        rank_map = {c: idx for idx, c in enumerate(uniq)}
-        next_colors: list[tuple[object, ...]] = [(rank_map[c],) for c in new_colors]
-        if next_colors == colors:
-            break
-        colors = next_colors
-
-    order = sorted(range(m), key=lambda i: colors[i])
-    p_ord = p[order]
-    sim_ord = sim[np.ix_(order, order)]
-
-    # Exact duplicate clones (sim >= 1 - 1e-9) have latent correlation 1.0; distinct similar designs use rho * sim
-    cov = np.where(sim_ord >= 1.0 - 1e-9, 1.0, rho * sim_ord)
-    np.fill_diagonal(cov, 1.0)
-    cov_spd = _nearest_spd_correlation(cov)
-    L = np.linalg.cholesky(cov_spd)
-
-    # Low-discrepancy Sobol sequence (power of 2) mapped through inverse normal CDF
-    pow2 = max(10, int(np.ceil(np.log2(max(n_qmc_samples, 1024)))))
-    sampler = qmc.Sobol(d=m, scramble=True, seed=int(seed))
-    u = sampler.random_base2(m=pow2)
-    u = np.clip(u, 1e-7, 1.0 - 1e-7)
-    z_ind = norm.ppf(u)  # (N_qmc, m)
-    z_corr = z_ind @ L.T  # (N_qmc, m), exact N(0, cov_spd)
-
-    thresholds = norm.ppf(np.clip(p_ord, 1e-12, 1.0 - 1e-12))
-    any_hit = np.any(z_corr <= thresholds[None, :], axis=1)
-    return float(np.mean(any_hit))
+__all__ = [
+    "PortfolioCandidate",
+    "PortfolioSelectionReport",
+    "_nearest_spd_correlation",
+    "evaluate_joint_hit_probability",
+    "select_hit_portfolio",
+]
 
 
 @dataclass(frozen=True)
@@ -385,7 +290,7 @@ def select_hit_portfolio(
             elif eff_rho_z >= 1.0 - 1e-12:
                 eff_rho_h = 1.0
             else:
-                from scipy.stats import multivariate_normal
+                from scipy.stats import multivariate_normal, norm
 
                 t_thr = float(norm.ppf(mean_p))
                 p_both = float(

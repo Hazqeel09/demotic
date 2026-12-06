@@ -80,7 +80,7 @@ class TestDemotic0004Hardening:
 
 class TestV015LeanTheorems:
     def test_registry_has_all_56_theorem_families(self) -> None:
-        assert dm.__version__ == "0.16.0"
+        assert dm.__version__ == "0.17.0"
         assert len(dm.THEOREM_REGISTRY) == 56
 
     def test_8_new_biophysics_certifiers(self) -> None:
@@ -430,7 +430,7 @@ class TestV015OraclesMCPAndCLI:
 
         man = tb.call("get_capability_manifest", {})
         assert man.ok is True
-        assert man.data["demotic_version"] == "0.16.0"
+        assert man.data["demotic_version"] == "0.17.0"
         assert man.data["n_tools"] == 98
         assert man.data["n_lean4_theorems"] == 56
         assert man.data["n_domain_oracles"] == 14

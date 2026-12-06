@@ -614,7 +614,8 @@ def proof_carrying_audit(
                 "FWER draw audit requires ALL three of (n_designs, sigma_w, threshold_margin); "
                 f"got n_designs={n_designs!r}, sigma_w={sigma_w!r}, threshold_margin={threshold_margin!r}."
             )
-        assert n_designs is not None and sigma_w is not None and threshold_margin is not None
+        if n_designs is None or sigma_w is None or threshold_margin is None:
+            raise ValueError("n_designs, sigma_w, and threshold_margin must all be provided together.")
         certs["fwer_draws"] = certify_fwer_draws(
             n_designs=n_designs,
             sigma=sigma_w,
@@ -644,7 +645,8 @@ def proof_carrying_audit(
                 "Portfolio correlation audit requires ALL three of (p_hit, portfolio_correlation_rho, portfolio_k); "
                 f"got p_hit={p_hit!r}, rho={portfolio_correlation_rho!r}, k={portfolio_k!r}."
             )
-        assert p_hit is not None and portfolio_correlation_rho is not None and portfolio_k is not None
+        if p_hit is None or portfolio_correlation_rho is None or portfolio_k is None:
+            raise ValueError("p_hit, portfolio_correlation_rho, and portfolio_k must all be provided together.")
         certs["portfolio_correlation"] = certify_portfolio_correlation(
             p_hit=p_hit,
             correlation_rho=portfolio_correlation_rho,

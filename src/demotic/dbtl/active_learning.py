@@ -263,7 +263,8 @@ class GaussianProcessSurrogate:
             if best_res is None or res.fun < best_res.fun:
                 best_res = res
 
-        assert best_res is not None
+        if best_res is None:
+            raise RuntimeError("GP hyperparameter optimization failed to produce any valid solution.")
         self._lengthscale = float(np.exp(best_res.x[0]))
         self._signal_var = float(np.exp(best_res.x[1]))
         self._noise_var = float(np.exp(best_res.x[2]))
@@ -509,7 +510,8 @@ class ActiveLearningAdvisor:
                 f"ActiveLearningAdvisor requires >= 2 tested designs in ledger for assay {assay_name!r}, "
                 f"found {len(informative_rows)}."
             )
-        assert higher_is_better is not None
+        if higher_is_better is None:
+            raise RuntimeError("Could not infer assay direction (higher_is_better) from informative rows.")
 
         # Derive a physically safe worst-case censored bound for `no_detected_binding` records
         # so e.g. `value=0.0, higher_is_better=False, log_transform=True` NEVER becomes +12 super-binder!
@@ -835,7 +837,8 @@ def select_d_optimal_batch(
     )
     opt_w = cert.metrics["optimal_weights"]
     sel_idx = cert.metrics["selected_indices"]
-    assert isinstance(opt_w, list) and isinstance(sel_idx, list)
+    if not isinstance(opt_w, list) or not isinstance(sel_idx, list):
+        raise RuntimeError("D-optimal batch certificate returned malformed optimal_weights or selected_indices.")
     selected_ids = tuple(design_ids[int(i)] for i in sel_idx[:eff_k])
     weight_map = {design_ids[i]: float(opt_w[i]) for i in range(len(design_ids))}
     gap = float(cert.metrics["kiefer_wolfowitz_duality_gap"])  # type: ignore[arg-type]

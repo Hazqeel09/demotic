@@ -341,6 +341,11 @@ class PrefilterLadder:
         n_pos_surv = int(np.sum(pos_alive))
         emp_recall = n_pos_surv / n_pos
         recall_lb = _clopper_pearson_lower(n_pos_surv, n_pos, alpha=0.05)
+        warnings.append(
+            "In-sample diagnostic note: `empirical_cascade_recall` and `recall_lower_95_clopper_pearson` "
+            "are computed on the same positive set used to calibrate tier thresholds; evaluate on a separate "
+            "held-out positive cohort for out-of-sample recall certification."
+        )
         neg_surv_rate = float(np.mean(neg_alive))
         neg_rej_rate = 1.0 - neg_surv_rate
 

@@ -92,12 +92,14 @@ class _PersistentProcessWorker:
     def execute(self, item: Any, timeout_s: float | None) -> tuple[ItemStatus, Any, str | None, str | None]:
         if self._proc is None or not self._proc.is_alive():
             self._start()
-        assert self._task_parent is not None and self._res_parent is not None
+        if self._task_parent is None or self._res_parent is None:
+            raise RuntimeError("ProcessWorker IPC pipes were not initialized.")
         try:
             self._task_parent.send(item)
         except BrokenPipeError:
             self._start()
-            assert self._task_parent is not None and self._res_parent is not None
+            if self._task_parent is None or self._res_parent is None:
+                raise RuntimeError("ProcessWorker IPC pipes failed to restart.") from None
             self._task_parent.send(item)
 
         if self._res_parent.poll(timeout=timeout_s):
@@ -308,7 +310,8 @@ class BatchRunner:
         ts = datetime.now(UTC).isoformat()
 
         if self.isolation == "process":
-            assert proc_worker is not None
+            if proc_worker is None:
+                raise RuntimeError("ProcessWorker was not instantiated for isolation='process'.")
             status, val, err_t, err_m = proc_worker.execute(item, self.timeout_s)
             elapsed = time.perf_counter() - t0
             return BatchItemRecord(
