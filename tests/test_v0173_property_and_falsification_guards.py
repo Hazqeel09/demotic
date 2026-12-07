@@ -751,8 +751,28 @@ class TestPartIXPropertyAndFalsificationGuards:
                 }
             )
             assert r is not None
+            # Verify clean original_value_bytes rename (no legacy original_bytes key) on every stub
+            sc_data = r["result"]["structuredContent"]["data"]
+            stubs: list[dict[str, object]] = []
+            stack: list[object] = [sc_data]
+            while stack:
+                node = stack.pop()
+                if isinstance(node, dict):
+                    if node.get("_elided") is True:
+                        stubs.append(node)
+                    else:
+                        stack.extend(node.values())
+                elif isinstance(node, list):
+                    stack.extend(node)
+            assert stubs, "Expected at least one elision stub"
+            for st in stubs:
+                assert isinstance(st.get("original_value_bytes"), int)
+                assert st["original_value_bytes"] > 0
+                assert "original_bytes" not in st
             links = [b for b in r["result"]["content"] if b.get("type") == "resource_link"]
             assert len(links) == 1
+            if any(st.get("deduplicated_within_noise") is True for st in stubs):
+                assert "published CUDA noise floor" in str(links[0]["description"])
             uris.append(str(links[0]["uri"]))
         assert len(set(uris)) == 1, f"{default_device}: expected 1 stable URI, got {uris}"
         assert len(ws.list_artifacts()) == 1, ws.list_artifacts()
@@ -782,7 +802,94 @@ class TestPartIXPropertyAndFalsificationGuards:
         assert _payloads_equivalent_within_noise({"e": 1.0}, {"e": 1.5}, abs_tol=1e-3) is False
 
         if default_device != "cpu":
+            # Live CUDA noise-dedup disclosure + bounded/synchronized _elision_call_cache invariants
+            if torch.cuda.is_available():
+                from demotic.agent.mcp_server import (
+                    _make_elision_stub,
+                    _stamp_elision_and_build_link,
+                )
+
+                ws_gpu = dm.AgentWorkspace(default_device="cuda", max_artifact_bytes=2000)
+                ws_gpu.register(
+                    dm.Pose.from_file(UBQ, device="cuda"), pose_id="G", operation="load"
+                )
+                srv_gpu = DemoticMCPServer(
+                    dm.AgentToolbox(ws_gpu), max_response_bytes=4096, max_elision_call_cache=3
+                )
+                # 1. Guaranteed noise-dedup disclosure test (+1e-5 REU drift within CUDA floor)
+                a1, m1, r1 = srv_gpu._store_or_dedup_elided_artifact(
+                    tool_name="score_pose",
+                    fpath="data.energy",
+                    orig_val={"total_energy": -100.00000},
+                    arguments={"pose_id": "G"},
+                )
+                assert r1 is False
+                a2, m2, r2 = srv_gpu._store_or_dedup_elided_artifact(
+                    tool_name="score_pose",
+                    fpath="data.energy",
+                    orig_val={"total_energy": -100.00001},
+                    arguments={"pose_id": "G"},
+                )
+                assert a2 == a1 and r2 is True
+                stub2 = _make_elision_stub({"total_energy": -100.00001}, path="data.energy")
+                _, link2 = _stamp_elision_and_build_link(
+                    stub_ref=stub2,
+                    art_id=a2,
+                    art_meta=m2,
+                    tool_name="score_pose",
+                    fpath="data.energy",
+                    reused_within_noise=r2,
+                )
+                assert "original_value_bytes" in stub2 and "original_bytes" not in stub2
+                assert stub2.get("deduplicated_within_noise") is True
+                assert "published CUDA noise floor" in str(link2["description"])
+
+                # 2. Workspace eviction immediately prunes stale _elision_call_cache entries
+                for idx in range(5):
+                    srv_gpu._store_or_dedup_elided_artifact(
+                        tool_name=f"evict_{idx}",
+                        fpath="data.blob",
+                        orig_val={"v": "a" * 500, "i": idx},
+                        arguments={"pose_id": "G", "k": idx},
+                    )
+                assert ws_gpu.artifact_eviction_count > 0
+                assert len(srv_gpu._elision_call_cache) <= 3
+                assert len(srv_gpu._elision_call_cache) <= len(ws_gpu.list_artifacts())
+                for aid in srv_gpu._elision_call_cache.values():
+                    assert ws_gpu.has_artifact(aid)
+
+                # 3. Hard LRU cap on _elision_call_cache even without workspace eviction
+                ws_big = dm.AgentWorkspace(default_device="cuda")
+                ws_big.register(
+                    dm.Pose.from_file(UBQ, device="cuda"), pose_id="G", operation="load"
+                )
+                srv_lru = DemoticMCPServer(dm.AgentToolbox(ws_big), max_elision_call_cache=2)
+                k1_art, _, _ = srv_lru._store_or_dedup_elided_artifact(
+                    tool_name="c1", fpath="data.x", orig_val={"e": 1.0}, arguments={"pose_id": "G"}
+                )
+                k2_art, _, _ = srv_lru._store_or_dedup_elided_artifact(
+                    tool_name="c2", fpath="data.x", orig_val={"e": 2.0}, arguments={"pose_id": "G"}
+                )
+                # Touch c1 via noise-dedup hit to refresh its LRU position before inserting c3
+                hit_art, _, hit_reused = srv_lru._store_or_dedup_elided_artifact(
+                    tool_name="c1",
+                    fpath="data.x",
+                    orig_val={"e": 1.0 + 1e-5},
+                    arguments={"pose_id": "G"},
+                )
+                assert hit_art == k1_art and hit_reused is True
+                k3_art, _, _ = srv_lru._store_or_dedup_elided_artifact(
+                    tool_name="c3", fpath="data.x", orig_val={"e": 3.0}, arguments={"pose_id": "G"}
+                )
+                assert len(srv_lru._elision_call_cache) == 2
+                cached_ids = set(srv_lru._elision_call_cache.values())
+                assert cached_ids == {k1_art, k3_art} and k2_art not in cached_ids
             return
+
+        # Invalid max_elision_call_cache fails loud
+        for bad_cap in (0, -3, True):
+            with pytest.raises(ValueError, match="max_elision_call_cache"):
+                DemoticMCPServer(tb, max_elision_call_cache=bad_cap)  # type: ignore[arg-type]
 
         # Bounded workspace lifecycle: LRU evicts elided artifacts only, never user artifacts, fails loud on single huge payload
         with pytest.raises(ValueError, match="max_artifact_bytes"):
@@ -944,8 +1051,9 @@ class TestPartIXPropertyAndFalsificationGuards:
         assert shift_gpu.provenance is not None and shift_gpu.provenance.device == "cuda:0"
 
     def test_cuda_scoring_noise_floor_and_4state_reproducibility_verdict(self) -> None:
-        """CPU beta2016 is bit_exact (0.0); CUDA drift <= published size-scaled floor with ICC>=0.999999 & exact veto metrics."""
-        # 1. Noise floor API validation
+        """CPU beta2016 is bit_exact (0.0); CUDA drift <= published >=6-sigma single-pose & interface floors."""
+        # 1. Single-pose & interface noise-floor API validation
+        assert dm.CUDA_SCORE_NOISE_FLOOR_REU_PER_1K_ATOMS >= 1.0e-3
         assert dm.cuda_score_noise_floor_reu(1231, device="cpu") == 0.0
         assert dm.cuda_score_noise_floor_reu(1231, device="cuda") == pytest.approx(
             dm.CUDA_SCORE_NOISE_FLOOR_REU_PER_1K_ATOMS * 1.231
@@ -956,6 +1064,32 @@ class TestPartIXPropertyAndFalsificationGuards:
         for bad_n in (0, -10, True):
             with pytest.raises(ValueError, match="n_atoms"):
                 dm.cuda_score_noise_floor_reu(bad_n)  # type: ignore[arg-type]
+
+        assert dm.cuda_interface_noise_floor_reu(4112, 3220, 892, device="cpu") == 0.0
+        assert dm.cuda_interface_noise_floor_reu(4112, 3220, 892, device="cuda") == pytest.approx(
+            dm.cuda_score_noise_floor_reu(4112, device="cuda")
+            + dm.cuda_score_noise_floor_reu(3220, device="cuda")
+            + dm.cuda_score_noise_floor_reu(892, device="cuda")
+        )
+        for bad_args in ((0, 100, 100), (100, -1, 100), (100, 100, False)):
+            with pytest.raises(ValueError, match="n_atoms"):
+                dm.cuda_interface_noise_floor_reu(*bad_args)  # type: ignore[arg-type]
+
+        # InterfaceAnalyzer.noise_floor_reu counts ONLY active partners (excludes spectator chains on 1BRS)
+        brs_cpu = dm.Pose.from_file(BRS, device="cpu")
+        ia_brs = dm.InterfaceAnalyzer("A_D", pack_separated=False, pack_input=False)
+        assert ia_brs.noise_floor_reu(brs_cpu) == 0.0
+        ptc_cpu = dm.Pose.from_file(PTC, device="cpu")
+        ia_ptc = dm.InterfaceAnalyzer(
+            "E_I",
+            pack_separated=False,
+            pack_input=False,
+            compute_sc=False,
+            compute_packstat_metric=False,
+        )
+        assert ia_ptc.noise_floor_reu(ptc_cpu) == 0.0
+        cpu_dg_draws = [ia_ptc.analyze(ptc_cpu).dG_separated for _ in range(3)]
+        assert max(cpu_dg_draws) - min(cpu_dg_draws) == 0.0
 
         # 2. All 4 states of ReproducibilityVerdict behave strictly as named
         r_exact = dm.check_reproducibility(lambda x: float(x) * 2.0, [1.0, 2.0], n_repeats=4)
@@ -988,21 +1122,26 @@ class TestPartIXPropertyAndFalsificationGuards:
         )
         assert r_noisy.verdict == "stochastic_noisy"
 
-        # 3. Real ScoreFunction determinism ratchet across ("cpu", "cuda") on 1UBQ & 1BRS
+        # 3. Real ScoreFunction determinism ratchet across ("cpu", "cuda") including tightest 2PTC & 1MEL (>=64 draws)
         devices = ("cpu", "cuda") if torch.cuda.is_available() else ("cpu",)
         for dev in devices:
             sf = dm.ScoreFunction(device=dev)
-            for path in (UBQ, BRS):
+            fixture_specs = (
+                [(UBQ, 8), (BRS, 8), (PTC, 64), (MEL, 64)]
+                if dev == "cuda"
+                else [(UBQ, 8), (PTC, 8), (BRS, 8)]
+            )
+            for path, n_rep in fixture_specs:
                 pose = dm.Pose.from_file(path, device=dev)
                 bound = sf.noise_floor_reu(pose)
                 rep = dm.check_reproducibility(
                     lambda p, sf_cur=sf: float(sf_cur(p)),
                     [pose],
-                    n_repeats=8,
+                    n_repeats=n_rep,
                     atol=max(1e-6, bound),
                     rtol=0.0,
                 )
-                assert rep.max_abs_delta <= bound, (dev, path.name, rep.max_abs_delta, bound)
+                assert rep.max_abs_delta <= bound, (dev, path.name, n_rep, rep.max_abs_delta, bound)
                 assert rep.provenance is not None and rep.provenance.device == str(pose.device)
                 if dev == "cpu":
                     assert rep.verdict == "bit_exact"
@@ -1012,16 +1151,48 @@ class TestPartIXPropertyAndFalsificationGuards:
                     if not rep.deterministic:
                         assert rep.verdict == "reproducible_within_tol"
 
-        # 4. CUDA multi-pose ranking ICC(1,1) + veto-bearing metric exactness + MLIP/OpenMM exactness
+        # 4. CUDA rigid dG_separated floor ratchet on 2PTC E_I (100 rigid draws + end-to-end InterfaceAnalyzer),
+        #    spectator-chain exclusion check on 1BRS A_D, multi-pose ICC(1,1), and 7-veto + MLIP/OpenMM exactness
         if torch.cuda.is_available():
             sf_gpu = dm.ScoreFunction(device="cuda")
             panel = [dm.Pose.from_file(p, device="cuda") for p in (UBQ, PTC, MEL, BRS)]
+            ubq_gpu, ptc_gpu, _, brs_gpu = panel
+
+            # Spectator-chain exclusion on 6-chain 1BRS A_D: floor reflects A+D (3,103 atoms), not full 9,343-atom AU
+            brs_a = brs_gpu.extract_chains(["A"], no_opt_h=True)
+            brs_d = brs_gpu.extract_chains(["D"], no_opt_h=True)
+            assert ia_brs.noise_floor_reu(brs_gpu) == pytest.approx(
+                dm.cuda_interface_noise_floor_reu(
+                    brs_a.n_atoms + brs_d.n_atoms, brs_a.n_atoms, brs_d.n_atoms, device="cuda"
+                )
+            )
+            assert ia_brs.noise_floor_reu(brs_gpu) < dm.cuda_score_noise_floor_reu(
+                brs_gpu.n_atoms, device="cuda"
+            )
+
+            # 2PTC E_I rigid dG_separated ratchet: 100 draws of E(AB)-E(A)-E(B) + end-to-end InterfaceAnalyzer
+            ptc_e = ptc_gpu.extract_chains(["E"], no_opt_h=True)
+            ptc_i = ptc_gpu.extract_chains(["I"], no_opt_h=True)
+            iface_bound = ia_ptc.noise_floor_reu(ptc_gpu)
+            assert iface_bound == pytest.approx(
+                dm.cuda_interface_noise_floor_reu(
+                    ptc_gpu.n_atoms, ptc_e.n_atoms, ptc_i.n_atoms, device="cuda"
+                )
+            )
+            dg_100 = [
+                sf_gpu.score(ptc_gpu) - (sf_gpu.score(ptc_e) + sf_gpu.score(ptc_i))
+                for _ in range(100)
+            ]
+            dg_range_100 = max(dg_100) - min(dg_100)
+            assert dg_range_100 <= iface_bound, (dg_range_100, iface_bound)
+            ia_draws = [ia_ptc.analyze(ptc_gpu).dG_separated for _ in range(6)]
+            assert max(ia_draws) - min(ia_draws) <= iface_bound
+
             r_panel = dm.check_reproducibility(
                 lambda p: float(sf_gpu(p)), panel, n_repeats=5, atol=1e-2, rtol=0.0
             )
             assert r_panel.icc_1_1 is not None and r_panel.icc_1_1 >= 0.999999
 
-            brs_gpu = panel[-1]
             for metric_name in (
                 "clashscore",
                 "delta_unsat_hbonds",
@@ -1048,7 +1219,6 @@ class TestPartIXPropertyAndFalsificationGuards:
                     m_rep.max_abs_delta,
                 )
 
-            ubq_gpu = panel[0]
             mlip_sf = dm.MLIPScoreFunction()
             assert (
                 dm.check_reproducibility(
