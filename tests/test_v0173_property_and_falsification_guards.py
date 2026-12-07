@@ -1188,6 +1188,23 @@ class TestPartIXPropertyAndFalsificationGuards:
             ia_draws = [ia_ptc.analyze(ptc_gpu).dG_separated for _ in range(6)]
             assert max(ia_draws) - min(ia_draws) <= iface_bound
 
+            # Same-seed packed dG_separated also stays bit-exact on CPU and inside noise_floor_reu on CUDA
+            ia_packed = dm.InterfaceAnalyzer(
+                "E_I",
+                pack_separated=True,
+                pack_input=True,
+                n_pack_replicates=1,
+                compute_sc=False,
+                compute_packstat_metric=False,
+                seed=42,
+            )
+            cpu_packed_draws = [ia_packed.analyze(ptc_cpu).dG_separated for _ in range(2)]
+            assert max(cpu_packed_draws) - min(cpu_packed_draws) == 0.0
+            gpu_packed_draws = [ia_packed.analyze(ptc_gpu).dG_separated for _ in range(3)]
+            assert max(gpu_packed_draws) - min(gpu_packed_draws) <= ia_packed.noise_floor_reu(
+                ptc_gpu
+            )
+
             r_panel = dm.check_reproducibility(
                 lambda p: float(sf_gpu(p)), panel, n_repeats=5, atol=1e-2, rtol=0.0
             )
@@ -1241,3 +1258,195 @@ class TestPartIXPropertyAndFalsificationGuards:
                 ).verdict
                 == "bit_exact"
             )
+
+    def test_mcp_protocol_version_shaping_and_legacy_wire_budget_property(self) -> None:
+        """Negotiated MCP revision strictly shapes tools/list, tools/call, resources/read, and 1x vs 2x wire budgeting."""
+        from demotic.agent.mcp_server import _make_elision_stub, _stamp_elision_and_build_link
+
+        ws = dm.AgentWorkspace(default_device="cpu")
+        ws.register(dm.Pose.from_file(MEL, device="cpu"), pose_id="M", operation="load")
+        tb = dm.AgentToolbox(ws)
+
+        allowed_content_by_rev = {
+            "2024-11-05": {"text", "image", "resource"},
+            "2025-03-26": {"text", "image", "audio", "resource"},
+            "2025-06-18": {"text", "image", "audio", "resource", "resource_link"},
+        }
+
+        for rev, allowed_types in allowed_content_by_rev.items():
+            is_legacy = rev != "2025-06-18"
+            srv = DemoticMCPServer(tb, max_response_bytes=4096)
+            init = srv.handle_message(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {"protocolVersion": rev},
+                }
+            )
+            assert init is not None and init["result"]["protocolVersion"] == rev
+
+            # 1. tools/list revision compliance + tight <=100 KB legacy ceiling
+            tl = srv.handle_message(
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
+            )
+            assert tl is not None
+            tl_bytes = len(json.dumps(tl, separators=(",", ":"), allow_nan=False).encode("utf-8"))
+            if is_legacy:
+                assert "nextCursor" not in tl["result"]
+                assert len(tl["result"]["tools"]) == len(tb.tool_names)
+                assert tl_bytes <= 100_000, f"{rev} tools/list bloated to {tl_bytes:,} B"
+                for tool in tl["result"]["tools"]:
+                    assert "outputSchema" not in tool and "_meta" not in tool
+                    assert set(tool.keys()) <= {"name", "description", "inputSchema"}
+            else:
+                assert len(tl["result"]["tools"]) == 25 and "nextCursor" in tl["result"]
+                assert tl_bytes <= 48_000
+                assert all("outputSchema" in tool for tool in tl["result"]["tools"])
+
+            # 2. tools/call across summary (full_tables_artifact), oversized elision, AND tight 2048 B post-stamp guard
+            for req_id, max_cap, args in (
+                (10, 64 * 1024, {"pose_id": "M"}),
+                (11, 4096, {"pose_id": "M", "detail": "full"}),
+                (12, 2048, {"pose_id": "M", "detail": "full"}),
+            ):
+                srv_cap = DemoticMCPServer(tb, max_response_bytes=max_cap)
+                srv_cap.handle_message(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 0,
+                        "method": "initialize",
+                        "params": {"protocolVersion": rev},
+                    }
+                )
+                resp = srv_cap.handle_message(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "method": "tools/call",
+                        "params": {"name": "diagnose_pose", "arguments": args},
+                    }
+                )
+                assert resp is not None
+                wire = len(json.dumps(resp, allow_nan=False).encode("utf-8"))
+                assert wire <= max_cap, (rev, max_cap, wire)
+                res = resp["result"]
+                content_types = {str(b["type"]) for b in res["content"]}
+                assert content_types <= allowed_types, (rev, req_id, content_types)
+                if is_legacy:
+                    assert "structuredContent" not in res
+                    assert "resource_link" not in content_types
+                    if max_cap <= 4096:
+                        parsed = json.loads(res["content"][0]["text"])
+                        assert "_elided" in parsed
+                        assert "resource_link" not in str(parsed["data"].get("hint", ""))
+                        assert any(
+                            "demotic://workspace/artifacts/" in str(b.get("text", ""))
+                            for b in res["content"][1:]
+                        )
+                else:
+                    assert "structuredContent" in res
+                    assert "resource_link" in content_types
+
+            # 3. resources/read revision compliance (unranged small resource + ranged artifact read)
+            rd_poses = srv.handle_message(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 20,
+                    "method": "resources/read",
+                    "params": {"uri": "demotic://workspace/poses"},
+                }
+            )
+            assert rd_poses is not None
+            rres = rd_poses["result"]
+            if is_legacy:
+                assert set(rres["contents"][0].keys()) == {"uri", "mimeType", "text"}
+                assert rres["_meta"]["io.demotic/offset"] == 0
+                assert rres["_meta"]["io.demotic/truncated"] is False
+            else:
+                assert "_meta" in rres["contents"][0]
+                assert rres["contents"][0]["_meta"]["io.demotic/truncated"] is False
+
+            art_id = str(ws.list_artifacts()[0]["artifact_id"])
+            rd_chunk = srv.handle_message(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 21,
+                    "method": "resources/read",
+                    "params": {
+                        "uri": f"demotic://workspace/artifacts/{art_id}",
+                        "offset": 0,
+                        "limit": 512,
+                    },
+                }
+            )
+            assert rd_chunk is not None
+            cres = rd_chunk["result"]
+            if is_legacy:
+                assert set(cres["contents"][0].keys()) == {"uri", "mimeType", "text"}
+                assert cres["_meta"]["io.demotic/returnedBytes"] == cres["returnedBytes"]
+            else:
+                assert (
+                    cres["contents"][0]["_meta"]["io.demotic/returnedBytes"]
+                    == (cres["returnedBytes"])
+                )
+
+        # 4. Non-vacuous 1x legacy vs 2x 2025-06-18 wire budgeting check on ~26 KB summary at 35 KB cap
+        for leg_rev in ("2024-11-05", "2025-03-26"):
+            srv_1x = DemoticMCPServer(tb, max_response_bytes=35_000)
+            srv_1x.handle_message(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {"protocolVersion": leg_rev},
+                }
+            )
+            r_1x = srv_1x.handle_message(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {"name": "diagnose_pose", "arguments": {"pose_id": "M"}},
+                }
+            )
+            assert r_1x is not None
+            assert len(json.dumps(r_1x, allow_nan=False).encode("utf-8")) <= 35_000
+            assert "_elided" not in json.loads(r_1x["result"]["content"][0]["text"])
+
+        srv_2x = DemoticMCPServer(tb, max_response_bytes=35_000)
+        srv_2x.handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"protocolVersion": "2025-06-18"},
+            }
+        )
+        r_2x = srv_2x.handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {"name": "diagnose_pose", "arguments": {"pose_id": "M"}},
+            }
+        )
+        assert r_2x is not None
+        assert len(json.dumps(r_2x, allow_nan=False).encode("utf-8")) <= 35_000
+        assert "_elided" in r_2x["result"]["structuredContent"]
+
+        # 5. Legacy noise-dedup pointer still emits TextContent and discloses CUDA noise-floor reuse
+        stub_leg = _make_elision_stub({"e": -100.0}, path="data.energy", use_resource_links=False)
+        assert "resource_link" not in str(stub_leg["hint"])
+        _, ptr_leg = _stamp_elision_and_build_link(
+            stub_ref=stub_leg,
+            art_id="elided:score_pose:abc:data.energy",
+            art_meta={"record_bytes": 128},
+            tool_name="score_pose",
+            fpath="data.energy",
+            reused_within_noise=True,
+            use_resource_link=False,
+        )
+        assert ptr_leg["type"] == "text"
+        assert "published CUDA noise floor" in str(ptr_leg["text"])
+        assert stub_leg.get("deduplicated_within_noise") is True

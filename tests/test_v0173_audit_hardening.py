@@ -1471,21 +1471,40 @@ class TestPartVIIIAuditFixesAndRegressionGuards:
         assert init_2411 is not None and init_2411["result"]["protocolVersion"] == "2024-11-05"
         assert init_old is not None and init_old["result"]["protocolVersion"] == "2025-06-18"
 
-        # 2. 2025-06-18 paginates by default (25 tools/page <= 48 KB compact); legacy unpaginated <= 215 KB compact
+        # 2. 2025-06-18 paginates by default (25 tools/page <= 48 KB compact, with outputSchema/_meta);
+        #    legacy 2025-03-26 / 2024-11-05 strip 2025-06-18-only fields (unpaginated <= 100 KB compact).
         tl_p1 = srv_2506.handle_message(
             {"jsonrpc": "2.0", "id": 5, "method": "tools/list", "params": {}}
         )
         assert tl_p1 is not None
         assert len(tl_p1["result"]["tools"]) == 25 and "nextCursor" in tl_p1["result"]
         assert len(json.dumps(tl_p1, separators=(",", ":"), default=str).encode("utf-8")) <= 48_000
+        assert all("outputSchema" in t for t in tl_p1["result"]["tools"])
 
-        tl = srv_2503.handle_message(
-            {"jsonrpc": "2.0", "id": 6, "method": "tools/list", "params": {}}
+        for legacy_srv, req_id in ((srv_2503, 6), (srv_2411, 7)):
+            tl_leg = legacy_srv.handle_message(
+                {"jsonrpc": "2.0", "id": req_id, "method": "tools/list", "params": {}}
+            )
+            assert tl_leg is not None
+            tl_leg_bytes = len(
+                json.dumps(tl_leg, separators=(",", ":"), default=str).encode("utf-8")
+            )
+            assert tl_leg_bytes <= 100_000, (
+                f"Legacy tools/list compact wire bloated to {tl_leg_bytes:,} B"
+            )
+            assert "nextCursor" not in tl_leg["result"]
+            assert len(tl_leg["result"]["tools"]) == len(tb.tool_names)
+            assert all(
+                "outputSchema" not in t and "_meta" not in t for t in tl_leg["result"]["tools"]
+            )
+
+        # Full 2025-06-18 catalog (unpaginated opt-in via default_page_size=None)
+        tl = DemoticMCPServer(tb, default_page_size=None).handle_message(
+            {"jsonrpc": "2.0", "id": 8, "method": "tools/list", "params": {}}
         )
         assert tl is not None
         tl_bytes = len(json.dumps(tl, separators=(",", ":"), default=str).encode("utf-8"))
-        assert tl_bytes <= 215_000, f"tools/list compact wire bloated to {tl_bytes:,} B"
-        assert "nextCursor" not in tl["result"]
+        assert tl_bytes <= 215_000, f"2025-06-18 tools/list compact wire bloated to {tl_bytes:,} B"
         tools = tl["result"]["tools"]
         assert len(tools) == len(tb.tool_names)
         distinct_data_schemas = {

@@ -819,6 +819,28 @@ class DemoticMCPServer:
                     }
                     if supports_2506:
                         call_result["structuredContent"] = collapsed
+                    # Ultra-tight cap guard (e.g. max_response_bytes=2048 on 2025-06-18 2x wire):
+                    # drop optional non-required envelope extras while keeping valid JSON + outputSchema
+                    collapsed_wire = len(
+                        json.dumps(
+                            {"jsonrpc": "2.0", "id": req_id, "result": call_result},
+                            allow_nan=False,
+                        ).encode("utf-8")
+                    )
+                    if collapsed_wire > self.max_response_bytes:
+                        for opt_key in ("guardrails", "next_suggested_tools"):
+                            collapsed.pop(opt_key, None)
+                        for opt_stub_key in ("sample_keys", "preview", "hint", "sha256"):
+                            full_stub.pop(opt_stub_key, None)
+                        raw_sum = collapsed.get("summary")
+                        if isinstance(raw_sum, str) and len(raw_sum) > 120:
+                            collapsed["summary"] = raw_sum[:117] + "..."
+                        call_result["content"] = [
+                            {"type": "text", "text": _serialize_tool_text(collapsed)},
+                            link_all,
+                        ]
+                        if supports_2506:
+                            call_result["structuredContent"] = collapsed
                 result = call_result
             elif method == "resources/list":
                 result = {
