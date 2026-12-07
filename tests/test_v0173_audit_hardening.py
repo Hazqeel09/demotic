@@ -486,10 +486,18 @@ class TestLiveMetamorphicRegistryAndMS12Units:
         brs = dm.Pose.from_file(BRS, device="cpu")
         # Must pass at the exact shipped default tolerance (rtol=1e-3, never loosened in CI!)
         suite = dm.run_metamorphic_suite(brs, interface="A_D")
-        assert suite.n_checks >= 14
+        assert suite.n_checks >= 31
         assert suite.all_passed is True
         assert suite.all_applicable_passed is True
         assert suite.unexpected_skips == ()
+        from collections import Counter
+        from typing import get_args
+
+        from demotic.validation.metrics_registry import InvarianceKind
+
+        by_kind = Counter(c.invariance for c in suite.results)
+        for kind in get_args(InvarianceKind):
+            assert by_kind[kind] > 0, f"InvarianceKind {kind!r} declared but never exercised!"
 
         by_key = {(c.metric_name, c.invariance): c for c in suite.results}
         assert by_key[("delta_unsat_hbonds", "se3_rigid")].abs_diff == 0.0
@@ -1206,3 +1214,442 @@ class TestPartVIIAuditFixesAndRegressionGuards:
             artifacts={"sc_value": 0.768},
         )
         assert claim_drift.all_verified is False
+
+
+# ===========================================================================
+# 7. Part VIII Deep Audit Regression Guards (Device Independence, Real CA
+#    Restraints, Native Mobile Freezing, MS-14 Axis Enumeration, MCP 2025-06-18
+#    + Byte Budgets, hash_pose/poses_equivalent, & Ignored-Parameter Refusals)
+# ===========================================================================
+
+
+class TestPartVIIIAuditFixesAndRegressionGuards:
+    def test_pose_loading_and_oracles_are_device_independent(self) -> None:
+        """All fixtures, Pose.from_sequence, Pose.to, and run_domain_oracle are bit-identical CPU vs CUDA."""
+        import torch
+
+        fixtures = sorted(FIXTURES.glob("*.pdb")) + sorted(FIXTURES.glob("*.cif"))
+        assert len(fixtures) >= 8
+
+        seq_cpu = dm.Pose.from_sequence("ACDEFGHIKLMNPQRSTVWY", device="cpu")
+        seq_cpu2 = dm.Pose.from_sequence("ACDEFGHIKLMNPQRSTVWY", device="cpu")
+        assert np.array_equal(seq_cpu.coords_numpy(), seq_cpu2.coords_numpy())
+        assert dm.hash_pose(seq_cpu) == dm.hash_pose(seq_cpu2)
+
+        brs_cpu = dm.Pose.from_file(BRS, device="cpu")
+        ora_cpu = run_domain_oracle("interface_quality", pose=brs_cpu, config={"interface": "A_D"})
+        ora_cpu2 = run_domain_oracle(
+            "interface_quality", pose=brs_cpu.to("cpu"), config={"interface": "A_D"}
+        )
+        assert ora_cpu.input_digest == ora_cpu2.input_digest
+        assert ora_cpu.artifact_digest == ora_cpu2.artifact_digest
+
+        if not torch.cuda.is_available():
+            return
+
+        # Every experimental fixture matches bit-exactly across CPU and CUDA
+        for path in fixtures:
+            p_cpu = dm.Pose.from_file(path, device="cpu")
+            p_gpu = dm.Pose.from_file(path, device="cuda")
+            diff = float(np.abs(p_cpu.coords_numpy() - p_gpu.coords_numpy()).max())
+            assert diff == 0.0, f"{path.name}: CPU vs CUDA max coord diff {diff}"
+            assert list(p_cpu.to_atom_array().atom_name) == list(p_gpu.to_atom_array().atom_name)
+            assert dm.hash_pose(p_cpu) == dm.hash_pose(p_gpu), f"{path.name}: hash_pose diverged"
+
+        # from_sequence + Pose.to("cuda") -> Pose.to("cpu") bit-exact
+        seq_gpu = dm.Pose.from_sequence("ACDEFGHIKLMNPQRSTVWY", device="cuda")
+        assert float(np.abs(seq_cpu.coords_numpy() - seq_gpu.coords_numpy()).max()) == 0.0
+        assert dm.hash_pose(seq_cpu) == dm.hash_pose(seq_gpu)
+        seq_back = seq_gpu.to("cpu")
+        assert np.array_equal(seq_cpu.coords_numpy(), seq_back.coords_numpy())
+        assert dm.hash_pose(seq_cpu) == dm.hash_pose(seq_back)
+
+        # Domain oracle input_digest and artifact_digest bit-exact across CPU and CUDA
+        brs_gpu = dm.Pose.from_file(BRS, device="cuda")
+        ora_gpu = run_domain_oracle("interface_quality", pose=brs_gpu, config={"interface": "A_D"})
+        assert ora_cpu.input_digest == ora_gpu.input_digest
+        assert ora_cpu.artifact_digest == ora_gpu.artifact_digest
+
+    @pytest.mark.parametrize("engine", ["fastrelax", "openmm"])
+    def test_ca_restraint_actually_restrains_in_every_engine_and_ledger_records_verified_state(
+        self, engine: str, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """constrain_ca=True must measurably restrain CA RMSD (<0.75x unrestrained) and log verified state."""
+        ubq = dm.Pose.from_file(UBQ, device="cpu")
+        base = ubq.coords_numpy()
+        ca_mask = np.asarray(ubq.to_atom_array().atom_name) == "CA"
+
+        def _ca_rmsd(out: dm.Pose) -> float:
+            d = np.linalg.norm(out.coords_numpy() - base, axis=1)
+            return float(np.sqrt(np.mean(d[ca_mask] ** 2)))
+
+        if engine == "fastrelax":
+            m_on = dm.FastRelaxMover(
+                num_repeats=1, cartesian=True, constrain_ca=True, ramp_constraints=False
+            )
+            m_off = dm.FastRelaxMover(num_repeats=1, cartesian=True, constrain_ca=False)
+            out_on = m_on.apply(ubq)
+            out_off = m_off.apply(ubq)
+            assert m_on.last_constrain_ca_applied is True
+            assert m_on.last_constraint_weight == pytest.approx(1.0)
+            assert m_off.last_constrain_ca_applied is False
+        else:
+            capsys.readouterr()
+            caplog.clear()
+            m_on_omm = dm.OpenMMRelaxMover(
+                restraint_atoms="ca",
+                restraint_k_kcal_mol_a2=10.0,
+                max_iterations=500,
+                platform="CPU",
+            )
+            m_off_omm = dm.OpenMMRelaxMover(
+                restraint_atoms="none", max_iterations=500, platform="CPU"
+            )
+            out_on = m_on_omm.apply(ubq)
+            out_off = m_off_omm.apply(ubq)
+            captured = capsys.readouterr()
+            assert "Failed to resolve block type" not in captured.out + captured.err
+            assert "Failed to resolve block type" not in caplog.text
+            assert m_on_omm.last_restraint_applied is True
+            assert m_on_omm.last_restraint_atom_count == int(ca_mask.sum())
+            assert m_off_omm.last_restraint_applied is False
+
+        rmsd_on = _ca_rmsd(out_on)
+        rmsd_off = _ca_rmsd(out_off)
+        assert rmsd_on < 0.75 * rmsd_off, (engine, rmsd_on, rmsd_off)
+
+        # AgentToolbox.relax_pose records verified restraint metadata in the ledger
+        ws = dm.AgentWorkspace(default_device="cpu")
+        tb = dm.AgentToolbox(ws)
+        tb.call("load_pose", {"path": str(UBQ), "pose_id": "ubq"})
+        r_rel = tb.call(
+            "relax_pose",
+            {
+                "pose_id": "ubq",
+                "engine": engine,
+                "constrain_ca": True,
+                "repeats": 1,
+                "output_pose_id": f"ubq_{engine}",
+            },
+        )
+        assert r_rel.ok is True
+        assert r_rel.data["ledger_entry"]["params"]["constrain_ca_applied"] is True
+        ledger_entry = [e for e in ws.ledger() if e["pose_id"] == f"ubq_{engine}"][-1]
+        assert ledger_entry["params"]["constrain_ca_applied"] is True
+        assert ledger_entry["params"]["constraint_weight"] > 0.0
+
+    def test_mobile_selector_freezes_everything_outside_it(self) -> None:
+        """mobile_selector must freeze unselected atoms (<1e-3 A) on single & batched Cartesian movers and refuse torsion FastRelax."""
+        from demotic.movers.relax import _atom_mask_for_selector
+
+        ubq = dm.Pose.from_file(UBQ, device="cpu")
+        sel = dm.ResidueIndexSelector(list(range(10)))
+        mobile_mask = _atom_mask_for_selector(ubq, sel).cpu().numpy().astype(bool)
+        assert mobile_mask.any() and (~mobile_mask).any()
+        before = ubq.coords_numpy()
+
+        # 1. CartesianMinMover
+        out_min = dm.CartesianMinMover(max_iter=20, mobile_selector=sel).apply(ubq)
+        d_min = np.linalg.norm(out_min.coords_numpy() - before, axis=1)
+        assert float(d_min[~mobile_mask].max()) < 1e-3
+
+        # 2. FastRelaxMover(cartesian=True) single AND batched
+        fr = dm.FastRelaxMover(num_repeats=1, cartesian=True, mobile_selector=sel)
+        out_fr = fr.apply(ubq)
+        d_fr = np.linalg.norm(out_fr.coords_numpy() - before, axis=1)
+        assert float(d_fr[~mobile_mask].max()) < 1e-3
+        assert float(d_fr[mobile_mask].max()) > 1e-3
+
+        batch = dm.PoseBatch.from_poses([ubq, ubq.clone()])
+        out_batch = fr.apply_batch(batch).to_poses()
+        for bp in out_batch:
+            d_b = np.linalg.norm(bp.coords_numpy() - before, axis=1)
+            assert float(d_b[~mobile_mask].max()) < 1e-3
+
+        # 3. FastRelaxMover(cartesian=False, mobile_selector=...) refuses loudly
+        with pytest.raises(ValueError, match="cartesian=True"):
+            dm.FastRelaxMover(num_repeats=1, cartesian=False, mobile_selector=sel)
+
+        # 4. DifferentiableOptimizeMover
+        out_diff = dm.DifferentiableOptimizeMover(steps=5, lr=0.05, mobile_selector=sel).apply(ubq)
+        d_diff = np.linalg.norm(out_diff.coords_numpy() - before, axis=1)
+        assert float(d_diff[~mobile_mask].max()) < 1e-3
+
+    def test_ms14_axis_enumeration_strict_metric_spec_and_canonical_void_packing(self) -> None:
+        """MetricSpec refuses vacuous/invalid declarations, all 4 MS-14 axes execute, and canonical_frame toggles."""
+        from collections import Counter
+        from typing import get_args
+
+        from demotic.validation.metrics_registry import InvarianceKind
+
+        brs = dm.Pose.from_file(BRS, device="cpu")
+        suite = dm.run_metamorphic_suite(brs, interface="A_D")
+        assert suite.all_passed is True
+        assert suite.n_unexpected_skips == 0
+        assert suite.n_checks >= 31
+        kinds = Counter(r.invariance for r in suite.results)
+        for kind in get_args(InvarianceKind):
+            assert kinds[kind] > 0, f"InvarianceKind {kind!r} never exercised"
+
+        base = METRIC_REGISTRY.get("clashscore")
+        with pytest.raises(ValueError, match="universal invariances"):
+            replace(base, name="bad_empty", invariant_under=())
+        with pytest.raises(ValueError, match="universal invariances"):
+            replace(base, name="bad_no_atom_perm", invariant_under=("se3_rigid",))
+        with pytest.raises(ValueError, match="spectator_chain_shift"):
+            replace(
+                base,
+                name="bad_whole_pose_shift",
+                scope="whole_pose",
+                invariant_under=("se3_rigid", "atom_order_permutation", "spectator_chain_shift"),
+            )
+        with pytest.raises(ValueError, match="fraction_0_1"):
+            replace(base, name="bad_unit", unit="fraction_0_1", typical_range=(0.0, 100.0))
+        with pytest.raises(ValueError, match="default_veto_threshold"):
+            replace(base, name="bad_veto", typical_range=(0.0, 10.0), default_veto_threshold=50.0)
+
+        # compute_void_packing_score supports explicit canonical_frame=True/False
+        vp_canon = dm.compute_void_packing_score(brs, canonical_frame=True)
+        vp_raw = dm.compute_void_packing_score(brs, canonical_frame=False)
+        assert 0.0 <= vp_canon.packstat <= 1.0 and 0.0 <= vp_raw.packstat <= 1.0
+
+    def test_mcp_2025_06_18_protocol_pagination_structured_content_resource_links_and_byte_budgets(
+        self,
+    ) -> None:
+        """Verify MCP 2025-06-18 negotiation, cursor pagination, outputSchema/structuredContent, resource_link, and byte budgets."""
+        from demotic.agent.mcp_server import (
+            MAX_MCP_RESPONSE_BYTES,
+            MCP_PROTOCOL_VERSION,
+            DemoticMCPServer,
+        )
+
+        assert MCP_PROTOCOL_VERSION == "2025-06-18"
+        ws = dm.AgentWorkspace(default_device="cpu")
+        tb = dm.AgentToolbox(ws)
+        srv = DemoticMCPServer(tb)
+
+        # 1. Protocol version negotiation
+        init_2506 = srv.handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"protocolVersion": "2025-06-18"},
+            }
+        )
+        init_2503 = srv.handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "initialize",
+                "params": {"protocolVersion": "2025-03-26"},
+            }
+        )
+        init_old = srv.handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "initialize",
+                "params": {"protocolVersion": "2024-01-01"},
+            }
+        )
+        assert init_2506 is not None and init_2506["result"]["protocolVersion"] == "2025-06-18"
+        assert init_2503 is not None and init_2503["result"]["protocolVersion"] == "2025-03-26"
+        assert init_old is not None and init_old["result"]["protocolVersion"] == "2025-06-18"
+
+        # 2. Unpaginated default tools/list (<200 KB), outputSchema, _meta preconditions, dynamic descriptions
+        tl = srv.handle_message({"jsonrpc": "2.0", "id": 4, "method": "tools/list", "params": {}})
+        assert tl is not None
+        tl_bytes = len(json.dumps(tl, default=str).encode("utf-8"))
+        assert tl_bytes <= 200_000, f"tools/list bloated to {tl_bytes:,} B"
+        assert "nextCursor" not in tl["result"]
+        tools = tl["result"]["tools"]
+        assert len(tools) == len(tb.tool_names)
+        by_name = {t["name"]: t for t in tools}
+        assert "outputSchema" in by_name["diagnose_pose"]
+        assert "io.demotic/preconditions" in by_name["diagnose_pose"]["_meta"]
+        assert "title" in by_name["mint_publication_figure"]["inputSchema"]["properties"]
+        assert (
+            f"{len(ORACLE_REGISTRY)} registered domain oracles"
+            in by_name["run_domain_oracle"]["description"]
+        )
+        assert "virtual_cell_codesign" in by_name["run_domain_oracle"]["description"]
+        assert (
+            f"{len(dm.THEOREM_REGISTRY)} Lean-4 theorem families"
+            in by_name["get_capability_manifest"]["description"]
+        )
+
+        # 3. Cursor pagination walks every tool disjointly; bad cursor -> -32602
+        seen: list[str] = []
+        cursor: str | None = "0"
+        while cursor is not None:
+            pg = srv.handle_message(
+                {"jsonrpc": "2.0", "id": 10, "method": "tools/list", "params": {"cursor": cursor}}
+            )
+            assert pg is not None
+            seen.extend(t["name"] for t in pg["result"]["tools"])
+            cursor = pg["result"].get("nextCursor")
+        assert seen == [t["name"] for t in tools]
+        bad_cur = srv.handle_message(
+            {"jsonrpc": "2.0", "id": 11, "method": "tools/list", "params": {"cursor": "invalid!!"}}
+        )
+        assert bad_cur is not None and bad_cur["error"]["code"] == -32602
+
+        # 4. Byte-budget ratchets on 1MEL
+        tb.call("load_pose", {"path": str(FIXTURES / "1MEL.pdb"), "pose_id": "1MEL"})
+        budgets = {
+            "diagnose_pose": 30_000,
+            "inspect_pose": 4_000,
+            "score_pose": 4_000,
+            "list_poses": 4_000,
+            "analyze_interface": 24_000,
+            "get_capability_manifest": 8_000,
+        }
+        for tool_name, budget in budgets.items():
+            if tool_name in ("list_poses", "get_capability_manifest"):
+                args: dict[str, object] = {}
+            elif tool_name == "analyze_interface":
+                args = {"pose_id": "1MEL", "interface": "A_B"}
+            else:
+                args = {"pose_id": "1MEL"}
+            resp = tb.call(tool_name, args)
+            assert resp.ok is True, f"{tool_name} failed: {resp.error_message}"
+            sz = len(json.dumps(resp.to_dict(), default=str).encode("utf-8"))
+            assert sz <= budget, f"{tool_name}: {sz:,} B exceeds {budget:,} B budget"
+
+        # 5. structuredContent + resource_link on detail=summary and elided detail=full + resources/templates/list
+        sum_msg = srv.handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 20,
+                "method": "tools/call",
+                "params": {"name": "diagnose_pose", "arguments": {"pose_id": "1MEL"}},
+            }
+        )
+        assert sum_msg is not None and "structuredContent" in sum_msg["result"]
+        sum_links = [b for b in sum_msg["result"]["content"] if b.get("type") == "resource_link"]
+        assert len(sum_links) >= 1 and sum_links[0]["uri"].startswith(
+            "demotic://workspace/artifacts/"
+        )
+
+        big = srv.handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 21,
+                "method": "tools/call",
+                "params": {
+                    "name": "diagnose_pose",
+                    "arguments": {"pose_id": "1MEL", "detail": "full"},
+                },
+            }
+        )
+        assert big is not None
+        assert len(big["result"]["content"][0]["text"].encode("utf-8")) <= MAX_MCP_RESPONSE_BYTES
+        assert len(json.dumps(big, default=str).encode("utf-8")) <= 2 * MAX_MCP_RESPONSE_BYTES
+        parsed_big = json.loads(big["result"]["content"][0]["text"])
+        assert parsed_big["_elided"]["fields"], "elision must name dropped fields"
+        assert (
+            big["result"]["structuredContent"]["_elided"]["fields"]
+            == parsed_big["_elided"]["fields"]
+        )
+        big_links = [b for b in big["result"]["content"] if b.get("type") == "resource_link"]
+        assert len(big_links) >= 1
+        deref = srv.handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 22,
+                "method": "resources/read",
+                "params": {"uri": big_links[0]["uri"]},
+            }
+        )
+        assert deref is not None
+        art_doc = json.loads(deref["result"]["contents"][0]["text"])
+        assert (
+            art_doc["kind"] == "mcp_elided_field" and art_doc["payload"]["tool"] == "diagnose_pose"
+        )
+
+        tmpl = srv.handle_message(
+            {"jsonrpc": "2.0", "id": 23, "method": "resources/templates/list", "params": {}}
+        )
+        assert tmpl is not None
+        assert (
+            tmpl["result"]["resourceTemplates"][0]["uriTemplate"]
+            == "demotic://workspace/artifacts/{artifact_id}"
+        )
+
+    def test_hash_pose_poses_equivalent_fallback_bijection_and_ignored_param_guards(
+        self, tmp_path: Path
+    ) -> None:
+        """Verify hash_pose/poses_equivalent, coordinate-matching fallback bijection, ignored-param refusals, and LICENSE."""
+        import shutil
+
+        import torch
+
+        ubq = dm.Pose.from_file(UBQ, device="cpu")
+        # 1. hash_pose decimals salt + poses_equivalent tolerance semantics
+        assert dm.hash_pose(ubq, decimals=3) != dm.hash_pose(ubq, decimals=4)
+        jitter_small = ubq.with_coords(ubq.coords + 5e-4)
+        jitter_large = ubq.with_coords(ubq.coords + 2e-3)
+        assert dm.poses_equivalent(ubq, jitter_small, atol=1e-3) is True
+        assert dm.poses_equivalent(ubq, jitter_large, atol=1e-3) is False
+
+        # 2. Synthetic renamed-atom triggers coordinate-matching fallback bijection with exact counter == 1
+        ubq_fb = ubq.clone()
+        arr_mut = ubq_fb.to_atom_array()
+        arr_mut.atom_name[0] = "ZZ9"
+        ubq_fb._cached_atom_array = arr_mut
+        ubq_fb._cached_atom_to_stack = None
+        ubq_fb._cached_stack_to_atom = None
+        ubq_fb._cached_is_identity_order = None
+        ubq_fb._n_atoms_matched_by_coord = 0
+        ubq_fb._ensure_atom_order_maps()
+        assert ubq_fb.n_atoms_matched_by_coordinate == 1
+        assert float(np.abs(ubq_fb.coords_numpy() - ubq.coords_numpy()).max()) == 0.0
+
+        # 3. DirectoryPredictorBackend refuses mismatched monomer/complex sequences and warns on seed != 42
+        pred_dir = tmp_path / "cached_ubq"
+        pred_dir.mkdir()
+        shutil.copy(UBQ, pred_dir / "model_0.pdb")
+        dir_be = dm.DirectoryPredictorBackend(pred_dir, source_format="boltz", family="boltz")
+        with pytest.raises(ValueError, match="first mismatch at 1-based position"):
+            dir_be.predict_monomer("A" * 20, device="cpu")
+        with pytest.raises(ValueError, match="does not match requested chains"):
+            dir_be.predict_complex({"Z": ubq.sequence("A")}, device="cpu")
+        with pytest.warns(UserWarning, match="seed=7"):
+            ok_pc = dir_be.predict_monomer(ubq.sequence("A"), seed=7, device="cpu")
+        assert ok_pc.pose.n_residues == ubq.n_residues
+
+        # 4. DirectoryProposalAdapter refuses non-empty constraints and warns on seed != 42
+        adapter = dm.DirectoryProposalAdapter([UBQ], device="cpu")
+        with pytest.raises(ValueError, match="cannot enforce constraints"):
+            adapter.generate(round_id=0, n_candidates=1, constraints={"protected": ["A:1"]})
+        with pytest.warns(UserWarning, match="seed=9"):
+            props = adapter.generate(round_id=0, n_candidates=1, seed=9)
+        assert len(props) == 1
+
+        # 5. TorchCallableMLIPBackend refuses nonzero total_charge
+        tbe = dm.TorchCallableMLIPBackend(
+            lambda _z, x: 0.5 * torch.sum(x * x), name="neutral_only", device="cpu"
+        )
+        with pytest.raises(ValueError, match="total_charge=2"):
+            tbe.evaluate(
+                np.array([6, 6], dtype=np.int64),
+                np.array([[0.0, 0.0, 0.0], [1.5, 0.0, 0.0]], dtype=np.float64),
+                total_charge=2,
+            )
+
+        # 6. MerkleExposureLedger.load type-checks expected_prior_sth (rejects raw hex strings with TypeError)
+        ledger = MerkleExposureLedger(ledger_id="type_guard")
+        ledger.record_exposure(panel_name="p", query_id="q1", observed_delta=0.1)
+        ledger.signed_tree_head()
+        lpath = ledger.save(tmp_path / "ledger.json")
+        bad_sth: Any = "deadbeef"
+        with pytest.raises(TypeError, match="SignedTreeHead"):
+            MerkleExposureLedger.load(lpath, expected_prior_sth=bad_sth)
+
+        # 7. LICENSE carries the preceding-month revenue measurement clause
+        lic_text = (Path(__file__).resolve().parents[1] / "LICENSE").read_text(encoding="utf-8")
+        assert (
+            "immediately preceding" in lic_text
+            and "below the threshold in the preceding month" in lic_text
+        )

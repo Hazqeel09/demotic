@@ -510,9 +510,22 @@ class Pose:
                 torch.set_num_threads(1)
             out_buf = io.StringIO() if suppress_recoverable_io else None
             err_buf = io.StringIO() if suppress_recoverable_io else None
+            tmol_logger = logging.getLogger("tmol")
+            buffered_records: list[logging.LogRecord] = []
+
+            class _BufferHandler(logging.Handler):
+                def emit(self, record: logging.LogRecord) -> None:
+                    buffered_records.append(record)
+
+            buf_handler: _BufferHandler | None = None
+            prev_tmol_prop = tmol_logger.propagate
+            prev_tmol_handlers = list(tmol_logger.handlers)
             try:
                 with _quiet_atomworks():
                     if out_buf is not None and err_buf is not None:
+                        buf_handler = _BufferHandler()
+                        tmol_logger.handlers = [buf_handler]
+                        tmol_logger.propagate = False
                         with (
                             contextlib.redirect_stdout(out_buf),
                             contextlib.redirect_stderr(err_buf),
@@ -543,6 +556,8 @@ class Pose:
             except Exception as exc:
                 # Re-emit captured diagnostics if this is NOT a recoverable H-only retry error.
                 if out_buf is not None and err_buf is not None:
+                    tmol_logger.handlers = prev_tmol_handlers
+                    tmol_logger.propagate = prev_tmol_prop
                     will_retry = (
                         strip_hydrogens == "auto"
                         and isinstance(exc, RuntimeError)
@@ -553,8 +568,13 @@ class Pose:
                             sys.stdout.write(out_buf.getvalue())
                         if err_buf.getvalue():
                             sys.stderr.write(err_buf.getvalue())
+                        for rec in buffered_records:
+                            logging.getLogger(rec.name).handle(rec)
                 raise
             finally:
+                if buf_handler is not None:
+                    tmol_logger.handlers = prev_tmol_handlers
+                    tmol_logger.propagate = prev_tmol_prop
                 if prev_threads != 1:
                     torch.set_num_threads(prev_threads)
             final_ps = built_ps if dev.type == "cpu" else _move_pose_stack_to_device(built_ps, dev)

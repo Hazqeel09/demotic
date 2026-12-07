@@ -975,7 +975,7 @@ class MerkleExposureLedger:
                 raise TypeError(
                     "expected_prior_sth must be a SignedTreeHead instance (not a raw root hex string), "
                     f"got {type(expected_prior_sth).__name__}. Pass the SignedTreeHead returned by "
-                    "ledger.sign_tree_head() or SignedTreeHead.from_dict(...)."
+                    "ledger.signed_tree_head() or SignedTreeHead.from_dict(...)."
                 )
             if ed25519_public_key is not None or min_witnesses > 0:
                 ok_prior, _ = expected_prior_sth.verify_signature(

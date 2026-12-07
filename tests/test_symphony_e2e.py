@@ -454,3 +454,58 @@ def test_architectural_adoption_zero_field_drop_and_version_parity() -> None:
     assert m.group(1) == dm.__version__, (
         f"CITATION.cff version {m.group(1)!r} != demotic.__version__ {dm.__version__!r}"
     )
+
+
+def test_no_public_parameter_is_silently_ignored() -> None:
+    """AST guard: every parameter of a non-abstract function in src/demotic/ must be referenced in its body."""
+    repo = Path(__file__).resolve().parents[1]
+    src_root = repo / "src" / "demotic"
+    allowed: frozenset[tuple[str, str, str]] = frozenset(
+        {
+            ("agent/toolbox.py", "_handle_list_poses", "_"),
+            ("agent/toolbox.py", "_handle_discover_predictors", "_"),
+        }
+    )
+    unexpected: list[str] = []
+    for py_path in sorted(src_root.rglob("*.py")):
+        rel = py_path.relative_to(src_root).as_posix()
+        tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            stmts = [
+                stmt
+                for stmt in node.body
+                if not (
+                    isinstance(stmt, ast.Expr)
+                    and isinstance(stmt.value, ast.Constant)
+                    and isinstance(stmt.value.value, str)
+                )
+            ]
+            if not stmts:
+                continue
+            if len(stmts) == 1 and (
+                (
+                    isinstance(stmts[0], ast.Expr)
+                    and isinstance(stmts[0].value, ast.Constant)
+                    and stmts[0].value.value is Ellipsis
+                )
+                or isinstance(stmts[0], (ast.Raise, ast.Pass))
+            ):
+                continue
+            params = [
+                a.arg for a in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)
+            ]
+            if node.args.vararg is not None:
+                params.append(node.args.vararg.arg)
+            if node.args.kwarg is not None:
+                params.append(node.args.kwarg.arg)
+            used = {sub.id for sub in ast.walk(node) if isinstance(sub, ast.Name)}
+            for arg in params:
+                if arg in ("self", "cls"):
+                    continue
+                if arg not in used and (rel, node.name, arg) not in allowed:
+                    unexpected.append(f"{rel}:{node.lineno} {node.name}({arg})")
+    assert not unexpected, (
+        f"Silently ignored function parameter(s) detected in src/demotic/: {unexpected}"
+    )

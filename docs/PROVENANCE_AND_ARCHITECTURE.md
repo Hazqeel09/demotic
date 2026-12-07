@@ -7,7 +7,7 @@ Every package in `src/demotic/` is assigned an explicit layer rank in `demotic.t
 | Layer | Packages | Role |
 |---|---|---|
 | 0 | `types`, `_version` | Units (`EnergyValue`), `DemoticError` + `EpistemicTypeError` hierarchy, `MethodFidelity`, `ValidationScope`, `PACKAGE_LAYERS`, single-source `__version__` |
-| 1 | `core`, `native`, `theorems` | `Pose`, `PoseBatch`, bounded I/O, SE(3)-canonical PCA `canonicalize_se3_coords`, `MethodProvenance` (32 methods) + `Evidence[T]` epistemic lattice + `DemoticReport` (57 subclasses w/ `__getattr__` did-you-mean hints), 5-state fail-closed RFC 8032 Ed25519 DSSE + domain-separated HMAC `crypto`, C++17+OpenMP geometry (universal `py3-none-any` wheel + JIT cache), 68 vendored Lean 4 (`v4.34.1`) theorem families + 20 live kernel-checked invariants (`DemoticInvariants.lean`) |
+| 1 | `core`, `native`, `theorems` | `Pose` (device-independent CPU-build + fast tensor transfer, exact structural bijection), `PoseBatch`, bounded I/O, `hash_pose` (exact identity seal) + `poses_equivalent` (tolerance equivalence), SE(3)-canonical PCA `canonicalize_se3_coords`, `MethodProvenance` (32 methods) + `Evidence[T]` epistemic lattice + `DemoticReport` (57 subclasses w/ `__getattr__` did-you-mean hints), 5-state fail-closed RFC 8032 Ed25519 DSSE + domain-separated HMAC `crypto`, C++17+OpenMP geometry (universal `py3-none-any` wheel + JIT cache), 68 vendored Lean 4 (`v4.34.1`) theorem families + 20 live kernel-checked invariants (`DemoticInvariants.lean`) |
 | 2 | `scoring` | Rosetta `beta2016` (`tmol`), OpenMM AMBER, pluggable MLIPs (`HyFFBackend`, `ASEMLIPBackend`, float64 `AnalyticalNonbondedBackend`), differentiable restraints |
 | 3 | `selectors` | Composable residue/epitope boolean selector algebra |
 | 4 | `movers` | `PackRotamersMover`, `MutateResidueMover`, `FastRelaxMover`, `OpenMMRelaxMover`, `DifferentiableOptimizeMover`, `MonteCarloMover` |
@@ -17,7 +17,7 @@ Every package in `src/demotic/` is assigned an explicit layer rank in `demotic.t
 | 62 | `diagnostics` | `DesignDoctor`, causal counterfactuals, `mintfig` + `seal_publication_figure`, manuscript claim audit, certified ranking, portfolio selection |
 | 63 | `pipeline` | `OrthogonalPhysicsSelector`, `PhysicsPortfolioRefiner`, `CoDesignCampaign`, `CampaignRunner` + `ResourceBudget`, RO-Crate reproduction packages |
 | 64 | `interop` | ARAH `dc5a2b5`-pinned `arah-recipe-v1`, 14 SHA-256 Domain Oracles, `CachedFeatureDonor`, proven claim bundles |
-| 70 | `agent`, `cli`, `__main__` | `AgentWorkspace` (sandboxed, atomic, hash-chained ledger), 98-tool strict-Pydantic `AgentToolbox`, `DemoticMCPServer` (sandboxed by default, JSON-RPC 2.0 stdio), 60 CLI commands (`python -m demotic`) |
+| 70 | `agent`, `cli`, `__main__` | `AgentWorkspace` (sandboxed, atomic, hash-chained ledger), 98-tool strict-Pydantic `AgentToolbox`, `DemoticMCPServer` (MCP `2025-06-18` with `outputSchema`, `structuredContent`, `resource_link`, cursor pagination, sandboxed by default, JSON-RPC 2.0 stdio), 60 CLI commands (`python -m demotic`) |
 
 ## 2. Self-Certifying Glass-Box Method Provenance (`demotic.core.evidence`)
 
@@ -43,6 +43,12 @@ Artifacts (`mintfig`, `repro`, `interop/bundle`, `MerkleExposureLedger`) emit an
 - **`integrity_only`** (`integrity_only_unkeyed_sha256`): detects accidental corruption and drift, not adversarial re-hashing by an attacker with write access.
 - **`unknown_integrity_mode`**: fails closed on any unrecognised/future mode string rather than silently downgrading to `integrity_only`.
 - **`failed`**: any hash mismatch, invalid signature, missing verification key on a sealed artifact, missing mandatory field (`ro_crate_sha256`, `ledger_head_sha256`), or injected extra file anywhere in the artifact directory. MS-13 trust boundaries (`export_proven_claim_bundle`, `sign_defect_attestation`, `mint_publication_figure`, `seal_publication_figure`) enforce `require_attested_certificates=True` by default.
+
+## 5. Identity Seals vs. Structural Equivalence & Metamorphic Invariances
+
+- **`hash_pose(pose, *, decimals=3)` vs. `poses_equivalent(a, b, *, atol=1e-3)`**: `hash_pose` is an **exact content identity seal** (quantizing `coords_numpy()` in `float64` -> `int64` with `|decimals={decimals}` folded into the SHA-256 digest); because any quantizer flips at rounding boundaries, use `poses_equivalent(a, b, atol=...)` to test whether two structures match within a coordinate tolerance.
+- **Device-Independent Loading & Oracles**: `Pose.from_atom_array` and `Pose.from_sequence` construct `tmol.PoseStack` deterministically on single-threaded CPU before transferring tensors to CUDA, and `run_domain_oracle` canonicalizes `Pose` inputs to CPU so `pose_sha256`, `input_digest`, and `artifact_digest` are bit-identical across CPU and CUDA.
+- **MS-14 Metamorphic Verification (`METRIC_REGISTRY`)**: Every `MetricSpec` enforces universal `("se3_rigid", "atom_order_permutation")` invariances and rejects scope/unit/veto inconsistencies at registration time. On `1BRS A_D`, `run_metamorphic_suite` runs **31 live metamorphic checks** across 9 of 14 shipped metrics × all 4 `InvarianceKind` relations (5 metrics require predicted PAE or off-target inputs).
 
 Verify integrity at any time with:
 
