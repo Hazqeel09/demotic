@@ -21,6 +21,7 @@ from tmol.score import _non_memoized_beta2016
 
 from demotic.core.batch import PoseBatch
 from demotic.core.pose import Pose
+from demotic.scoring.determinism import cuda_score_noise_floor_reu
 from demotic.scoring.restraints import Restraint
 from demotic.types import DeviceLike, EnergyValue, resolve_device
 
@@ -322,6 +323,10 @@ class ScoreFunction:
                 "Autograd did not populate coordinate gradients during score_with_grad()."
             )
         return float(energy.item()), coords.grad[0].detach().clone()
+
+    def noise_floor_reu(self, pose: Pose) -> float:
+        """Published run-to-run beta2016 total-energy drift bound (``0.0`` on CPU, size-scaled on CUDA)."""
+        return cuda_score_noise_floor_reu(pose.n_atoms, device=str(pose.device))
 
 
 def get_fa_scorefxn(device: DeviceLike = "auto") -> ScoreFunction:

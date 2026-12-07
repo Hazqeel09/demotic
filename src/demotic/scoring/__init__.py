@@ -1,39 +1,114 @@
-"""Dual-physics scoring (tmol beta2016 + OpenMM AMBER/GBn2) and differentiable restraints."""
+"""Dual-physics scoring (tmol beta2016 + OpenMM AMBER/GBn2), MLIPs, restraints, and CUDA noise floor."""
 
-from .mlip import (
-    EV_TO_KCAL_MOL,
-    AnalyticalNonbondedBackend,
-    ASECalculatorBackend,
-    ConservativeForceAuditReport,
-    HyFFBackend,
-    MLIPBackend,
-    MLIPBindingReport,
-    MLIPRawOutput,
-    MLIPScoreFunction,
-    MLIPScoreReport,
-    MultiFidelityMLIPReport,
-    TorchCallableMLIPBackend,
-    audit_conservative_forces,
-    discover_mlip_backends,
-    evaluate_multifidelity_mlip,
+from __future__ import annotations
+
+import importlib
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .determinism import (
+        CUDA_SCATTER_NONDETERMINISTIC_TERMS,
+        CUDA_SCORE_NOISE_FLOOR_REU_PER_1K_ATOMS,
+        cuda_score_noise_floor_reu,
+    )
+    from .mlip import (
+        EV_TO_KCAL_MOL,
+        AnalyticalNonbondedBackend,
+        ASECalculatorBackend,
+        ConservativeForceAuditReport,
+        HyFFBackend,
+        MLIPBackend,
+        MLIPBindingReport,
+        MLIPRawOutput,
+        MLIPScoreFunction,
+        MLIPScoreReport,
+        MultiFidelityMLIPReport,
+        TorchCallableMLIPBackend,
+        audit_conservative_forces,
+        discover_mlip_backends,
+        evaluate_multifidelity_mlip,
+    )
+    from .openmm_scoring import OpenMMEnergyBreakdown, OpenMMScoreFunction
+    from .restraints import (
+        DihedralRestraint,
+        FlatBottomDistanceRestraint,
+        HarmonicCoordinateRestraint,
+        HarmonicDistanceRestraint,
+        Restraint,
+        RestraintSet,
+    )
+    from .score_function import (
+        DifferentiableEnergyModule,
+        ScoreBreakdown,
+        ScoreFunction,
+        get_fa_scorefxn,
+    )
+
+_LAZY_SUBMODULES: frozenset[str] = frozenset(
+    {"determinism", "mlip", "openmm_scoring", "restraints", "score_function"}
 )
-from .openmm_scoring import OpenMMEnergyBreakdown, OpenMMScoreFunction
-from .restraints import (
-    DihedralRestraint,
-    FlatBottomDistanceRestraint,
-    HarmonicCoordinateRestraint,
-    HarmonicDistanceRestraint,
-    Restraint,
-    RestraintSet,
-)
-from .score_function import (
-    DifferentiableEnergyModule,
-    ScoreBreakdown,
-    ScoreFunction,
-    get_fa_scorefxn,
-)
+
+_LAZY_EXPORTS: dict[str, tuple[str, str]] = {
+    "CUDA_SCATTER_NONDETERMINISTIC_TERMS": (
+        "demotic.scoring.determinism",
+        "CUDA_SCATTER_NONDETERMINISTIC_TERMS",
+    ),
+    "CUDA_SCORE_NOISE_FLOOR_REU_PER_1K_ATOMS": (
+        "demotic.scoring.determinism",
+        "CUDA_SCORE_NOISE_FLOOR_REU_PER_1K_ATOMS",
+    ),
+    "cuda_score_noise_floor_reu": ("demotic.scoring.determinism", "cuda_score_noise_floor_reu"),
+    "EV_TO_KCAL_MOL": ("demotic.scoring.mlip", "EV_TO_KCAL_MOL"),
+    "ASECalculatorBackend": ("demotic.scoring.mlip", "ASECalculatorBackend"),
+    "AnalyticalNonbondedBackend": ("demotic.scoring.mlip", "AnalyticalNonbondedBackend"),
+    "ConservativeForceAuditReport": ("demotic.scoring.mlip", "ConservativeForceAuditReport"),
+    "HyFFBackend": ("demotic.scoring.mlip", "HyFFBackend"),
+    "MLIPBackend": ("demotic.scoring.mlip", "MLIPBackend"),
+    "MLIPBindingReport": ("demotic.scoring.mlip", "MLIPBindingReport"),
+    "MLIPRawOutput": ("demotic.scoring.mlip", "MLIPRawOutput"),
+    "MLIPScoreFunction": ("demotic.scoring.mlip", "MLIPScoreFunction"),
+    "MLIPScoreReport": ("demotic.scoring.mlip", "MLIPScoreReport"),
+    "MultiFidelityMLIPReport": ("demotic.scoring.mlip", "MultiFidelityMLIPReport"),
+    "TorchCallableMLIPBackend": ("demotic.scoring.mlip", "TorchCallableMLIPBackend"),
+    "audit_conservative_forces": ("demotic.scoring.mlip", "audit_conservative_forces"),
+    "discover_mlip_backends": ("demotic.scoring.mlip", "discover_mlip_backends"),
+    "evaluate_multifidelity_mlip": ("demotic.scoring.mlip", "evaluate_multifidelity_mlip"),
+    "OpenMMEnergyBreakdown": ("demotic.scoring.openmm_scoring", "OpenMMEnergyBreakdown"),
+    "OpenMMScoreFunction": ("demotic.scoring.openmm_scoring", "OpenMMScoreFunction"),
+    "DihedralRestraint": ("demotic.scoring.restraints", "DihedralRestraint"),
+    "FlatBottomDistanceRestraint": ("demotic.scoring.restraints", "FlatBottomDistanceRestraint"),
+    "HarmonicCoordinateRestraint": ("demotic.scoring.restraints", "HarmonicCoordinateRestraint"),
+    "HarmonicDistanceRestraint": ("demotic.scoring.restraints", "HarmonicDistanceRestraint"),
+    "Restraint": ("demotic.scoring.restraints", "Restraint"),
+    "RestraintSet": ("demotic.scoring.restraints", "RestraintSet"),
+    "DifferentiableEnergyModule": ("demotic.scoring.score_function", "DifferentiableEnergyModule"),
+    "ScoreBreakdown": ("demotic.scoring.score_function", "ScoreBreakdown"),
+    "ScoreFunction": ("demotic.scoring.score_function", "ScoreFunction"),
+    "get_fa_scorefxn": ("demotic.scoring.score_function", "get_fa_scorefxn"),
+}
+
+
+def __getattr__(name: str) -> object:
+    if name in _LAZY_EXPORTS:
+        mod_path, attr = _LAZY_EXPORTS[name]
+        mod = importlib.import_module(mod_path)
+        val = getattr(mod, attr)
+        globals()[name] = val
+        return val
+    if name in _LAZY_SUBMODULES:
+        mod = importlib.import_module(f"demotic.scoring.{name}")
+        globals()[name] = mod
+        return mod
+    raise AttributeError(f"module 'demotic.scoring' has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__) | set(_LAZY_SUBMODULES))
+
 
 __all__ = [
+    "CUDA_SCATTER_NONDETERMINISTIC_TERMS",
+    "CUDA_SCORE_NOISE_FLOOR_REU_PER_1K_ATOMS",
     "EV_TO_KCAL_MOL",
     "ASECalculatorBackend",
     "AnalyticalNonbondedBackend",
@@ -58,6 +133,7 @@ __all__ = [
     "ScoreFunction",
     "TorchCallableMLIPBackend",
     "audit_conservative_forces",
+    "cuda_score_noise_floor_reu",
     "discover_mlip_backends",
     "evaluate_multifidelity_mlip",
     "get_fa_scorefxn",
