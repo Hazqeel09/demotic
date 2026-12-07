@@ -2679,10 +2679,12 @@ class ToolResponse:
             if self.guardrails:
                 payload["guardrails"] = list(self.guardrails)
         else:
-            payload["error_type"] = self.error_type
-            payload["error_message"] = self.error_message
-            if self.recovery_hint:
-                payload["recovery_hint"] = self.recovery_hint
+            payload["error_type"] = self.error_type or "ToolError"
+            payload["error_message"] = self.error_message or self.summary
+            payload["recovery_hint"] = (
+                self.recovery_hint
+                or "Inspect the tool inputSchema and preconditions before retrying."
+            )
         return payload
 
 
@@ -3273,10 +3275,6 @@ class AgentToolbox:
                 out[k] = v
         return out
 
-    _SHARED_REPORT_META_FIELDS: frozenset[str] = frozenset(
-        {"provenance", "method_provenance", "epistemic_label"}
-    )
-
     @staticmethod
     def _annotation_to_json_type(ann: object) -> str | list[str]:
         """Map a resolved Python type hint (or annotation string) to a sound JSON Schema 2020-12 type.
@@ -3388,10 +3386,7 @@ class AgentToolbox:
                 resolved_hints: dict[str, object] = typing.get_type_hints(rcls)
             except Exception:
                 resolved_hints = {}
-            skip = (
-                getattr(rcls, "_NON_SERIALIZED_FIELDS", frozenset())
-                | cls._SHARED_REPORT_META_FIELDS
-            )
+            skip = getattr(rcls, "_NON_SERIALIZED_FIELDS", frozenset())
             for f in dataclasses.fields(rcls):
                 if f.name in skip or f.name.startswith("_"):
                     continue
@@ -3655,7 +3650,7 @@ class AgentToolbox:
 
     @classmethod
     def _mcp_output_schema_for(cls, tool_name: str) -> dict[str, object]:
-        """Per-tool MCP 2025-06-18 ``outputSchema`` with mechanically derived report ``data`` fields."""
+        """Per-tool MCP 2025-06-18 ``outputSchema`` declaring both success ``data`` and error recovery branches."""
         if cls._CACHED_OUTPUT_DATA_SCHEMAS is None:
             cls._CACHED_OUTPUT_DATA_SCHEMAS = cls._build_output_data_schemas()
         data_schema = cls._CACHED_OUTPUT_DATA_SCHEMAS.get(tool_name, {"type": "object"})
@@ -3666,8 +3661,22 @@ class AgentToolbox:
                 "tool": {"type": "string"},
                 "summary": {"type": "string"},
                 "data": data_schema,
+                "pose_id": {"type": "string"},
+                "next_suggested_tools": {"type": "array"},
+                "guardrails": {"type": "array"},
+                "_elided": {"type": "object"},
+                "error_type": {"type": "string"},
+                "error_message": {"type": "string"},
+                "recovery_hint": {"type": "string"},
             },
             "required": ["ok", "tool", "summary"],
+            "oneOf": [
+                {"properties": {"ok": {"const": True}}, "required": ["data"]},
+                {
+                    "properties": {"ok": {"const": False}},
+                    "required": ["error_type", "error_message", "recovery_hint"],
+                },
+            ],
         }
 
     def mcp_tools(self) -> list[dict[str, Any]]:
