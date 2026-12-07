@@ -491,6 +491,7 @@ def aggregate_certified_ranks(
             "seed": seed,
         },
         strict_clean_git=strict_clean_git,
+        device="cpu",
     )
     return CertifiedRankReport(
         n_candidates=n,

@@ -596,6 +596,7 @@ def analyze_epitope_targeting(
             "contact_cutoff": contact_cutoff,
             "n_requested_epitope": len(requested_labels),
         },
+        device="cpu",
     )
     return EpitopeTargetingReport(
         binder_chains=b_chains,
@@ -1188,6 +1189,7 @@ def analyze_antibody_interface(
             "contact_cutoff": contact_cutoff,
             "ph": ph,
         },
+        device="cpu",
     )
     return AntibodyReport(
         pose_name=actual_pose.name,

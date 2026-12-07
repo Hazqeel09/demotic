@@ -1110,6 +1110,7 @@ def mint_publication_figure(
         provenance=capture_provenance(
             input_sha256=source_sha[:16],
             parameters={"figure_id": figure_id, "kind": kind, "journal_style": journal_style},
+            device="cpu",
         ),
     )
 
@@ -1250,6 +1251,7 @@ def seal_publication_figure(
         provenance=capture_provenance(
             input_sha256=source_sha[:16],
             parameters={"figure_id": figure_id, "kind": kind, "sealed_external": True},
+            device="cpu",
         ),
     )
 
@@ -1824,6 +1826,7 @@ def audit_manuscript_claims(
         provenance=capture_provenance(
             input_sha256=_sha256_json({"n": len(checked), "ok": ok})[:16],
             parameters={"n_claims_checked": len(checked), "rel_tol": rel_tol, "abs_tol": abs_tol},
+            device="cpu",
         ),
     )
 

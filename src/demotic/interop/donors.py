@@ -436,5 +436,6 @@ class CachedFeatureDonor:
         payload["provenance"] = capture_provenance(
             input_sha256=str(payload["metadata_sha256"])[:16],
             parameters={"donor_name": self.spec.donor_name, "queries": self._queries_executed},
+            device="cpu",
         ).to_dict()
         return payload

@@ -226,5 +226,6 @@ def analyze_spatial_tme(
         provenance=capture_provenance(
             input_sha256=hash_payload({"n": len(labels), "counts": counts, "modality": modality}),
             parameters={"modality": modality, "infiltration_radius_um": infiltration_radius_um},
+            device="cpu",
         ),
     )

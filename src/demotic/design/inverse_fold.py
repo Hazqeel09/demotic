@@ -515,6 +515,7 @@ def inverse_fold(
             "n_samples": len(samples),
             "temperatures": list(temps),
         },
+        device=str(pose.device),
     )
     return InverseFoldReport(
         pose_name=pose.name,
@@ -634,6 +635,7 @@ def evaluate_sequence_vs_backbone(
     prov = capture_provenance(
         input_sha256=hash_pose(pose),
         parameters={"interface": interface, "n_samples": n_samples, "diagnosis": diag},
+        device=str(pose.device),
     )
     return SequenceVsBackboneReport(
         pose_name=pose.name,

@@ -279,6 +279,7 @@ def export_proven_claim_bundle(
     prov = capture_provenance(
         input_sha256=bundle_sha[:16],
         parameters={"bundle_id": bundle_id, "n_oracles": len(oracle_bundles)},
+        device="cpu",
     )
     manifest: dict[str, Any] = dict(manifest_core)
     manifest["bundle_sha256"] = bundle_sha
@@ -700,6 +701,7 @@ def sign_defect_attestation(
                 "severity": severity,
                 "integrity_mode": integrity_mode,
             },
+            device="cpu",
         ),
     )
     if output_path is not None:

@@ -509,3 +509,31 @@ def test_no_public_parameter_is_silently_ignored() -> None:
     assert not unexpected, (
         f"Silently ignored function parameter(s) detected in src/demotic/: {unexpected}"
     )
+
+
+def test_capture_provenance_never_guesses_the_device() -> None:
+    """AST + live guard: capture_provenance() must record an observed device (never guess cuda.is_available())."""
+    assert dm.capture_provenance().device == "unknown"
+    repo = Path(__file__).resolve().parents[1]
+    src_root = repo / "src" / "demotic"
+    offenders: list[str] = []
+    for py_path in sorted(src_root.rglob("*.py")):
+        rel = py_path.relative_to(src_root).as_posix()
+        tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            fn = node.func
+            name = (
+                fn.id
+                if isinstance(fn, ast.Name)
+                else (fn.attr if isinstance(fn, ast.Attribute) else None)
+            )
+            if name != "capture_provenance":
+                continue
+            kws = {kw.arg for kw in node.keywords if kw.arg}
+            if not (kws & {"device", "pose", "poses"}):
+                offenders.append(f"{rel}:{node.lineno}")
+    assert not offenders, (
+        f"capture_provenance() site(s) omitting device=/pose=/poses= (would record unknown/guessed device): {offenders}"
+    )

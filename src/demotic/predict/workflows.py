@@ -252,6 +252,7 @@ def check_monomer_collapse(
     prov = capture_provenance(
         input_sha256=hash_pose(b_pose),
         parameters={"binder_chains": list(b_chains), "predictor": pred_name, "verdict": verdict},
+        device=str(b_pose.device),
     )
     return MonomerCollapseReport(
         binder_name=b_pose.name,
@@ -433,6 +434,7 @@ def predict_complex_ensemble(
             "n_draws": len(seed_tup),
             "interface": interface,
         },
+        device=str(device),
     )
     return ComplexEnsemblePredictionReport(
         name=name,
@@ -624,6 +626,7 @@ def cross_family_verify(
     prov = capture_provenance(
         input_sha256=hash_payload([(e.predictor_name, e.family, e.ipsae_min) for e in evals]),
         parameters={"interface": interface, "n_families": len(families), "verdict": verdict},
+        device="cpu",
     )
     return CrossFamilyVerificationReport(
         design_name=design_name,
@@ -1049,6 +1052,7 @@ def select_confirmation_subset(
             "n_selected": len(selected_items),
             "stage2_total_draws": int(stage2_total_draws),
         },
+        device="cpu",
     )
     return SubsetConfirmationPlan(
         selection_mode=selection_mode,
@@ -1264,6 +1268,7 @@ def run_two_stage_confirmation(
             "n_newly_folded": n_new,
             "n_confirmed": len(final_conf.confirmed),
         },
+        device=str(device),
     )
     return TwoStageConfirmationReport(
         plan=plan,

@@ -317,6 +317,7 @@ def reweight_boltzmann_ensemble(
                 "temperature_K": temperature_K,
                 "min_ess_fraction": min_ess_fraction,
             },
+            device="cpu",
         ),
     )
 
@@ -537,5 +538,6 @@ def analyze_conformational_ensemble(
                 "cluster_cutoff_A": cluster_cutoff_A,
                 "temperature_K": temperature_K,
             },
+            device="cpu",
         ),
     )

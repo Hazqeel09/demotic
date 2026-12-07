@@ -286,6 +286,7 @@ def aggregate_predictor_consensus(
         provenance=capture_provenance(
             input_sha256=hash_payload({"design": design_name, "raw": raw}),
             parameters={"mode": mode, "predictors": names, "prior_positive": prior_positive},
+            device="cpu",
         ),
         warnings=warnings,
         n_independent_families=n_ind_fams,

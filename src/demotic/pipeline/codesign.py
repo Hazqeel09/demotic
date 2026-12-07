@@ -558,6 +558,7 @@ class CoDesignCampaign:
                 "selection_mode": sel_mode,
                 "antibody_mode": self.antibody_mode,
             },
+            device="cpu",
         )
         return CoDesignRoundReport(
             round_id=round_id,

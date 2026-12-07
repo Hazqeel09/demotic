@@ -215,6 +215,7 @@ def compute_specificity_margin(
             "min_margin": min_margin,
             "n_off_targets": len(off_meds),
         },
+        device="cpu",
     )
     return SpecificityMarginReport(
         target_name=target_name,

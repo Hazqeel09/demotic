@@ -207,6 +207,7 @@ def _summarize_cases(
             [(c.case_id, c.metric_name, c.demotic_value, c.reference_value) for c in cases]
         ),
         parameters={"domain": domain, "reference": reference_name, "tolerance": tolerance},
+        device="cpu",
     )
     return ReferenceAgreementReport(
         domain=domain,
@@ -775,6 +776,7 @@ def run_reference_validation_suite(
     prov = capture_provenance(
         input_sha256=hash_payload([(r.domain, r.agreement_passed, r.max_abs_error) for r in reps]),
         parameters={"n_domains": len(reps), "timing_repeats": timing_repeats},
+        device=str(pose_2ptc.device),
     )
     return ReferenceValidationSuiteReport(
         all_passed=all(r.agreement_passed for r in reps),
@@ -918,6 +920,7 @@ def evaluate_selective_prediction(
     prov = capture_provenance(
         input_sha256=hash_payload([n_tot, n_sup, metric, round(err_all, 6)]),
         parameters={"metric": metric, "coverage": round(cov, 4)},
+        device="cpu",
     )
     return SelectivePredictionReport(
         metric=metric,

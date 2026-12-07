@@ -340,6 +340,7 @@ def plan_next_action(
             "time_cost_per_hour_usd": time_cost_per_hour_usd,
             "min_voi_per_effective_cost": min_voi_per_effective_cost,
         },
+        device="cpu",
     )
     return DecisionPlanReport(
         current_best_candidate=leader.candidate_id,
@@ -541,6 +542,7 @@ def check_ranking_fragility(
     prov = capture_provenance(
         input_sha256=hash_payload({"conditions": cond_names, "candidates": common_cands}),
         parameters={"top_k": k_eff, "higher_is_better": higher_is_better},
+        device="cpu",
     )
     return FragilityReport(
         top_k=k_eff,

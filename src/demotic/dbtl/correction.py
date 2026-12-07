@@ -309,6 +309,7 @@ class BoundedPhysicsCorrection:
         prov = capture_provenance(
             input_sha256=hash_payload({"n": n, "d": d, "base_rmse": round(base_rmse, 5)}),
             parameters={"ridge_lambda": lam, "promoted": promoted},
+            device="cpu",
         )
         self._fit_report = CorrectionFitReport(
             feature_names=self._feature_names,

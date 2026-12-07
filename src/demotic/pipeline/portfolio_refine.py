@@ -293,6 +293,7 @@ def refine_structure_portfolio(
         provenance=capture_provenance(
             input_sha256=hash_pose(pose),
             parameters={"arms": arm_list, "selected_arm": winner.arm, "seed": seed},
+            device=str(pose.device),
         ),
     )
 

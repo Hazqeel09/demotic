@@ -479,6 +479,7 @@ def rerank_multimodel_candidates(
                 "physics_weight": physics_weight,
                 "interface": interface,
             },
+            device=str(first_pose.device),
         ),
     )
 

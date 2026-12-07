@@ -434,6 +434,7 @@ def export_module_to_arah_recipes(
     bundle_payload["provenance"] = capture_provenance(
         input_sha256=str(bundle_payload["bundle_sha256"])[:16],
         parameters={"module": type(module).__name__, "n_recipes": len(exported)},
+        device="cpu",
     ).to_dict()
     return bundle_payload
 
@@ -687,5 +688,6 @@ def compile_theorem_to_arah_recipe(
         provenance=capture_provenance(
             input_sha256=r_sha[:16],
             parameters={"theorem_id": tref.theorem_id, "tensor_name": tensor_name, "dtype": dtype},
+            device="cpu",
         ),
     )

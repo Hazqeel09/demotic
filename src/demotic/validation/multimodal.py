@@ -384,6 +384,7 @@ def evaluate_ligand_posebusters(
                 "rmsd_threshold_A": rmsd_success_threshold_A,
                 "sanitization_error": sanitization_error,
             },
+            device="cpu",
         ),
     )
 
@@ -503,6 +504,7 @@ def evaluate_nucleic_acid_structure(
         provenance=capture_provenance(
             input_sha256=hash_payload({"modality": modality, "L": L, "rmsd": round(rmsd, 4)}),
             parameters={"modality": modality, "contact_cutoff_A": contact_cutoff_A},
+            device="cpu",
         ),
     )
 

@@ -510,6 +510,7 @@ class DesignRepairer:
                 "joint_verified": joint_verified,
                 "geometry_source": final_geo,
             },
+            device=str(pose.device),
         )
         return RepairReport(
             before_diagnosis=before,

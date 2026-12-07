@@ -680,5 +680,6 @@ def evaluate_bindcraft_filters(
                 "funnel_slope_tan_beta_heuristic": round(dg_mag, 4),
                 "roughness_friction_mu_heuristic": round(roughness, 4),
             },
+            device=str(pose.device) if pose is not None else "cpu",
         ),
     )

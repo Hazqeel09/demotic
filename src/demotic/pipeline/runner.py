@@ -427,6 +427,7 @@ class BatchRunner:
                 **self.parameters,
             },
             strict_clean_git=self.strict_clean_git,
+            device="cpu",
         )
 
         existing = self._load_checkpoint()

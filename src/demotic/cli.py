@@ -647,6 +647,7 @@ def provenance(
         input_sha256=inp_hash,
         refresh_git=True,
         strict_clean_git=strict_clean,
+        device="n/a",
     )
     if json_out:
         typer.echo(_dump_json(stamp.to_dict()))

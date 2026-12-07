@@ -434,5 +434,6 @@ def analyze_electrostatics(
                 "dielectric_eff": dielectric_eff,
                 "solvent_dielectric": solvent_dielectric,
             },
+            device="cpu",
         ),
     )

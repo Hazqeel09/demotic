@@ -588,6 +588,7 @@ def _assemble_shift_report(
                 {"cell": cell.to_dict(), "pert": perturbation.to_dict(), "backend": backend_name}
             ),
             parameters={"perturbation": perturbation.name, "backend": backend_name},
+            device="cpu",
         ),
     )
 
@@ -1934,6 +1935,7 @@ def codesign_virtual_cell_to_structure(
                 }
             ),
             parameters={"backend": vc.name, "vessel_um": median_vessel_distance_um},
+            device="cpu",
         ),
     )
 
@@ -2463,6 +2465,7 @@ def evaluate_perturbation_benchmark_matrix(
                 {"n_p": n_p, "n_g": n_g, "trans": bool(exclude_perturbed_gene)}
             ),
             parameters={"top_k": k_eff, "exclude_perturbed_gene": bool(exclude_perturbed_gene)},
+            device="cpu",
         ),
     )
 

@@ -339,6 +339,7 @@ def export_campaign_dossier(
             "n_designs": artifact.n_designs,
             "top_k": top_k,
         },
+        device="cpu",
     )
 
     draft = CampaignDossierReport(

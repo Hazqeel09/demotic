@@ -475,6 +475,7 @@ def screen_self_similarity(
     prov = capture_provenance(
         input_sha256=hash_payload({"q_seq": q_seq, "source": source, "n_refs": len(raw_refs)}),
         parameters={"proteome_source": source, "n_reference_proteins": len(raw_refs)},
+        device="cpu",
     )
     return SelfSimilarityReport(
         query_length=len(q_seq),

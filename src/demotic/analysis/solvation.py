@@ -534,6 +534,7 @@ def analyze_interface_solvation(
             "grid_spacing": grid_spacing,
             "probe_radius": probe_radius,
         },
+        device="cpu",
     )
     return SolvationReport(
         pose_name=actual_pose.name,

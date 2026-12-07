@@ -245,6 +245,7 @@ def compile_requirements(
     prov = capture_provenance(
         input_sha256=hash_payload([r.req_id for r in requirements]),
         parameters={"campaign_name": campaign_name, "n_requirements": len(requirements)},
+        device="cpu",
     )
     return RequirementPlanReport(
         campaign_name=campaign_name,

@@ -431,6 +431,7 @@ def screen_hla_immunogenicity(
                 "n_alleles": len(allele_list),
                 "strong_threshold": strong_threshold,
             },
+            device="cpu",
         ),
     )
 
@@ -664,5 +665,6 @@ def analyze_clinical_pk_window(
                 {"D": dose_mg, "V": volume_L, "t12": half_life_h, "tau": dosing_interval_h}
             ),
             parameters={"use_loading_dose": use_loading_dose, "n_doses_simulate": n_d},
+            device="cpu",
         ),
     )

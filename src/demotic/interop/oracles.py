@@ -920,5 +920,6 @@ def run_domain_oracle(
                 "passed": passed,
                 "sealed_holdout": bool(sealed_holdout),
             },
+            device=str(pose.device) if pose is not None else "cpu",
         ),
     )

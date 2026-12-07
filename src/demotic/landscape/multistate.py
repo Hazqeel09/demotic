@@ -302,6 +302,11 @@ def evaluate_landscape(
     else:
         verdict = "selective_positive" if pos_occ >= 0.70 else "balanced_ensemble"
 
+    first_state_pose = (
+        norm_states[0].pose.pose
+        if isinstance(norm_states[0].pose, PredictedComplex)
+        else norm_states[0].pose
+    )
     prov = capture_provenance(
         input_sha256=hash_payload(
             [
@@ -314,6 +319,7 @@ def evaluate_landscape(
             "energy_unit": energy_unit,
             "n_states": len(norm_states),
         },
+        device=str(first_state_pose.device),
     )
     return LandscapeReport(
         temperature_k=float(temperature_k),
@@ -613,6 +619,7 @@ def analyze_ph_switch(
             "ionic_strength_m": ionic_strength_m,
             "eps_eff": eps_eff,
         },
+        device=str(actual_pose.device),
     )
     wyman_cert = certify_wyman_ph_switch(
         ph_high=float(ph_high),
@@ -768,6 +775,7 @@ def analyze_escape_resilience(
             "n_escape_mutations": len(escape_mutations),
             "tolerance_cutoff_reu": tolerance_cutoff_reu,
         },
+        device=str(actual_pose.device),
     )
     # Higher-is-better variant potency proxy: -ddG_escape (so escape loss > tolerance_cutoff_reu fails floor)
     res_cert = certify_drug_resistance(

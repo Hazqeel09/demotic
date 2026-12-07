@@ -477,6 +477,7 @@ def check_reproducibility(
             "fixed_seed": fixed_seed,
         },
         strict_clean_git=strict_clean_git,
+        device="cpu",
     )
 
     rel_cert: TheoremCertificate | None = None
@@ -693,6 +694,7 @@ def score_ensemble(
 
     prov = capture_provenance(
         parameters={"fn_name": name, "n": n, "base_seed": base_seed, "floors": floor_map},
+        device="cpu",
     )
     return EnsembleScoreReport(
         fn_name=name,
@@ -1590,5 +1592,6 @@ def analyze_ensemble_variance(
                 "n_designs": len(design_summaries),
                 "target_reliability": target_reliability,
             },
+            device="cpu",
         ),
     )

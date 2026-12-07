@@ -666,6 +666,7 @@ def certify(
             "seed": seed,
         },
         strict_clean_git=strict_clean_git,
+        device="cpu",
     )
 
     cal = fit_score_calibrator(raw_pos, raw_neg, higher_is_better=inferred_higher, method="platt")

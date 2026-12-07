@@ -874,6 +874,7 @@ class ProspectiveStudyManager:
         prov = capture_provenance(
             input_sha256=pkg["package_sha256"],
             parameters={"study_id": proto.study_id, "n_selected": n_selected, "n_valid": n_valid},
+            device="cpu",
         )
         return ProspectiveStudyReport(
             study_id=proto.study_id,

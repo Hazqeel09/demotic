@@ -675,6 +675,7 @@ class MLIPScoreFunction:
                 "total_charge": eff_charge,
                 "is_classical_proxy": is_proxy,
             },
+            device=str(getattr(self.backend, "device", pose.device)),
         )
         return MLIPScoreReport(
             pose_name=pose.name,
@@ -734,6 +735,7 @@ class MLIPScoreFunction:
                 "charge_b": qb,
                 "is_classical_proxy": is_proxy,
             },
+            device=str(getattr(self.backend, "device", pose.device)),
         )
         return MLIPBindingReport(
             pose_name=pose.name,

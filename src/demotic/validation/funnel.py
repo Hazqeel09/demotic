@@ -272,6 +272,7 @@ def plan_funnel(
     prov = capture_provenance(
         input_sha256=hash_payload([(r.name, r.total_draws, r.threshold) for r in rungs]),
         parameters={"true_positive_mean": true_positive_mean, "sigma_w": sigma_w},
+        device="cpu",
     )
     return FunnelPlanReport(
         true_positive_mean=float(true_positive_mean),
@@ -501,6 +502,7 @@ class SuccessiveHalvingFunnel:
                 "rank_by": self.rank_by,
                 "rungs": [(r.name, r.total_draws, r.acceptance, r.threshold) for r in self.rungs],
             },
+            device="cpu",
         )
         return FunnelResult(
             n_input=len(cand_map),
@@ -1145,6 +1147,7 @@ def screen_and_confirm(
             "multiplicity_correction": multiplicity_correction,
             "m_family": m_family,
         },
+        device="cpu",
     )
     return ScreenAndConfirmReport(
         target_threshold=tgt,

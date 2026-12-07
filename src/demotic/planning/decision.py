@@ -377,6 +377,7 @@ def recommend_campaign_action(state: CampaignDecisionState) -> CampaignDecisionR
         prov = capture_provenance(
             input_sha256=hash_payload(state.to_dict()),
             parameters={"action": "repair_spec", "campaign": state.campaign_name},
+            device="cpu",
         )
         return CampaignDecisionReport(
             campaign_name=state.campaign_name,
@@ -433,6 +434,7 @@ def recommend_campaign_action(state: CampaignDecisionState) -> CampaignDecisionR
         prov = capture_provenance(
             input_sha256=hash_payload(state.to_dict()),
             parameters={"action": "advance_to_wet_lab", "campaign": state.campaign_name},
+            device="cpu",
         )
         return CampaignDecisionReport(
             campaign_name=state.campaign_name,
@@ -609,6 +611,7 @@ def recommend_campaign_action(state: CampaignDecisionState) -> CampaignDecisionR
         prov = capture_provenance(
             input_sha256=hash_payload(state.to_dict()),
             parameters={"action": chosen.action, "campaign": state.campaign_name},
+            device="cpu",
         )
         return CampaignDecisionReport(
             campaign_name=state.campaign_name,
@@ -664,6 +667,7 @@ def recommend_campaign_action(state: CampaignDecisionState) -> CampaignDecisionR
         prov = capture_provenance(
             input_sha256=hash_payload(state.to_dict()),
             parameters={"action": "escalate_to_human", "campaign": state.campaign_name},
+            device="cpu",
         )
         return CampaignDecisionReport(
             campaign_name=state.campaign_name,
@@ -707,6 +711,7 @@ def recommend_campaign_action(state: CampaignDecisionState) -> CampaignDecisionR
     prov = capture_provenance(
         input_sha256=hash_payload(state.to_dict()),
         parameters={"action": "stop_budget_exhausted", "campaign": state.campaign_name},
+        device="cpu",
     )
     return CampaignDecisionReport(
         campaign_name=state.campaign_name,

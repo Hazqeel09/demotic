@@ -221,6 +221,7 @@ class MolecularSystem:
                 ]
             ),
             parameters={"system_id": self.system_id, "n_states": len(self.states)},
+            device=str(self.states[0].raw_pose.device) if self.states else "cpu",
         )
         return MolecularSystemReport(
             system_id=self.system_id,

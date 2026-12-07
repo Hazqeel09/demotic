@@ -467,6 +467,7 @@ def evaluate_preregistered_comparison(
             provenance=capture_provenance(
                 input_sha256=spec.protocol_sha256[:16],
                 parameters={"verdict": "invalid_condition_mismatch"},
+                device="cpu",
             ),
         )
 
@@ -621,5 +622,6 @@ def evaluate_preregistered_comparison(
         provenance=capture_provenance(
             input_sha256=hash_payload({"proto": spec.protocol_sha256, "delta": round(m_delta, 6)}),
             parameters={"n_paired": n, "verdict": verdict, "can_claim": can_claim},
+            device="cpu",
         ),
     )

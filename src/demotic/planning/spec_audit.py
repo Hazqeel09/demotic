@@ -673,6 +673,7 @@ def compute_glycan_cone_mask(
             "cone_half_angle_deg": float(cone_half_angle_deg),
             "strict_asn_atoms": bool(strict_asn_atoms),
         },
+        device="cpu",
     )
     return GlycanShieldReport(
         target_name=work_pose.name,
@@ -741,6 +742,7 @@ def check_binder_glycan_clash(
             provenance=capture_provenance(
                 input_sha256=hash_pose(complex_pose),
                 parameters={"n_indeterminate": len(shield.indeterminate_sites)},
+                device="cpu",
             ),
             indeterminate_sites=shield.indeterminate_sites,
         )
@@ -755,7 +757,7 @@ def check_binder_glycan_clash(
             verdict="clear",
             summary="Target has zero exposed N-glycan sites; binder is glycan-clear.",
             provenance=capture_provenance(
-                input_sha256=hash_pose(complex_pose), parameters={"n_sites": 0}
+                input_sha256=hash_pose(complex_pose), parameters={"n_sites": 0}, device="cpu"
             ),
         )
 
@@ -829,6 +831,7 @@ def check_binder_glycan_clash(
                 "strict_asn_atoms": bool(strict_asn_atoms),
                 "verdict": verdict,
             },
+            device="cpu",
         ),
         indeterminate_sites=shield.indeterminate_sites,
     )
@@ -1320,6 +1323,7 @@ def audit_design_spec(
             "min_sep_A": min_sep_A,
             "satisfiable": satisfiable,
         },
+        device="cpu",
     )
     return DesignSpecAuditReport(
         target_name=target_pose.name,
@@ -2027,6 +2031,7 @@ def repair_design_spec(
             "satisfiable": satisfiable,
             "spec_sha256": repaired_spec.spec_sha256,
         },
+        device="cpu",
     )
     return SpecRepairReport(
         spec=repaired_spec,
@@ -2331,6 +2336,7 @@ def check_epitope_reachability(
         provenance=capture_provenance(
             input_sha256=hash_pose(target_pose),
             parameters={"n_required": n_req, "n_reachable": n_reach, "verdict": verdict},
+            device="cpu",
         ),
     )
 
@@ -2618,6 +2624,7 @@ def rescue_design_spec(
             "before_verdict": before.verdict,
             "after_verdict": after.verdict,
         },
+        device="cpu",
     )
     return SpecRescueReport(
         target_name=target_pose.name,

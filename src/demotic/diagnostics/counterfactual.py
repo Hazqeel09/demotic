@@ -383,5 +383,6 @@ def probe_interface_counterfactuals(
         provenance=capture_provenance(
             input_sha256=hash_pose(pose),
             parameters={"interface": f"{''.join(pa)}_{''.join(pb)}", "top_k": top_k},
+            device=str(pose.device),
         ),
     )

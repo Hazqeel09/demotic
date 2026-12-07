@@ -518,6 +518,7 @@ class CalibrationBench:
                 "n_controls": len(self.controls),
                 "n_decoys": len(self.decoys),
             },
+            device="cpu",
         )
 
     @classmethod
@@ -1141,6 +1142,7 @@ def ceiling_probe(
             "metric_name": metric_name,
             "target_threshold": target_threshold,
         },
+        device="cpu",
     )
     return CeilingProbeReport(
         target_name=target_name,
@@ -1216,6 +1218,7 @@ def target_audit(
     prov = capture_provenance(
         input_sha256=hash_pose(target_pose),
         parameters={"target_chains": list(t_chains), "n_designs": n_designs},
+        device="cpu",
     )
     return TargetAuditReport(
         target_chains=t_chains,

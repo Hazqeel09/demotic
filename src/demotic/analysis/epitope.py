@@ -707,6 +707,7 @@ def analyze_epitope_usage(
             "contact_cutoff_A": contact_cutoff_A,
             "patch_cluster_cutoff_A": patch_cluster_cutoff_A,
         },
+        device="cpu",
     )
     return EpitopeUsageReport(
         interface=iface_str,

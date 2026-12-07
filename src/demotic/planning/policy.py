@@ -240,6 +240,7 @@ def accept_improvement(
             "accepted": accepted,
             "goodhart_warning": goodhart_warning,
         },
+        device="cpu",
     )
     return AcceptanceDecisionReport(
         accepted=accepted,

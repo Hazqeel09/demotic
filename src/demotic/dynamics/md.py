@@ -559,6 +559,7 @@ class DynamicsRunner:
                 "temperature_k": self.temperature_k,
                 "interface": str(self.interface) if self.interface else None,
             },
+            device=platform.getName().lower(),
         )
         return DynamicsReport(
             n_frames=n_frames,

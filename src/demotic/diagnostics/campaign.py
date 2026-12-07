@@ -579,7 +579,9 @@ def select_diverse_shortlist(
             selected=[],
             vetoed=vetoed,
             clusters={},
-            provenance=capture_provenance(parameters={"k": k, "n_input": len(campaign.entries)}),
+            provenance=capture_provenance(
+                parameters={"k": k, "n_input": len(campaign.entries)}, device="cpu"
+            ),
         )
 
     # Recompute constrained Pareto ranks on feasible candidates (using n_fail as soft constraint violation)
@@ -734,6 +736,7 @@ def select_diverse_shortlist(
             "max_per_cluster": max_per_cluster,
             "hard_vetoes": {m: f"{op} {thr}" for m, (op, thr) in veto_map.items()},
         },
+        device="cpu",
     )
     return ShortlistReport(
         k_requested=k,
@@ -1107,6 +1110,7 @@ class CampaignAnalyzer:
                 "n_designs": n,
                 "objectives": {k: self.objectives[k] for k in obj_names},
             },
+            device="cpu",
         )
         return CampaignReport(
             n_designs=n,

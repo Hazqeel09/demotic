@@ -891,6 +891,7 @@ class PhysicsSteeringGuide:
         prov = capture_provenance(
             input_sha256=hash_pose(pose),
             parameters={"n_steps": n_steps, "lr": lr, "tether_weight": tether_weight},
+            device=str(pose.device),
         )
         return SteeredPoseReport(
             pose_name=pose.name,

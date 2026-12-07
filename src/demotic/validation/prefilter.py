@@ -365,6 +365,7 @@ class PrefilterLadder:
                 "tiers": [t.name for t in self.tiers],
             },
             strict_clean_git=strict_clean_git,
+            device="cpu",
         )
 
         report = LadderCalibrationReport(

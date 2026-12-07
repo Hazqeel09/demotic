@@ -359,6 +359,7 @@ class CanonicalCampaignArtifact:
                     "n_designs": len(self.designs),
                     "schema_version": self.schema_version,
                 },
+                device="cpu",
             )
             object.__setattr__(self, "provenance", prov)
 

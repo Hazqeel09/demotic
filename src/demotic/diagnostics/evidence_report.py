@@ -273,6 +273,7 @@ def reconcile_cohort_summaries(cohorts: Sequence[CohortSummary]) -> CohortReconc
     prov = capture_provenance(
         input_sha256=hash_payload([c.to_dict() for c in cohorts]),
         parameters={"n_cohorts": len(cohorts), "directly_comparable": comparable},
+        device="cpu",
     )
     return CohortReconciliationReport(
         cohorts=tuple(cohorts),
@@ -715,6 +716,7 @@ def build_candidate_evidence_report(
             [candidate_id, seq_sha, struct_sha, cohort_id, generation_spec_version]
         ),
         parameters={"candidate_id": candidate_id, "cohort_id": cohort_id, "all_passed": all_passed},
+        device="cpu",
     )
     return CandidateEvidenceReport(
         candidate_id=candidate_id,

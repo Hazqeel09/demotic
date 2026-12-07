@@ -767,6 +767,7 @@ class DBTLLedger:
         prov = capture_provenance(
             input_sha256=snap.sha256,
             parameters={"snapshot_id": snapshot_id, "n_evaluated": len(yt), "n_excluded": n_excl},
+            device="cpu",
         )
         return FrozenEvaluationReport(
             snapshot_id=snapshot_id,
@@ -1107,6 +1108,7 @@ class DBTLLedger:
                 "n_hits": n_hits,
                 "n_failures": n_fails,
             },
+            device="cpu",
         )
         return ProspectiveJudgeAuditReport(
             assay_name=assay_name,

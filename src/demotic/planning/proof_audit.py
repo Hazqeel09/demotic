@@ -1051,6 +1051,9 @@ def proof_carrying_audit(
             "verdict": worst_verdict,
             "causal_stratum": worst_stratum,
         },
+        device=str(complex_pose.device)
+        if complex_pose is not None
+        else (str(target_pose.device) if target_pose is not None else "cpu"),
     )
     return ProofCarryingAuditReport(
         verdict=worst_verdict,

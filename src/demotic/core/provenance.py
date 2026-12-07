@@ -287,6 +287,10 @@ def capture_provenance(
 ) -> ProvenanceStamp:
     """Capture a ``ProvenanceStamp`` for the current Demotic environment and inputs.
 
+    ``device`` is strictly observed, never guessed from ``torch.cuda.is_available()``: it resolves
+    from explicit ``device``, ``pose.device``, ``poses[0].device``, or ``"unknown"`` when none is
+    supplied.
+
     When ``strict_clean_git=True``, ALWAYS forces a live git refresh (never trusting a stale
     process cache!) and raises ``RuntimeError`` if tracked files in the Demotic repository
     have uncommitted modifications or if ``git status`` fails/times out. Hostname is redacted
@@ -315,10 +319,7 @@ def capture_provenance(
 
     _torch_mod = sys.modules.get("torch")
     if resolved_dev is None:
-        if _torch_mod is not None:
-            resolved_dev = "cuda" if _torch_mod.cuda.is_available() else "cpu"
-        else:
-            resolved_dev = "cpu"
+        resolved_dev = "unknown"
 
     torch_ver = (
         str(_torch_mod.__version__)

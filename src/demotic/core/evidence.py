@@ -154,6 +154,7 @@ def classify_claim_tier(
     prov = capture_provenance(
         input_sha256=hash_payload([claim.name, claim.value, tier, in_applicability_domain]),
         parameters={"tier": tier, "in_applicability_domain": in_applicability_domain},
+        device="cpu",
     )
     return ScopedPredictionReport(
         name=claim.name,
@@ -316,6 +317,7 @@ def audit_evidence_claims(claims: Sequence[EvidenceClaim]) -> EvidenceAuditRepor
             ]
         ),
         parameters={"n_claims": len(claims), "n_independent": n_ind, "n_optimized": n_opt},
+        device="cpu",
     )
     return EvidenceAuditReport(
         n_claims=len(claims),

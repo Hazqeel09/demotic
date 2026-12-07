@@ -1031,6 +1031,7 @@ class CampaignRunner:
                 "tag": self.tag,
                 "n_stages": len(self.stages),
             },
+            device="cpu",
         )
         rep = CampaignRunReport(
             campaign_name=self.campaign_name,

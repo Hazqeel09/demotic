@@ -351,6 +351,7 @@ def select_hit_portfolio(
             "correlation": correlation,
             "joint_model": "gaussian_copula_sobol_qmc",
         },
+        device="cpu",
     )
     return PortfolioSelectionReport(
         budget_k=k,

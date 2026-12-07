@@ -755,6 +755,7 @@ def predictor_sensitivity(
     prov = capture_provenance(
         input_sha256=hash_payload([i.pose.name for i in panel]),
         parameters={"higher_is_better": higher_is_better, "n_items": len(panel)},
+        device=str(wt_pose.device),
     )
     return PredictorSensitivityReport(
         wt_score=wt_val,

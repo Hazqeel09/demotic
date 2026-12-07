@@ -611,6 +611,7 @@ def project_pose_backbone(
                 "ca_bond_A": ca_bond_A,
                 "steric_min_A": steric_min_A,
             },
+            device=str(pose.device),
         ),
     )
 

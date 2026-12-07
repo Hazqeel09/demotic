@@ -963,6 +963,7 @@ def compute_aggregation_propensity(
     prov = capture_provenance(
         input_sha256=hash_pose(pose_obj) if pose_obj is not None else hash_payload(chain_seqs),
         parameters={"window": w, "ph": ph, "has_3d_pose": pose_obj is not None},
+        device="cpu",
     )
     return AggregationReport(
         n_residues=total_len,

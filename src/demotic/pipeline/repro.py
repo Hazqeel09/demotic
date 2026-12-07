@@ -481,6 +481,7 @@ def export_reproduction_package(
     prov = capture_provenance(
         input_sha256=in_sha,
         parameters={"package_name": package_name, "interface": interface, "device": device},
+        device=str(device),
     )
     return ReproductionPackageReport(
         package_name=package_name,
@@ -705,6 +706,7 @@ def verify_reproduction_package(
     prov = capture_provenance(
         input_sha256=hash_payload([manifest.get("package_name"), reproduced, n_pass, n_fail]),
         parameters={"package_dir": str(pkg_dir), "reproduced": reproduced},
+        device=str(device_override or wf.get("device", "cpu")),
     )
     return ReproductionVerificationReport(
         package_name=str(manifest.get("package_name", pkg_dir.name)),

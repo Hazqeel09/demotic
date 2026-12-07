@@ -633,6 +633,7 @@ def attribute_failures(
     prov = capture_provenance(
         input_sha256=hash_payload([(did, sorted(ps)) for did, ps, _pb, _det, _ok in records]),
         parameters={"cohort_name": resolved_name, "n_designs": n_total, "dominant_pillar": dom},
+        device="cpu",
     )
     return CohortFailureAttributionReport(
         cohort_name=resolved_name,

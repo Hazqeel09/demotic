@@ -473,6 +473,7 @@ def preview_experimental_csv(
     prov = capture_provenance(
         input_sha256=raw_sha,
         parameters={"source_path": str(p), "n_rows": len(parsed_rows), "n_valid": n_valid},
+        device="cpu",
     )
     return ImportPreviewReport(
         source_path=str(p),

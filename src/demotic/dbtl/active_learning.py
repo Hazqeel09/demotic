@@ -722,6 +722,7 @@ class ActiveLearningAdvisor:
                 "feature_names": list(feat_cols),
                 "log_transform": self.log_transform,
             },
+            device="cpu",
         )
         return ActiveLearningReport(
             assay_name=assay_name,
@@ -875,6 +876,7 @@ def select_d_optimal_batch(
     prov = capture_provenance(
         input_sha256=hash_payload({"design_ids": design_ids, "features": list(f_names)}),
         parameters={"batch_k": eff_k, "include_intercept": include_intercept, "duality_gap": gap},
+        device="cpu",
     )
     return DOptimalBatchReport(
         n_candidates=len(design_ids),

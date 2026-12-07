@@ -254,7 +254,7 @@ def discover_designable_epitopes(
                 "No exposed, glycan-free, hard-forbidden-clear surface residues found "
                 f"(min_rsa={min_rsa:.2f}, glycan_masked={len(glycan_lbls)})."
             ),
-            provenance=capture_provenance(input_sha256=hash_pose(target_pose)),
+            provenance=capture_provenance(input_sha256=hash_pose(target_pose), device="cpu"),
         )
 
     # Precompute pairwise centroid distances across surface candidates
@@ -406,6 +406,7 @@ def discover_designable_epitopes(
         provenance=capture_provenance(
             input_sha256=hash_pose(target_pose),
             parameters={"n_found": len(top_eps), "patch_size": patch_size, "min_rsa": min_rsa},
+            device="cpu",
         ),
     )
 
@@ -548,7 +549,7 @@ def assess_target_designability(
             spec_audit=None,
             reachability=None,
             summary=f"BLOCKED `{tid}`: no required epitope provided and no designable surface patch found.",
-            provenance=capture_provenance(input_sha256=hash_pose(target_pose)),
+            provenance=capture_provenance(input_sha256=hash_pose(target_pose), device="cpu"),
         )
 
     spec = audit_design_spec(
@@ -699,6 +700,7 @@ def assess_target_designability(
         provenance=capture_provenance(
             input_sha256=hash_pose(target_pose),
             parameters={"target_id": tid, "verdict": verdict, "eligible": is_eligible},
+            device="cpu",
         ),
     )
 
@@ -1052,6 +1054,7 @@ def optimize_draw_schedule(
                 }
             ),
             parameters={"chosen": chosen.name if chosen else None, "binding": binding},
+            device="cpu",
         ),
     )
 
@@ -1245,5 +1248,6 @@ def compile_campaign_plan(
                 "launch_approved": launch_ok,
                 "modality": modality,
             },
+            device="cpu",
         ),
     )
