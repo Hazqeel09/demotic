@@ -19,13 +19,17 @@ from demotic.agent.toolbox import AgentToolbox
 from demotic.agent.workspace import AgentWorkspace
 from demotic.core.provenance import _package_version, hash_pose
 from demotic.core.utils import sanitize_json_value
-from demotic.scoring.determinism import cuda_score_noise_floor_reu
+from demotic.scoring.determinism import (
+    cuda_interface_noise_floor_reu,
+    cuda_score_noise_floor_reu,
+)
 
 MCP_PROTOCOL_VERSION = "2025-06-18"
 SUPPORTED_MCP_PROTOCOL_VERSIONS: tuple[str, ...] = ("2025-06-18", "2025-03-26", "2024-11-05")
 DEFAULT_MCP_TOOLS_PAGE_SIZE = 25
 MAX_MCP_MESSAGE_BYTES = 16 * 1024 * 1024  # 16 MiB stdin line cap (anti-DoS)
 MAX_MCP_RESPONSE_BYTES = 64 * 1024  # 64 KiB default full JSON-RPC outbound wire cap (~16K tokens)
+MAX_ELISION_CALL_CACHE = 4096  # Bounded LRU cap on CUDA noise-dedup call index entries
 
 
 def _encode_tools_cursor(offset: int, page_size: int) -> str:
@@ -85,7 +89,7 @@ def _make_elision_stub(val: object, *, path: str) -> dict[str, object]:
         "_elided": True,
         "path": path,
         "original_type": type(val).__name__,
-        "original_bytes": len(raw_bytes),
+        "original_value_bytes": len(raw_bytes),
         "sha256": digest,
         "hint": "Elided to fit max_response_bytes; follow resource_link or read artifact_uri.",
     }
@@ -118,10 +122,10 @@ def _slice_utf8_bytes(raw_bytes: bytes, offset: int, limit: int) -> tuple[str, i
 
 def _combined_result_fits(sanitized: dict[str, object], limit: int, n_elided: int) -> bool:
     """Budget the ACTUAL full JSON-RPC wire response (text + structuredContent + resource_links + wrapper) <= limit."""
-    # Reserve space for content-addressed artifact_id / artifact_uri stamped onto each elision stub + _elided.artifacts
-    stub_reserve = 340 * n_elided
-    # Reserve space for resource_link blocks + JSON-RPC wrapper {"jsonrpc":"2.0","id":...,"result":{...}}
-    envelope_reserve = 512 + 512 * n_elided + 2 * stub_reserve
+    # Reserve space for content-addressed artifact_id / artifact_uri / noise-dedup markers on each stub
+    stub_reserve = 420 * n_elided
+    # Reserve space for resource_link blocks (incl. optional noise-dedup note) + JSON-RPC wrapper
+    envelope_reserve = 512 + 640 * n_elided + 2 * stub_reserve
     text_str = _serialize_tool_text(sanitized)
     wire_bytes = len(
         json.dumps(
@@ -271,9 +275,9 @@ def _payloads_equivalent_within_noise(a: object, b: object, *, abs_tol: float) -
 
 def _collect_referenced_pose_context(
     workspace: AgentWorkspace, arguments: Mapping[str, object]
-) -> tuple[tuple[tuple[str, str], ...], int, bool]:
-    """Collect ``((pose_id, hash_pose), ...)``, max atom count, and non-CPU flag for referenced poses."""
-    seen: dict[str, tuple[str, int, bool]] = {}
+) -> tuple[tuple[tuple[str, str], ...], int, bool, bool]:
+    """Collect ``(((pose_id, hash_pose), ...), max_atoms, any_gpu, any_multichain)`` for referenced poses."""
+    seen: dict[str, tuple[str, int, bool, bool]] = {}
 
     def _visit(val: object) -> None:
         if isinstance(val, str):
@@ -283,6 +287,7 @@ def _collect_referenced_pose_context(
                     hash_pose(pose),
                     int(pose.n_atoms),
                     str(pose.device).strip().lower() != "cpu",
+                    len(pose.chains) >= 2,
                 )
         elif isinstance(val, list):
             for item in val:
@@ -294,11 +299,53 @@ def _collect_referenced_pose_context(
     for v in arguments.values():
         _visit(v)
     if not seen:
-        return (), 0, False
+        return (), 0, False, False
     hashes = tuple((pid, seen[pid][0]) for pid in sorted(seen))
     max_atoms = max(info[1] for info in seen.values())
     any_gpu = any(info[2] for info in seen.values())
-    return hashes, max_atoms, any_gpu
+    any_multichain = any(info[3] for info in seen.values())
+    return hashes, max_atoms, any_gpu, any_multichain
+
+
+def _stamp_elision_and_build_link(
+    *,
+    stub_ref: dict[str, object],
+    art_id: str,
+    art_meta: Mapping[str, object],
+    tool_name: str,
+    fpath: str,
+    reused_within_noise: bool,
+) -> tuple[str, dict[str, object]]:
+    """Stamp artifact metadata onto an elision stub and build its matching MCP ``resource_link``."""
+    raw_art_bytes = art_meta.get("record_bytes", art_meta.get("n_bytes"))
+    art_bytes = raw_art_bytes if isinstance(raw_art_bytes, int) else 0
+    art_uri = f"demotic://workspace/artifacts/{art_id}"
+    stub_ref["artifact_id"] = art_id
+    stub_ref["artifact_uri"] = art_uri
+    desc = (
+        f"Full unelided value for {fpath!r} from {tool_name} "
+        f"({art_bytes:,} B UTF-8; supports offset/limit ranged read)."
+    )
+    if reused_within_noise:
+        stub_ref["deduplicated_within_noise"] = True
+        stub_ref["hint"] = (
+            "Elided to fit max_response_bytes; reused earlier identical-call artifact within "
+            "the published CUDA noise floor."
+        )
+        desc = (
+            f"Full unelided value for {fpath!r} from {tool_name} "
+            f"({art_bytes:,} B UTF-8; supports offset/limit ranged read; "
+            "reused from an earlier identical call within the published CUDA noise floor)."
+        )
+    link: dict[str, object] = {
+        "type": "resource_link",
+        "uri": art_uri,
+        "name": fpath,
+        "size": art_bytes,
+        "description": desc,
+        "mimeType": "application/json",
+    }
+    return art_uri, link
 
 
 def _dumps_strict(payload: dict[str, Any]) -> str:
@@ -314,9 +361,20 @@ class DemoticMCPServer:
         *,
         max_response_bytes: int = MAX_MCP_RESPONSE_BYTES,
         default_page_size: int | None | Literal["auto"] = "auto",
+        max_elision_call_cache: int = MAX_ELISION_CALL_CACHE,
     ) -> None:
         self.toolbox = toolbox if toolbox is not None else AgentToolbox(AgentWorkspace())
         self.max_response_bytes = max(2048, int(max_response_bytes))
+        if (
+            isinstance(max_elision_call_cache, bool)
+            or not isinstance(max_elision_call_cache, int)
+            or max_elision_call_cache <= 0
+        ):
+            raise ValueError(
+                "max_elision_call_cache must be a positive integer, "
+                f"got {max_elision_call_cache!r}."
+            )
+        self.max_elision_call_cache: int = max_elision_call_cache
         if default_page_size == "auto":
             self.default_page_size: int | None | Literal["auto"] = "auto"
         elif default_page_size is None:
@@ -331,6 +389,21 @@ class DemoticMCPServer:
         self._client_requested_version: str | None = None
         self._negotiated_protocol_version: str | None = None
         self._elision_call_cache: dict[str, str] = {}
+        self._last_artifact_eviction_count: int = self.toolbox.workspace.artifact_eviction_count
+
+    def _prune_elision_call_cache(self) -> None:
+        """Keep ``_elision_call_cache`` synchronized with workspace evictions and bounded by LRU cap."""
+        ws = self.toolbox.workspace
+        evictions = ws.artifact_eviction_count
+        if evictions != self._last_artifact_eviction_count:
+            stale_keys = [
+                k for k, aid in self._elision_call_cache.items() if not ws.has_artifact(aid)
+            ]
+            for k in stale_keys:
+                self._elision_call_cache.pop(k, None)
+            self._last_artifact_eviction_count = evictions
+        while len(self._elision_call_cache) > self.max_elision_call_cache:
+            self._elision_call_cache.pop(next(iter(self._elision_call_cache)), None)
 
     def _store_or_dedup_elided_artifact(
         self,
@@ -339,8 +412,12 @@ class DemoticMCPServer:
         fpath: str,
         orig_val: object,
         arguments: Mapping[str, object],
-    ) -> tuple[str, dict[str, object]]:
-        """Persist an elided MCP field with exact content-addressing plus noise-bounded CUDA dedup."""
+    ) -> tuple[str, dict[str, object], bool]:
+        """Persist an elided MCP field with exact content-addressing plus noise-bounded CUDA dedup.
+
+        Returns ``(artifact_id, artifact_meta, reused_within_noise)``.
+        """
+        self._prune_elision_call_cache()
         elided_payload: dict[str, object] = {
             "tool": tool_name,
             "path": fpath,
@@ -359,15 +436,20 @@ class DemoticMCPServer:
         # Fast path: exact byte-for-byte content match (always hit on CPU and deterministic GPU tools)
         existing_meta = self.toolbox.workspace.get_artifact_meta(art_id)
         if existing_meta is not None:
-            return art_id, existing_meta
+            return art_id, existing_meta, False
 
         # Device-aware noise-bounded dedup: identical GPU call + identical poses within published CUDA noise floor
-        pose_hashes, max_atoms, any_gpu = _collect_referenced_pose_context(
+        pose_hashes, max_atoms, any_gpu, any_multichain = _collect_referenced_pose_context(
             self.toolbox.workspace, arguments
         )
         call_key: str | None = None
         if any_gpu and max_atoms > 0 and pose_hashes:
-            noise_tol = cuda_score_noise_floor_reu(max_atoms, device="cuda")
+            if any_multichain:
+                half_a = max(1, max_atoms // 2)
+                half_b = max(1, max_atoms - half_a)
+                noise_tol = cuda_interface_noise_floor_reu(max_atoms, half_a, half_b, device="cuda")
+            else:
+                noise_tol = cuda_score_noise_floor_reu(max_atoms, device="cuda")
             call_key = hashlib.sha256(
                 json.dumps(
                     {
@@ -392,7 +474,10 @@ class DemoticMCPServer:
                         sanitized_payload["value"],
                         abs_tol=noise_tol,
                     ):
-                        return prev_id, prev_meta
+                        # Refresh LRU position in bounded call cache
+                        self._elision_call_cache.pop(call_key, None)
+                        self._elision_call_cache[call_key] = prev_id
+                        return prev_id, prev_meta, True
                 else:
                     self._elision_call_cache.pop(call_key, None)
 
@@ -401,9 +486,13 @@ class DemoticMCPServer:
             elided_payload,
             kind="mcp_elided_field",
         )
+        self._prune_elision_call_cache()
         if call_key is not None:
+            self._elision_call_cache.pop(call_key, None)
             self._elision_call_cache[call_key] = art_id
-        return art_id, art_meta
+            while len(self._elision_call_cache) > self.max_elision_call_cache:
+                self._elision_call_cache.pop(next(iter(self._elision_call_cache)), None)
+        return art_id, art_meta, False
 
     def handle_message(self, message: Any) -> dict[str, Any] | None:
         """Process a single parsed JSON-RPC 2.0 request and return the response dict (or None for notifications)."""
@@ -553,31 +642,24 @@ class DemoticMCPServer:
                 if elided_entries:
                     elided_artifacts: dict[str, str] = {}
                     for fpath, orig_val, stub_ref in elided_entries:
-                        art_id, art_meta = self._store_or_dedup_elided_artifact(
+                        art_id, art_meta, reused_within_noise = (
+                            self._store_or_dedup_elided_artifact(
+                                tool_name=tool_name,
+                                fpath=fpath,
+                                orig_val=orig_val,
+                                arguments=arguments,
+                            )
+                        )
+                        art_uri, link = _stamp_elision_and_build_link(
+                            stub_ref=stub_ref,
+                            art_id=art_id,
+                            art_meta=art_meta,
                             tool_name=tool_name,
                             fpath=fpath,
-                            orig_val=orig_val,
-                            arguments=arguments,
+                            reused_within_noise=reused_within_noise,
                         )
-                        raw_art_bytes = art_meta.get("record_bytes", art_meta.get("n_bytes"))
-                        art_bytes = raw_art_bytes if isinstance(raw_art_bytes, int) else 0
-                        art_uri = f"demotic://workspace/artifacts/{art_id}"
-                        stub_ref["artifact_id"] = art_id
-                        stub_ref["artifact_uri"] = art_uri
                         elided_artifacts[fpath] = art_uri
-                        resource_links.append(
-                            {
-                                "type": "resource_link",
-                                "uri": art_uri,
-                                "name": fpath,
-                                "size": art_bytes,
-                                "description": (
-                                    f"Full unelided value for {fpath!r} from {tool_name} "
-                                    f"({art_bytes:,} B UTF-8; supports offset/limit ranged read)."
-                                ),
-                                "mimeType": "application/json",
-                            }
-                        )
+                        resource_links.append(link)
                     elided_meta = bounded_dict.get("_elided")
                     if isinstance(elided_meta, dict):
                         elided_meta["artifacts"] = elided_artifacts
@@ -627,17 +709,20 @@ class DemoticMCPServer:
                 ):
                     orig_data_full = _sanitize_json(raw_resp_dict["data"])
                     full_stub = _make_elision_stub(orig_data_full, path="data")
-                    art_id_all, meta_all = self._store_or_dedup_elided_artifact(
+                    art_id_all, meta_all, reused_all = self._store_or_dedup_elided_artifact(
                         tool_name=tool_name,
                         fpath="data",
                         orig_val=orig_data_full,
                         arguments=arguments,
                     )
-                    raw_b_all = meta_all.get("record_bytes", meta_all.get("n_bytes"))
-                    b_all = raw_b_all if isinstance(raw_b_all, int) else 0
-                    uri_all = f"demotic://workspace/artifacts/{art_id_all}"
-                    full_stub["artifact_id"] = art_id_all
-                    full_stub["artifact_uri"] = uri_all
+                    uri_all, link_all = _stamp_elision_and_build_link(
+                        stub_ref=full_stub,
+                        art_id=art_id_all,
+                        art_meta=meta_all,
+                        tool_name=tool_name,
+                        fpath="data",
+                        reused_within_noise=reused_all,
+                    )
                     collapsed = _sanitize_json(raw_resp_dict)
                     collapsed["data"] = full_stub
                     collapsed["_elided"] = {
@@ -648,17 +733,7 @@ class DemoticMCPServer:
                     result = {
                         "content": [
                             {"type": "text", "text": _serialize_tool_text(collapsed)},
-                            {
-                                "type": "resource_link",
-                                "uri": uri_all,
-                                "name": "data",
-                                "size": b_all,
-                                "description": (
-                                    f"Full unelided value for 'data' from {tool_name} "
-                                    f"({b_all:,} B UTF-8; supports offset/limit ranged read)."
-                                ),
-                                "mimeType": "application/json",
-                            },
+                            link_all,
                         ],
                         "structuredContent": collapsed,
                         "isError": not resp.ok,

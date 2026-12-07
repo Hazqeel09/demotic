@@ -124,6 +124,7 @@ class AgentWorkspace:
         self._predictions: dict[str, PredictedComplex] = {}
         self._artifacts: dict[str, dict[str, object]] = {}
         self._artifact_lru: dict[str, int] = {}
+        self._artifact_eviction_count: int = 0
         self._ledger: list[LedgerEntry] = []
         self._counter = 0
 
@@ -131,6 +132,15 @@ class AgentWorkspace:
     def artifact_total_bytes(self) -> int:
         """Total serialized byte footprint of all currently stored workspace artifacts."""
         return sum(self._artifact_lru.values())
+
+    @property
+    def artifact_eviction_count(self) -> int:
+        """Monotonic count of elided workspace artifacts evicted by LRU pressure."""
+        return self._artifact_eviction_count
+
+    def has_artifact(self, artifact_id: str) -> bool:
+        """Return ``True`` if ``artifact_id`` is currently stored in the workspace."""
+        return artifact_id in self._artifacts
 
     @staticmethod
     def _is_evictable_artifact(artifact_id: str, record: Mapping[str, object]) -> bool:
@@ -199,7 +209,8 @@ class AgentWorkspace:
                 if projected <= self.max_artifact_bytes:
                     break
                 freed = self._artifact_lru.pop(ev_key, 0)
-                self._artifacts.pop(ev_key, None)
+                if self._artifacts.pop(ev_key, None) is not None:
+                    self._artifact_eviction_count += 1
                 projected -= freed
             if projected > self.max_artifact_bytes:
                 raise RuntimeError(
