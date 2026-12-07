@@ -116,10 +116,10 @@ def _slice_utf8_bytes(raw_bytes: bytes, offset: int, limit: int) -> tuple[str, i
 
 def _combined_result_fits(sanitized: dict[str, object], limit: int, n_elided: int) -> bool:
     """Budget the ACTUAL full JSON-RPC wire response (text + structuredContent + resource_links + wrapper) <= limit."""
-    # Reserve space for artifact_id / artifact_uri stamped onto each elision stub (appears in text + structuredContent)
-    stub_reserve = 220 * n_elided
+    # Reserve space for content-addressed artifact_id / artifact_uri stamped onto each elision stub + _elided.artifacts
+    stub_reserve = 340 * n_elided
     # Reserve space for resource_link blocks + JSON-RPC wrapper {"jsonrpc":"2.0","id":...,"result":{...}}
-    envelope_reserve = 320 + 380 * n_elided + 2 * stub_reserve
+    envelope_reserve = 512 + 512 * n_elided + 2 * stub_reserve
     text_str = _serialize_tool_text(sanitized)
     wire_bytes = len(
         json.dumps(
@@ -496,6 +496,68 @@ class DemoticMCPServer:
                     "structuredContent": bounded_dict,
                     "isError": not resp.ok,
                 }
+                # Final post-stamp wire guard: guarantee actual JSON-RPC wire bytes never exceed max_response_bytes
+                raw_resp_dict = resp.to_dict()
+                final_wire = len(
+                    json.dumps(
+                        {"jsonrpc": "2.0", "id": req_id, "result": result}, allow_nan=False
+                    ).encode("utf-8")
+                )
+                if final_wire > self.max_response_bytes and isinstance(
+                    raw_resp_dict.get("data"), dict
+                ):
+                    orig_data_full = _sanitize_json(raw_resp_dict["data"])
+                    full_stub = _make_elision_stub(orig_data_full, path="data")
+                    elided_payload_all: dict[str, object] = {
+                        "tool": tool_name,
+                        "path": "data",
+                        "value": orig_data_full,
+                    }
+                    canon_all = json.dumps(
+                        _strip_volatile_timestamps(_sanitize_json(elided_payload_all)),
+                        sort_keys=True,
+                        separators=(",", ":"),
+                        allow_nan=False,
+                    ).encode("utf-8")
+                    dig_all = hashlib.sha256(canon_all).hexdigest()[:16]
+                    art_id_all = f"elided:{tool_name}:{dig_all}:data"
+                    meta_all = self.toolbox.workspace.get_artifact_meta(
+                        art_id_all
+                    ) or self.toolbox.workspace.store_artifact(
+                        art_id_all,
+                        elided_payload_all,
+                        kind="mcp_elided_field",
+                    )
+                    raw_b_all = meta_all.get("record_bytes", meta_all.get("n_bytes"))
+                    b_all = raw_b_all if isinstance(raw_b_all, int) else 0
+                    uri_all = f"demotic://workspace/artifacts/{art_id_all}"
+                    full_stub["artifact_id"] = art_id_all
+                    full_stub["artifact_uri"] = uri_all
+                    collapsed = _sanitize_json(raw_resp_dict)
+                    collapsed["data"] = full_stub
+                    collapsed["_elided"] = {
+                        "max_response_bytes": self.max_response_bytes,
+                        "fields": ["data"],
+                        "artifacts": {"data": uri_all},
+                    }
+                    result = {
+                        "content": [
+                            {"type": "text", "text": _serialize_tool_text(collapsed)},
+                            {
+                                "type": "resource_link",
+                                "uri": uri_all,
+                                "name": "data",
+                                "size": b_all,
+                                "description": (
+                                    f"Full unelided value for 'data' from {tool_name} "
+                                    f"({b_all:,} B UTF-8; supports offset/limit ranged read)."
+                                ),
+                                "mimeType": "application/json",
+                            },
+                        ],
+                        "structuredContent": collapsed,
+                        "isError": not resp.ok,
+                    }
             elif method == "resources/list":
                 result = {
                     "resources": [

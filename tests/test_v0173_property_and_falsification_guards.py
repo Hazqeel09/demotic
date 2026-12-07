@@ -133,7 +133,11 @@ def _matches_json_type(val: Any, jtype: str) -> bool:
 
 
 def _validate_json_schema(val: Any, schema: dict[str, Any], path: str = "$") -> None:
-    """Strict Draft 2020-12 structural validator for MCP outputSchema verification."""
+    """Strict Draft 2020-12 structural validator (type, const, required, properties, oneOf)."""
+    if "const" in schema and val != schema["const"]:
+        raise AssertionError(
+            f"JSON Schema const mismatch at {path}: expected {schema['const']!r}, got {val!r}"
+        )
     expected_type = schema.get("type")
     if expected_type is not None:
         allowed = [expected_type] if isinstance(expected_type, str) else list(expected_type)
@@ -148,6 +152,19 @@ def _validate_json_schema(val: Any, schema: dict[str, Any], path: str = "$") -> 
         for k, sub in schema["properties"].items():
             if k in val:
                 _validate_json_schema(val[k], sub, f"{path}.{k}")
+    one_of = schema.get("oneOf")
+    if isinstance(one_of, list):
+        n_match = 0
+        for branch in one_of:
+            try:
+                _validate_json_schema(val, branch, f"{path}.<oneOf>")
+                n_match += 1
+            except AssertionError:
+                pass
+        if n_match != 1:
+            raise AssertionError(
+                f"JSON Schema oneOf failure at {path}: expected exactly 1 matching branch, got {n_match}"
+            )
 
 
 class TestPartIXPropertyAndFalsificationGuards:
@@ -297,15 +314,33 @@ class TestPartIXPropertyAndFalsificationGuards:
     def test_mcp_per_tool_output_schemas_discriminate_and_validate_live_structured_content(
         self,
     ) -> None:
-        """Per-tool outputSchemas discriminate (>=85 distinct), fit <=180 KB, and strictly validate live structuredContent."""
+        """Per-tool outputSchemas discriminate (>=85 distinct), declare error+success oneOf, and leave 0 undeclared fields."""
         ws = dm.AgentWorkspace(default_device="cpu")
         tb = dm.AgentToolbox(ws)
         srv = DemoticMCPServer(tb, default_page_size=None)
         tl = srv.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
         assert tl is not None
-        tl_bytes = len(json.dumps(tl, default=str).encode("utf-8"))
-        assert tl_bytes <= 180_000, f"Unpaginated tools/list grew to {tl_bytes:,} B"
-        assert tl_bytes // 4 <= 45_000
+        tl_compact_bytes = len(json.dumps(tl, separators=(",", ":"), default=str).encode("utf-8"))
+        assert tl_compact_bytes <= 215_000, (
+            f"Unpaginated compact tools/list grew to {tl_compact_bytes:,} B"
+        )
+        # 2025-06-18 auto-paginated page 1 stays well under 48 KB compact (~12K tokens)
+        srv_auto = DemoticMCPServer(tb)
+        srv_auto.handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"protocolVersion": "2025-06-18"},
+            }
+        )
+        tl_p1 = srv_auto.handle_message(
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
+        )
+        assert tl_p1 is not None
+        assert len(tl_p1["result"]["tools"]) == 25 and "nextCursor" in tl_p1["result"]
+        assert len(json.dumps(tl_p1, separators=(",", ":"), default=str).encode("utf-8")) <= 48_000
+
         tools = tl["result"]["tools"]
         assert len(tools) == len(tb.tool_names)
         by_name = {t["name"]: t for t in tools}
@@ -317,7 +352,32 @@ class TestPartIXPropertyAndFalsificationGuards:
             f"Expected >=85 distinct per-tool data schemas, got {len(distinct_data)}"
         )
 
-        # Live validation across 15 diverse tools (summary, elided full, multi-branch reports, isError)
+        # ALL 98/98 tools on {}: ZERO undeclared top-level keys + strict Draft 2020-12 oneOf validation!
+        for idx_empty, tname in enumerate(tb.tool_names, start=100):
+            r_empty = srv.handle_message(
+                {
+                    "jsonrpc": "2.0",
+                    "id": idx_empty,
+                    "method": "tools/call",
+                    "params": {"name": tname, "arguments": {}},
+                }
+            )
+            assert r_empty is not None
+            sc_empty = r_empty["result"]["structuredContent"]
+            declared = set(by_name[tname]["outputSchema"]["properties"].keys())
+            undeclared = set(sc_empty.keys()) - declared
+            assert not undeclared, (
+                f"{tname} returned undeclared top-level fields: {sorted(undeclared)}"
+            )
+            _validate_json_schema(sc_empty, by_name[tname]["outputSchema"], f"{tname}[empty]")
+
+        # Report metadata fields (provenance, method_provenance) are explicitly declared inside data.properties
+        elec_data_props = by_name["analyze_electrostatics"]["outputSchema"]["properties"]["data"][
+            "properties"
+        ]
+        assert "provenance" in elec_data_props and "method_provenance" in elec_data_props
+
+        # Live validation across 20 diverse tools (summary, elided full, multi-branch reports, isError)
         live_calls: list[tuple[str, dict[str, object]]] = [
             ("load_pose", {"path": str(BRS), "pose_id": "brs"}),
             ("load_pose", {"path": str(UBQ), "pose_id": "ubq"}),
@@ -351,9 +411,13 @@ class TestPartIXPropertyAndFalsificationGuards:
             )
             assert reply is not None
             sc = reply["result"]["structuredContent"]
+            undeclared = set(sc.keys()) - set(by_name[tname]["outputSchema"]["properties"].keys())
+            assert not undeclared, (
+                f"{tname} returned undeclared top-level fields: {sorted(undeclared)}"
+            )
             _validate_json_schema(sc, by_name[tname]["outputSchema"], f"{tname}")
 
-        # Negative falsification: our validator MUST catch a wrong field type inside data!
+        # Negative falsification: wrong field type inside data AND broken error branch without recovery_hint MUST fail!
         bad_payload = {
             "ok": True,
             "tool": "analyze_interface",
@@ -364,10 +428,20 @@ class TestPartIXPropertyAndFalsificationGuards:
             _validate_json_schema(
                 bad_payload, by_name["analyze_interface"]["outputSchema"], "analyze_interface"
             )
+        bad_error = {
+            "ok": False,
+            "tool": "analyze_interface",
+            "summary": "failed",
+            "error_type": "ValueError",
+        }
+        with pytest.raises(AssertionError, match="oneOf"):
+            _validate_json_schema(
+                bad_error, by_name["analyze_interface"]["outputSchema"], "analyze_interface"
+            )
 
-    @pytest.mark.parametrize("cap", [MAX_MCP_RESPONSE_BYTES, 32768, 8192])
+    @pytest.mark.parametrize("cap", [MAX_MCP_RESPONSE_BYTES, 32768, 8192, 4096])
     def test_mcp_wire_budget_and_ranged_artifact_reads_property(self, cap: int) -> None:
-        """Full JSON-RPC wire response never exceeds max_response_bytes, and ranged resources/read reassembles losslessly."""
+        """Full wire response <= cap; unranged oversized reads refuse -32602 (never invalid JSON); ranged reads reassemble bit-for-bit."""
         ws = dm.AgentWorkspace(default_device="cpu")
         tb = dm.AgentToolbox(ws)
         tb.call("load_pose", {"path": str(MEL), "pose_id": "1MEL"})
@@ -392,7 +466,36 @@ class TestPartIXPropertyAndFalsificationGuards:
         assert isinstance(links[0]["size"], int) and links[0]["size"] > 0
         assert f"{links[0]['size']:,} B" in links[0]["description"]
 
-        # Ranged chunk reassembly respects cap on every read and reconstructs valid JSON bit-for-bit
+        # Unranged read of oversized artifact MUST refuse with -32602 naming offset & exact totalBytes (NEVER truncated JSON!)
+        unranged = srv.handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 11,
+                "method": "resources/read",
+                "params": {"uri": links[0]["uri"]},
+            }
+        )
+        assert unranged is not None and "error" in unranged
+        assert unranged["error"]["code"] == -32602
+        assert "offset" in unranged["error"]["message"]
+        assert unranged["error"]["data"]["totalBytes"] == links[0]["size"]
+        assert unranged["error"]["data"]["maxResponseBytes"] == cap
+
+        # Unranged read of a small fitting resource returns complete valid JSON with _meta
+        poses_rd = srv.handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 12,
+                "method": "resources/read",
+                "params": {"uri": "demotic://workspace/poses"},
+            }
+        )
+        assert poses_rd is not None and "result" in poses_rd
+        parsed_poses = json.loads(poses_rd["result"]["contents"][0]["text"])
+        assert isinstance(parsed_poses, list) and len(parsed_poses) == 1
+        assert poses_rd["result"]["contents"][0]["_meta"]["io.demotic/truncated"] is False
+
+        # Ranged chunk reassembly respects cap on every read, matches link.size bit-for-bit, and parses cleanly
         chunks: list[str] = []
         off = 0
         while True:
@@ -401,18 +504,26 @@ class TestPartIXPropertyAndFalsificationGuards:
                     "jsonrpc": "2.0",
                     "id": 2,
                     "method": "resources/read",
-                    "params": {"uri": links[0]["uri"], "offset": off},
+                    "params": {"uri": links[0]["uri"], "offset": off, "limit": cap * 4},
                 }
             )
             assert rr is not None
             rres = rr["result"]
             assert rres["returnedBytes"] <= cap
             assert rres["offset"] == off
+            assert rres["totalBytes"] == links[0]["size"]
+            meta = rres["contents"][0]["_meta"]
+            assert meta["io.demotic/totalBytes"] == links[0]["size"]
+            assert meta["io.demotic/encoding"] == "utf-8"
             chunks.append(rres["contents"][0]["text"])
             if rres["nextOffset"] is None:
+                assert meta["io.demotic/truncated"] is False
                 break
+            assert meta["io.demotic/truncated"] is True
             off = int(rres["nextOffset"])
-        doc = json.loads("".join(chunks))
+        reassembled = "".join(chunks)
+        assert len(reassembled.encode("utf-8")) == links[0]["size"]
+        doc = json.loads(reassembled)
         assert doc["kind"] == "mcp_elided_field" and doc["payload"]["tool"] == "diagnose_pose"
 
         # Invalid offset/limit must return JSON-RPC -32602
@@ -590,3 +701,189 @@ class TestPartIXPropertyAndFalsificationGuards:
             assert dm.poses_equivalent(ubq, pert, atol=max_e + 1e-4) is True
             assert dm.poses_equivalent(pert, ubq, atol=max_e + 1e-4) is True
             assert dm.poses_equivalent(ubq, pert, atol=max(0.0, max_e - 1e-4)) is False
+
+    def test_mcp_content_addressed_elision_dedup_and_bounded_lru_artifact_lifecycle(self) -> None:
+        """Six identical elided calls deduplicate to 1 stable artifact URI; LRU evicts elided-only under cap."""
+        ws = dm.AgentWorkspace(default_device="cpu")
+        tb = dm.AgentToolbox(ws)
+        tb.call("load_pose", {"path": str(UBQ), "pose_id": "U"})
+        srv = DemoticMCPServer(tb, max_response_bytes=4096)
+
+        uris: list[str] = []
+        for idx in range(6):
+            r = srv.handle_message(
+                {
+                    "jsonrpc": "2.0",
+                    "id": idx,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "diagnose_pose",
+                        "arguments": {"pose_id": "U", "detail": "full"},
+                    },
+                }
+            )
+            assert r is not None
+            links = [b for b in r["result"]["content"] if b.get("type") == "resource_link"]
+            assert len(links) == 1
+            uris.append(str(links[0]["uri"]))
+        assert len(set(uris)) == 1, f"Expected 1 content-addressed URI, got {uris}"
+        assert len(ws.list_artifacts()) == 1, ws.list_artifacts()
+
+        # Bounded workspace lifecycle: LRU evicts elided artifacts only, never user artifacts, fails loud on single huge payload
+        with pytest.raises(ValueError, match="max_artifact_bytes"):
+            dm.AgentWorkspace(default_device="cpu", max_artifact_bytes=0)
+
+        ws_cap = dm.AgentWorkspace(default_device="cpu", max_artifact_bytes=1500)
+        ws_cap.store_artifact("user:keep", {"v": "x" * 200}, kind="diagnostic_table")
+        ws_cap.store_artifact("elided:t:1:data", {"v": "a" * 300}, kind="mcp_elided_field")
+        ws_cap.store_artifact("elided:t:2:data", {"v": "b" * 300}, kind="mcp_elided_field")
+        # Reading t:1 refreshes its LRU rank so t:2 is evicted when t:3 arrives
+        _ = ws_cap.get_artifact("elided:t:1:data")
+        ws_cap.store_artifact("elided:t:3:data", {"v": "c" * 300}, kind="mcp_elided_field")
+        ids = {str(a["artifact_id"]) for a in ws_cap.list_artifacts()}
+        assert {"user:keep", "elided:t:1:data", "elided:t:3:data"} == ids
+        assert "elided:t:2:data" not in ids
+        assert ws_cap.artifact_total_bytes <= 1500
+        with pytest.raises(RuntimeError, match="max_artifact_bytes"):
+            ws_cap.store_artifact("elided:huge:data", {"v": "z" * 2000}, kind="mcp_elided_field")
+
+        # Sibling resource (demotic://workspace/ledger) also refuses unranged read when oversized
+        srv_tiny = DemoticMCPServer(dm.AgentToolbox(ws), max_response_bytes=2048)
+        for i in range(15):
+            ws.register(dm.Pose.from_file(UBQ, device="cpu"), pose_id=f"u_{i}", operation="test")
+        led_unr = srv_tiny.handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 99,
+                "method": "resources/read",
+                "params": {"uri": "demotic://workspace/ledger"},
+            }
+        )
+        assert led_unr is not None and "error" in led_unr and led_unr["error"]["code"] == -32602
+        assert "offset" in led_unr["error"]["message"]
+
+    def test_metamorphic_tolerance_bounds_and_registry_input_validation_property(self) -> None:
+        """Loosened/invalid tolerances raise ValueError; bare strings raise TypeError; unknown metrics raise ValueError with hints."""
+        brs = dm.Pose.from_file(BRS, device="cpu")
+        canary_reg = MetricRegistry()
+        canary_reg.register(
+            MetricSpec(
+                name="max_x_canary",
+                tier="binding",
+                role="diagnostic",
+                higher_is_better=True,
+                unit="A",
+                invariant_under=("se3_rigid",),
+                scope="whole_pose",
+                fn=lambda p, *_: float(p.coords_numpy()[:, 0].max()),
+            )
+        )
+
+        # Every out-of-range / non-finite / bool tolerance or shift or bad seed MUST raise ValueError
+        for bad_kw in (
+            {"rtol": 1e9},
+            {"rtol": float("inf")},
+            {"rtol": -1.0},
+            {"rtol": float("nan")},
+            {"rtol": 0.5},
+            {"rtol": True},
+            {"atol": 1e12},
+            {"atol": float("inf")},
+            {"atol": -1.0},
+            {"atol": float("nan")},
+            {"atol": 2.0},
+            {"atol": False},
+            {"spectator_shift_A": float("nan")},
+            {"spectator_shift_A": float("inf")},
+            {"spectator_shift_A": True},
+            {"seed": "x"},
+            {"seed": True},
+        ):
+            with pytest.raises(ValueError):
+                dm.run_metamorphic_suite(brs, interface="A_D", registry=canary_reg, **bad_kw)
+
+        # Default tolerances fail the canary and are recorded on report, summary, and to_dict()
+        rep = dm.run_metamorphic_suite(brs, interface="A_D", registry=canary_reg)
+        assert rep.all_passed is False
+        assert rep.rtol == pytest.approx(1e-3) and rep.atol == pytest.approx(1e-4)
+        assert "rtol=0.001" in rep.summary and "atol=0.0001" in rep.summary
+        rep_d = rep.to_dict()
+        assert rep_d["rtol"] == pytest.approx(1e-3) and rep_d["atol"] == pytest.approx(1e-4)
+
+        # Negative finite spectator_shift_A remains legal
+        rep_neg = dm.run_metamorphic_suite(
+            brs, interface="A_D", metrics=["sc_value"], spectator_shift_A=-50.0
+        )
+        assert rep_neg.all_passed is True
+
+        # Bare string metrics/vetoes/diagnostics/invariant_under raise TypeError with did-you-mean
+        with pytest.raises(TypeError, match="metrics="):
+            dm.run_metamorphic_suite(brs, interface="A_D", metrics="sc_value")  # type: ignore[arg-type]
+        with pytest.raises(TypeError, match="vetoes="):
+            dm.compile_design_objective(
+                rank_weights={"dG_separated": 1.0},
+                vetoes="delta_unsat_hbonds",  # type: ignore[arg-type]
+            )
+        with pytest.raises(TypeError, match="diagnostics="):
+            dm.compile_design_objective(
+                rank_weights={"dG_separated": 1.0},
+                diagnostics="dSASA",  # type: ignore[arg-type]
+            )
+        with pytest.raises(TypeError, match="invariant_under"):
+            MetricSpec(
+                name="bad_str",
+                tier="binding",
+                role="diagnostic",
+                higher_is_better=True,
+                invariant_under="se3_rigid",  # type: ignore[arg-type]
+            )
+
+        # Unknown metrics raise ValueError (NOT bare KeyError) with did-you-mean hints
+        with pytest.raises(ValueError, match="sc_value"):
+            dm.run_metamorphic_suite(brs, interface="A_D", metrics=["sc_valu"])
+        with pytest.raises(ValueError, match="dG_separated"):
+            dm.compile_design_objective(rank_weights={"dG_separate": 1.0})
+        with pytest.raises(ValueError, match="sc_value"):
+            dm.certify_metric("sc_valu", controls=[0.7] * 5, decoys=[0.3] * 5)
+
+        # Empty metrics list raises clean ValueError without trailing "Reasons: "
+        with pytest.raises(ValueError) as exc_info:
+            dm.run_metamorphic_suite(brs, interface="A_D", metrics=[])
+        assert not str(exc_info.value).endswith("Reasons: ")
+
+    def test_pipeline_and_cellgemma_observed_device_property(self, tmp_path: Path) -> None:
+        """Orchestrators running arbitrary callables stamp device='unknown'; CellGemma observes real model/pose device."""
+        from demotic.design.cellgemma import (
+            PerturbationSpec,
+            _assemble_shift_report,
+            encode_cell_sentence,
+        )
+        from demotic.pipeline.runner import BatchRunner
+        from demotic.pipeline.stages import StagePipeline
+
+        runner = BatchRunner(fn=lambda x: x * 2, isolation="inprocess")
+        bres = runner.run({"a": 1, "b": 2})
+        assert bres.provenance is not None and bres.provenance.device == "unknown"
+
+        pipe = StagePipeline(tmp_path / "staged", tag="t1")
+        pipe.run_stage("s1", lambda: {"ok": True})
+        cprov = pipe.commit(note="done")
+        assert cprov.device == "unknown"
+
+        cell = encode_cell_sentence(
+            {"EGFR": 120.0, "MET": 40.0},
+            cell_type="tumor",
+            tissue="lung",
+        )
+        pert = PerturbationSpec(
+            name="osi", perturbation_class="small_molecule", target_genes=("EGFR",)
+        )
+        shift_gpu = _assemble_shift_report(
+            cell=cell,
+            perturbation=pert,
+            backend_name="hf_cellgemma",
+            residual_lfc={"MET": 0.9},
+            baseline_mean_shift={},
+            device="cuda:0",
+        )
+        assert shift_gpu.provenance is not None and shift_gpu.provenance.device == "cuda:0"

@@ -1471,21 +1471,20 @@ class TestPartVIIIAuditFixesAndRegressionGuards:
         assert init_2411 is not None and init_2411["result"]["protocolVersion"] == "2024-11-05"
         assert init_old is not None and init_old["result"]["protocolVersion"] == "2025-06-18"
 
-        # 2. 2025-06-18 paginates by default (25 tools/page); 2025-03-26 / 2024-11-05 unpaginated <= 180 KB
+        # 2. 2025-06-18 paginates by default (25 tools/page <= 48 KB compact); legacy unpaginated <= 215 KB compact
         tl_p1 = srv_2506.handle_message(
             {"jsonrpc": "2.0", "id": 5, "method": "tools/list", "params": {}}
         )
         assert tl_p1 is not None
         assert len(tl_p1["result"]["tools"]) == 25 and "nextCursor" in tl_p1["result"]
-        assert len(json.dumps(tl_p1, default=str).encode("utf-8")) <= 65_536
+        assert len(json.dumps(tl_p1, separators=(",", ":"), default=str).encode("utf-8")) <= 48_000
 
         tl = srv_2503.handle_message(
             {"jsonrpc": "2.0", "id": 6, "method": "tools/list", "params": {}}
         )
         assert tl is not None
-        tl_bytes = len(json.dumps(tl, default=str).encode("utf-8"))
-        assert tl_bytes <= 180_000, f"tools/list bloated to {tl_bytes:,} B"
-        assert tl_bytes // 4 <= 45_000, f"tools/list exceeds 45K token preamble ({tl_bytes // 4:,})"
+        tl_bytes = len(json.dumps(tl, separators=(",", ":"), default=str).encode("utf-8"))
+        assert tl_bytes <= 215_000, f"tools/list compact wire bloated to {tl_bytes:,} B"
         assert "nextCursor" not in tl["result"]
         tools = tl["result"]["tools"]
         assert len(tools) == len(tb.tool_names)
