@@ -92,6 +92,11 @@ class LedgerEntry:
         }
 
 
+MAX_WORKSPACE_ARTIFACT_BYTES: int = (
+    256 * 1024 * 1024
+)  # 256 MiB bounded workspace artifact lifecycle cap
+
+
 class AgentWorkspace:
     """In-memory handle registry + provenance ledger enabling safe, optionally sandboxed agentic workflows."""
 
@@ -100,16 +105,36 @@ class AgentWorkspace:
         *,
         default_device: str = "auto",
         sandbox_root: str | Path | None = None,
+        max_artifact_bytes: int = MAX_WORKSPACE_ARTIFACT_BYTES,
     ) -> None:
+        if (
+            isinstance(max_artifact_bytes, bool)
+            or not isinstance(max_artifact_bytes, int)
+            or max_artifact_bytes <= 0
+        ):
+            raise ValueError(
+                f"max_artifact_bytes must be a positive integer, got {max_artifact_bytes!r}."
+            )
         self.default_device = default_device
         env_sandbox = os.environ.get("DEMOTIC_SANDBOX_ROOT", "").strip()
         raw_root = sandbox_root if sandbox_root is not None else (env_sandbox or None)
         self.sandbox_root: Path | None = Path(raw_root).resolve() if raw_root is not None else None
+        self.max_artifact_bytes: int = int(max_artifact_bytes)
         self._poses: dict[str, Pose] = {}
         self._predictions: dict[str, PredictedComplex] = {}
         self._artifacts: dict[str, dict[str, object]] = {}
+        self._artifact_lru: dict[str, int] = {}
         self._ledger: list[LedgerEntry] = []
         self._counter = 0
+
+    @property
+    def artifact_total_bytes(self) -> int:
+        """Total serialized byte footprint of all currently stored workspace artifacts."""
+        return sum(self._artifact_lru.values())
+
+    @staticmethod
+    def _is_evictable_artifact(artifact_id: str, record: Mapping[str, object]) -> bool:
+        return artifact_id.startswith("elided:") or record.get("kind") == "mcp_elided_field"
 
     def store_artifact(
         self,
@@ -118,34 +143,111 @@ class AgentWorkspace:
         *,
         kind: str = "diagnostic_table",
     ) -> dict[str, object]:
-        """Store a large structured table/array under a compact workspace handle."""
+        """Store a large structured table/array under a compact, bounded workspace handle.
+
+        - Idempotent on identical ``(artifact_id, sha256)`` content (updates LRU order without duplicating).
+        - Enforces ``self.max_artifact_bytes`` by LRU-evicting elided artifacts (never evicting
+          non-elided diagnostic/user artifacts) and failing loud with ``RuntimeError`` when a single
+          artifact or non-evictable store exceeds the configured bound.
+        """
+        art_id = str(artifact_id)
         sanitized = sanitize_json_value(dict(payload))
         encoded = json.dumps(
             sanitized, sort_keys=True, separators=(",", ":"), allow_nan=False
         ).encode("utf-8")
         digest = hashlib.sha256(encoded).hexdigest()
+        n_bytes = len(encoded)
         record: dict[str, object] = {
-            "artifact_id": str(artifact_id),
+            "artifact_id": art_id,
             "kind": str(kind),
-            "n_bytes": len(encoded),
+            "n_bytes": n_bytes,
             "sha256": digest,
             "payload": sanitized,
         }
-        self._artifacts[str(artifact_id)] = record
+        record_bytes = len(
+            json.dumps(record, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        )
+
+        # Idempotent fast-path: identical artifact_id + sha256 refreshes LRU without duplicating
+        existing = self._artifacts.get(art_id)
+        if existing is not None and existing.get("sha256") == digest:
+            self._artifact_lru.pop(art_id, None)
+            self._artifact_lru[art_id] = record_bytes
+            return {
+                "artifact_id": art_id,
+                "kind": str(existing.get("kind", kind)),
+                "n_bytes": n_bytes,
+                "record_bytes": record_bytes,
+                "sha256": digest,
+            }
+
+        if record_bytes > self.max_artifact_bytes:
+            raise RuntimeError(
+                f"Artifact {art_id!r} ({record_bytes:,} B) exceeds workspace "
+                f"max_artifact_bytes={self.max_artifact_bytes:,} B."
+            )
+
+        existing_bytes = self._artifact_lru.get(art_id, 0)
+        projected = self.artifact_total_bytes - existing_bytes + record_bytes
+        if projected > self.max_artifact_bytes:
+            evictable_keys = [
+                k
+                for k in list(self._artifact_lru.keys())
+                if k != art_id and self._is_evictable_artifact(k, self._artifacts[k])
+            ]
+            for ev_key in evictable_keys:
+                if projected <= self.max_artifact_bytes:
+                    break
+                freed = self._artifact_lru.pop(ev_key, 0)
+                self._artifacts.pop(ev_key, None)
+                projected -= freed
+            if projected > self.max_artifact_bytes:
+                raise RuntimeError(
+                    f"Workspace artifact store would reach {projected:,} B, exceeding "
+                    f"max_artifact_bytes={self.max_artifact_bytes:,} B with no evictable "
+                    "elided artifacts remaining."
+                )
+
+        self._artifacts[art_id] = record
+        self._artifact_lru.pop(art_id, None)
+        self._artifact_lru[art_id] = record_bytes
         return {
-            "artifact_id": str(artifact_id),
+            "artifact_id": art_id,
             "kind": str(kind),
-            "n_bytes": len(encoded),
+            "n_bytes": n_bytes,
+            "record_bytes": record_bytes,
             "sha256": digest,
         }
 
+    def get_artifact_meta(self, artifact_id: str) -> dict[str, object] | None:
+        """Return compact metadata for an existing artifact (refreshing LRU), or ``None`` if absent."""
+        rec = self._artifacts.get(artifact_id)
+        if rec is None:
+            return None
+        sz = self._artifact_lru.pop(artifact_id, None)
+        if sz is None:
+            sz = len(json.dumps(rec, separators=(",", ":"), allow_nan=False).encode("utf-8"))
+        self._artifact_lru[artifact_id] = sz
+        return {
+            "artifact_id": str(rec["artifact_id"]),
+            "kind": str(rec["kind"]),
+            "n_bytes": rec["n_bytes"],
+            "record_bytes": sz,
+            "sha256": rec["sha256"],
+        }
+
     def get_artifact(self, artifact_id: str) -> dict[str, object]:
-        """Retrieve a previously stored workspace artifact record by handle."""
+        """Retrieve a previously stored workspace artifact record by handle and refresh LRU order."""
         if artifact_id not in self._artifacts:
             raise KeyError(
                 f"Unknown artifact_id {artifact_id!r}. Available artifacts: {sorted(self._artifacts)}."
             )
-        return self._artifacts[artifact_id]
+        rec = self._artifacts[artifact_id]
+        sz = self._artifact_lru.pop(artifact_id, None)
+        if sz is None:
+            sz = len(json.dumps(rec, separators=(",", ":"), allow_nan=False).encode("utf-8"))
+        self._artifact_lru[artifact_id] = sz
+        return rec
 
     def list_artifacts(self) -> list[dict[str, object]]:
         """List compact summaries of all stored workspace artifacts (without inline payloads)."""
@@ -154,6 +256,7 @@ class AgentWorkspace:
                 "artifact_id": rec["artifact_id"],
                 "kind": rec["kind"],
                 "n_bytes": rec["n_bytes"],
+                "record_bytes": self._artifact_lru.get(str(rec["artifact_id"]), rec["n_bytes"]),
                 "sha256": rec["sha256"],
             }
             for rec in self._artifacts.values()

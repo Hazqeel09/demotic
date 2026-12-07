@@ -231,8 +231,17 @@ def _reject_nonfinite_json_constant(token: str) -> Any:
     raise ValueError(f"Non-standard JSON constant {token!r} is forbidden (RFC 8259).")
 
 
+def _strip_volatile_timestamps(obj: object) -> object:
+    """Strip wall-clock ``timestamp_utc`` fields when computing content-addressed elision keys."""
+    if isinstance(obj, dict):
+        return {k: _strip_volatile_timestamps(v) for k, v in obj.items() if k != "timestamp_utc"}
+    if isinstance(obj, list):
+        return [_strip_volatile_timestamps(v) for v in obj]
+    return obj
+
+
 def _dumps_strict(payload: dict[str, Any]) -> str:
-    return json.dumps(_sanitize_json(payload), allow_nan=False)
+    return json.dumps(_sanitize_json(payload), separators=(",", ":"), allow_nan=False)
 
 
 class DemoticMCPServer:
@@ -260,7 +269,6 @@ class DemoticMCPServer:
             self.default_page_size = int(default_page_size)
         self._client_requested_version: str | None = None
         self._negotiated_protocol_version: str | None = None
-        self._elision_seq: int = 0
 
     def handle_message(self, message: Any) -> dict[str, Any] | None:
         """Process a single parsed JSON-RPC 2.0 request and return the response dict (or None for notifications)."""
@@ -410,14 +418,29 @@ class DemoticMCPServer:
                 if elided_entries:
                     elided_artifacts: dict[str, str] = {}
                     for fpath, orig_val, stub_ref in elided_entries:
-                        self._elision_seq += 1
-                        art_id = f"elided:{tool_name}:{self._elision_seq}:{fpath}"
-                        art_meta = self.toolbox.workspace.store_artifact(
-                            art_id,
-                            {"tool": tool_name, "path": fpath, "value": orig_val},
-                            kind="mcp_elided_field",
-                        )
-                        raw_art_bytes = art_meta.get("n_bytes")
+                        elided_payload: dict[str, object] = {
+                            "tool": tool_name,
+                            "path": fpath,
+                            "value": orig_val,
+                        }
+                        canonical_bytes = json.dumps(
+                            _strip_volatile_timestamps(_sanitize_json(elided_payload)),
+                            sort_keys=True,
+                            separators=(",", ":"),
+                            allow_nan=False,
+                        ).encode("utf-8")
+                        digest16 = hashlib.sha256(canonical_bytes).hexdigest()[:16]
+                        art_id = f"elided:{tool_name}:{digest16}:{fpath}"
+                        existing_meta = self.toolbox.workspace.get_artifact_meta(art_id)
+                        if existing_meta is not None:
+                            art_meta = existing_meta
+                        else:
+                            art_meta = self.toolbox.workspace.store_artifact(
+                                art_id,
+                                elided_payload,
+                                kind="mcp_elided_field",
+                            )
+                        raw_art_bytes = art_meta.get("record_bytes", art_meta.get("n_bytes"))
                         art_bytes = raw_art_bytes if isinstance(raw_art_bytes, int) else 0
                         art_uri = f"demotic://workspace/artifacts/{art_id}"
                         stub_ref["artifact_id"] = art_id
@@ -431,7 +454,7 @@ class DemoticMCPServer:
                                 "size": art_bytes,
                                 "description": (
                                     f"Full unelided value for {fpath!r} from {tool_name} "
-                                    f"({art_bytes:,} B; supports offset/limit ranged read)."
+                                    f"({art_bytes:,} B UTF-8; supports offset/limit ranged read)."
                                 ),
                                 "mimeType": "application/json",
                             }
@@ -445,7 +468,7 @@ class DemoticMCPServer:
                     ft_art = data_obj.get("full_tables_artifact")
                     if isinstance(ft_art, dict) and isinstance(ft_art.get("artifact_id"), str):
                         ft_id = str(ft_art["artifact_id"])
-                        raw_ft_bytes = ft_art.get("n_bytes")
+                        raw_ft_bytes = ft_art.get("record_bytes", ft_art.get("n_bytes"))
                         ft_bytes = raw_ft_bytes if isinstance(raw_ft_bytes, int) else 0
                         resource_links.append(
                             {
@@ -455,7 +478,7 @@ class DemoticMCPServer:
                                 "size": ft_bytes,
                                 "description": (
                                     f"Offloaded full diagnostic tables for {tool_name} "
-                                    f"({ft_bytes:,} B; supports offset/limit ranged read)."
+                                    f"({ft_bytes:,} B UTF-8; supports offset/limit ranged read)."
                                 ),
                                 "mimeType": "application/json",
                             }
@@ -528,7 +551,60 @@ class DemoticMCPServer:
 
                 has_offset = "offset" in params and params["offset"] is not None
                 has_limit = "limit" in params and params["limit"] is not None
-                if is_artifact_read or has_offset or has_limit:
+                full_text = json.dumps(
+                    _sanitize_json(payload), separators=(",", ":"), allow_nan=False
+                )
+                full_bytes = full_text.encode("utf-8")
+                total_bytes = len(full_bytes)
+
+                if not has_offset and not has_limit:
+                    if total_bytes > self.max_response_bytes:
+                        return {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "error": {
+                                "code": -32602,
+                                "message": (
+                                    f"Resource {uri!r} is {total_bytes:,} UTF-8 bytes, exceeding "
+                                    f"max_response_bytes={self.max_response_bytes:,}. Re-read with "
+                                    f"explicit ranged parameters, e.g. "
+                                    f'{{"uri": "{uri}", "offset": 0, "limit": {self.max_response_bytes}}} '
+                                    f"(totalBytes={total_bytes})."
+                                ),
+                                "data": {
+                                    "uri": uri,
+                                    "totalBytes": total_bytes,
+                                    "maxResponseBytes": self.max_response_bytes,
+                                    "suggestedParams": {
+                                        "uri": uri,
+                                        "offset": 0,
+                                        "limit": self.max_response_bytes,
+                                    },
+                                },
+                            },
+                        }
+                    content_block: dict[str, object] = {
+                        "uri": uri,
+                        "mimeType": "application/json",
+                        "text": full_text,
+                        "_meta": {
+                            "io.demotic/offset": 0,
+                            "io.demotic/returnedBytes": total_bytes,
+                            "io.demotic/totalBytes": total_bytes,
+                            "io.demotic/nextOffset": None,
+                            "io.demotic/truncated": False,
+                            "io.demotic/encoding": "utf-8",
+                        },
+                    }
+                    result = {
+                        "contents": [content_block],
+                        "offset": 0,
+                        "limit": self.max_response_bytes,
+                        "returnedBytes": total_bytes,
+                        "totalBytes": total_bytes,
+                        "nextOffset": None,
+                    }
+                else:
                     raw_off = params.get("offset", 0)
                     if isinstance(raw_off, bool) or not isinstance(raw_off, int) or raw_off < 0:
                         return {
@@ -554,15 +630,10 @@ class DemoticMCPServer:
                                     "message": "Invalid params: 'limit' must be a positive integer.",
                                 },
                             }
-                        eff_limit = raw_lim
+                        eff_limit = min(raw_lim, self.max_response_bytes)
                     else:
                         eff_limit = self.max_response_bytes
 
-                    full_text = json.dumps(
-                        _sanitize_json(payload), separators=(",", ":"), allow_nan=False
-                    )
-                    full_bytes = full_text.encode("utf-8")
-                    total_bytes = len(full_bytes)
                     if raw_off > total_bytes:
                         return {
                             "jsonrpc": "2.0",
@@ -586,6 +657,14 @@ class DemoticMCPServer:
                                 "uri": uri,
                                 "mimeType": "application/json",
                                 "text": chunk_text,
+                                "_meta": {
+                                    "io.demotic/offset": raw_off,
+                                    "io.demotic/returnedBytes": returned_bytes,
+                                    "io.demotic/totalBytes": total_bytes,
+                                    "io.demotic/nextOffset": next_off,
+                                    "io.demotic/truncated": next_off is not None,
+                                    "io.demotic/encoding": "utf-8",
+                                },
                             }
                         ],
                         "offset": raw_off,
@@ -593,18 +672,6 @@ class DemoticMCPServer:
                         "returnedBytes": returned_bytes,
                         "totalBytes": total_bytes,
                         "nextOffset": next_off,
-                    }
-                else:
-                    result = {
-                        "contents": [
-                            {
-                                "uri": uri,
-                                "mimeType": "application/json",
-                                "text": json.dumps(
-                                    _sanitize_json(payload), indent=2, allow_nan=False
-                                ),
-                            }
-                        ]
                     }
             else:
                 return {
