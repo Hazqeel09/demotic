@@ -13,8 +13,10 @@ Unlike legacy PyRosetta, ``Pose`` has:
 from __future__ import annotations
 
 import contextlib
+import io
 import logging
 import re
+import sys
 import tempfile
 import time
 from collections.abc import Sequence
@@ -26,6 +28,9 @@ import numpy as np
 import tmol
 import torch
 from tmol import ParameterDatabase, PoseStack
+from tmol.pose._constraint_set import ConstraintSet
+from tmol.pose._inter_block_bondsep import InterBlockBondsep
+from tmol.pose._packed_block_types import PackedBlockTypes
 
 from demotic.core.io import (
     StructureFormat,
@@ -152,6 +157,54 @@ def _is_hydrogen_only_block_error(exc: Exception) -> bool:
     )
 
 
+def _move_pose_stack_to_device(ps: PoseStack, target_device: torch.device) -> PoseStack:
+    """Losslessly transfer a ``tmol.PoseStack`` to ``target_device`` without re-running topology/optH."""
+    if ps.device == target_device:
+        return ps
+    pbt = ps.packed_block_types
+    new_pbt = PackedBlockTypes.from_restype_list(
+        pbt.chem_db,
+        pbt.restype_set,
+        list(pbt.active_block_types),
+        target_device,
+    )
+    ibs = ps.inter_block_bondsep
+    new_ibs = InterBlockBondsep(
+        near_blocks=ibs.near_blocks.to(target_device),
+        bondsep=ibs.bondsep.to(target_device),
+    )
+    cs = ps.constraint_set
+    new_cs: ConstraintSet | None = None
+    if cs is not None:
+        new_cs = ConstraintSet(
+            device=target_device,
+            n_poses=cs.n_poses,
+            constraint_function_inds=cs.constraint_function_inds.to(target_device),
+            constraint_atoms=cs.constraint_atoms.to(target_device),
+            constraint_params=cs.constraint_params.to(target_device),
+            constraint_num_unique_blocks=cs.constraint_num_unique_blocks.to(target_device),
+            constraint_unique_blocks=cs.constraint_unique_blocks.to(target_device),
+            constraint_functions=cs.constraint_functions,
+        )
+    return PoseStack(
+        packed_block_types=new_pbt,
+        coords=ps.coords.to(target_device),
+        block_coord_offset=ps.block_coord_offset.to(target_device),
+        block_coord_offset64=ps.block_coord_offset64.to(target_device),
+        inter_residue_connections=ps.inter_residue_connections.to(target_device),
+        inter_residue_connections64=ps.inter_residue_connections64.to(target_device),
+        inter_block_bondsep=new_ibs,
+        block_type_ind=ps.block_type_ind.to(target_device),
+        block_type_ind64=ps.block_type_ind64.to(target_device),
+        chain_id=ps.chain_id.to(target_device),
+        chain_id64=ps.chain_id64.to(target_device),
+        pdb_info=ps.pdb_info,
+        constraint_set=new_cs,
+        device=target_device,
+        split_block_mapping=ps.split_block_mapping,
+    )
+
+
 class Pose:
     """Primary macromolecular structure container in Demotic.
 
@@ -185,6 +238,7 @@ class Pose:
         self._cached_atom_to_stack: torch.Tensor | None = None
         self._cached_stack_to_atom: torch.Tensor | None = None
         self._cached_is_identity_order: bool | None = None
+        self._n_atoms_matched_by_coordinate: int = 0
 
     # ------------------------------------------------------------------
     # Constructors
@@ -414,6 +468,12 @@ class Pose:
         physically invalid disulfide thiol HG protons and transparently rebuilds canonical Rosetta
         hydrogens if input protonation naming (e.g. N-terminal H1/H2/H3) causes a hydrogen-only
         ``tmol`` block-resolution failure, while still failing loud on any heavy-atom defect.
+        ``strip_hydrogens='always'`` discards input protein protonation and rebuilds canonical
+        Rosetta hydrogens from scratch (the resulting Pose is still all-atom with hydrogens).
+
+        PoseStack construction and hydrogen/tautomer optimization always run deterministically on
+        single-threaded CPU before transferring tensors to ``device``, guaranteeing bit-identical
+        coordinates, atom names, and SHA-256 digests across CPU and CUDA.
         """
         if strip_hydrogens not in ("auto", "never", "always"):
             raise ValueError(
@@ -435,44 +495,80 @@ class Pose:
         if strip_hydrogens == "always":
             clean_arr = _strip_protein_hydrogens(clean_arr)
 
-        def _build(arr_in: struc.AtomArray) -> Any:
-            # Pin CPU torch thread count to 1 during tmol PoseStack construction so
-            # multithreaded FP reduction order in tmol H-optimization / histidine tautomer
-            # selection cannot cause thread-count-dependent coordinates (e.g. 1BRS His E:17).
-            prev_threads: int | None = None
-            if dev.type == "cpu":
-                prev_threads = torch.get_num_threads()
-                if prev_threads != 1:
-                    torch.set_num_threads(1)
+        def _build(
+            arr_in: struc.AtomArray, *, suppress_recoverable_io: bool = False
+        ) -> tuple[PoseStack, object]:
+            # Always build PoseStack on single-threaded CPU, then transfer tensors to `dev`.
+            # Both multithreaded CPU and CUDA FP reduction order in tmol H-opt / Asn-Gln flip /
+            # His tautomer selection otherwise yield device-dependent discrete structures.
+            prev_threads = torch.get_num_threads()
+            if prev_threads != 1:
+                torch.set_num_threads(1)
+            out_buf = io.StringIO() if suppress_recoverable_io else None
+            err_buf = io.StringIO() if suppress_recoverable_io else None
             try:
                 with _quiet_atomworks():
-                    return tmol.pose_stack_from_atom_array(
-                        arr_in,
-                        dev,
-                        param_db=db,
-                        missing_density_distance_threshold=gap_thresh,
-                        no_optH=no_opt_h,
-                        prepare_ligands=prepare_ligands,
-                        ligand_ph=ligand_ph,
-                        packer_seed=seed,
-                        return_context=True,
+                    if out_buf is not None and err_buf is not None:
+                        with (
+                            contextlib.redirect_stdout(out_buf),
+                            contextlib.redirect_stderr(err_buf),
+                        ):
+                            built_ps, built_ctx = tmol.pose_stack_from_atom_array(
+                                arr_in,
+                                torch.device("cpu"),
+                                param_db=db,
+                                missing_density_distance_threshold=gap_thresh,
+                                no_optH=no_opt_h,
+                                prepare_ligands=prepare_ligands,
+                                ligand_ph=ligand_ph,
+                                packer_seed=seed,
+                                return_context=True,
+                            )
+                    else:
+                        built_ps, built_ctx = tmol.pose_stack_from_atom_array(
+                            arr_in,
+                            torch.device("cpu"),
+                            param_db=db,
+                            missing_density_distance_threshold=gap_thresh,
+                            no_optH=no_opt_h,
+                            prepare_ligands=prepare_ligands,
+                            ligand_ph=ligand_ph,
+                            packer_seed=seed,
+                            return_context=True,
+                        )
+            except Exception as exc:
+                # Re-emit captured diagnostics if this is NOT a recoverable H-only retry error.
+                if out_buf is not None and err_buf is not None:
+                    will_retry = (
+                        strip_hydrogens == "auto"
+                        and isinstance(exc, RuntimeError)
+                        and _is_hydrogen_only_block_error(exc)
                     )
+                    if not will_retry:
+                        if out_buf.getvalue():
+                            sys.stdout.write(out_buf.getvalue())
+                        if err_buf.getvalue():
+                            sys.stderr.write(err_buf.getvalue())
+                raise
             finally:
-                if prev_threads is not None and prev_threads != 1:
+                if prev_threads != 1:
                     torch.set_num_threads(prev_threads)
+            final_ps = built_ps if dev.type == "cpu" else _move_pose_stack_to_device(built_ps, dev)
+            return final_ps, built_ctx
 
         try:
-            res = _build(clean_arr)
+            pose_stack, context = _build(
+                clean_arr, suppress_recoverable_io=(strip_hydrogens == "auto")
+            )
         except RuntimeError as exc:
             if strip_hydrogens == "auto" and _is_hydrogen_only_block_error(exc):
                 stripped = _strip_protein_hydrogens(clean_arr)
                 if len(stripped) < len(clean_arr):
-                    res = _build(stripped)
+                    pose_stack, context = _build(stripped, suppress_recoverable_io=False)
                 else:
                     raise
             else:
                 raise
-        pose_stack, context = res
         eff_db = getattr(context, "parameter_database", db) if context is not None else db
         return cls(
             pose_stack,
@@ -517,7 +613,17 @@ class Pose:
                 )
 
         if len(chains) == 1:
-            ps = tmol.extended_pose_stack_from_sequences([chains[0]], device=dev)
+            prev_threads = torch.get_num_threads()
+            if prev_threads != 1:
+                torch.set_num_threads(1)
+            try:
+                ps_cpu = tmol.extended_pose_stack_from_sequences(
+                    [chains[0]], device=torch.device("cpu")
+                )
+            finally:
+                if prev_threads != 1:
+                    torch.set_num_threads(prev_threads)
+            ps = ps_cpu if dev.type == "cpu" else _move_pose_stack_to_device(ps_cpu, dev)
         else:
             # Build each chain separately and merge via AtomArray with distinct chain IDs & offset
             chain_letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
@@ -561,10 +667,11 @@ class Pose:
         """Compute and cache exact structural ``AtomArray <-> PoseStack`` atom index maps.
 
         ``tmol`` block templates reorder atoms within terminal variants (OXT insertion) and
-        histidine tautomers, and ``PoseBatch.split()`` retains trailing padding slots. Computing
-        the structural ``(chain_id, res_id, ins_code, atom_name)`` bijection once guarantees that
-        ``pose.coords``, ``pose.coords_batched``, ``pose.coords_numpy()``, ``pose.with_coords()``,
-        and ``pose.to_atom_array()`` index the exact same atom at every index ``i``.
+        histidine tautomers, and ``PoseBatch.to_poses()`` / ``PoseBatch[i]`` retains trailing
+        padding slots. Computing the structural ``(chain_id, res_id, ins_code, atom_name)``
+        bijection once guarantees that ``pose.coords``, ``pose.coords_batched``,
+        ``pose.coords_numpy()``, ``pose.with_coords()``, and ``pose.to_atom_array()`` index the
+        exact same atom at every index ``i``.
         """
         if self._cached_atom_to_stack is not None and self._cached_is_identity_order is not None:
             return (
@@ -658,10 +765,17 @@ class Pose:
             inv_np[perm_np] = np.arange(n_stack, dtype=np.int64)
             stack_to_atom = torch.as_tensor(inv_np, dtype=torch.long, device=ps.device)
 
+        self._n_atoms_matched_by_coordinate = len(unmatched_arr_indices)
         self._cached_atom_to_stack = atom_to_stack
         self._cached_stack_to_atom = stack_to_atom
         self._cached_is_identity_order = is_identity
         return atom_to_stack, stack_to_atom, is_identity
+
+    @property
+    def n_atoms_matched_by_coordinate(self) -> int:
+        """Number of atoms reconciled via the coordinate-proximity fallback (0 on exact structural match)."""
+        self._ensure_atom_order_maps()
+        return self._n_atoms_matched_by_coordinate
 
     def _stack_coords_from_atom_coords(self, atom_coords: torch.Tensor) -> torch.Tensor:
         """Differentiably map canonical ``AtomArray``-ordered coords ``(B, n_atoms, 3)`` to ``PoseStack`` order."""
@@ -957,6 +1071,7 @@ class Pose:
         out._cached_atom_to_stack = self._cached_atom_to_stack
         out._cached_stack_to_atom = self._cached_stack_to_atom
         out._cached_is_identity_order = self._cached_is_identity_order
+        out._n_atoms_matched_by_coordinate = self._n_atoms_matched_by_coordinate
         return out
 
     def clone(self) -> Pose:
@@ -970,20 +1085,18 @@ class Pose:
         )
 
     def to(self, device: DeviceLike) -> Pose:
-        """Move the Pose to ``device`` ('cpu', 'cuda', etc.)."""
+        """Move the Pose losslessly to ``device`` ('cpu', 'cuda', etc.) without re-running optH."""
         target = resolve_device(device)
         if target == self.device:
             return self.clone()
-        arr = self.to_atom_array()
-        moved = Pose.from_atom_array(
-            arr,
-            device=target,
-            no_opt_h=True,
+        moved_ps = _move_pose_stack_to_device(self._pose_stack, target)
+        return Pose(
+            moved_ps,
             param_db=self._param_db,
+            build_context=self._build_context,
             name=self.name,
+            scores=dict(self.scores),
         )
-        moved.scores.update(self.scores)
-        return moved
 
     def extract_chains(
         self,

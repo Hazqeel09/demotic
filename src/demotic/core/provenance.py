@@ -138,17 +138,62 @@ def get_git_state(*, refresh: bool = False) -> dict[str, Any]:
     return state
 
 
-def hash_pose(pose: Pose) -> str:
-    """Deterministic SHA-256 fingerprint over chains, residue identities, and coordinates (1e-3 A)."""
+def hash_pose(pose: Pose, *, decimals: int = 3) -> str:
+    """Exact-match SHA-256 content fingerprint over chains, residues, and quantized coordinates.
+
+    NOT a tolerance comparison: quantization rounds each coordinate in ``float64`` to
+    ``10**-decimals`` A as an exact ``int64`` grid index (eliminating float32 ULP noise), so two
+    poses differing by far less than ``10**-decimals`` A can still hash differently if a
+    coordinate straddles a rounding boundary. Use :func:`poses_equivalent` to test geometric
+    equivalence within an explicit coordinate tolerance ``atol``.
+    """
+    if isinstance(decimals, bool) or not isinstance(decimals, int) or not (0 <= decimals <= 6):
+        raise ValueError(f"decimals must be an integer in [0, 6], got {decimals!r}.")
+    import numpy as np
+
     h = hashlib.sha256()
     h.update("|".join(pose.chains).encode("utf-8"))
     h.update(b"\x00")
     res_sig = ",".join(f"{r.pdb_label}:{r.res_name}" for r in pose.residues)
     h.update(res_sig.encode("utf-8"))
     h.update(b"\x00")
-    coords_np = pose.coords.detach().cpu().numpy().round(3).tobytes()
-    h.update(coords_np)
+    scale = float(10**decimals)
+    q = np.rint(np.asarray(pose.coords_numpy(), dtype=np.float64) * scale).astype(np.int64)
+    h.update(q.tobytes())
+    h.update(f"|decimals={decimals}".encode())
     return h.hexdigest()[:16]
+
+
+def poses_equivalent(
+    a: Pose,
+    b: Pose,
+    *,
+    atol: float = 1e-3,
+    check_atom_names: bool = True,
+) -> bool:
+    """Return True iff poses ``a`` and ``b`` have identical topology and all-atom coords within ``atol`` A."""
+    import numpy as np
+
+    if isinstance(atol, bool) or not np.isfinite(float(atol)) or float(atol) < 0.0:
+        raise ValueError(f"atol must be a finite float >= 0, got {atol!r}.")
+    if a.chains != b.chains or a.n_residues != b.n_residues or a.n_atoms != b.n_atoms:
+        return False
+    res_a = [(r.pdb_label, r.res_name) for r in a.residues]
+    res_b = [(r.pdb_label, r.res_name) for r in b.residues]
+    if res_a != res_b:
+        return False
+    if check_atom_names:
+        aa = a._atom_array_readonly()
+        ab = b._atom_array_readonly()
+        if not bool(np.array_equal(aa.atom_name, ab.atom_name)):
+            return False
+    coords_a = a.coords_numpy()
+    coords_b = b.coords_numpy()
+    if coords_a.shape != coords_b.shape:
+        return False
+    if coords_a.size == 0:
+        return True
+    return bool(float(np.max(np.abs(coords_a - coords_b))) <= float(atol))
 
 
 def hash_poses(poses: Sequence[Pose]) -> str:

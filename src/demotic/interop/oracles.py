@@ -339,6 +339,10 @@ def run_domain_oracle(
 
     entry = ORACLE_REGISTRY[oracle_id]
     cfg = dict(config or {})
+    # Canonicalize Pose inputs to CPU (lossless transfer) so SHA-256-sealed oracle digests
+    # replay bit-identically across CPU and CUDA without float32 GPU/CPU FMA reduction drift.
+    if pose is not None and pose.device.type != "cpu":
+        pose = pose.to("cpu")
     config_digest = canonical_sha256(
         {"oracle_id": oracle_id, "version": entry.version, "config": _json_safe_for_digest(cfg)}
     )
