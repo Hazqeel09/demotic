@@ -178,9 +178,9 @@ def main() -> None:
         env=env,
     )
 
-    # 4. Strict Acyclic Layered DAG, Adoption, Zero-Field-Drop & Zero-Ignored-Param Guards
+    # 4. Strict Acyclic Layered DAG, Adoption, Zero-Field-Drop, Zero-Ignored-Param & Observed-Device Guards
     _run_step(
-        "4/8 Strict DAG, Cycle, Adoption, Zero-Field-Drop & Zero-Ignored-Param Guards",
+        "4/8 Strict DAG, Cycle, Adoption, Zero-Field-Drop, Zero-Ignored-Param & Device Guards",
         [
             py,
             "-m",
@@ -188,14 +188,14 @@ def main() -> None:
             "-q",
             "tests/test_symphony_e2e.py",
             "-k",
-            "test_strict_acyclic_layered_dag_and_report_harmony or test_architectural_adoption_zero_field_drop_and_version_parity or test_no_public_parameter_is_silently_ignored",
+            "test_strict_acyclic_layered_dag_and_report_harmony or test_architectural_adoption_zero_field_drop_and_version_parity or test_no_public_parameter_is_silently_ignored or test_capture_provenance_never_guesses_the_device",
         ],
         env=env,
     )
 
-    # 5. v0.17.2 + v0.17.3 Deep Verification & Audit Hardening Suite
+    # 5. v0.17.2 + v0.17.3 Deep Verification, Audit Hardening & Property/Falsification Suite
     _run_step(
-        "5/8 v0.17.2 + v0.17.3 Deep Verification & Audit Hardening Suite",
+        "5/8 v0.17.2 + v0.17.3 Deep Verification, Audit Hardening & Property Guards",
         [
             py,
             "-m",
@@ -203,6 +203,7 @@ def main() -> None:
             "-q",
             "tests/test_v0172_deep_verification.py",
             "tests/test_v0173_audit_hardening.py",
+            "tests/test_v0173_property_and_falsification_guards.py",
         ],
         env=env,
     )
