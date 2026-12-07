@@ -1,6 +1,6 @@
-"""Cross-Audit Property & Adversarial Falsification Guard Suite (Parts IV–IX).
+"""Cross-Audit Property & Adversarial Falsification Guard Suite (Parts IV–X).
 
-Distills every structural bug class discovered across Parts IV, VI, VII, VIII, and IX into
+Distills every structural bug class discovered across Parts IV, VI, VII, VIII, IX, and X into
 fast, falsifiable property tests modeled on external adversarial review:
 
 1. **Atom-order canonicalization of `Pose` construction** across all 8 fixtures (replacing the
@@ -8,17 +8,23 @@ fast, falsifiable property tests modeled on external adversarial review:
 2. **MS-14 vacuity guard + canary falsification + full 14/14 metric coverage (37 live checks)**
    proving every `InvarianceKind` rejects a non-invariant canary AND exercises all 14 metrics
    (including the 5 confidence/selectivity ranking metrics via deterministic synthetic PAE/pLDDT
-   and an `A_D` off-target decoy).
+   and an `A_D` off-target decoy), plus bounded recorded tolerances (`0 <= rtol <= 0.25`,
+   `0 <= atol <= 1.0`) and strict bare-string / unknown-metric validation.
 3. **Observed-device provenance**: `capture_provenance()` never guesses `cuda.is_available()`,
-   CPU-canonicalized oracles record `"cpu"` even on CUDA workstations, and pure-CPU analytics
-   record `"cpu"`.
-4. **Discriminating & sound per-tool MCP `outputSchema`**: `>= 85` distinct `data` schemas across
-   98 tools, unpaginated `tools/list <= 180_000 B` (`<= 45K` tokens), `2025-06-18` auto-pagination,
-   `2024-11-05` compatibility, AND live Draft 2020-12 structural validation of real `tools/call`
-   `structuredContent` responses (plus negative schema falsification).
-5. **Honest wire-level MCP byte budgets & ranged artifact reads**: full JSON-RPC wire bytes
-   `<= max_response_bytes` across `(65536, 32768, 8192)`, byte-sized `resource_link`s, and
-   lossless bounded chunk reassembly via `resources/read(offset, limit)`.
+   CPU-canonicalized oracles and pure-CPU analytics record `"cpu"`, arbitrary-callable
+   orchestrators (`BatchRunner`, `StagePipeline`) record `"unknown"`, and CellGemma observes real
+   model/pose devices.
+4. **Discriminating & complete per-tool MCP `outputSchema`**: `>= 85` distinct `data` schemas
+   across 98 tools, Draft 2020-12 `oneOf` success/error recovery branches with 0 undeclared
+   top-level keys across all 98/98 tools, `2025-06-18` page-1 `<= 48 KB` compact / legacy
+   unpaginated `<= 215 KB` compact, `2024-11-05` compatibility, AND live Draft 2020-12 structural
+   validation of real `tools/call` `structuredContent` responses (plus negative falsification).
+5. **Honest wire-level MCP byte budgets, fail-loud unranged reads & bounded artifact lifecycle**:
+   full JSON-RPC wire bytes `<= max_response_bytes` across `(65536, 32768, 8192, 4096)`,
+   oversized unranged `resources/read` refuses `-32602` (never truncated JSON), exact UTF-8 byte
+   `size == totalBytes` on `resource_link`, lossless bounded chunk reassembly, content-addressed
+   elision deduplication (6 identical calls -> 1 stable URI), and bounded LRU eviction of elided
+   artifacts only (`MAX_WORKSPACE_ARTIFACT_BYTES`).
 6. **Veto boundary inclusivity (`veto_inclusive`)**: exact boundary pinning at `dBUNS == 3.0` and
    `sc_value == 0.55` for both `veto_inclusive=True` and `False`, plus live `1BRS A_D` BindCraft
    filter boundary check.
