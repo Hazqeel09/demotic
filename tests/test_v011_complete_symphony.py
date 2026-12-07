@@ -494,6 +494,7 @@ class TestCausalAutopilotAndToolSchemaParity:
         assert len(valid_tools) >= 64
 
         # 1. Every entry in proof_audit._TOOL_BY_CERT exists in AgentToolbox
+        assert len(_TOOL_BY_CERT) >= 10
         for cert_key, tool_name in _TOOL_BY_CERT.items():
             assert tool_name in valid_tools, (
                 f"_TOOL_BY_CERT[{cert_key!r}] -> {tool_name!r} missing from AgentToolbox!"
@@ -503,11 +504,14 @@ class TestCausalAutopilotAndToolSchemaParity:
         tb_src = (pathlib.Path(__file__).parents[1] / "src/demotic/agent/toolbox.py").read_text(
             encoding="utf-8"
         )
+        n_suggested_checked = 0
         for m in re.finditer(r"next_suggested_tools\s*=\s*\(([^)]*)\)", tb_src, re.S):
             for tname in re.findall(r"\"([a-z0-9_]+)\"", m.group(1)):
+                n_suggested_checked += 1
                 assert tname in valid_tools, (
                     f"Invalid next_suggested_tools entry {tname!r} in toolbox.py!"
                 )
+        assert n_suggested_checked >= 50
 
         # 3. Every CampaignDecisionReport.next_tool_call tool exists AND every emitted argument is a valid schema property!
         states = [

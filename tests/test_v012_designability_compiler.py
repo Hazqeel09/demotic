@@ -214,6 +214,7 @@ class TestDesignabilityCompiler:
             top_k=2,
             n_directions=24,
         )
+        assert len(disc_excl.epitopes) > 0
         for ep in disc_excl.epitopes:
             assert not (set(ep.residues) & set(forb))
 

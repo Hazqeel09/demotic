@@ -3185,16 +3185,32 @@ class AgentToolbox:
         """
         work: dict[str, object] = dict(node)
         raw_any_of = work.get("anyOf")
-        if isinstance(raw_any_of, list) and len(raw_any_of) == 2:
-            a, b = raw_any_of[0], raw_any_of[1]
-            null_branch = {"type": "null"}
-            non_null = a if b == null_branch else (b if a == null_branch else None)
-            if isinstance(non_null, dict) and isinstance(non_null.get("type"), str):
+        if isinstance(raw_any_of, list) and len(raw_any_of) >= 2:
+            if len(raw_any_of) == 2:
+                a, b = raw_any_of[0], raw_any_of[1]
+                null_branch = {"type": "null"}
+                non_null = a if b == null_branch else (b if a == null_branch else None)
+                if isinstance(non_null, dict) and isinstance(non_null.get("type"), str):
+                    base_keys = {k for k in work if k not in ("title", "anyOf")}
+                    if not (set(non_null.keys()) & base_keys):
+                        work.pop("anyOf", None)
+                        for ak, av in non_null.items():
+                            work[ak] = [av, "null"] if ak == "type" else av
+            elif all(
+                isinstance(br, dict)
+                and set(br.keys()) == {"type"}
+                and isinstance(br.get("type"), str)
+                for br in raw_any_of
+            ):
                 base_keys = {k for k in work if k not in ("title", "anyOf")}
-                if not (set(non_null.keys()) & base_keys):
+                if "type" not in base_keys:
                     work.pop("anyOf", None)
-                    for ak, av in non_null.items():
-                        work[ak] = [av, "null"] if ak == "type" else av
+                    seen_t: list[str] = []
+                    for br in raw_any_of:
+                        tval = str(br["type"])
+                        if tval not in seen_t:
+                            seen_t.append(tval)
+                    work["type"] = seen_t
 
         raw_type = work.get("type")
         is_nullable = isinstance(raw_type, list) and "null" in raw_type
@@ -3217,7 +3233,7 @@ class AgentToolbox:
                             pk_str in AgentToolbox._SELF_EXPLANATORY_PROPS
                             or "enum" in pv_comp
                             or pv_comp.get("type") == "boolean"
-                            or ("_" in pk_str and len(pk_str) >= 12)
+                            or ("_" in pk_str and len(pk_str) >= 10)
                         ):
                             pv_comp.pop("description", None)
                         else:
@@ -3260,29 +3276,15 @@ class AgentToolbox:
     _SHARED_REPORT_META_FIELDS: frozenset[str] = frozenset(
         {"provenance", "method_provenance", "epistemic_label"}
     )
-    _ELIDABLE_CONTAINER_HINTS: tuple[str, ...] = (
-        "residue",
-        "table",
-        "frames",
-        "matrix",
-        "coords",
-        "trajectory",
-        "entries",
-        "candidates",
-        "profiles",
-        "results",
-        "rows",
-        "defects",
-        "hits",
-        "scores",
-        "per_",
-        "angles",
-    )
 
     @staticmethod
-    def _annotation_to_json_type(ann: object, *, field_name: str = "") -> str | list[str]:
-        """Map a resolved Python type hint (or annotation string) to a sound JSON Schema 2020-12 type."""
-        may_elide = any(h in field_name for h in AgentToolbox._ELIDABLE_CONTAINER_HINTS)
+    def _annotation_to_json_type(ann: object) -> str | list[str]:
+        """Map a resolved Python type hint (or annotation string) to a sound JSON Schema 2020-12 type.
+
+        Every array/sequence/ndarray field permits ``["array", "object"]`` because MCP outbound
+        wire-budget enforcement (``_elide_tool_payload_to_budget``) can elide any oversized list
+        into a structured ``{"_elided": true, "artifact_uri": ...}`` pointer object.
+        """
 
         def _collect(obj: object) -> set[str]:
             if obj is type(None) or obj is None:
@@ -3318,14 +3320,14 @@ class AgentToolbox:
                         lit_types.add("object")
                 return lit_types or {"string"}
             if origin in (list, tuple, set, frozenset, Sequence) or obj in (list, tuple):
-                return {"array", "object"} if may_elide else {"array"}
+                return {"array", "object"}
             if origin in (dict, Mapping) or obj is dict:
                 return {"object"}
             if isinstance(obj, type):
                 mod_name = getattr(obj, "__module__", "")
                 cls_name = getattr(obj, "__name__", "")
                 if cls_name == "ndarray" and "numpy" in mod_name:
-                    return {"array", "object"} if may_elide else {"array"}
+                    return {"array", "object"}
                 if dataclasses.is_dataclass(obj):
                     return {"object"}
                 if cls_name == "EnergyValue":
@@ -3356,7 +3358,7 @@ class AgentToolbox:
                 "np.ndarray",
                 "ndarray",
             ):
-                res = {"array", "object"} if may_elide else {"array"}
+                res = {"array", "object"}
             else:
                 res = {"object"}
             if is_opt:
@@ -3394,7 +3396,7 @@ class AgentToolbox:
                 if f.name in skip or f.name.startswith("_"):
                     continue
                 hint = resolved_hints.get(f.name, f.type)
-                jtype = cls._annotation_to_json_type(hint, field_name=f.name)
+                jtype = cls._annotation_to_json_type(hint)
                 if f.name in props:
                     prev_t = props[f.name]
                     if isinstance(prev_t, dict):
@@ -3532,12 +3534,10 @@ class AgentToolbox:
         custom_specs: dict[str, dict[str, str | list[str]]] = {
             "load_pose": {
                 "pose_id": "string",
-                "chains": ["array", "object"],
-                "n_residues": "integer",
-                "n_atoms": "integer",
+                "ledger_entry": "object",
                 "ligands": ["array", "object"],
-                "sha256": "string",
-                "device": "string",
+                "has_confidence_arrays": "boolean",
+                "prep_report": "object",
             },
             "list_poses": {"poses": ["array", "object"], "ledger_length": "integer"},
             "inspect_pose": {
@@ -3586,8 +3586,12 @@ class AgentToolbox:
                 "modality": "string",
                 "inferred_interface": ["string", "null"],
                 "overall_status": "string",
-                "defects": ["array", "object"],
-                "recommended_next_tools": ["array", "object"],
+                "failure_bucket": "object",
+                "do_not_mutate": ["array", "object"],
+                "recommended_action_plan": ["array", "object"],
+                "spec_audit": ["object", "null"],
+                "assay_routing": "object",
+                "diagnosis": "object",
             },
             "discover_predictors": {
                 "protenix": "object",
@@ -3597,11 +3601,10 @@ class AgentToolbox:
             },
             "certify_goodhart_and_shift": {
                 "goodhart_certificate": "object",
-                "shift_certificate": "object",
+                "distribution_shift_certificate": "object",
             },
             "certify_anytime_sequential": {
-                "e_value": ["number", "null"],
-                "rejected": "boolean",
+                "anytime_status": "object",
                 "reliability_certificate": "object",
             },
             "certify_epistasis_and_resistance": {
@@ -3609,7 +3612,7 @@ class AgentToolbox:
                 "resistance_certificate": "object",
             },
             "certify_generator_vs_selector": {
-                "generator_vs_selector_certificate": "object",
+                "generator_selector_certificate": "object",
                 "precision_drift_certificate": "object",
                 "structural_metrics_certificate": "object",
             },
@@ -3629,9 +3632,14 @@ class AgentToolbox:
             },
             "openbox_autopilot_brief": {
                 "pose_id": "string",
-                "clashscore": ["number", "null"],
-                "rama_favored_pct": ["number", "null"],
-                "blockers": ["array", "object"],
+                "chains": ["array", "object"],
+                "n_residues": "integer",
+                "geometry": "object",
+                "electrostatics": "object",
+                "interface_brief": ["object", "null"],
+                "protected_disulfides": ["array", "object"],
+                "protected_ligands": ["array", "object"],
+                "ranked_blockers": ["array", "object"],
                 "do_not_do": ["array", "object"],
                 "recommended_next_tool_call": "object",
             },

@@ -335,10 +335,9 @@ class TestVendoredLean56Parity:
             assert len(cert.lean_theorem_names) >= 1
             seen_families.add(cert.theorem_id)
 
-        # Every single one of the 56 families in THEOREM_REGISTRY must have an intact vendored file
-        # and at least 54 primary families invoked directly above (the remaining 2 are secondary refs
-        # inside combined certifiers such as Procrustes/QuantumInfo/EValue).
+        # Every single one of the 68 families in THEOREM_REGISTRY must have an intact vendored file
         assert len(seen_families) >= 54
+        assert len(dm.THEOREM_REGISTRY) == 68
         for fam_key, ref in dm.THEOREM_REGISTRY.items():
             assert ref.lean_toolchain == "leanprover/lean4:v4.34.1", fam_key
             assert len(ref.lean_sha256) == 64, fam_key

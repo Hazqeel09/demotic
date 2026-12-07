@@ -260,6 +260,7 @@ class TestScientificValidityProperties:
                 assert (rname, aname) not in forbidden_acceptors, f"Non-acceptor N in H-bond: {hb}"
 
         sbs_default = dm.find_salt_bridges(ptc_pose)
+        assert len(sbs_default) > 0
         ptc_res = ptc_pose.residues
         for sb in sbs_default:
             assert ptc_res[sb.res_pos].res_name.strip().upper() != "HIS"

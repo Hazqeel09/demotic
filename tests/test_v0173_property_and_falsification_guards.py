@@ -1,0 +1,592 @@
+"""Cross-Audit Property & Adversarial Falsification Guard Suite (Parts IV–IX).
+
+Distills every structural bug class discovered across Parts IV, VI, VII, VIII, and IX into
+fast, falsifiable property tests modeled on external adversarial review:
+
+1. **Atom-order canonicalization of `Pose` construction** across all 8 fixtures (replacing the
+   vacuous within-residue `atom_order_permutation` relation with the strictly stronger property).
+2. **MS-14 vacuity guard + canary falsification + full 14/14 metric coverage (37 live checks)**
+   proving every `InvarianceKind` rejects a non-invariant canary AND exercises all 14 metrics
+   (including the 5 confidence/selectivity ranking metrics via deterministic synthetic PAE/pLDDT
+   and an `A_D` off-target decoy).
+3. **Observed-device provenance**: `capture_provenance()` never guesses `cuda.is_available()`,
+   CPU-canonicalized oracles record `"cpu"` even on CUDA workstations, and pure-CPU analytics
+   record `"cpu"`.
+4. **Discriminating & sound per-tool MCP `outputSchema`**: `>= 85` distinct `data` schemas across
+   98 tools, unpaginated `tools/list <= 180_000 B` (`<= 45K` tokens), `2025-06-18` auto-pagination,
+   `2024-11-05` compatibility, AND live Draft 2020-12 structural validation of real `tools/call`
+   `structuredContent` responses (plus negative schema falsification).
+5. **Honest wire-level MCP byte budgets & ranged artifact reads**: full JSON-RPC wire bytes
+   `<= max_response_bytes` across `(65536, 32768, 8192)`, byte-sized `resource_link`s, and
+   lossless bounded chunk reassembly via `resources/read(offset, limit)`.
+6. **Veto boundary inclusivity (`veto_inclusive`)**: exact boundary pinning at `dBUNS == 3.0` and
+   `sc_value == 0.55` for both `veto_inclusive=True` and `False`, plus live `1BRS A_D` BindCraft
+   filter boundary check.
+7. **Upstream `PoseStack` drift guard & thread-safe `_BUILD_LOCK`** concurrency determinism.
+8. **Historical audit property matrix** (Parts IV–VIII): 5-state crypto fail-closed, MS-13
+   tampered-certificate refusal, RFC 6962 Merkle consistency proofs across all `1 <= m <= n <= 8`,
+   random `SO(3)` invariance of surface/H-bond metrics, and `poses_equivalent` metric axioms.
+"""
+
+from __future__ import annotations
+
+import json
+import types
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from pathlib import Path
+from typing import Any, get_args
+
+import numpy as np
+import pytest
+import torch
+
+import demotic as dm
+from demotic.agent.mcp_server import (
+    MAX_MCP_RESPONSE_BYTES,
+    SUPPORTED_MCP_PROTOCOL_VERSIONS,
+    DemoticMCPServer,
+)
+from demotic.core.crypto import (
+    compute_verification_status,
+    generate_ed25519_keypair,
+    verify_sealed_bytes,
+)
+from demotic.core.pose import _move_pose_stack_to_device
+from demotic.interop.oracles import run_domain_oracle
+from demotic.validation.exposure_ledger import (
+    MerkleExposureLedger,
+    verify_merkle_consistency_proof,
+)
+from demotic.validation.metrics_registry import (
+    METRIC_REGISTRY,
+    InvarianceKind,
+    MetricRegistry,
+    MetricSpec,
+)
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+BRS = FIXTURES / "1BRS.pdb"
+PTC = FIXTURES / "2PTC.pdb"
+UBQ = FIXTURES / "1UBQ.pdb"
+MEL = FIXTURES / "1MEL.pdb"
+
+
+def _reverse_within_each_residue(arr: Any) -> np.ndarray:
+    """Return a non-identity index permutation reversing atom order within each residue block."""
+    keys = list(zip(arr.chain_id, arr.res_id, arr.ins_code, strict=True))
+    blocks: list[np.ndarray] = []
+    start = 0
+    while start < len(keys):
+        end = start + 1
+        while end < len(keys) and keys[end] == keys[start]:
+            end += 1
+        blocks.append(np.arange(end - 1, start - 1, -1, dtype=np.int64))
+        start = end
+    return np.concatenate(blocks) if blocks else np.arange(0, dtype=np.int64)
+
+
+def _with_synthetic_confidence_and_offtarget(pose: dm.Pose, *, seed: int = 42) -> dm.Pose:
+    """Attach deterministic PAE/pLDDT arrays and an A_D off-target decoy for 14/14 MS-14 coverage."""
+    rng = np.random.default_rng(seed)
+    arr = pose.to_atom_array()
+    n_res = pose.n_residues
+    ca_xyz = np.asarray(arr.coord[arr.atom_name == "CA"], dtype=np.float64)
+    assert ca_xyz.shape == (n_res, 3)
+    d = np.linalg.norm(ca_xyz[:, None, :] - ca_xyz[None, :, :], axis=-1)
+    pae = np.clip(0.8 * d + rng.normal(0.0, 0.5, (n_res, n_res)), 0.5, 31.0)
+    pae = 0.5 * (pae + pae.T)
+    np.fill_diagonal(pae, 0.5)
+    plddt = np.clip(95.0 - 0.5 * d.mean(axis=1), 50.0, 99.0)
+
+    off_coords = pose.coords_numpy().copy()
+    off_coords[arr.chain_id == "D"] += np.array([1.5, 0.0, 0.0], dtype=np.float64)
+    off_pose = pose.with_coords(off_coords)
+
+    out = pose.clone()
+    out.metadata = {
+        **dict(pose.metadata),
+        "pae": pae,
+        "plddt": plddt,
+        "off_target_poses": {"shifted_decoy": off_pose},
+    }
+    return out
+
+
+def _matches_json_type(val: Any, jtype: str) -> bool:
+    if jtype == "null":
+        return val is None
+    if jtype == "boolean":
+        return isinstance(val, bool)
+    if jtype == "integer":
+        return isinstance(val, int) and not isinstance(val, bool)
+    if jtype == "number":
+        return isinstance(val, (int, float)) and not isinstance(val, bool)
+    if jtype == "string":
+        return isinstance(val, str)
+    if jtype == "array":
+        return isinstance(val, list)
+    if jtype == "object":
+        return isinstance(val, dict)
+    return False
+
+
+def _validate_json_schema(val: Any, schema: dict[str, Any], path: str = "$") -> None:
+    """Strict Draft 2020-12 structural validator for MCP outputSchema verification."""
+    expected_type = schema.get("type")
+    if expected_type is not None:
+        allowed = [expected_type] if isinstance(expected_type, str) else list(expected_type)
+        if not any(_matches_json_type(val, a) for a in allowed):
+            raise AssertionError(
+                f"JSON Schema type mismatch at {path}: expected {allowed}, got {type(val).__name__}={val!r}"
+            )
+    for req in schema.get("required", []):
+        if not isinstance(val, dict) or req not in val:
+            raise AssertionError(f"Missing required property {req!r} at {path}")
+    if isinstance(val, dict) and isinstance(schema.get("properties"), dict):
+        for k, sub in schema["properties"].items():
+            if k in val:
+                _validate_json_schema(val[k], sub, f"{path}.{k}")
+
+
+class TestPartIXPropertyAndFalsificationGuards:
+    def test_pose_construction_is_atom_order_canonical(self) -> None:
+        """Loading the same atoms in reversed within-residue order yields a bit-identical Pose across all fixtures."""
+        fixtures = sorted(FIXTURES.glob("*.pdb")) + sorted(FIXTURES.glob("*.cif"))
+        assert len(fixtures) >= 8
+        for path in fixtures:
+            p = dm.Pose.from_file(path, device="cpu")
+            arr = p.to_atom_array()
+            perm = _reverse_within_each_residue(arr)
+            assert not np.array_equal(perm, np.arange(len(arr))), (
+                f"{path.name}: permutation was trivial"
+            )
+            q = dm.Pose.from_atom_array(
+                arr[perm],
+                device="cpu",
+                strip_hydrogens="never",
+                no_opt_h=True,
+                name=f"{p.name}_perm",
+            )
+            assert np.array_equal(arr.atom_name, q.to_atom_array().atom_name), path.name
+            assert float(np.abs(p.coords_numpy() - q.coords_numpy()).max()) == 0.0, path.name
+            assert (
+                float(
+                    np.abs(
+                        p.pose_stack.coords[0].detach().cpu().numpy()
+                        - q.pose_stack.coords[0].detach().cpu().numpy()
+                    ).max()
+                )
+                == 0.0
+            ), path.name
+            assert dm.hash_pose(p) == dm.hash_pose(q), path.name
+
+    def test_ms14_vacuity_guard_canary_falsification_and_all_14_of_14_metrics(self) -> None:
+        """Every InvarianceKind catches a non-invariant canary, identity perturbations fail loud, and 14/14 metrics pass 37/37 checks."""
+        brs = dm.Pose.from_file(BRS, device="cpu")
+
+        # 1. Vacuity guard: identity perturbation (spectator_shift_A=0.0) MUST become an unexpected_skip, never a pass
+        vac = dm.run_metamorphic_suite(
+            brs, interface="A_D", metrics=["sc_value"], spectator_shift_A=0.0
+        )
+        assert vac.all_passed is False
+        assert vac.n_unexpected_skips == 1
+        assert "perturbation is the identity" in vac.unexpected_skips[0]
+
+        # 2. Canary falsification: every declared InvarianceKind MUST reject a deliberately non-invariant metric
+        canary_reg = MetricRegistry()
+        canary_reg.register(
+            MetricSpec(
+                name="canary_se3_max_x",
+                tier="binding",
+                role="diagnostic",
+                higher_is_better=True,
+                fn=lambda p, _=None: float(p.coords_numpy()[:, 0].max()),
+                invariant_under=("se3_rigid",),
+                scope="whole_pose",
+            )
+        )
+
+        def _index_weighted_dist(p: dm.Pose, _iface: str | None = None) -> float:
+            c = p.coords_numpy()
+            d = np.linalg.norm(c - c.mean(axis=0), axis=1)
+            w = np.arange(1, len(d) + 1, dtype=np.float64)
+            return float((w * d).sum() / w.sum())
+
+        canary_reg.register(
+            MetricSpec(
+                name="canary_chain_perm_weighted",
+                tier="binding",
+                role="diagnostic",
+                higher_is_better=True,
+                fn=_index_weighted_dist,
+                invariant_under=("se3_rigid", "chain_permutation"),
+                scope="whole_pose",
+            )
+        )
+
+        def _whole_pose_rg(p: dm.Pose, _iface: str | None = None) -> float:
+            c = p.coords_numpy()
+            return float(np.sqrt(np.mean(np.sum((c - c.mean(axis=0)) ** 2, axis=1))))
+
+        canary_reg.register(
+            MetricSpec(
+                name="canary_spectator_rg",
+                tier="binding",
+                role="diagnostic",
+                higher_is_better=True,
+                fn=_whole_pose_rg,
+                invariant_under=("se3_rigid", "spectator_chain_shift"),
+                scope="declared_interface_only",
+            )
+        )
+
+        canary_suite = dm.run_metamorphic_suite(brs, interface="A_D", registry=canary_reg)
+        by_key = {(r.metric_name, r.invariance): r for r in canary_suite.results}
+        expected_canary_fails = {
+            "se3_rigid": "canary_se3_max_x",
+            "chain_permutation": "canary_chain_perm_weighted",
+            "spectator_chain_shift": "canary_spectator_rg",
+        }
+        assert set(expected_canary_fails.keys()) == set(get_args(InvarianceKind))
+        for kind, cname in expected_canary_fails.items():
+            res = by_key[(cname, kind)]
+            assert res.passed is False and res.abs_diff > 1.0, (
+                f"InvarianceKind {kind!r} failed to falsify canary {cname!r} (diff={res.abs_diff})"
+            )
+
+        # 3. Full 14/14 shipped metric coverage with deterministic synthetic PAE/pLDDT + off-target decoy
+        brs_full = _with_synthetic_confidence_and_offtarget(brs, seed=42)
+        suite = dm.run_metamorphic_suite(brs_full, interface="A_D")
+        assert suite.all_passed is True
+        assert suite.n_failed == 0
+        assert suite.skipped == ()
+        assert suite.unexpected_skips == ()
+        # 5 whole-pose * 2 + 9 interface-scoped * 3 = 37 live non-vacuous checks across all 14 metrics
+        assert suite.n_checks == 37
+        covered_metrics = {r.metric_name for r in suite.results}
+        assert covered_metrics == {s.name for s in METRIC_REGISTRY.list()}
+        by_kind = Counter(r.invariance for r in suite.results)
+        for kind in get_args(InvarianceKind):
+            assert by_kind[kind] >= 9, (kind, by_kind[kind])
+
+    def test_provenance_device_is_observed_never_guessed_across_artifacts(self) -> None:
+        """capture_provenance() returns 'unknown' when unspecified and real observed device on oracles/analytics."""
+        assert dm.capture_provenance().device == "unknown"
+        brs_cpu = dm.Pose.from_file(BRS, device="cpu")
+
+        # CPU-canonicalized oracles MUST record device="cpu" even on CUDA workstations
+        for oid, cfg in (
+            ("bindcraft_filters", {"interface": "A_D"}),
+            ("backbone_kinematics", None),
+        ):
+            bundle = run_domain_oracle(oid, pose=brs_cpu, config=cfg)
+            assert bundle.provenance.device == "cpu", (oid, bundle.provenance.device)
+
+        # Pure-CPU analytics explicitly record device="cpu"
+        elec = dm.analyze_electrostatics(brs_cpu, interface="A_D")
+        assert elec.provenance is not None and elec.provenance.device == "cpu"
+        agg = dm.compute_aggregation_propensity(brs_cpu)
+        assert agg.provenance is not None and agg.provenance.device == "cpu"
+        claim_rep = dm.audit_manuscript_claims(
+            explicit_claims={"sc_value": 0.768}, artifacts={"sc_value": 0.768}
+        )
+        assert claim_rep.provenance is not None and claim_rep.provenance.device == "cpu"
+
+    def test_mcp_per_tool_output_schemas_discriminate_and_validate_live_structured_content(
+        self,
+    ) -> None:
+        """Per-tool outputSchemas discriminate (>=85 distinct), fit <=180 KB, and strictly validate live structuredContent."""
+        ws = dm.AgentWorkspace(default_device="cpu")
+        tb = dm.AgentToolbox(ws)
+        srv = DemoticMCPServer(tb, default_page_size=None)
+        tl = srv.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
+        assert tl is not None
+        tl_bytes = len(json.dumps(tl, default=str).encode("utf-8"))
+        assert tl_bytes <= 180_000, f"Unpaginated tools/list grew to {tl_bytes:,} B"
+        assert tl_bytes // 4 <= 45_000
+        tools = tl["result"]["tools"]
+        assert len(tools) == len(tb.tool_names)
+        by_name = {t["name"]: t for t in tools}
+
+        distinct_data = {
+            json.dumps(t["outputSchema"]["properties"]["data"], sort_keys=True) for t in tools
+        }
+        assert len(distinct_data) >= 85, (
+            f"Expected >=85 distinct per-tool data schemas, got {len(distinct_data)}"
+        )
+
+        # Live validation across 15 diverse tools (summary, elided full, multi-branch reports, isError)
+        live_calls: list[tuple[str, dict[str, object]]] = [
+            ("load_pose", {"path": str(BRS), "pose_id": "brs"}),
+            ("load_pose", {"path": str(UBQ), "pose_id": "ubq"}),
+            ("list_poses", {}),
+            ("inspect_pose", {"pose_id": "brs"}),
+            ("score_pose", {"pose_id": "brs"}),
+            ("analyze_interface", {"pose_id": "brs", "interface": "A_D"}),
+            ("diagnose_pose", {"pose_id": "brs", "interface": "A_D"}),
+            ("diagnose_pose", {"pose_id": "brs", "interface": "A_D", "detail": "full"}),
+            ("developability", {"pose_id": "ubq"}),
+            ("analyze_stability", {"pose_id": "ubq"}),
+            ("analyze_stability", {"pose_id": "brs", "interface": "A_D"}),
+            ("score_mlip", {"pose_id": "ubq"}),
+            ("analyze_electrostatics", {"pose_id": "brs", "interface": "A_D"}),
+            ("evaluate_bindcraft_filters", {"pose_id": "brs", "interface": "A_D"}),
+            ("guided_triage", {"pose_id": "brs", "interface": "A_D"}),
+            ("discover_predictors", {}),
+            ("openbox_autopilot_brief", {"pose_id": "brs", "interface": "A_D"}),
+            ("get_capability_manifest", {}),
+            ("run_domain_oracle", {"oracle_id": "backbone_kinematics", "pose_id": "ubq"}),
+            ("score_pose", {"pose_id": "missing_pose_is_error"}),
+        ]
+        for idx, (tname, args) in enumerate(live_calls, start=10):
+            reply = srv.handle_message(
+                {
+                    "jsonrpc": "2.0",
+                    "id": idx,
+                    "method": "tools/call",
+                    "params": {"name": tname, "arguments": args},
+                }
+            )
+            assert reply is not None
+            sc = reply["result"]["structuredContent"]
+            _validate_json_schema(sc, by_name[tname]["outputSchema"], f"{tname}")
+
+        # Negative falsification: our validator MUST catch a wrong field type inside data!
+        bad_payload = {
+            "ok": True,
+            "tool": "analyze_interface",
+            "summary": "bad",
+            "data": {"sc_value": "not-a-number"},
+        }
+        with pytest.raises(AssertionError, match="type mismatch"):
+            _validate_json_schema(
+                bad_payload, by_name["analyze_interface"]["outputSchema"], "analyze_interface"
+            )
+
+    @pytest.mark.parametrize("cap", [MAX_MCP_RESPONSE_BYTES, 32768, 8192])
+    def test_mcp_wire_budget_and_ranged_artifact_reads_property(self, cap: int) -> None:
+        """Full JSON-RPC wire response never exceeds max_response_bytes, and ranged resources/read reassembles losslessly."""
+        ws = dm.AgentWorkspace(default_device="cpu")
+        tb = dm.AgentToolbox(ws)
+        tb.call("load_pose", {"path": str(MEL), "pose_id": "1MEL"})
+        srv = DemoticMCPServer(tb, max_response_bytes=cap)
+
+        big = srv.handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "diagnose_pose",
+                    "arguments": {"pose_id": "1MEL", "detail": "full"},
+                },
+            }
+        )
+        assert big is not None
+        wire = len(json.dumps(big, default=str).encode("utf-8"))
+        assert wire <= cap, f"Wire size {wire:,} B exceeded configured max_response_bytes={cap:,} B"
+        links = [b for b in big["result"]["content"] if b.get("type") == "resource_link"]
+        assert len(links) >= 1
+        assert isinstance(links[0]["size"], int) and links[0]["size"] > 0
+        assert f"{links[0]['size']:,} B" in links[0]["description"]
+
+        # Ranged chunk reassembly respects cap on every read and reconstructs valid JSON bit-for-bit
+        chunks: list[str] = []
+        off = 0
+        while True:
+            rr = srv.handle_message(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "resources/read",
+                    "params": {"uri": links[0]["uri"], "offset": off},
+                }
+            )
+            assert rr is not None
+            rres = rr["result"]
+            assert rres["returnedBytes"] <= cap
+            assert rres["offset"] == off
+            chunks.append(rres["contents"][0]["text"])
+            if rres["nextOffset"] is None:
+                break
+            off = int(rres["nextOffset"])
+        doc = json.loads("".join(chunks))
+        assert doc["kind"] == "mcp_elided_field" and doc["payload"]["tool"] == "diagnose_pose"
+
+        # Invalid offset/limit must return JSON-RPC -32602
+        for bad_params in (
+            {"uri": links[0]["uri"], "offset": -1},
+            {"uri": links[0]["uri"], "limit": 0},
+            {"uri": links[0]["uri"], "offset": 10_000_000},
+        ):
+            err = srv.handle_message(
+                {"jsonrpc": "2.0", "id": 3, "method": "resources/read", "params": bad_params}
+            )
+            assert err is not None and err["error"]["code"] == -32602
+
+        assert "2024-11-05" in SUPPORTED_MCP_PROTOCOL_VERSIONS
+
+    def test_veto_boundary_inclusivity_property(self) -> None:
+        """Exact veto threshold boundary inclusivity is declared on MetricSpec/VetoGate and enforced consistently."""
+        dg_spec = METRIC_REGISTRY.get("dG_separated")
+        dbuns_spec = METRIC_REGISTRY.get("delta_unsat_hbonds")
+        sc_spec = METRIC_REGISTRY.get("sc_value")
+        assert dbuns_spec.veto_inclusive is True and dbuns_spec.default_veto_threshold == 3.0
+        assert sc_spec.veto_inclusive is True and sc_spec.default_veto_threshold == 0.55
+
+        # Role-conflict guard: placing a metric in BOTH rank_weights and vetoes raises EpistemicTypeError
+        with pytest.raises(dm.EpistemicTypeError):
+            dm.compile_design_objective(
+                rank_weights={"sc_value": 1.0},
+                vetoes={"sc_value": 0.55},
+            )
+
+        # Inclusive (default): exact boundary passes, strict outside fails
+        obj_inc = dm.compile_design_objective(
+            rank_weights={"dG_separated": 1.0},
+            vetoes={"delta_unsat_hbonds": 3.0, "sc_value": 0.55},
+        )
+        assert (
+            obj_inc.evaluate(
+                {"dG_separated": -25.0, "sc_value": 0.55, "delta_unsat_hbonds": 3.0}
+            ).feasible
+            is True
+        )
+        assert (
+            obj_inc.evaluate(
+                {"dG_separated": -25.0, "sc_value": 0.55, "delta_unsat_hbonds": 3.01}
+            ).feasible
+            is False
+        )
+        assert (
+            obj_inc.evaluate(
+                {"dG_separated": -25.0, "sc_value": 0.549, "delta_unsat_hbonds": 3.0}
+            ).feasible
+            is False
+        )
+
+        # Exclusive (veto_inclusive=False): exact boundary fails, strict interior passes
+        reg_exc = MetricRegistry()
+        reg_exc.register(dg_spec)
+        reg_exc.register(replace(sc_spec, veto_inclusive=False))
+        reg_exc.register(replace(dbuns_spec, veto_inclusive=False))
+        obj_exc = dm.compile_design_objective(
+            rank_weights={"dG_separated": 1.0},
+            vetoes={"delta_unsat_hbonds": 3.0, "sc_value": 0.55},
+            registry=reg_exc,
+        )
+        assert (
+            obj_exc.evaluate(
+                {"dG_separated": -25.0, "sc_value": 0.55, "delta_unsat_hbonds": 2.9}
+            ).feasible
+            is False
+        )
+        assert (
+            obj_exc.evaluate(
+                {"dG_separated": -25.0, "sc_value": 0.56, "delta_unsat_hbonds": 3.0}
+            ).feasible
+            is False
+        )
+        assert (
+            obj_exc.evaluate(
+                {"dG_separated": -25.0, "sc_value": 0.56, "delta_unsat_hbonds": 2.9}
+            ).feasible
+            is True
+        )
+
+        # certify_metric() honors veto_inclusive on VetoCertificationReport exact-boundary controls
+        vrep_inc = dm.certify_metric(
+            replace(dbuns_spec, fn=lambda x, **_: float(x)),
+            controls=[3.0, 3.0, 3.0, 3.0, 3.0],
+            decoys=[4.0, 5.0, 6.0, 5.0, 4.0],
+        )
+        assert isinstance(vrep_inc, dm.VetoCertificationReport)
+        assert vrep_inc.control_pass_rate == pytest.approx(1.0)
+        assert vrep_inc.verdict == "certified_veto"
+        vrep_exc = dm.certify_metric(
+            replace(dbuns_spec, veto_inclusive=False, fn=lambda x, **_: float(x)),
+            controls=[3.0, 3.0, 3.0, 3.0, 3.0],
+            decoys=[4.0, 5.0, 6.0, 5.0, 4.0],
+        )
+        assert isinstance(vrep_exc, dm.VetoCertificationReport)
+        assert vrep_exc.control_pass_rate == pytest.approx(0.0)
+        assert vrep_exc.verdict != "certified_veto"
+
+        # Live 1BRS A_D sits exactly at delta_unsat_hbonds == 3.0 -> passes inclusive gate
+        brs = dm.Pose.from_file(BRS, device="cpu")
+        assert dbuns_spec.fn(brs, interface="A_D") == pytest.approx(3.0)
+        bc = dm.evaluate_bindcraft_filters(pose=brs, interface="A_D")
+        dbuns_gate = [g for g in bc.gates if g.metric == "delta_unsat_hbonds"]
+        assert len(dbuns_gate) == 1
+        assert dbuns_gate[0].observed == pytest.approx(3.0)
+        assert dbuns_gate[0].status == "passed"
+
+    def test_pose_stack_upstream_drift_guard_and_concurrent_build_property(self) -> None:
+        """_move_pose_stack_to_device fails loud on unknown PoseStack attrs, and _BUILD_LOCK serializes concurrent loads."""
+        p = dm.Pose.from_file(UBQ, device="cpu")
+        fake_ps: Any = types.SimpleNamespace(**vars(p.pose_stack), future_tmol_field=99)
+        with pytest.raises(RuntimeError, match="future_tmol_field"):
+            _move_pose_stack_to_device(fake_ps, torch.device("cpu"))
+
+        prev_threads = torch.get_num_threads()
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            poses = list(ex.map(lambda _: dm.Pose.from_file(UBQ, device="cpu"), range(4)))
+        assert torch.get_num_threads() == prev_threads
+        assert len({dm.hash_pose(q) for q in poses}) == 1
+        for q in poses[1:]:
+            assert float(np.abs(poses[0].coords_numpy() - q.coords_numpy()).max()) == 0.0
+
+    def test_historical_audit_bug_classes_property_matrix(self) -> None:
+        """Property matrix covering Parts IV–VIII historical bug classes (crypto, Merkle, SO(3), equivalence)."""
+        # 1. Part IV/VI: 5-state crypto fails closed on unrecognized integrity modes
+        assert compute_verification_status(True, "future_v9_mode") == "unknown_integrity_mode"
+        ok, status, _ = verify_sealed_bytes(
+            b"payload", expected_sha256="0" * 64, declared_integrity_mode="future_v9_mode"
+        )
+        assert ok is False and status == "unknown_integrity_mode"
+
+        # 2. Part VI/VII: RFC 6962 Merkle consistency proofs hold for EVERY pair 1 <= m <= n <= 8
+        priv, _pub = generate_ed25519_keypair()
+        ledger = MerkleExposureLedger(ledger_id="prop_matrix")
+        sths = []
+        for i in range(1, 9):
+            ledger.record_exposure(panel_name="p", query_id=f"q{i}", observed_delta=0.05 * i)
+            sths.append(ledger.signed_tree_head(ed25519_private_key=priv))
+        for m in range(1, 9):
+            for n in range(m, 9):
+                cp = ledger.consistency_proof(m, n)
+                assert verify_merkle_consistency_proof(cp) is True, (m, n)
+        bad_cp = replace(ledger.consistency_proof(2, 6), old_root_sha256="f" * 64)
+        assert verify_merkle_consistency_proof(bad_cp) is False
+
+        # 3. Part VII: Random SO(3) invariance property on 2PTC (Sc, void packing, dBUNS)
+        ptc = dm.Pose.from_file(PTC, device="cpu")
+        base_sc = dm.compute_shape_complementarity(ptc, ("E",), ("I",)).sc
+        base_vp = dm.compute_void_packing_score(ptc).packstat
+        rng = np.random.default_rng(2026)
+        coords0 = ptc.coords_numpy()
+        for _ in range(3):
+            q_mat, r_mat = np.linalg.qr(rng.normal(size=(3, 3)))
+            q_mat = q_mat @ np.diag(np.sign(np.diag(r_mat)))
+            if np.linalg.det(q_mat) < 0:
+                q_mat[:, 0] *= -1.0
+            shift = rng.uniform(-50.0, 50.0, size=(1, 3))
+            rot_pose = ptc.with_coords(coords0 @ q_mat.T + shift)
+            assert (
+                abs(dm.compute_shape_complementarity(rot_pose, ("E",), ("I",)).sc - base_sc) < 1e-4
+            )
+            assert abs(dm.compute_void_packing_score(rot_pose).packstat - base_vp) < 1e-4
+
+        # 4. Part VIII: poses_equivalent reflexivity, symmetry, and tolerance monotonicity
+        ubq = dm.Pose.from_file(UBQ, device="cpu")
+        assert dm.poses_equivalent(ubq, ubq, atol=0.0) is True
+        c0 = ubq.coords_numpy()
+        for amp in (2e-4, 8e-4, 2e-3, 1e-2):
+            delta = rng.uniform(-amp, amp, size=c0.shape)
+            max_e = float(np.max(np.abs(delta)))
+            pert = ubq.with_coords(c0 + delta)
+            assert dm.poses_equivalent(ubq, pert, atol=max_e + 1e-4) is True
+            assert dm.poses_equivalent(pert, ubq, atol=max_e + 1e-4) is True
+            assert dm.poses_equivalent(ubq, pert, atol=max(0.0, max_e - 1e-4)) is False
