@@ -736,6 +736,10 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "compute_void_packing_score": ("demotic.analysis", "compute_void_packing_score"),
     "cosign_tree_head": ("demotic.validation", "cosign_tree_head"),
     "cross_family_verify": ("demotic.predict", "cross_family_verify"),
+    "cuda_interface_noise_floor_reu": (
+        "demotic.scoring.determinism",
+        "cuda_interface_noise_floor_reu",
+    ),
     "cuda_score_noise_floor_reu": ("demotic.scoring.determinism", "cuda_score_noise_floor_reu"),
     "decode_cell_sentence": ("demotic.design", "decode_cell_sentence"),
     "diagnose_failure_bucket": ("demotic.diagnostics", "diagnose_failure_bucket"),
@@ -1600,6 +1604,7 @@ __all__ = [
     "compute_void_packing_score",
     "cosign_tree_head",
     "cross_family_verify",
+    "cuda_interface_noise_floor_reu",
     "cuda_score_noise_floor_reu",
     "decode_cell_sentence",
     "diagnose_failure_bucket",

@@ -9,6 +9,7 @@ if TYPE_CHECKING:
     from .determinism import (
         CUDA_SCATTER_NONDETERMINISTIC_TERMS,
         CUDA_SCORE_NOISE_FLOOR_REU_PER_1K_ATOMS,
+        cuda_interface_noise_floor_reu,
         cuda_score_noise_floor_reu,
     )
     from .mlip import (
@@ -56,6 +57,10 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "CUDA_SCORE_NOISE_FLOOR_REU_PER_1K_ATOMS": (
         "demotic.scoring.determinism",
         "CUDA_SCORE_NOISE_FLOOR_REU_PER_1K_ATOMS",
+    ),
+    "cuda_interface_noise_floor_reu": (
+        "demotic.scoring.determinism",
+        "cuda_interface_noise_floor_reu",
     ),
     "cuda_score_noise_floor_reu": ("demotic.scoring.determinism", "cuda_score_noise_floor_reu"),
     "EV_TO_KCAL_MOL": ("demotic.scoring.mlip", "EV_TO_KCAL_MOL"),
@@ -133,6 +138,7 @@ __all__ = [
     "ScoreFunction",
     "TorchCallableMLIPBackend",
     "audit_conservative_forces",
+    "cuda_interface_noise_floor_reu",
     "cuda_score_noise_floor_reu",
     "discover_mlip_backends",
     "evaluate_multifidelity_mlip",

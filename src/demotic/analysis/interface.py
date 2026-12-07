@@ -40,6 +40,7 @@ from demotic.core.evidence import (
 from demotic.core.pose import Pose
 from demotic.core.provenance import ProvenanceStamp, capture_provenance
 from demotic.movers.packing import PackRotamersMover, TaskSpec
+from demotic.scoring.determinism import cuda_interface_noise_floor_reu
 from demotic.scoring.openmm_scoring import OpenMMScoreFunction
 from demotic.scoring.score_function import ScoreFunction
 from demotic.selectors.selectors import (
@@ -189,6 +190,26 @@ class InterfaceAnalyzer:
         self.compute_openmm_mmgbsa = compute_openmm_mmgbsa
         self.openmm_platform = openmm_platform
         self.seed = int(seed)
+
+    def noise_floor_reu(self, pose: Pose) -> float:
+        """Published conservative CUDA drift bound (in REU) for rigid ``dG_separated``.
+
+        Matches ``analyze()``'s partner extraction (scoring ``E(AB)`` on ``partner_a + partner_b``
+        alone, excluding spectator chains) via triangle-inequality propagation over
+        ``(n_a + n_b, n_a, n_b)``. Returns exact ``0.0`` on CPU. Note: bounds rigid
+        ``dG_separated`` (``pack_separated=False``, ``pack_input=False``); stochastic rotamer
+        packing adds sampling variance quantified by ``interface_score_ensemble()``.
+        """
+        pa, pb = _parse_interface_spec(pose, self.interface)
+        chain_ids = pose._atom_array_readonly().chain_id
+        n_a = int(np.count_nonzero(np.isin(chain_ids, list(pa))))
+        n_b = int(np.count_nonzero(np.isin(chain_ids, list(pb))))
+        return cuda_interface_noise_floor_reu(
+            n_a + n_b,
+            n_a,
+            n_b,
+            device=str(pose.device),
+        )
 
     def analyze(self, pose: Pose) -> InterfaceReport:
         """Run full biophysical analysis on the specified interface of ``pose``."""
