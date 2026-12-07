@@ -491,6 +491,7 @@ def _assemble_shift_report(
     min_token_abs_lfc: float = 0.15,
     is_continuous_lfc: bool = True,
     method_provenance: MethodProvenance | None = None,
+    device: str = "cpu",
 ) -> DifferentialExpressionShift:
     """Build a canonical two-stage ``DifferentialExpressionShift`` from residual LFC values."""
     all_genes = sorted(
@@ -588,7 +589,7 @@ def _assemble_shift_report(
                 {"cell": cell.to_dict(), "pert": perturbation.to_dict(), "backend": backend_name}
             ),
             parameters={"perturbation": perturbation.name, "backend": backend_name},
-            device="cpu",
+            device=device,
         ),
     )
 
@@ -1348,6 +1349,11 @@ class HuggingFaceCellGemmaBackend:
             if baseline_mean_shift is None
             else {k.upper(): float(v) for k, v in baseline_mean_shift.items()}
         )
+        obs_device = (
+            str(self._model.device)
+            if hasattr(self._model, "device") and self._model.device is not None
+            else "unknown"
+        )
         return _assemble_shift_report(
             cell=cell,
             perturbation=perturbation,
@@ -1356,6 +1362,7 @@ class HuggingFaceCellGemmaBackend:
             baseline_mean_shift=base_shift,
             is_continuous_lfc=is_cont,
             method_provenance=mprov,
+            device=obs_device,
         )
 
 
@@ -1935,7 +1942,20 @@ def codesign_virtual_cell_to_structure(
                 }
             ),
             parameters={"backend": vc.name, "vessel_um": median_vessel_distance_um},
-            device="cpu",
+            pose=pose,
+            device=(
+                None
+                if pose is not None
+                else (
+                    priming_shift.provenance.device
+                    if (priming_shift is not None and priming_shift.provenance is not None)
+                    else (
+                        blockade_shift.provenance.device
+                        if (blockade_shift is not None and blockade_shift.provenance is not None)
+                        else ("cpu" if isinstance(vc, MechanisticPathwayVirtualCell) else "unknown")
+                    )
+                )
+            ),
         ),
     )
 

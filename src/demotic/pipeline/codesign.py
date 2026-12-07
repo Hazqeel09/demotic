@@ -558,7 +558,8 @@ class CoDesignCampaign:
                 "selection_mode": sel_mode,
                 "antibody_mode": self.antibody_mode,
             },
-            device="cpu",
+            poses=list(final_poses.values()) if final_poses else None,
+            device=None if final_poses else "unknown",
         )
         return CoDesignRoundReport(
             round_id=round_id,

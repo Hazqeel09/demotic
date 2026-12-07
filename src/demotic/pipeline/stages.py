@@ -90,7 +90,7 @@ class StagePipeline:
         prov = capture_provenance(
             parameters={"tag": self.tag, **(dict(metadata) if metadata else {})},
             strict_clean_git=self.strict_clean_git,
-            device="cpu",
+            device="unknown",
         )
         manifest: dict[str, Any] = {
             "tag": self.tag,
@@ -213,7 +213,7 @@ class StagePipeline:
             input_sha256=hash_payload(self._manifest["stages"]),
             parameters={"tag": self.tag, "n_stages": len(self._manifest["stages"]), "note": note},
             strict_clean_git=self.strict_clean_git,
-            device="cpu",
+            device="unknown",
         )
         self._manifest["committed"] = True
         self._manifest["committed_utc"] = datetime.now(UTC).isoformat()

@@ -512,13 +512,39 @@ def test_no_public_parameter_is_silently_ignored() -> None:
 
 
 def test_capture_provenance_never_guesses_the_device() -> None:
-    """AST + live guard: capture_provenance() must record an observed device (never guess cuda.is_available())."""
+    """AST + live guard: capture_provenance() must observe device and only allow literal 'cpu' in pure-CPU modules."""
     assert dm.capture_provenance().device == "unknown"
     repo = Path(__file__).resolve().parents[1]
     src_root = repo / "src" / "demotic"
+    # Modules strictly verified to execute pure-CPU NumPy/SciPy/Python logic (never arbitrary GPU callables).
+    pure_cpu_literal_allowlist: frozenset[str] = frozenset(
+        {
+            "analysis/electrostatics.py",
+            "analysis/epitope.py",
+            "analysis/solvation.py",
+            "analysis/specificity.py",
+            "core/evidence.py",
+            "design/antibody.py",
+            "design/cellgemma.py",  # evaluate_perturbation_benchmark_matrix only; HF/codesign observe device
+            "design/developability.py",
+            "design/safety.py",
+            "design/spatial_tme.py",
+            "design/translational.py",
+            "interop/bundle.py",
+            "interop/donors.py",
+            "interop/recipes.py",
+            "landscape/boltzmann.py",
+            "predict/workflows.py",
+        }
+    )
+    pure_cpu_dir_allowlist: frozenset[str] = frozenset(
+        {"dbtl", "diagnostics", "planning", "validation"}
+    )
     offenders: list[str] = []
+    unverified_cpu_literals: list[str] = []
     for py_path in sorted(src_root.rglob("*.py")):
         rel = py_path.relative_to(src_root).as_posix()
+        top_pkg = rel.split("/", 1)[0]
         tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
@@ -531,9 +557,21 @@ def test_capture_provenance_never_guesses_the_device() -> None:
             )
             if name != "capture_provenance":
                 continue
-            kws = {kw.arg for kw in node.keywords if kw.arg}
-            if not (kws & {"device", "pose", "poses"}):
+            kw_map = {kw.arg: kw.value for kw in node.keywords if kw.arg}
+            if not (set(kw_map) & {"device", "pose", "poses"}):
                 offenders.append(f"{rel}:{node.lineno}")
+            dev_node = kw_map.get("device")
+            if (
+                isinstance(dev_node, ast.Constant)
+                and dev_node.value == "cpu"
+                and rel not in pure_cpu_literal_allowlist
+                and top_pkg not in pure_cpu_dir_allowlist
+            ):
+                unverified_cpu_literals.append(f"{rel}:{node.lineno}")
     assert not offenders, (
         f"capture_provenance() site(s) omitting device=/pose=/poses= (would record unknown/guessed device): {offenders}"
+    )
+    assert not unverified_cpu_literals, (
+        "Literal device='cpu' in non-pure-CPU module (observe pose/backend device or pass device='unknown'): "
+        f"{unverified_cpu_literals}"
     )
