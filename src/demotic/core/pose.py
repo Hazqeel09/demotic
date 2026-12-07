@@ -19,7 +19,7 @@ import re
 import sys
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
@@ -222,6 +222,7 @@ class Pose:
         build_context: Any | None = None,
         name: str = "pose",
         scores: dict[str, float] | None = None,
+        metadata: Mapping[str, object] | None = None,
     ) -> None:
         if pose_stack.n_poses != 1:
             raise ValueError(
@@ -235,6 +236,7 @@ class Pose:
         self._build_context = build_context
         self.name: str = name
         self.scores: dict[str, float] = dict(scores) if scores else {}
+        self.metadata: dict[str, object] = dict(metadata) if metadata else {}
         self._cached_atom_array: struc.AtomArray | None = None
         self._cached_residues: list[ResidueInfo] | None = None
         self._cached_atom_to_stack: torch.Tensor | None = None
@@ -1084,6 +1086,7 @@ class Pose:
             build_context=self._build_context,
             name=self.name,
             scores=dict(self.scores),
+            metadata=dict(self.metadata),
         )
 
     def to(self, device: DeviceLike) -> Pose:
@@ -1098,6 +1101,7 @@ class Pose:
             build_context=self._build_context,
             name=self.name,
             scores=dict(self.scores),
+            metadata=dict(self.metadata),
         )
 
     def extract_chains(

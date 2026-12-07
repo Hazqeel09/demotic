@@ -57,6 +57,12 @@ class MetricNotApplicableError(DemoticError):
     """Raised when a registered metric's optional prerequisite (e.g. PAE arrays or off-targets) is absent on a Pose."""
 
 
+_UNIVERSAL_INVARIANCES: tuple[InvarianceKind, ...] = ("se3_rigid", "atom_order_permutation")
+_SCOPED_ONLY_INVARIANCES: dict[InvarianceKind, frozenset[MetricScope]] = {
+    "spectator_chain_shift": frozenset({"declared_interface_only"}),
+}
+
+
 @dataclass(frozen=True)
 class MetricSpec(DemoticReport):
     """Declarative metadata for a biophysical or ML metric (with MS-12 range/unit & MS-14 invariance/scope)."""
@@ -72,9 +78,48 @@ class MetricSpec(DemoticReport):
     citation: str = ""
     description: str = ""
     fn: Callable[..., float] | None = None
-    invariant_under: tuple[InvarianceKind, ...] = ()
+    invariant_under: tuple[InvarianceKind, ...] = _UNIVERSAL_INVARIANCES
     scope: MetricScope = "whole_pose"
     typical_range: tuple[float, float] | None = None
+
+    def __post_init__(self) -> None:
+        missing = [k for k in _UNIVERSAL_INVARIANCES if k not in self.invariant_under]
+        if missing:
+            raise ValueError(
+                f"MetricSpec {self.name!r} must declare universal invariances {missing} — every "
+                "physical scalar is invariant under rigid motion and within-residue atom reordering. "
+                "Omitting them would silently disable metamorphic coverage."
+            )
+        for kind, allowed_scopes in _SCOPED_ONLY_INVARIANCES.items():
+            if kind in self.invariant_under and self.scope not in allowed_scopes:
+                raise ValueError(
+                    f"MetricSpec {self.name!r} has scope={self.scope!r} and cannot declare "
+                    f"invariance {kind!r} (allowed scopes: {sorted(allowed_scopes)})."
+                )
+        if self.unit == "fraction_0_1" and self.typical_range != (0.0, 1.0):
+            raise ValueError(
+                f"MetricSpec {self.name!r} has unit='fraction_0_1' and must declare "
+                f"typical_range=(0.0, 1.0), got {self.typical_range!r}."
+            )
+        if self.unit == "percent" and self.typical_range != (0.0, 100.0):
+            raise ValueError(
+                f"MetricSpec {self.name!r} has unit='percent' and must declare "
+                f"typical_range=(0.0, 100.0), got {self.typical_range!r}."
+            )
+        if self.typical_range is not None:
+            lo, hi = self.typical_range
+            if not (math.isfinite(lo) and math.isfinite(hi) and lo < hi):
+                raise ValueError(
+                    f"MetricSpec {self.name!r} typical_range must be finite (lo < hi), "
+                    f"got {self.typical_range!r}."
+                )
+            if self.default_veto_threshold is not None:
+                thr = float(self.default_veto_threshold)
+                if not (math.isfinite(thr) and lo <= thr <= hi):
+                    raise ValueError(
+                        f"MetricSpec {self.name!r} default_veto_threshold={thr} lies outside "
+                        f"typical_range={self.typical_range!r}."
+                    )
 
 
 @dataclass(frozen=True)
@@ -169,7 +214,9 @@ def _extract_confidence_metric(pose: Pose, interface: str | None, field_name: st
         )
     from demotic.analysis.confidence import compute_interface_confidence
 
-    rep = compute_interface_confidence(pose, pae=pae, plddt=plddt, interface=iface)
+    pae_arr = np.asarray(pae, dtype=np.float64)
+    plddt_arr = None if plddt is None else np.asarray(plddt, dtype=np.float64)
+    rep = compute_interface_confidence(pose, pae=pae_arr, plddt=plddt_arr, interface=iface)
     val = getattr(rep, field_name)
     if val is None:
         raise MetricNotApplicableError(
@@ -285,6 +332,10 @@ def _eval_specificity_margin(pose: Pose, interface: str | None = None) -> float:
     iface = _require_interface("specificity_margin", interface)
     meta = getattr(pose, "metadata", {}) or {}
     off_targets = meta.get("off_target_poses")
+    if not isinstance(off_targets, (Mapping, Sequence)) or isinstance(off_targets, (str, bytes)):
+        raise MetricNotApplicableError(
+            "Metric 'specificity_margin' requires `pose.metadata['off_target_poses']`."
+        )
     if not off_targets:
         raise MetricNotApplicableError(
             "Metric 'specificity_margin' requires `pose.metadata['off_target_poses']`."
@@ -300,6 +351,18 @@ def _eval_specificity_margin(pose: Pose, interface: str | None = None) -> float:
     return float(rep.delta_spec)
 
 
+_INTERFACE_INVARIANCES: tuple[InvarianceKind, ...] = (
+    "se3_rigid",
+    "spectator_chain_shift",
+    "chain_permutation",
+    "atom_order_permutation",
+)
+_WHOLE_POSE_INVARIANCES: tuple[InvarianceKind, ...] = (
+    "se3_rigid",
+    "chain_permutation",
+    "atom_order_permutation",
+)
+
 # Pre-register Demotic's core physical & ML metrics with real executable `fn`, `typical_range`, invariances & scope
 for _builtin in (
     MetricSpec(
@@ -312,7 +375,7 @@ for _builtin in (
         "Dunbrack 2025/2026 ipSAE v4",
         "Minimum directional interface pSAE.",
         _eval_ipsae_min,
-        ("se3_rigid",),
+        _INTERFACE_INVARIANCES,
         "declared_interface_only",
         (0.0, 1.0),
     ),
@@ -326,7 +389,7 @@ for _builtin in (
         "Dunbrack 2025/2026 ipSAE v4",
         "Maximum directional interface pSAE.",
         _eval_ipsae_max,
-        ("se3_rigid",),
+        _INTERFACE_INVARIANCES,
         "declared_interface_only",
         (0.0, 1.0),
     ),
@@ -340,7 +403,7 @@ for _builtin in (
         "Zhu et al. 2023 Bioinformatics",
         "Interface pDockQ2 combining pLDDT and contact pTM.",
         _eval_pdockq2,
-        ("se3_rigid",),
+        _INTERFACE_INVARIANCES,
         "declared_interface_only",
         (0.0, 1.0),
     ),
@@ -354,7 +417,7 @@ for _builtin in (
         "Kim et al. 2024",
         "Integrated Local Interaction Score.",
         _eval_ilis,
-        ("se3_rigid",),
+        _INTERFACE_INVARIANCES,
         "declared_interface_only",
         (0.0, 1.0),
     ),
@@ -368,7 +431,7 @@ for _builtin in (
         "Rosetta beta2016",
         "Bound minus separated binding free energy.",
         _eval_dg_separated,
-        ("se3_rigid", "spectator_chain_shift"),
+        _INTERFACE_INVARIANCES,
         "declared_interface_only",
         (-60.0, 0.0),
     ),
@@ -382,7 +445,7 @@ for _builtin in (
         "Rosetta beta2016",
         "Cross-interface pairwise interaction energy.",
         _eval_dg_cross,
-        ("se3_rigid", "spectator_chain_shift"),
+        _INTERFACE_INVARIANCES,
         "declared_interface_only",
         (-60.0, 0.0),
     ),
@@ -396,7 +459,7 @@ for _builtin in (
         "Lawrence & Colman 1993",
         "Exact Connolly interface Shape Complementarity.",
         _eval_sc_value,
-        ("se3_rigid", "spectator_chain_shift"),
+        _INTERFACE_INVARIANCES,
         "declared_interface_only",
         (0.0, 1.0),
     ),
@@ -410,7 +473,7 @@ for _builtin in (
         "Coventry & Baker 2021",
         "Newly buried unsatisfied polar atoms (veto gate, not rank axis).",
         _eval_delta_unsat_hbonds,
-        ("se3_rigid", "spectator_chain_shift"),
+        _INTERFACE_INVARIANCES,
         "declared_interface_only",
         (0.0, 20.0),
     ),
@@ -424,7 +487,7 @@ for _builtin in (
         "Word 1999 / Williams 2018 MolProbity",
         "MolProbity all-atom steric clashscore (hard veto).",
         _eval_clashscore,
-        ("se3_rigid", "chain_permutation"),
+        _WHOLE_POSE_INVARIANCES,
         "whole_pose",
         (0.0, 50.0),
     ),
@@ -438,7 +501,7 @@ for _builtin in (
         "Inspired by Sheffler & Baker 2009 (void-fraction exponential heuristic)",
         "Multi-probe core/interface void-fraction packing score.",
         _eval_packstat,
-        ("se3_rigid",),
+        _WHOLE_POSE_INVARIANCES,
         "whole_pose",
         (0.0, 1.0),
     ),
@@ -452,7 +515,7 @@ for _builtin in (
         "Inspired by Lovell 2003 (rectangular 5-class basins)",
         "Ramachandran favored backbone fraction.",
         _eval_rama_favored_pct,
-        ("se3_rigid",),
+        _WHOLE_POSE_INVARIANCES,
         "whole_pose",
         (0.0, 100.0),
     ),
@@ -466,7 +529,7 @@ for _builtin in (
         "Chennamsetty et al. 2009 PNAS",
         "3D Spatial Aggregation Propensity positive patch sum.",
         _eval_sap_positive_sum_5a,
-        ("se3_rigid",),
+        _WHOLE_POSE_INVARIANCES,
         "whole_pose",
         (0.0, 150.0),
     ),
@@ -480,7 +543,7 @@ for _builtin in (
         "Raybould 2019 TAP",
         "3D-exposed high-risk chemical sequence liabilities.",
         _eval_exposed_high_risk_liabilities,
-        ("se3_rigid",),
+        _WHOLE_POSE_INVARIANCES,
         "whole_pose",
         (0.0, 10.0),
     ),
@@ -494,7 +557,7 @@ for _builtin in (
         "Negative Design",
         "On-target minus worst off-target binding margin.",
         _eval_specificity_margin,
-        ("se3_rigid",),
+        _INTERFACE_INVARIANCES,
         "declared_interface_only",
         (-1.0, 1.0),
     ),
@@ -521,7 +584,7 @@ def metric(
     default_veto_threshold: float | None = None,
     citation: str = "",
     description: str = "",
-    invariant_under: Sequence[InvarianceKind] = (),
+    invariant_under: Sequence[InvarianceKind] = _UNIVERSAL_INVARIANCES,
     scope: MetricScope = "whole_pose",
     typical_range: tuple[float, float] | None = None,
     registry: MetricRegistry | None = None,
@@ -1146,13 +1209,17 @@ def _transform_pose_coords(pose: Pose, new_coords_np: np.ndarray) -> Pose:
 
     arr = pose.to_atom_array()
     arr.coord = np.asarray(new_coords_np, dtype=np.float32)
-    return _Pose.from_atom_array(
+    out = _Pose.from_atom_array(
         arr,
         name=f"{pose.name}_perturbed",
         device=pose.device,
         strip_hydrogens="never",
         no_opt_h=True,
     )
+    meta = getattr(pose, "metadata", None)
+    if isinstance(meta, Mapping) and meta:
+        out.metadata = dict(meta)
+    return out
 
 
 def _invoke_metric_spec_fn(spec: MetricSpec, pose: Pose, interface: str | None) -> float:
@@ -1265,6 +1332,26 @@ def run_metamorphic_suite(
                 strip_hydrogens="never",
                 no_opt_h=True,
             )
+            meta = getattr(pose, "metadata", None)
+            if isinstance(meta, Mapping) and meta:
+                res_perm = np.concatenate(
+                    [
+                        np.array(
+                            [r.index for r in pose.residues if r.chain_id == ch], dtype=np.int64
+                        )
+                        for ch in rev_order
+                    ]
+                )
+                new_meta = dict(meta)
+                if "pae" in new_meta and new_meta["pae"] is not None:
+                    pae_arr = np.asarray(new_meta["pae"])
+                    if pae_arr.ndim == 2 and pae_arr.shape[0] == len(res_perm):
+                        new_meta["pae"] = pae_arr[np.ix_(res_perm, res_perm)]
+                if "plddt" in new_meta and new_meta["plddt"] is not None:
+                    plddt_arr = np.asarray(new_meta["plddt"])
+                    if plddt_arr.ndim == 1 and plddt_arr.shape[0] == len(res_perm):
+                        new_meta["plddt"] = plddt_arr[res_perm]
+                p_out.metadata = new_meta
             perturbed_cache[kind] = (p_out, None)
             return p_out, None
         if kind == "atom_order_permutation":
@@ -1288,6 +1375,9 @@ def run_metamorphic_suite(
                 strip_hydrogens="never",
                 no_opt_h=True,
             )
+            meta = getattr(pose, "metadata", None)
+            if isinstance(meta, Mapping) and meta:
+                p_out.metadata = dict(meta)
             perturbed_cache[kind] = (p_out, None)
             return p_out, None
         return None, f"unsupported invariance kind {kind!r}"
@@ -1298,7 +1388,9 @@ def run_metamorphic_suite(
 
     for spec in specs:
         if not spec.invariant_under:
-            skipped.append(f"{spec.name}: no invariances declared")
+            msg = f"{spec.name}: no invariances declared"
+            skipped.append(msg)
+            unexpected_skips.append(msg)
             continue
         if spec.fn is None:
             msg = f"{spec.name}: no callable attached (spec.fn is None)"

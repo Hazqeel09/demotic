@@ -267,6 +267,7 @@ def compute_void_packing_score(
     *,
     residue_mask: np.ndarray | None = None,
     n_sphere_pts: int = 162,
+    canonical_frame: bool = True,
 ) -> PackStatResult:
     """Compute a multi-probe interstitial void packing score in ``[0, 1]`` (inspired by Sheffler & Baker 2009).
 
@@ -289,9 +290,13 @@ def compute_void_packing_score(
         atom_res_idx[i] = idx
 
     radii = assign_connolly_sc_radii(heavy.res_name, heavy.atom_name, heavy.element)
-    canon_coords = canonicalize_se3_coords(heavy.coord)
+    coords_in = (
+        canonicalize_se3_coords(heavy.coord)
+        if canonical_frame
+        else np.asarray(heavy.coord, dtype=np.float64)
+    )
     fracs = compute_multiprobe_sasa_fractions(
-        canon_coords, radii, _PACKSTAT_PROBES, n_sphere_pts=n_sphere_pts
+        coords_in, radii, _PACKSTAT_PROBES, n_sphere_pts=n_sphere_pts
     )
 
     # Burial weight: strongly focuses on solvent-occluded atoms (water probe 1.4 A & bulk 2.2 A)
@@ -407,6 +412,7 @@ def packstat_batch(
     *,
     residue_masks: Sequence[np.ndarray | None] | None = None,
     n_sphere_pts: int = 162,
+    canonical_frame: bool = True,
 ) -> list[PackStatResult]:
     """High-throughput batched multi-probe Sheffler-Baker PackStat in a single GIL-free OpenMP call."""
     if not poses:
@@ -429,7 +435,11 @@ def packstat_batch(
             atom_res_idx[i] = res_lookup.get(
                 (str(ch).strip() or "A", int(rnum), str(ic).strip()), -1
             )
-        coords_list.append(canonicalize_se3_coords(heavy.coord))
+        coords_list.append(
+            canonicalize_se3_coords(heavy.coord)
+            if canonical_frame
+            else np.asarray(heavy.coord, dtype=np.float64)
+        )
         radii_list.append(assign_connolly_sc_radii(heavy.res_name, heavy.atom_name, heavy.element))
         atom_res_list.append(atom_res_idx)
 

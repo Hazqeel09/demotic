@@ -116,12 +116,15 @@ class TestTaxonomyTargetCalibrationBenchAndConsensus:
         buns_spec = dm.METRIC_REGISTRY.get("delta_unsat_hbonds")
         assert buns_spec.tier == "binding" and buns_spec.role == "veto"
 
+        local_reg = dm.MetricRegistry()
+
         @dm.metric(
             name="test_custom_buns_veto",
             tier="binding",
             role="veto",
             higher_is_better=False,
             default_veto_threshold=2.0,
+            registry=local_reg,
         )
         def my_buns(x: float) -> float:
             return x
