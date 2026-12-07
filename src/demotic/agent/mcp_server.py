@@ -12,12 +12,14 @@ import contextlib
 import hashlib
 import json
 import sys
+from collections.abc import Mapping
 from typing import Any, Literal, TextIO
 
 from demotic.agent.toolbox import AgentToolbox
 from demotic.agent.workspace import AgentWorkspace
-from demotic.core.provenance import _package_version
+from demotic.core.provenance import _package_version, hash_pose
 from demotic.core.utils import sanitize_json_value
+from demotic.scoring.determinism import cuda_score_noise_floor_reu
 
 MCP_PROTOCOL_VERSION = "2025-06-18"
 SUPPORTED_MCP_PROTOCOL_VERSIONS: tuple[str, ...] = ("2025-06-18", "2025-03-26", "2024-11-05")
@@ -240,6 +242,65 @@ def _strip_volatile_timestamps(obj: object) -> object:
     return obj
 
 
+def _payloads_equivalent_within_noise(a: object, b: object, *, abs_tol: float) -> bool:
+    """Return True iff two JSON-sanitized payloads match structurally and numerically within ``abs_tol``.
+
+    Ignores wall-clock ``timestamp_utc`` fields and uses the published CUDA beta2016 noise floor
+    so identical GPU calls deduplicate without rounding-boundary cliffs, while genuinely distinct
+    or stochastic payloads (exceeding ``abs_tol``) still get separate content-addressed artifacts.
+    """
+    if isinstance(a, dict) and isinstance(b, dict):
+        keys_a = {k for k in a if k != "timestamp_utc"}
+        keys_b = {k for k in b if k != "timestamp_utc"}
+        if keys_a != keys_b:
+            return False
+        return all(_payloads_equivalent_within_noise(a[k], b[k], abs_tol=abs_tol) for k in keys_a)
+    if isinstance(a, list) and isinstance(b, list):
+        if len(a) != len(b):
+            return False
+        return all(
+            _payloads_equivalent_within_noise(x, y, abs_tol=abs_tol)
+            for x, y in zip(a, b, strict=True)
+        )
+    if isinstance(a, bool) or isinstance(b, bool):
+        return type(a) is type(b) and a == b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return abs(float(a) - float(b)) <= abs_tol
+    return type(a) is type(b) and a == b
+
+
+def _collect_referenced_pose_context(
+    workspace: AgentWorkspace, arguments: Mapping[str, object]
+) -> tuple[tuple[tuple[str, str], ...], int, bool]:
+    """Collect ``((pose_id, hash_pose), ...)``, max atom count, and non-CPU flag for referenced poses."""
+    seen: dict[str, tuple[str, int, bool]] = {}
+
+    def _visit(val: object) -> None:
+        if isinstance(val, str):
+            if val not in seen and val in workspace._poses:
+                pose = workspace._poses[val]
+                seen[val] = (
+                    hash_pose(pose),
+                    int(pose.n_atoms),
+                    str(pose.device).strip().lower() != "cpu",
+                )
+        elif isinstance(val, list):
+            for item in val:
+                _visit(item)
+        elif isinstance(val, dict):
+            for sub in val.values():
+                _visit(sub)
+
+    for v in arguments.values():
+        _visit(v)
+    if not seen:
+        return (), 0, False
+    hashes = tuple((pid, seen[pid][0]) for pid in sorted(seen))
+    max_atoms = max(info[1] for info in seen.values())
+    any_gpu = any(info[2] for info in seen.values())
+    return hashes, max_atoms, any_gpu
+
+
 def _dumps_strict(payload: dict[str, Any]) -> str:
     return json.dumps(_sanitize_json(payload), separators=(",", ":"), allow_nan=False)
 
@@ -269,6 +330,80 @@ class DemoticMCPServer:
             self.default_page_size = int(default_page_size)
         self._client_requested_version: str | None = None
         self._negotiated_protocol_version: str | None = None
+        self._elision_call_cache: dict[str, str] = {}
+
+    def _store_or_dedup_elided_artifact(
+        self,
+        *,
+        tool_name: str,
+        fpath: str,
+        orig_val: object,
+        arguments: Mapping[str, object],
+    ) -> tuple[str, dict[str, object]]:
+        """Persist an elided MCP field with exact content-addressing plus noise-bounded CUDA dedup."""
+        elided_payload: dict[str, object] = {
+            "tool": tool_name,
+            "path": fpath,
+            "value": orig_val,
+        }
+        sanitized_payload = _sanitize_json(elided_payload)
+        canonical_bytes = json.dumps(
+            _strip_volatile_timestamps(sanitized_payload),
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        ).encode("utf-8")
+        digest16 = hashlib.sha256(canonical_bytes).hexdigest()[:16]
+        art_id = f"elided:{tool_name}:{digest16}:{fpath}"
+
+        # Fast path: exact byte-for-byte content match (always hit on CPU and deterministic GPU tools)
+        existing_meta = self.toolbox.workspace.get_artifact_meta(art_id)
+        if existing_meta is not None:
+            return art_id, existing_meta
+
+        # Device-aware noise-bounded dedup: identical GPU call + identical poses within published CUDA noise floor
+        pose_hashes, max_atoms, any_gpu = _collect_referenced_pose_context(
+            self.toolbox.workspace, arguments
+        )
+        call_key: str | None = None
+        if any_gpu and max_atoms > 0 and pose_hashes:
+            noise_tol = cuda_score_noise_floor_reu(max_atoms, device="cuda")
+            call_key = hashlib.sha256(
+                json.dumps(
+                    {
+                        "t": tool_name,
+                        "p": fpath,
+                        "a": _sanitize_json(dict(arguments)),
+                        "h": [list(pair) for pair in pose_hashes],
+                    },
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    allow_nan=False,
+                ).encode("utf-8")
+            ).hexdigest()
+            prev_id = self._elision_call_cache.get(call_key)
+            if prev_id is not None:
+                prev_meta = self.toolbox.workspace.get_artifact_meta(prev_id)
+                if prev_meta is not None:
+                    prev_rec = self.toolbox.workspace.get_artifact(prev_id)
+                    prev_payload = prev_rec.get("payload")
+                    if isinstance(prev_payload, dict) and _payloads_equivalent_within_noise(
+                        prev_payload.get("value"),
+                        sanitized_payload["value"],
+                        abs_tol=noise_tol,
+                    ):
+                        return prev_id, prev_meta
+                else:
+                    self._elision_call_cache.pop(call_key, None)
+
+        art_meta = self.toolbox.workspace.store_artifact(
+            art_id,
+            elided_payload,
+            kind="mcp_elided_field",
+        )
+        if call_key is not None:
+            self._elision_call_cache[call_key] = art_id
+        return art_id, art_meta
 
     def handle_message(self, message: Any) -> dict[str, Any] | None:
         """Process a single parsed JSON-RPC 2.0 request and return the response dict (or None for notifications)."""
@@ -418,28 +553,12 @@ class DemoticMCPServer:
                 if elided_entries:
                     elided_artifacts: dict[str, str] = {}
                     for fpath, orig_val, stub_ref in elided_entries:
-                        elided_payload: dict[str, object] = {
-                            "tool": tool_name,
-                            "path": fpath,
-                            "value": orig_val,
-                        }
-                        canonical_bytes = json.dumps(
-                            _strip_volatile_timestamps(_sanitize_json(elided_payload)),
-                            sort_keys=True,
-                            separators=(",", ":"),
-                            allow_nan=False,
-                        ).encode("utf-8")
-                        digest16 = hashlib.sha256(canonical_bytes).hexdigest()[:16]
-                        art_id = f"elided:{tool_name}:{digest16}:{fpath}"
-                        existing_meta = self.toolbox.workspace.get_artifact_meta(art_id)
-                        if existing_meta is not None:
-                            art_meta = existing_meta
-                        else:
-                            art_meta = self.toolbox.workspace.store_artifact(
-                                art_id,
-                                elided_payload,
-                                kind="mcp_elided_field",
-                            )
+                        art_id, art_meta = self._store_or_dedup_elided_artifact(
+                            tool_name=tool_name,
+                            fpath=fpath,
+                            orig_val=orig_val,
+                            arguments=arguments,
+                        )
                         raw_art_bytes = art_meta.get("record_bytes", art_meta.get("n_bytes"))
                         art_bytes = raw_art_bytes if isinstance(raw_art_bytes, int) else 0
                         art_uri = f"demotic://workspace/artifacts/{art_id}"
@@ -508,25 +627,11 @@ class DemoticMCPServer:
                 ):
                     orig_data_full = _sanitize_json(raw_resp_dict["data"])
                     full_stub = _make_elision_stub(orig_data_full, path="data")
-                    elided_payload_all: dict[str, object] = {
-                        "tool": tool_name,
-                        "path": "data",
-                        "value": orig_data_full,
-                    }
-                    canon_all = json.dumps(
-                        _strip_volatile_timestamps(_sanitize_json(elided_payload_all)),
-                        sort_keys=True,
-                        separators=(",", ":"),
-                        allow_nan=False,
-                    ).encode("utf-8")
-                    dig_all = hashlib.sha256(canon_all).hexdigest()[:16]
-                    art_id_all = f"elided:{tool_name}:{dig_all}:data"
-                    meta_all = self.toolbox.workspace.get_artifact_meta(
-                        art_id_all
-                    ) or self.toolbox.workspace.store_artifact(
-                        art_id_all,
-                        elided_payload_all,
-                        kind="mcp_elided_field",
+                    art_id_all, meta_all = self._store_or_dedup_elided_artifact(
+                        tool_name=tool_name,
+                        fpath="data",
+                        orig_val=orig_data_full,
+                        arguments=arguments,
                     )
                     raw_b_all = meta_all.get("record_bytes", meta_all.get("n_bytes"))
                     b_all = raw_b_all if isinstance(raw_b_all, int) else 0
