@@ -223,7 +223,7 @@ class TestReproducibilityAndEnsemble:
         det_rep = dm.check_reproducibility(sfxn.score, [ubq], n_repeats=3)
         assert det_rep.deterministic is True
         assert det_rep.within_tolerance is True
-        assert det_rep.verdict == "deterministic"
+        assert det_rep.verdict == "bit_exact"
         assert det_rep.max_abs_delta == 0.0
         assert det_rep.mdd_95 == 0.0
 

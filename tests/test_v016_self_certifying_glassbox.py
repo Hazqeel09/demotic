@@ -630,7 +630,7 @@ class TestFieldProductionBugRegressions:
             [0.75, 0.82],
             n_repeats=3,
         )
-        assert arr_rep.verdict == "deterministic"
+        assert arr_rep.verdict == "bit_exact"
         assert arr_rep.max_abs_delta == 0.0
 
     def test_p1_8_mintfig_truetype_png_parity_and_seal_publication_figure(

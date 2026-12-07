@@ -28,7 +28,12 @@ from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_pa
 from demotic.core.utils import wilson_ci95 as _wilson_ci95
 from demotic.theorems import TheoremCertificate, certify_reliability_and_evalue
 
-ReproducibilityVerdict = Literal["deterministic", "stochastic_reliable", "stochastic_noisy"]
+ReproducibilityVerdict = Literal[
+    "bit_exact",
+    "reproducible_within_tol",
+    "stochastic_reliable",
+    "stochastic_noisy",
+]
 FloorDirection = Literal[">=", "<="]
 KooLiTier = Literal["poor", "moderate", "good", "excellent"]
 VarianceOwner = Literal["sampling_dominated", "mixed", "seed_dominated", "insufficient_groups"]
@@ -443,11 +448,19 @@ def check_reproducibility(
     icc_vals = [m.icc_1_1 for m in per_metric.values() if m.icc_1_1 is not None]
     min_icc = min(icc_vals) if icc_vals else None
 
-    if all_det or all_tol:
-        verdict: ReproducibilityVerdict = "deterministic"
+    if all_det:
+        verdict: ReproducibilityVerdict = "bit_exact"
         summary = (
-            f"`{name}` is reproducible across {n_repeats} repeats "
-            f"(max |d|={worst.max_abs_delta:.3g}, exact match={100.0 * worst.identical_pair_fraction:.1f}%)."
+            f"`{name}` is bit-exact across {n_repeats} repeats (max |d|=0, exact match=100.0%)."
+        )
+    elif all_tol:
+        verdict = "reproducible_within_tol"
+        summary = (
+            f"`{name}` is reproducible within tolerance (atol={atol:.3g}, rtol={rtol:.3g}) "
+            f"but NOT bit-exact across {n_repeats} repeats "
+            f"(max |d|={worst.max_abs_delta:.4g}, MDD_95={worst.mdd_95:.4g}, "
+            f"exact match={100.0 * worst.identical_pair_fraction:.1f}%). "
+            "Use `score_ensemble` / `interface_score_ensemble` for decisions near the noise floor."
         )
     elif min_icc is not None and min_icc >= 0.85:
         verdict = "stochastic_reliable"
@@ -465,6 +478,7 @@ def check_reproducibility(
             "Single-draw cutoffs are unreliable; use multi-draw ensemble distributions and convergence rate."
         )
 
+    pose_inputs = [x for x in inputs if hasattr(x, "coords_numpy") and hasattr(x, "device")]
     prov = capture_provenance(
         input_sha256=hash_payload({"fn": name, "n_inputs": len(inputs), "n_repeats": n_repeats}),
         parameters={
@@ -477,7 +491,8 @@ def check_reproducibility(
             "fixed_seed": fixed_seed,
         },
         strict_clean_git=strict_clean_git,
-        device="cpu",
+        poses=pose_inputs if pose_inputs else None,
+        device=None if pose_inputs else "unknown",
     )
 
     rel_cert: TheoremCertificate | None = None
@@ -692,9 +707,11 @@ def score_ensemble(
         joint_conv = n_joint_pass / n
         joint_ci = _wilson_ci95(n_joint_pass, n)
 
+    item_is_pose = hasattr(item, "coords_numpy") and hasattr(item, "device")
     prov = capture_provenance(
         parameters={"fn_name": name, "n": n, "base_seed": base_seed, "floors": floor_map},
-        device="cpu",
+        pose=item if item_is_pose else None,
+        device=None if item_is_pose else "unknown",
     )
     return EnsembleScoreReport(
         fn_name=name,
