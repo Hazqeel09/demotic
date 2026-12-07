@@ -1061,7 +1061,7 @@ class TestPartVIIAuditFixesAndRegressionGuards:
         assert man_bytes <= 10_000, f"get_capability_manifest summary bloated to {man_bytes} bytes"
         assert r_man_sum.data["manifest_sha256"] == r_man_full.data["manifest_sha256"]
 
-        # Symmetric outbound response budget on DemoticMCPServer produces valid JSON with _elided
+        # Outbound wire response budget on DemoticMCPServer caps full JSON-RPC wire <= max_response_bytes
         srv = DemoticMCPServer(tb, max_response_bytes=32768)
         resp = srv.handle_message(
             {
@@ -1075,6 +1075,8 @@ class TestPartVIIAuditFixesAndRegressionGuards:
             }
         )
         assert resp is not None
+        wire_bytes = len(json.dumps(resp, default=str).encode("utf-8"))
+        assert wire_bytes <= 32768, f"Full JSON-RPC wire {wire_bytes:,} B exceeded 32768 B cap"
         text_out = resp["result"]["content"][0]["text"]
         assert len(text_out.encode("utf-8")) <= 32768
         parsed = json.loads(text_out)
@@ -1428,8 +1430,9 @@ class TestPartVIIIAuditFixesAndRegressionGuards:
         tb = dm.AgentToolbox(ws)
         srv = DemoticMCPServer(tb)
 
-        # 1. Protocol version negotiation
-        init_2506 = srv.handle_message(
+        # 1. Protocol version negotiation (2025-06-18, 2025-03-26, 2024-11-05, unknown -> 2025-06-18)
+        srv_2506 = DemoticMCPServer(tb)
+        init_2506 = srv_2506.handle_message(
             {
                 "jsonrpc": "2.0",
                 "id": 1,
@@ -1437,7 +1440,8 @@ class TestPartVIIIAuditFixesAndRegressionGuards:
                 "params": {"protocolVersion": "2025-06-18"},
             }
         )
-        init_2503 = srv.handle_message(
+        srv_2503 = DemoticMCPServer(tb)
+        init_2503 = srv_2503.handle_message(
             {
                 "jsonrpc": "2.0",
                 "id": 2,
@@ -1445,26 +1449,52 @@ class TestPartVIIIAuditFixesAndRegressionGuards:
                 "params": {"protocolVersion": "2025-03-26"},
             }
         )
-        init_old = srv.handle_message(
+        srv_2411 = DemoticMCPServer(tb)
+        init_2411 = srv_2411.handle_message(
             {
                 "jsonrpc": "2.0",
                 "id": 3,
+                "method": "initialize",
+                "params": {"protocolVersion": "2024-11-05"},
+            }
+        )
+        init_old = srv.handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 4,
                 "method": "initialize",
                 "params": {"protocolVersion": "2024-01-01"},
             }
         )
         assert init_2506 is not None and init_2506["result"]["protocolVersion"] == "2025-06-18"
         assert init_2503 is not None and init_2503["result"]["protocolVersion"] == "2025-03-26"
+        assert init_2411 is not None and init_2411["result"]["protocolVersion"] == "2024-11-05"
         assert init_old is not None and init_old["result"]["protocolVersion"] == "2025-06-18"
 
-        # 2. Unpaginated default tools/list (<200 KB), outputSchema, _meta preconditions, dynamic descriptions
-        tl = srv.handle_message({"jsonrpc": "2.0", "id": 4, "method": "tools/list", "params": {}})
+        # 2. 2025-06-18 paginates by default (25 tools/page); 2025-03-26 / 2024-11-05 unpaginated <= 180 KB
+        tl_p1 = srv_2506.handle_message(
+            {"jsonrpc": "2.0", "id": 5, "method": "tools/list", "params": {}}
+        )
+        assert tl_p1 is not None
+        assert len(tl_p1["result"]["tools"]) == 25 and "nextCursor" in tl_p1["result"]
+        assert len(json.dumps(tl_p1, default=str).encode("utf-8")) <= 65_536
+
+        tl = srv_2503.handle_message(
+            {"jsonrpc": "2.0", "id": 6, "method": "tools/list", "params": {}}
+        )
         assert tl is not None
         tl_bytes = len(json.dumps(tl, default=str).encode("utf-8"))
-        assert tl_bytes <= 200_000, f"tools/list bloated to {tl_bytes:,} B"
+        assert tl_bytes <= 180_000, f"tools/list bloated to {tl_bytes:,} B"
+        assert tl_bytes // 4 <= 45_000, f"tools/list exceeds 45K token preamble ({tl_bytes // 4:,})"
         assert "nextCursor" not in tl["result"]
         tools = tl["result"]["tools"]
         assert len(tools) == len(tb.tool_names)
+        distinct_data_schemas = {
+            json.dumps(t["outputSchema"]["properties"]["data"], sort_keys=True) for t in tools
+        }
+        assert len(distinct_data_schemas) >= 80, (
+            f"outputSchema only has {len(distinct_data_schemas)} distinct data schemas"
+        )
         by_name = {t["name"]: t for t in tools}
         assert "outputSchema" in by_name["diagnose_pose"]
         assert "io.demotic/preconditions" in by_name["diagnose_pose"]["_meta"]
@@ -1517,7 +1547,7 @@ class TestPartVIIIAuditFixesAndRegressionGuards:
             sz = len(json.dumps(resp.to_dict(), default=str).encode("utf-8"))
             assert sz <= budget, f"{tool_name}: {sz:,} B exceeds {budget:,} B budget"
 
-        # 5. structuredContent + resource_link on detail=summary and elided detail=full + resources/templates/list
+        # 5. structuredContent + wire cap <= max_response_bytes + sized resource_link + ranged resources/read
         sum_msg = srv.handle_message(
             {
                 "jsonrpc": "2.0",
@@ -1527,10 +1557,12 @@ class TestPartVIIIAuditFixesAndRegressionGuards:
             }
         )
         assert sum_msg is not None and "structuredContent" in sum_msg["result"]
+        assert len(json.dumps(sum_msg, default=str).encode("utf-8")) <= MAX_MCP_RESPONSE_BYTES
         sum_links = [b for b in sum_msg["result"]["content"] if b.get("type") == "resource_link"]
         assert len(sum_links) >= 1 and sum_links[0]["uri"].startswith(
             "demotic://workspace/artifacts/"
         )
+        assert isinstance(sum_links[0].get("size"), int) and sum_links[0]["size"] > 0
 
         big = srv.handle_message(
             {
@@ -1544,8 +1576,7 @@ class TestPartVIIIAuditFixesAndRegressionGuards:
             }
         )
         assert big is not None
-        assert len(big["result"]["content"][0]["text"].encode("utf-8")) <= MAX_MCP_RESPONSE_BYTES
-        assert len(json.dumps(big, default=str).encode("utf-8")) <= 2 * MAX_MCP_RESPONSE_BYTES
+        assert len(json.dumps(big, default=str).encode("utf-8")) <= MAX_MCP_RESPONSE_BYTES
         parsed_big = json.loads(big["result"]["content"][0]["text"])
         assert parsed_big["_elided"]["fields"], "elision must name dropped fields"
         assert (
@@ -1553,17 +1584,27 @@ class TestPartVIIIAuditFixesAndRegressionGuards:
             == parsed_big["_elided"]["fields"]
         )
         big_links = [b for b in big["result"]["content"] if b.get("type") == "resource_link"]
-        assert len(big_links) >= 1
-        deref = srv.handle_message(
-            {
-                "jsonrpc": "2.0",
-                "id": 22,
-                "method": "resources/read",
-                "params": {"uri": big_links[0]["uri"]},
-            }
-        )
-        assert deref is not None
-        art_doc = json.loads(deref["result"]["contents"][0]["text"])
+        assert len(big_links) >= 1 and isinstance(big_links[0].get("size"), int)
+        # Reassemble elided artifact losslessly via bounded ranged resources/read
+        chunks: list[str] = []
+        off = 0
+        while True:
+            deref = srv.handle_message(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 22,
+                    "method": "resources/read",
+                    "params": {"uri": big_links[0]["uri"], "offset": off},
+                }
+            )
+            assert deref is not None
+            rres = deref["result"]
+            assert rres["returnedBytes"] <= MAX_MCP_RESPONSE_BYTES
+            chunks.append(rres["contents"][0]["text"])
+            if rres["nextOffset"] is None:
+                break
+            off = int(rres["nextOffset"])
+        art_doc = json.loads("".join(chunks))
         assert (
             art_doc["kind"] == "mcp_elided_field" and art_doc["payload"]["tool"] == "diagnose_pose"
         )

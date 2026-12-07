@@ -7,11 +7,16 @@ structured data, human-readable summary, ``next_suggested_tools``, and explicit
 
 from __future__ import annotations
 
+import dataclasses
 import difflib
+import inspect
 import logging
 import math
-from collections.abc import Callable, Sequence
+import types
+import typing
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -2755,7 +2760,7 @@ def _infer_tool_preconditions(name: str, model: type[BaseModel]) -> tuple[str, .
     fields = set(model.model_fields.keys())
     conds: list[str] = []
     if "pose_id" in fields and name not in _INLINE_POSE_SOURCE_TOOLS:
-        conds.append("pose_id must exist in workspace (call `load_pose` or `list_poses` first)")
+        conds.append("pose_id must exist in workspace (call load_pose first)")
     elif name == "guided_triage":
         conds.append(
             "pose_id must exist in workspace unless an inline structure source (path/boltz_dir/alphafold_dir) is supplied"
@@ -2769,9 +2774,7 @@ def _infer_tool_preconditions(name: str, model: type[BaseModel]) -> tuple[str, .
         joined_p = ", ".join(present_plural)
         conds.append(f"every pose handle in {joined_p} must exist in workspace")
     if "interface" in fields:
-        conds.append(
-            "when interface is provided, it must use '<chains_A>_<chains_B>' format with chains present in pose"
-        )
+        conds.append("interface uses '<A>_<B>' format with chains in pose")
     if name in _STATISTICAL_PRECONDITION_TOOLS:
         conds.append(
             "statistical threshold/effect/noise parameters must be finite and satisfy attainability invariants"
@@ -3111,13 +3114,74 @@ class AgentToolbox:
     # ------------------------------------------------------------------
     # Multi-Provider Schema Exporters (OpenAI, Anthropic, Gemini, MCP)
     # ------------------------------------------------------------------
-    @staticmethod
-    def _compact_json_schema(node: dict[str, object]) -> dict[str, object]:
-        """Return a valid JSON Schema Draft 2020-12 copy without Pydantic annotation bloat.
+    _SELF_EXPLANATORY_PROPS: frozenset[str] = frozenset(
+        {
+            "pose_id",
+            "output_pose_id",
+            "before_pose_id",
+            "after_pose_id",
+            "pose_ids",
+            "target_pose_id",
+            "complex_pose_id",
+            "binder_pose_id",
+            "reference_pose_id",
+            "seed",
+            "device",
+            "alpha",
+            "n_bootstrap",
+            "n_samples",
+            "n_iters",
+            "n_steps",
+            "n_decoys",
+            "n_designs",
+            "top_k",
+            "k",
+            "ph",
+            "temperature_k",
+            "temperature_K",
+            "detail",
+            "chains",
+            "target_chains",
+            "binder_chains",
+            "designable_chains",
+            "design_chains",
+            "antibody_chains",
+            "antigen_chains",
+            "name",
+            "title",
+            "subtitle",
+            "output_dir",
+            "output_path",
+            "path",
+            "higher_is_better",
+            "replicates",
+            "repeats",
+            "constrain_ca",
+            "pack_separated",
+            "include_openmm",
+            "use_openmm",
+            "check_solvation",
+            "check_antibody",
+            "check_stability",
+            "relax_after",
+            "allow_prior_only",
+            "sealed_holdout",
+            "include_tool_schemas",
+        }
+    )
 
-        Strips auto-generated schema ``title`` annotations (never touching keys inside
-        ``properties`` or ``$defs``) and simplifies two-branch nullable ``anyOf`` unions
-        (``[{"type": T, ...}, {"type": "null"}]``) to ``{"type": [T, "null"], ...}``.
+    @staticmethod
+    def _compact_json_schema(
+        node: dict[str, object], *, max_prop_desc: int = 36
+    ) -> dict[str, object]:
+        """Return a compact, valid JSON Schema Draft 2020-12 copy without Pydantic annotation bloat.
+
+        - Strips auto-generated schema ``title`` annotations (never touching keys inside
+          ``properties`` or ``$defs``).
+        - Simplifies two-branch nullable ``anyOf`` unions to ``{"type": [T, "null"], ...}``
+          and drops redundant ``"default": null`` on nullable properties.
+        - Omits redundant descriptions on standardized self-explanatory handles/enums/booleans
+          and trims long property descriptions to concise hints so ``tools/list`` stays compact.
         """
         work: dict[str, object] = dict(node)
         raw_any_of = work.get("anyOf")
@@ -3132,45 +3196,474 @@ class AgentToolbox:
                     for ak, av in non_null.items():
                         work[ak] = [av, "null"] if ak == "type" else av
 
+        raw_type = work.get("type")
+        is_nullable = isinstance(raw_type, list) and "null" in raw_type
         out: dict[str, object] = {}
         for k, v in work.items():
             if k == "title" and isinstance(v, str):
                 continue
-            if k in ("properties", "$defs") and isinstance(v, dict):
+            if k == "default" and v is None and is_nullable:
+                continue
+            if k == "additionalProperties" and v is False:
+                # Strict extra="forbid" is enforced at runtime by _StrictToolInput in AgentToolbox.call()
+                continue
+            if k == "properties" and isinstance(v, dict):
+                props: dict[str, object] = {}
+                for pk, pv in v.items():
+                    pk_str = str(pk)
+                    if isinstance(pv, dict):
+                        pv_comp = AgentToolbox._compact_json_schema(pv, max_prop_desc=max_prop_desc)
+                        if (
+                            pk_str in AgentToolbox._SELF_EXPLANATORY_PROPS
+                            or "enum" in pv_comp
+                            or pv_comp.get("type") == "boolean"
+                            or ("_" in pk_str and len(pk_str) >= 12)
+                        ):
+                            pv_comp.pop("description", None)
+                        else:
+                            raw_d = pv_comp.get("description")
+                            if isinstance(raw_d, str) and len(raw_d) > max_prop_desc:
+                                first = raw_d.split(". ")[0]
+                                pv_comp["description"] = (
+                                    first
+                                    if len(first) <= max_prop_desc
+                                    else (raw_d[: max_prop_desc - 1].rstrip(" ,;:") + ".")
+                                )
+                        props[pk_str] = pv_comp
+                    else:
+                        props[pk_str] = pv
+                out[k] = props
+            elif k == "$defs" and isinstance(v, dict):
                 out[k] = {
-                    str(pk): (AgentToolbox._compact_json_schema(pv) if isinstance(pv, dict) else pv)
-                    for pk, pv in v.items()
+                    str(dk): (
+                        AgentToolbox._compact_json_schema(dv, max_prop_desc=max_prop_desc)
+                        if isinstance(dv, dict)
+                        else dv
+                    )
+                    for dk, dv in v.items()
                 }
             elif k in ("items", "additionalProperties", "contains", "not") and isinstance(v, dict):
-                out[k] = AgentToolbox._compact_json_schema(v)
+                out[k] = AgentToolbox._compact_json_schema(v, max_prop_desc=max_prop_desc)
             elif k in ("anyOf", "oneOf", "allOf", "prefixItems") and isinstance(v, list):
                 out[k] = [
-                    AgentToolbox._compact_json_schema(item) if isinstance(item, dict) else item
+                    (
+                        AgentToolbox._compact_json_schema(item, max_prop_desc=max_prop_desc)
+                        if isinstance(item, dict)
+                        else item
+                    )
                     for item in v
                 ]
             else:
                 out[k] = v
         return out
 
+    _SHARED_REPORT_META_FIELDS: frozenset[str] = frozenset(
+        {"provenance", "method_provenance", "epistemic_label"}
+    )
+    _ELIDABLE_CONTAINER_HINTS: tuple[str, ...] = (
+        "residue",
+        "table",
+        "frames",
+        "matrix",
+        "coords",
+        "trajectory",
+        "entries",
+        "candidates",
+        "profiles",
+        "results",
+        "rows",
+        "defects",
+        "hits",
+        "scores",
+        "per_",
+        "angles",
+    )
+
     @staticmethod
-    def _mcp_output_schema() -> dict[str, object]:
-        """Canonical MCP 2025-06-18 ``outputSchema`` matching ``ToolResponse.to_dict()``."""
+    def _annotation_to_json_type(ann: object, *, field_name: str = "") -> str | list[str]:
+        """Map a resolved Python type hint (or annotation string) to a sound JSON Schema 2020-12 type."""
+        may_elide = any(h in field_name for h in AgentToolbox._ELIDABLE_CONTAINER_HINTS)
+
+        def _collect(obj: object) -> set[str]:
+            if obj is type(None) or obj is None:
+                return {"null"}
+            if obj is bool:
+                return {"boolean"}
+            if obj is int:
+                return {"integer"}
+            if obj is float:
+                return {"number"}
+            if obj is str or obj is Path:
+                return {"string"}
+            origin = typing.get_origin(obj)
+            if origin is typing.Union or isinstance(obj, types.UnionType):
+                out_u: set[str] = set()
+                for arg in typing.get_args(obj):
+                    out_u |= _collect(arg)
+                return out_u or {"object"}
+            if origin is Literal:
+                lit_types: set[str] = set()
+                for v in typing.get_args(obj):
+                    if isinstance(v, bool):
+                        lit_types.add("boolean")
+                    elif isinstance(v, int):
+                        lit_types.add("integer")
+                    elif isinstance(v, float):
+                        lit_types.add("number")
+                    elif isinstance(v, str):
+                        lit_types.add("string")
+                    elif v is None:
+                        lit_types.add("null")
+                    else:
+                        lit_types.add("object")
+                return lit_types or {"string"}
+            if origin in (list, tuple, set, frozenset, Sequence) or obj in (list, tuple):
+                return {"array", "object"} if may_elide else {"array"}
+            if origin in (dict, Mapping) or obj is dict:
+                return {"object"}
+            if isinstance(obj, type):
+                mod_name = getattr(obj, "__module__", "")
+                cls_name = getattr(obj, "__name__", "")
+                if cls_name == "ndarray" and "numpy" in mod_name:
+                    return {"array", "object"} if may_elide else {"array"}
+                if dataclasses.is_dataclass(obj):
+                    return {"object"}
+                if cls_name == "EnergyValue":
+                    return {"object"}
+                if issubclass(obj, (str, Path)):
+                    return {"string"}
+                return {"object"}
+            # Fallback for unresolved string annotations
+            s = str(obj).strip()
+            is_opt = "| None" in s or "None |" in s or "Optional[" in s or "NoneType" in s
+            core = s.replace("| None", "").replace("None |", "").strip()
+            if core.startswith("Optional[") and core.endswith("]"):
+                core = core[9:-1].strip()
+            res: set[str]
+            if core == "bool":
+                res = {"boolean"}
+            elif core == "int":
+                res = {"integer"}
+            elif core in ("float", "float | int", "int | float"):
+                res = {"number"}
+            elif core in ("str", "Path") or core.startswith("Literal["):
+                res = {"string"}
+            elif core.startswith(
+                ("list[", "tuple[", "Sequence[", "frozenset[", "set[")
+            ) or core in (
+                "list",
+                "tuple",
+                "np.ndarray",
+                "ndarray",
+            ):
+                res = {"array", "object"} if may_elide else {"array"}
+            else:
+                res = {"object"}
+            if is_opt:
+                res.add("null")
+            return res
+
+        types_set = _collect(ann)
+        # Keep deterministic ordering (primary types first, null last)
+        ordered = sorted(t for t in types_set if t != "null")
+        if "null" in types_set:
+            ordered.append("null")
+        return ordered[0] if len(ordered) == 1 else ordered
+
+    @classmethod
+    def _schema_from_dataclasses(
+        cls,
+        report_classes: Sequence[type[object]],
+        *,
+        extra_props: dict[str, str | list[str]] | None = None,
+    ) -> dict[str, object]:
+        """Mechanically derive a JSON Schema ``data`` object from one or more report dataclass(es)."""
+        props: dict[str, object] = {}
+        for rcls in report_classes:
+            if not dataclasses.is_dataclass(rcls):
+                continue
+            try:
+                resolved_hints: dict[str, object] = typing.get_type_hints(rcls)
+            except Exception:
+                resolved_hints = {}
+            skip = (
+                getattr(rcls, "_NON_SERIALIZED_FIELDS", frozenset())
+                | cls._SHARED_REPORT_META_FIELDS
+            )
+            for f in dataclasses.fields(rcls):
+                if f.name in skip or f.name.startswith("_"):
+                    continue
+                hint = resolved_hints.get(f.name, f.type)
+                jtype = cls._annotation_to_json_type(hint, field_name=f.name)
+                if f.name in props:
+                    prev_t = props[f.name]
+                    if isinstance(prev_t, dict):
+                        cur = prev_t.get("type")
+                        cur_set = set(cur) if isinstance(cur, list) else {str(cur)}
+                        new_set = set(jtype) if isinstance(jtype, list) else {str(jtype)}
+                        merged = sorted(t for t in (cur_set | new_set) if t != "null")
+                        if "null" in (cur_set | new_set):
+                            merged.append("null")
+                        props[f.name] = {"type": merged[0] if len(merged) == 1 else merged}
+                else:
+                    props[f.name] = {"type": jtype}
+        if extra_props:
+            for k, t in extra_props.items():
+                props[k] = {"type": t}
+        return {"type": "object", "properties": props}
+
+    @classmethod
+    def _build_output_data_schemas(cls) -> dict[str, dict[str, object]]:
+        """Build discriminating per-tool ``outputSchema['properties']['data']`` maps for all 98 tools."""
+        from demotic.analysis.stability import MonomerStabilityReport
+        from demotic.design.cellgemma import DifferentialExpressionShift, VirtualCellCoDesignReport
+        from demotic.design.inverse_fold import InverseFoldReport
+        from demotic.design.translational import HLAImmunogenicityReport
+        from demotic.interop.oracles import OracleEvidenceBundle
+        from demotic.scoring.mlip import MLIPBindingReport, MLIPScoreReport
+        from demotic.theorems.base import TheoremCertificate
+        from demotic.validation.metrics_registry import VetoCertificationReport
+
+        def _ret_dc(fn: Callable[..., object]) -> type[object]:
+            try:
+                ret = typing.get_type_hints(fn).get("return")
+            except Exception:
+                ret = inspect.signature(fn).return_annotation
+            if dataclasses.is_dataclass(ret) and isinstance(ret, type):
+                return ret
+            raise TypeError(f"Expected dataclass return type for {fn!r}, got {ret!r}.")
+
+        report_map: dict[str, tuple[type[object], ...]] = {
+            "diagnose_pose": (_ret_dc(DesignDoctor.diagnose),),
+            "explain_diff": (_ret_dc(explain_diff),),
+            "repair_pose": (_ret_dc(DesignRepairer.repair),),
+            "analyze_interface": (_ret_dc(InterfaceAnalyzer.analyze),),
+            "analyze_ligand": (_ret_dc(LigandInterfaceAnalyzer.analyze),),
+            "developability": (_ret_dc(compute_developability),),
+            "dock_pose": (_ret_dc(DockingRefiner.run),),
+            "campaign_rank": (_ret_dc(CampaignAnalyzer.analyze_poses),),
+            "certify_descriptor": (_ret_dc(certify), VetoCertificationReport),
+            "score_interface_ensemble": (_ret_dc(interface_score_ensemble),),
+            "shortlist_diverse": (_ret_dc(select_diverse_shortlist),),
+            "analyze_antibody": (_ret_dc(analyze_antibody_interface),),
+            "analyze_stability": (_ret_dc(analyze_bound_vs_unbound), MonomerStabilityReport),
+            "check_specificity": (_ret_dc(compute_specificity_margin),),
+            "analyze_solvation": (_ret_dc(analyze_interface_solvation),),
+            "steer_pose": (_ret_dc(PhysicsSteeringGuide.steer_pose),),
+            "analyze_ph_switch": (_ret_dc(analyze_ph_switch),),
+            "score_mlip": (MLIPScoreReport, MLIPBindingReport),
+            "plan_next_action": (_ret_dc(plan_next_action),),
+            "route_to_assay": (_ret_dc(route_to_assay),),
+            "accept_improvement": (_ret_dc(accept_improvement),),
+            "select_hit_portfolio": (_ret_dc(select_hit_portfolio),),
+            "plan_funnel": (_ret_dc(plan_funnel),),
+            "check_ranking_fragility": (_ret_dc(check_ranking_fragility),),
+            "run_md_stability": (_ret_dc(md_stability),),
+            "aggregation_propensity": (_ret_dc(compute_aggregation_propensity),),
+            "self_similarity_screen": (_ret_dc(screen_self_similarity),),
+            "inverse_fold": (_ret_dc(evaluate_sequence_vs_backbone), InverseFoldReport),
+            "audit_design_spec": (_ret_dc(audit_design_spec),),
+            "screen_and_confirm": (_ret_dc(screen_and_confirm),),
+            "analyze_epitope_usage": (_ret_dc(analyze_epitope_usage),),
+            "run_reference_validation": (_ret_dc(run_reference_validation_suite),),
+            "build_candidate_evidence_report": (_ret_dc(build_candidate_evidence_report),),
+            "preview_experimental_import": (_ret_dc(preview_experimental_csv),),
+            "verify_reproduction_package": (_ret_dc(verify_reproduction_package),),
+            "repair_design_spec": (_ret_dc(repair_design_spec),),
+            "recommend_campaign_action": (_ret_dc(recommend_campaign_action),),
+            "attribute_cohort_failures": (_ret_dc(attribute_failures),),
+            "check_bench_power": (_ret_dc(evaluate_bench_power),),
+            "export_campaign_dossier": (_ret_dc(export_campaign_dossier),),
+            "proof_carrying_audit": (_ret_dc(proof_carrying_audit),),
+            "check_glycan_shield": (
+                _ret_dc(compute_glycan_cone_mask),
+                _ret_dc(check_binder_glycan_clash),
+            ),
+            "certify_fwer_draws": (TheoremCertificate,),
+            "certify_selectivity_barrier": (TheoremCertificate,),
+            "check_epitope_reachability": (_ret_dc(check_epitope_reachability),),
+            "reconcile_chain_numbering": (_ret_dc(reconcile_chain_residue_numbering),),
+            "discover_epitopes": (_ret_dc(discover_designable_epitopes),),
+            "plan_design_campaign": (_ret_dc(compile_campaign_plan),),
+            "optimize_draw_schedule": (_ret_dc(optimize_draw_schedule),),
+            "check_site_clearance": (_ret_dc(check_site_steric_clearance),),
+            "analyze_icc_variance": (_ret_dc(analyze_ensemble_variance),),
+            "plan_confirmation_subset": (_ret_dc(select_confirmation_subset),),
+            "project_backbone_kinematics": (_ret_dc(project_pose_backbone),),
+            "run_domain_oracle": (OracleEvidenceBundle,),
+            "probe_interface_counterfactuals": (_ret_dc(probe_interface_counterfactuals),),
+            "refine_structure_portfolio": (_ret_dc(refine_structure_portfolio),),
+            "evaluate_ligand_posebusters": (_ret_dc(evaluate_ligand_posebusters),),
+            "evaluate_nucleic_acid": (_ret_dc(evaluate_nucleic_acid_structure),),
+            "reweight_boltzmann_ensemble": (_ret_dc(reweight_boltzmann_ensemble),),
+            "screen_hla_immunogenicity": (HLAImmunogenicityReport,),
+            "analyze_clinical_pk_window": (_ret_dc(analyze_clinical_pk_window),),
+            "evaluate_bindcraft_filters": (_ret_dc(evaluate_bindcraft_filters),),
+            "mint_publication_figure": (_ret_dc(mint_publication_figure),),
+            "verify_minted_figure": (_ret_dc(verify_minted_figure),),
+            "certify_frontier_barrier": (TheoremCertificate,),
+            "rerank_multimodel_candidates": (_ret_dc(rerank_multimodel_candidates),),
+            "evaluate_preregistered_comparison": (_ret_dc(evaluate_preregistered_comparison),),
+            "analyze_electrostatics": (_ret_dc(analyze_electrostatics),),
+            "analyze_spatial_tme": (_ret_dc(analyze_spatial_tme),),
+            "analyze_conformational_ensemble": (_ret_dc(analyze_conformational_ensemble),),
+            "audit_manuscript_claims": (_ret_dc(audit_manuscript_claims),),
+            "certify_biophysics_barrier": (TheoremCertificate,),
+            "certify_metrology_barrier": (TheoremCertificate,),
+            "predict_virtual_cell_shift": (DifferentialExpressionShift,),
+            "codesign_virtual_cell_to_structure": (VirtualCellCoDesignReport,),
+            "evaluate_perturbation_benchmark": (_ret_dc(evaluate_perturbation_benchmark),),
+        }
+
+        extra_by_tool: dict[str, dict[str, str | list[str]]] = {
+            "diagnose_pose": {
+                "failure_bucket": "object",
+                "full_tables_artifact": "object",
+            },
+            "plan_confirmation_subset": {"manifest_path": "string"},
+            "run_domain_oracle": {"arah_claim": "object"},
+            "repair_design_spec": {"repaired_spec": "object"},
+        }
+
+        out: dict[str, dict[str, object]] = {}
+        for tname, classes in report_map.items():
+            out[tname] = cls._schema_from_dataclasses(classes, extra_props=extra_by_tool.get(tname))
+
+        custom_specs: dict[str, dict[str, str | list[str]]] = {
+            "load_pose": {
+                "pose_id": "string",
+                "chains": ["array", "object"],
+                "n_residues": "integer",
+                "n_atoms": "integer",
+                "ligands": ["array", "object"],
+                "sha256": "string",
+                "device": "string",
+            },
+            "list_poses": {"poses": ["array", "object"], "ledger_length": "integer"},
+            "inspect_pose": {
+                "chains": ["array", "object"],
+                "n_residues": "integer",
+                "n_atoms": "integer",
+                "sequences": "object",
+                "ligands": ["array", "object"],
+                "n_disulfides": "integer",
+            },
+            "save_pose": {"output_path": "string"},
+            "score_pose": {"beta2016": "object", "openmm_gbn2": "object"},
+            "mutate_pose": {"ledger_entry": "object"},
+            "relax_pose": {
+                "score_before": ["number", "null"],
+                "score_after": ["number", "null"],
+                "ledger_entry": "object",
+            },
+            "alanine_scan": {
+                "n_scanned": "integer",
+                "n_hotspots": "integer",
+                "top_hotspots": ["array", "object"],
+            },
+            "make_decoys": {
+                "decoy_pose_ids": ["array", "object"],
+                "decoys": ["array", "object"],
+            },
+            "dbtl_advise": {
+                "prospective_audit": "object",
+                "audit_warning": ["string", "null"],
+                "active_learning": "object",
+            },
+            "save_workspace": {
+                "snapshot_directory": "string",
+                "n_poses": "integer",
+                "n_ledger_entries": "integer",
+            },
+            "load_workspace": {
+                "poses": ["array", "object"],
+                "n_ledger_entries": "integer",
+                "replaced_pose_ids": ["array", "object"],
+            },
+            "drop_pose": {"dropped": "boolean", "remaining_poses": "integer"},
+            "guided_triage": {
+                "pose_id": "string",
+                "modality": "string",
+                "inferred_interface": ["string", "null"],
+                "overall_status": "string",
+                "defects": ["array", "object"],
+                "recommended_next_tools": ["array", "object"],
+            },
+            "discover_predictors": {
+                "protenix": "object",
+                "boltz": "object",
+                "esmfold": "object",
+                "chai": "object",
+            },
+            "certify_goodhart_and_shift": {
+                "goodhart_certificate": "object",
+                "shift_certificate": "object",
+            },
+            "certify_anytime_sequential": {
+                "e_value": ["number", "null"],
+                "rejected": "boolean",
+                "reliability_certificate": "object",
+            },
+            "certify_epistasis_and_resistance": {
+                "epistasis_certificate": "object",
+                "resistance_certificate": "object",
+            },
+            "certify_generator_vs_selector": {
+                "generator_vs_selector_certificate": "object",
+                "precision_drift_certificate": "object",
+                "structural_metrics_certificate": "object",
+            },
+            "get_capability_manifest": {
+                "schema_version": "string",
+                "detail_level": "string",
+                "demotic_version": "string",
+                "n_tools": "integer",
+                "n_lean4_theorems": "integer",
+                "n_domain_oracles": "integer",
+                "manifest_sha256": "string",
+            },
+            "diagnose_scaling_and_msa": {
+                "noise_scaling_certificate": "object",
+                "msa_covariation_certificate": "object",
+                "shrinkage_certificate": "object",
+            },
+            "openbox_autopilot_brief": {
+                "pose_id": "string",
+                "clashscore": ["number", "null"],
+                "rama_favored_pct": ["number", "null"],
+                "blockers": ["array", "object"],
+                "do_not_do": ["array", "object"],
+                "recommended_next_tool_call": "object",
+            },
+        }
+        for tname, field_map in custom_specs.items():
+            out[tname] = {
+                "type": "object",
+                "properties": {k: {"type": t} for k, t in field_map.items()},
+            }
+        return out
+
+    _CACHED_OUTPUT_DATA_SCHEMAS: dict[str, dict[str, object]] | None = None
+
+    @classmethod
+    def _mcp_output_schema_for(cls, tool_name: str) -> dict[str, object]:
+        """Per-tool MCP 2025-06-18 ``outputSchema`` with mechanically derived report ``data`` fields."""
+        if cls._CACHED_OUTPUT_DATA_SCHEMAS is None:
+            cls._CACHED_OUTPUT_DATA_SCHEMAS = cls._build_output_data_schemas()
+        data_schema = cls._CACHED_OUTPUT_DATA_SCHEMAS.get(tool_name, {"type": "object"})
         return {
             "type": "object",
             "properties": {
                 "ok": {"type": "boolean"},
                 "tool": {"type": "string"},
                 "summary": {"type": "string"},
-                "pose_id": {"type": "string"},
-                "data": {"type": "object"},
-                "error_type": {"type": ["string", "null"]},
-                "recovery_hint": {"type": "string"},
+                "data": data_schema,
             },
             "required": ["ok", "tool", "summary"],
         }
 
     def mcp_tools(self) -> list[dict[str, Any]]:
-        """Export tools in MCP 2025-06-18 ``tools/list`` format (compact inputSchema, outputSchema, _meta preconditions)."""
+        """Export tools in MCP 2025-06-18 ``tools/list`` format (compact inputSchema, per-tool outputSchema, _meta preconditions)."""
         out: list[dict[str, Any]] = []
         for s in self._specs.values():
             schema = self._compact_json_schema(s.input_model.model_json_schema())
@@ -3178,7 +3671,7 @@ class AgentToolbox:
                 "name": s.name,
                 "description": _format_description_with_preconditions(s),
                 "inputSchema": schema,
-                "outputSchema": self._mcp_output_schema(),
+                "outputSchema": self._mcp_output_schema_for(s.name),
             }
             if s.preconditions:
                 entry["_meta"] = {"io.demotic/preconditions": list(s.preconditions)}
