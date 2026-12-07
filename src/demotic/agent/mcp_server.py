@@ -26,6 +26,7 @@ from demotic.scoring.determinism import (
 
 MCP_PROTOCOL_VERSION = "2025-06-18"
 SUPPORTED_MCP_PROTOCOL_VERSIONS: tuple[str, ...] = ("2025-06-18", "2025-03-26", "2024-11-05")
+_V2025_06_18_VERSIONS: frozenset[str] = frozenset({"2025-06-18"})
 DEFAULT_MCP_TOOLS_PAGE_SIZE = 25
 MAX_MCP_MESSAGE_BYTES = 16 * 1024 * 1024  # 16 MiB stdin line cap (anti-DoS)
 MAX_MCP_RESPONSE_BYTES = 64 * 1024  # 64 KiB default full JSON-RPC outbound wire cap (~16K tokens)
@@ -80,18 +81,25 @@ def _json_size_bytes(obj: object, *, formatted: bool = True) -> int:
     return len(text.encode("utf-8"))
 
 
-def _make_elision_stub(val: object, *, path: str) -> dict[str, object]:
+def _make_elision_stub(
+    val: object, *, path: str, use_resource_links: bool = True
+) -> dict[str, object]:
     raw_bytes = json.dumps(val, sort_keys=True, separators=(",", ":"), allow_nan=False).encode(
         "utf-8"
     )
     digest = hashlib.sha256(raw_bytes).hexdigest()
+    hint = (
+        "Elided to fit max_response_bytes; follow resource_link or read artifact_uri."
+        if use_resource_links
+        else "Elided to fit max_response_bytes; read artifact_uri via resources/read with offset/limit."
+    )
     stub: dict[str, object] = {
         "_elided": True,
         "path": path,
         "original_type": type(val).__name__,
         "original_value_bytes": len(raw_bytes),
         "sha256": digest,
-        "hint": "Elided to fit max_response_bytes; follow resource_link or read artifact_uri.",
+        "hint": hint,
     }
     if isinstance(val, dict):
         stub["n_items"] = len(val)
@@ -120,23 +128,34 @@ def _slice_utf8_bytes(raw_bytes: bytes, offset: int, limit: int) -> tuple[str, i
     return "", 0
 
 
-def _combined_result_fits(sanitized: dict[str, object], limit: int, n_elided: int) -> bool:
-    """Budget the ACTUAL full JSON-RPC wire response (text + structuredContent + resource_links + wrapper) <= limit."""
+def _combined_result_fits(
+    sanitized: dict[str, object],
+    limit: int,
+    n_elided: int,
+    *,
+    include_structured: bool = True,
+) -> bool:
+    """Budget the ACTUAL full JSON-RPC wire response <= limit (2x on 2025-06-18, 1x on legacy)."""
     # Reserve space for content-addressed artifact_id / artifact_uri / noise-dedup markers on each stub
     stub_reserve = 420 * n_elided
-    # Reserve space for resource_link blocks (incl. optional noise-dedup note) + JSON-RPC wrapper
-    envelope_reserve = 512 + 640 * n_elided + 2 * stub_reserve
+    # Reserve space for resource_link / text-pointer blocks + JSON-RPC wrapper
+    if include_structured:
+        envelope_reserve = 512 + 640 * n_elided + 2 * stub_reserve
+    else:
+        envelope_reserve = 512 + 400 * n_elided + stub_reserve
     text_str = _serialize_tool_text(sanitized)
+    result_obj: dict[str, object] = {
+        "content": [{"type": "text", "text": text_str}],
+        "isError": False,
+    }
+    if include_structured:
+        result_obj["structuredContent"] = sanitized
     wire_bytes = len(
         json.dumps(
             {
                 "jsonrpc": "2.0",
                 "id": 0,
-                "result": {
-                    "content": [{"type": "text", "text": text_str}],
-                    "structuredContent": sanitized,
-                    "isError": False,
-                },
+                "result": result_obj,
             },
             allow_nan=False,
         ).encode("utf-8")
@@ -147,17 +166,20 @@ def _combined_result_fits(sanitized: dict[str, object], limit: int, n_elided: in
 def _elide_tool_payload_to_budget(
     payload: dict[str, object],
     max_bytes: int,
+    *,
+    include_structured: bool = True,
 ) -> tuple[dict[str, object], list[tuple[str, object, dict[str, object]]]]:
     """Structurally elide the largest nested fields in ``payload['data']`` until JSON fits ``max_bytes``.
 
     Preserves RFC 8259 JSON validity, never elides top-level control fields (``ok``, ``tool``,
     ``summary``, ``pose_id``, ``error_type``, ``recovery_hint``, ``guardrails``), and returns
     ``(bounded_payload, [(field_path, original_value, stub_dict_ref), ...])`` so callers can
-    persist every elided field in the workspace artifact store and emit MCP ``resource_link`` blocks.
+    persist every elided field in the workspace artifact store and emit MCP ``resource_link``
+    blocks (on 2025-06-18) or ``text`` pointers (on legacy revisions).
     """
     sanitized: dict[str, object] = _sanitize_json(payload)
     limit = max(2048, int(max_bytes))
-    if _combined_result_fits(sanitized, limit, 0):
+    if _combined_result_fits(sanitized, limit, 0, include_structured=include_structured):
         return sanitized, []
 
     elided_entries: list[tuple[str, object, dict[str, object]]] = []
@@ -197,14 +219,16 @@ def _elide_tool_payload_to_budget(
                     "max_response_bytes": limit,
                     "fields": list(elided_paths),
                 }
-            if _combined_result_fits(sanitized, limit, len(elided_entries)):
+            if _combined_result_fits(
+                sanitized, limit, len(elided_entries), include_structured=include_structured
+            ):
                 break
             cand = _largest_candidate(data_work, "data")
             if cand is None:
                 break
             _, parent_dict, key, fpath = cand
             orig_val = parent_dict[key]
-            stub = _make_elision_stub(orig_val, path=fpath)
+            stub = _make_elision_stub(orig_val, path=fpath, use_resource_links=include_structured)
             parent_dict[key] = stub
             elided_paths.append(fpath)
             elided_entries.append((fpath, orig_val, stub))
@@ -214,8 +238,12 @@ def _elide_tool_payload_to_budget(
                 "max_response_bytes": limit,
                 "fields": list(elided_paths),
             }
-        if not _combined_result_fits(sanitized, limit, len(elided_entries)):
-            stub = _make_elision_stub(orig_data_copy, path="data")
+        if not _combined_result_fits(
+            sanitized, limit, len(elided_entries), include_structured=include_structured
+        ):
+            stub = _make_elision_stub(
+                orig_data_copy, path="data", use_resource_links=include_structured
+            )
             sanitized["data"] = stub
             elided_paths = ["data"]
             elided_entries = [("data", orig_data_copy, stub)]
@@ -315,37 +343,52 @@ def _stamp_elision_and_build_link(
     tool_name: str,
     fpath: str,
     reused_within_noise: bool,
+    use_resource_link: bool = True,
 ) -> tuple[str, dict[str, object]]:
-    """Stamp artifact metadata onto an elision stub and build its matching MCP ``resource_link``."""
+    """Stamp artifact metadata onto an elision stub and build its protocol-appropriate pointer block."""
     raw_art_bytes = art_meta.get("record_bytes", art_meta.get("n_bytes"))
     art_bytes = raw_art_bytes if isinstance(raw_art_bytes, int) else 0
     art_uri = f"demotic://workspace/artifacts/{art_id}"
     stub_ref["artifact_id"] = art_id
     stub_ref["artifact_uri"] = art_uri
-    desc = (
-        f"Full unelided value for {fpath!r} from {tool_name} "
-        f"({art_bytes:,} B UTF-8; supports offset/limit ranged read)."
-    )
     if reused_within_noise:
         stub_ref["deduplicated_within_noise"] = True
         stub_ref["hint"] = (
             "Elided to fit max_response_bytes; reused earlier identical-call artifact within "
             "the published CUDA noise floor."
         )
+    if use_resource_link:
         desc = (
             f"Full unelided value for {fpath!r} from {tool_name} "
-            f"({art_bytes:,} B UTF-8; supports offset/limit ranged read; "
-            "reused from an earlier identical call within the published CUDA noise floor)."
+            f"({art_bytes:,} B UTF-8; supports offset/limit ranged read"
+            + (
+                "; reused from an earlier identical call within the published CUDA noise floor)."
+                if reused_within_noise
+                else ")."
+            )
         )
-    link: dict[str, object] = {
-        "type": "resource_link",
-        "uri": art_uri,
-        "name": fpath,
-        "size": art_bytes,
-        "description": desc,
-        "mimeType": "application/json",
+        block: dict[str, object] = {
+            "type": "resource_link",
+            "uri": art_uri,
+            "name": fpath,
+            "size": art_bytes,
+            "description": desc,
+            "mimeType": "application/json",
+        }
+        return art_uri, block
+    noise_note = (
+        " (reused from an earlier identical call within the published CUDA noise floor)"
+        if reused_within_noise
+        else ""
+    )
+    text_block: dict[str, object] = {
+        "type": "text",
+        "text": (
+            f"Elided field {fpath!r} from {tool_name} ({art_bytes:,} B UTF-8): "
+            f"read {art_uri} via resources/read with offset/limit{noise_note}."
+        ),
     }
-    return art_uri, link
+    return art_uri, text_block
 
 
 def _dumps_strict(payload: dict[str, Any]) -> str:
@@ -390,6 +433,16 @@ class DemoticMCPServer:
         self._negotiated_protocol_version: str | None = None
         self._elision_call_cache: dict[str, str] = {}
         self._last_artifact_eviction_count: int = self.toolbox.workspace.artifact_eviction_count
+
+    def _supports_v2025_06_18(self) -> bool:
+        """True iff this session uses MCP 2025-06-18 (or is uninitialized, defaulting to MCP_PROTOCOL_VERSION).
+
+        Gating ``Tool.outputSchema``, ``Tool._meta``, ``CallToolResult.structuredContent``,
+        ``resource_link`` content blocks, and ``TextResourceContents._meta`` on this predicate
+        keeps ``2024-11-05`` and ``2025-03-26`` sessions strictly compliant with their schemas.
+        """
+        effective = self._negotiated_protocol_version or MCP_PROTOCOL_VERSION
+        return effective in _V2025_06_18_VERSIONS
 
     def _prune_elision_call_cache(self) -> None:
         """Keep ``_elision_call_cache`` synchronized with workspace evictions and bounded by LRU cap."""
@@ -552,7 +605,13 @@ class DemoticMCPServer:
             elif method == "ping":
                 result = {}
             elif method == "tools/list":
+                supports_2506 = self._supports_v2025_06_18()
                 all_tools = self.toolbox.mcp_tools()
+                if not supports_2506:
+                    all_tools = [
+                        {k: v for k, v in t.items() if k not in ("outputSchema", "_meta")}
+                        for t in all_tools
+                    ]
                 has_cursor = "cursor" in params and params["cursor"] is not None
                 has_page_size = "page_size" in params and params["page_size"] is not None
                 resolved_default_ps: int | None
@@ -634,11 +693,14 @@ class DemoticMCPServer:
                             "message": "Invalid params: 'arguments' must be a JSON object.",
                         },
                     }
+                supports_2506 = self._supports_v2025_06_18()
                 resp = self.toolbox.call(tool_name, arguments)
                 bounded_dict, elided_entries = _elide_tool_payload_to_budget(
-                    resp.to_dict(), self.max_response_bytes
+                    resp.to_dict(),
+                    self.max_response_bytes,
+                    include_structured=supports_2506,
                 )
-                resource_links: list[dict[str, object]] = []
+                extra_blocks: list[dict[str, object]] = []
                 if elided_entries:
                     elided_artifacts: dict[str, str] = {}
                     for fpath, orig_val, stub_ref in elided_entries:
@@ -650,16 +712,17 @@ class DemoticMCPServer:
                                 arguments=arguments,
                             )
                         )
-                        art_uri, link = _stamp_elision_and_build_link(
+                        art_uri, pointer_block = _stamp_elision_and_build_link(
                             stub_ref=stub_ref,
                             art_id=art_id,
                             art_meta=art_meta,
                             tool_name=tool_name,
                             fpath=fpath,
                             reused_within_noise=reused_within_noise,
+                            use_resource_link=supports_2506,
                         )
                         elided_artifacts[fpath] = art_uri
-                        resource_links.append(link)
+                        extra_blocks.append(pointer_block)
                     elided_meta = bounded_dict.get("_elided")
                     if isinstance(elided_meta, dict):
                         elided_meta["artifacts"] = elided_artifacts
@@ -671,44 +734,60 @@ class DemoticMCPServer:
                         ft_id = str(ft_art["artifact_id"])
                         raw_ft_bytes = ft_art.get("record_bytes", ft_art.get("n_bytes"))
                         ft_bytes = raw_ft_bytes if isinstance(raw_ft_bytes, int) else 0
-                        resource_links.append(
-                            {
-                                "type": "resource_link",
-                                "uri": f"demotic://workspace/artifacts/{ft_id}",
-                                "name": ft_id,
-                                "size": ft_bytes,
-                                "description": (
-                                    f"Offloaded full diagnostic tables for {tool_name} "
-                                    f"({ft_bytes:,} B UTF-8; supports offset/limit ranged read)."
-                                ),
-                                "mimeType": "application/json",
-                            }
-                        )
+                        ft_uri = f"demotic://workspace/artifacts/{ft_id}"
+                        if supports_2506:
+                            extra_blocks.append(
+                                {
+                                    "type": "resource_link",
+                                    "uri": ft_uri,
+                                    "name": ft_id,
+                                    "size": ft_bytes,
+                                    "description": (
+                                        f"Offloaded full diagnostic tables for {tool_name} "
+                                        f"({ft_bytes:,} B UTF-8; supports offset/limit ranged read)."
+                                    ),
+                                    "mimeType": "application/json",
+                                }
+                            )
+                        else:
+                            extra_blocks.append(
+                                {
+                                    "type": "text",
+                                    "text": (
+                                        f"Offloaded full diagnostic tables for {tool_name} "
+                                        f"({ft_bytes:,} B UTF-8): read {ft_uri} via "
+                                        "resources/read with offset/limit."
+                                    ),
+                                }
+                            )
 
                 content_blocks: list[dict[str, object]] = [
                     {
                         "type": "text",
                         "text": _serialize_tool_text(bounded_dict),
                     },
-                    *resource_links,
+                    *extra_blocks,
                 ]
-                result = {
+                call_result: dict[str, object] = {
                     "content": content_blocks,
-                    "structuredContent": bounded_dict,
                     "isError": not resp.ok,
                 }
+                if supports_2506:
+                    call_result["structuredContent"] = bounded_dict
                 # Final post-stamp wire guard: guarantee actual JSON-RPC wire bytes never exceed max_response_bytes
                 raw_resp_dict = resp.to_dict()
                 final_wire = len(
                     json.dumps(
-                        {"jsonrpc": "2.0", "id": req_id, "result": result}, allow_nan=False
+                        {"jsonrpc": "2.0", "id": req_id, "result": call_result}, allow_nan=False
                     ).encode("utf-8")
                 )
                 if final_wire > self.max_response_bytes and isinstance(
                     raw_resp_dict.get("data"), dict
                 ):
                     orig_data_full = _sanitize_json(raw_resp_dict["data"])
-                    full_stub = _make_elision_stub(orig_data_full, path="data")
+                    full_stub = _make_elision_stub(
+                        orig_data_full, path="data", use_resource_links=supports_2506
+                    )
                     art_id_all, meta_all, reused_all = self._store_or_dedup_elided_artifact(
                         tool_name=tool_name,
                         fpath="data",
@@ -722,6 +801,7 @@ class DemoticMCPServer:
                         tool_name=tool_name,
                         fpath="data",
                         reused_within_noise=reused_all,
+                        use_resource_link=supports_2506,
                     )
                     collapsed = _sanitize_json(raw_resp_dict)
                     collapsed["data"] = full_stub
@@ -730,14 +810,16 @@ class DemoticMCPServer:
                         "fields": ["data"],
                         "artifacts": {"data": uri_all},
                     }
-                    result = {
+                    call_result = {
                         "content": [
                             {"type": "text", "text": _serialize_tool_text(collapsed)},
                             link_all,
                         ],
-                        "structuredContent": collapsed,
                         "isError": not resp.ok,
                     }
+                    if supports_2506:
+                        call_result["structuredContent"] = collapsed
+                result = call_result
             elif method == "resources/list":
                 result = {
                     "resources": [
@@ -799,6 +881,7 @@ class DemoticMCPServer:
                 full_bytes = full_text.encode("utf-8")
                 total_bytes = len(full_bytes)
 
+                supports_2506 = self._supports_v2025_06_18()
                 if not has_offset and not has_limit:
                     if total_bytes > self.max_response_bytes:
                         return {
@@ -825,20 +908,20 @@ class DemoticMCPServer:
                                 },
                             },
                         }
+                    range_meta: dict[str, object] = {
+                        "io.demotic/offset": 0,
+                        "io.demotic/returnedBytes": total_bytes,
+                        "io.demotic/totalBytes": total_bytes,
+                        "io.demotic/nextOffset": None,
+                        "io.demotic/truncated": False,
+                        "io.demotic/encoding": "utf-8",
+                    }
                     content_block: dict[str, object] = {
                         "uri": uri,
                         "mimeType": "application/json",
                         "text": full_text,
-                        "_meta": {
-                            "io.demotic/offset": 0,
-                            "io.demotic/returnedBytes": total_bytes,
-                            "io.demotic/totalBytes": total_bytes,
-                            "io.demotic/nextOffset": None,
-                            "io.demotic/truncated": False,
-                            "io.demotic/encoding": "utf-8",
-                        },
                     }
-                    result = {
+                    read_res: dict[str, object] = {
                         "contents": [content_block],
                         "offset": 0,
                         "limit": self.max_response_bytes,
@@ -846,6 +929,11 @@ class DemoticMCPServer:
                         "totalBytes": total_bytes,
                         "nextOffset": None,
                     }
+                    if supports_2506:
+                        content_block["_meta"] = range_meta
+                    else:
+                        read_res["_meta"] = range_meta
+                    result = read_res
                 else:
                     raw_off = params.get("offset", 0)
                     if isinstance(raw_off, bool) or not isinstance(raw_off, int) or raw_off < 0:
@@ -893,28 +981,32 @@ class DemoticMCPServer:
                         if (raw_off + returned_bytes) < total_bytes
                         else None
                     )
-                    result = {
-                        "contents": [
-                            {
-                                "uri": uri,
-                                "mimeType": "application/json",
-                                "text": chunk_text,
-                                "_meta": {
-                                    "io.demotic/offset": raw_off,
-                                    "io.demotic/returnedBytes": returned_bytes,
-                                    "io.demotic/totalBytes": total_bytes,
-                                    "io.demotic/nextOffset": next_off,
-                                    "io.demotic/truncated": next_off is not None,
-                                    "io.demotic/encoding": "utf-8",
-                                },
-                            }
-                        ],
+                    ranged_meta: dict[str, object] = {
+                        "io.demotic/offset": raw_off,
+                        "io.demotic/returnedBytes": returned_bytes,
+                        "io.demotic/totalBytes": total_bytes,
+                        "io.demotic/nextOffset": next_off,
+                        "io.demotic/truncated": next_off is not None,
+                        "io.demotic/encoding": "utf-8",
+                    }
+                    ranged_block: dict[str, object] = {
+                        "uri": uri,
+                        "mimeType": "application/json",
+                        "text": chunk_text,
+                    }
+                    ranged_res: dict[str, object] = {
+                        "contents": [ranged_block],
                         "offset": raw_off,
                         "limit": eff_limit,
                         "returnedBytes": returned_bytes,
                         "totalBytes": total_bytes,
                         "nextOffset": next_off,
                     }
+                    if supports_2506:
+                        ranged_block["_meta"] = ranged_meta
+                    else:
+                        ranged_res["_meta"] = ranged_meta
+                    result = ranged_res
             else:
                 return {
                     "jsonrpc": "2.0",
