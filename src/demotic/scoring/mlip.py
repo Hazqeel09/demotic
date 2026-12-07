@@ -410,6 +410,12 @@ class TorchCallableMLIPBackend:
         *,
         total_charge: int = 0,
     ) -> MLIPRawOutput:
+        if int(total_charge) != 0:
+            raise ValueError(
+                f"TorchCallableMLIPBackend({self._name!r}) wraps energy_fn(z, x), which has no "
+                f"charge input channel; it cannot evaluate total_charge={total_charge}. "
+                "Use HyFFBackend / ASEMLIPBackend or supply a charge-aware backend."
+            )
         z_t = torch.as_tensor(atomic_numbers, dtype=torch.long, device=self.device)
         x_t = torch.tensor(coords_A, dtype=torch.float32, device=self.device, requires_grad=True)
         energy_t = self._fn(z_t, x_t)

@@ -23,6 +23,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import warnings
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -246,7 +247,29 @@ class DirectoryPredictorBackend:
         seed: int = 42,
         device: DeviceLike = "auto",
     ) -> PredictedComplex:
-        return self._load(name=name, device=device)
+        out = self._load(name=name, device=device)
+        pose = out.pose
+        if len(pose.chains) != 1:
+            raise ValueError(
+                f"{self._name}: predict_monomer expects a single-chain cached structure in "
+                f"{self.prediction_dir}, found {len(pose.chains)} chains {pose.chains}."
+            )
+        req_norm = _normalize_seq(sequence)
+        got_norm = _normalize_seq(pose.sequence(pose.chains[0]))
+        if req_norm != got_norm:
+            pos = _first_seq_mismatch(req_norm, got_norm)
+            raise ValueError(
+                f"{self._name}: cached prediction in {self.prediction_dir} does not match "
+                f"requested sequence (requested {len(req_norm)} aa, found {len(got_norm)} aa; "
+                f"first mismatch at 1-based position {pos}). Pass a matching directory or use a live predictor."
+            )
+        if int(seed) != 42:
+            warnings.warn(
+                f"{self._name} replays a cached prediction directory; seed={seed} has no effect.",
+                UserWarning,
+                stacklevel=2,
+            )
+        return out
 
     def predict_complex(
         self,
@@ -256,7 +279,46 @@ class DirectoryPredictorBackend:
         seed: int = 42,
         device: DeviceLike = "auto",
     ) -> PredictedComplex:
-        return self._load(name=name, device=device)
+        out = self._load(name=name, device=device)
+        pose = out.pose
+        req_chains = set(chains.keys())
+        got_chains = set(pose.chains)
+        if req_chains != got_chains:
+            raise ValueError(
+                f"{self._name}: cached prediction in {self.prediction_dir} has chains "
+                f"{sorted(got_chains)}, which does not match requested chains {sorted(req_chains)}."
+            )
+        for cid, req_seq in chains.items():
+            req_norm = _normalize_seq(req_seq)
+            got_norm = _normalize_seq(pose.sequence(cid))
+            if req_norm != got_norm:
+                pos = _first_seq_mismatch(req_norm, got_norm)
+                raise ValueError(
+                    f"{self._name}: cached prediction in {self.prediction_dir} does not match "
+                    f"requested sequence for chain {cid!r} (requested {len(req_norm)} aa, found "
+                    f"{len(got_norm)} aa; first mismatch at 1-based position {pos}). Pass a matching "
+                    "directory or use a live predictor."
+                )
+        if int(seed) != 42:
+            warnings.warn(
+                f"{self._name} replays a cached prediction directory; seed={seed} has no effect.",
+                UserWarning,
+                stacklevel=2,
+            )
+        return out
+
+
+def _normalize_seq(seq: str) -> str:
+    """Normalize a 1-letter amino-acid sequence to uppercase alphabetic characters."""
+    return re.sub(r"[^A-Za-z]", "", str(seq)).upper()
+
+
+def _first_seq_mismatch(a: str, b: str) -> int:
+    """Return 1-based index of the first differing residue between ``a`` and ``b``."""
+    for idx, (ca, cb) in enumerate(zip(a, b, strict=False), start=1):
+        if ca != cb:
+            return idx
+    return min(len(a), len(b)) + 1
 
 
 def _safe_stem(name: str) -> str:

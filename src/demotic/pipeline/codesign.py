@@ -22,6 +22,7 @@ protocol:
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -137,6 +138,18 @@ class DirectoryProposalAdapter:
         constraints: Mapping[str, object] | None = None,
         seed: int = 42,
     ) -> list[DesignProposal]:
+        if constraints:
+            raise ValueError(
+                f"{self._name} replays {len(self._paths)} precomputed structure(s) and cannot "
+                f"enforce constraints {sorted(constraints)}; pre-filter the input paths instead, "
+                "or use PhysicsMutagenesisGenerator."
+            )
+        if int(seed) != 42:
+            warnings.warn(
+                f"{self._name} replays deterministic precomputed files; seed={seed} has no effect.",
+                UserWarning,
+                stacklevel=2,
+            )
         proposals: list[DesignProposal] = []
         for path in self._paths[: max(1, int(n_candidates))]:
             loaded = self._load_one(path)

@@ -195,9 +195,7 @@ def _extract_spaced_seeds(seq: str) -> set[str]:
     return seeds
 
 
-def _check_fao_who_window(
-    trace: Sequence[Sequence[int]] | Any, q_seq: str, t_clean: str, aln_len: int, local_id: float
-) -> bool:
+def _check_fao_who_window(trace: Sequence[Sequence[int]] | Any, q_seq: str, t_clean: str) -> bool:
     """FAO/WHO Codex Alimentarius criterion on ungapped query windows (>=80 aa @ >=35% or >=35 aa @ >=80%)."""
     # Collapse alignment to per-query-residue match flags (ungapped query window per Codex 2003)
     q_matches: list[int] = [
@@ -402,7 +400,7 @@ def screen_self_similarity(
         t_span = (min(t_idxs) + 1, max(t_idxs) + 1) if t_idxs else (1, 1)
         query_cov = float(len(set(q_idxs)) / max(1, len(q_seq)))
 
-        fao_who = _check_fao_who_window(trace, q_seq, t_clean, aln_len, local_id)
+        fao_who = _check_fao_who_window(trace, q_seq, t_clean)
         domain_hom = (aln_len >= 25 and query_cov >= 0.60 and local_id >= 0.60) or (
             aln_len >= 30 and local_id >= 0.60
         )

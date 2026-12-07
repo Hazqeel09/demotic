@@ -132,15 +132,15 @@ def explain_diff(
     map1 = {r.pdb_label: r for r in res1}
     shared_labels = [r.pdb_label for r in res0 if r.pdb_label in map1]
 
-    def _per_res_terms(tm: dict[str, np.ndarray], n_res: int) -> dict[str, np.ndarray]:
+    def _per_res_terms(tm: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
         out: dict[str, np.ndarray] = {}
         for tname, mat in tm.items():
             diag = np.diag(mat)
             out[tname] = diag + 0.5 * (mat.sum(axis=1) - diag)
         return out
 
-    pr0 = _per_res_terms(tm0, len(res0))
-    pr1 = _per_res_terms(tm1, len(res1))
+    pr0 = _per_res_terms(tm0)
+    pr1 = _per_res_terms(tm1)
 
     mutated: list[str] = []
     res_deltas: list[tuple[str, float, str]] = []
