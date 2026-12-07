@@ -18,6 +18,7 @@ import logging
 import re
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -157,8 +158,58 @@ def _is_hydrogen_only_block_error(exc: Exception) -> bool:
     )
 
 
+_BUILD_LOCK = threading.RLock()
+
+_POSE_STACK_TRANSFERRED_FIELDS: frozenset[str] = frozenset(
+    {
+        "packed_block_types",
+        "coords",
+        "block_coord_offset",
+        "block_coord_offset64",
+        "inter_residue_connections",
+        "inter_residue_connections64",
+        "inter_block_bondsep",
+        "block_type_ind",
+        "block_type_ind64",
+        "chain_id",
+        "chain_id64",
+        "pdb_info",
+        "constraint_set",
+        "device",
+        "split_block_mapping",
+    }
+)
+_POSE_STACK_DERIVED_FIELDS: frozenset[str] = frozenset(
+    {
+        "block_ind_for_rot",
+        "block_type_ind_for_rot",
+        "first_rot_block_type",
+        "first_rot_for_block",
+        "max_n_rots_per_pose",
+        "n_rots_for_block",
+        "n_rots_for_pose",
+        "pose_ind_for_atom",
+        "pose_ind_for_rot",
+        "rot_coord_offset",
+        "rot_offset_for_block",
+        "rot_offset_for_pose",
+    }
+)
+
+
 def _move_pose_stack_to_device(ps: PoseStack, target_device: torch.device) -> PoseStack:
     """Losslessly transfer a ``tmol.PoseStack`` to ``target_device`` without re-running topology/optH."""
+    unknown_attrs = sorted(
+        a
+        for a in vars(ps)
+        if a not in _POSE_STACK_TRANSFERRED_FIELDS and a not in _POSE_STACK_DERIVED_FIELDS
+    )
+    if unknown_attrs:
+        raise RuntimeError(
+            f"tmol.PoseStack contains attribute(s) {unknown_attrs} that _move_pose_stack_to_device "
+            "neither transfers nor recognizes as derived by PoseStack.__init__; update "
+            "_move_pose_stack_to_device before upgrading tmol."
+        )
     coords_dev = ps.coords.to(target_device)
     eff_device = coords_dev.device  # concrete indexed device (e.g. cuda:0, never unindexed cuda)
     if ps.device == eff_device:
@@ -502,34 +553,47 @@ class Pose:
         def _build(
             arr_in: struc.AtomArray, *, suppress_recoverable_io: bool = False
         ) -> tuple[PoseStack, object]:
-            # Always build PoseStack on single-threaded CPU, then transfer tensors to `dev`.
-            # Both multithreaded CPU and CUDA FP reduction order in tmol H-opt / Asn-Gln flip /
-            # His tautomer selection otherwise yield device-dependent discrete structures.
-            prev_threads = torch.get_num_threads()
-            if prev_threads != 1:
-                torch.set_num_threads(1)
-            out_buf = io.StringIO() if suppress_recoverable_io else None
-            err_buf = io.StringIO() if suppress_recoverable_io else None
-            tmol_logger = logging.getLogger("tmol")
-            buffered_records: list[logging.LogRecord] = []
+            # Always build PoseStack on single-threaded CPU under _BUILD_LOCK, then transfer to `dev`.
+            # Serializing the thread pin + logger/stdio capture guarantees thread-safe, device-independent
+            # construction even under concurrent CampaignRunner(isolation="thread", max_workers>1).
+            with _BUILD_LOCK:
+                prev_threads = torch.get_num_threads()
+                if prev_threads != 1:
+                    torch.set_num_threads(1)
+                out_buf = io.StringIO() if suppress_recoverable_io else None
+                err_buf = io.StringIO() if suppress_recoverable_io else None
+                tmol_logger = logging.getLogger("tmol")
+                buffered_records: list[logging.LogRecord] = []
 
-            class _BufferHandler(logging.Handler):
-                def emit(self, record: logging.LogRecord) -> None:
-                    buffered_records.append(record)
+                class _BufferHandler(logging.Handler):
+                    def emit(self, record: logging.LogRecord) -> None:
+                        buffered_records.append(record)
 
-            buf_handler: _BufferHandler | None = None
-            prev_tmol_prop = tmol_logger.propagate
-            prev_tmol_handlers = list(tmol_logger.handlers)
-            try:
-                with _quiet_atomworks():
-                    if out_buf is not None and err_buf is not None:
-                        buf_handler = _BufferHandler()
-                        tmol_logger.handlers = [buf_handler]
-                        tmol_logger.propagate = False
-                        with (
-                            contextlib.redirect_stdout(out_buf),
-                            contextlib.redirect_stderr(err_buf),
-                        ):
+                buf_handler: _BufferHandler | None = None
+                prev_tmol_prop = tmol_logger.propagate
+                prev_tmol_handlers = list(tmol_logger.handlers)
+                try:
+                    with _quiet_atomworks():
+                        if out_buf is not None and err_buf is not None:
+                            buf_handler = _BufferHandler()
+                            tmol_logger.handlers = [buf_handler]
+                            tmol_logger.propagate = False
+                            with (
+                                contextlib.redirect_stdout(out_buf),
+                                contextlib.redirect_stderr(err_buf),
+                            ):
+                                built_ps, built_ctx = tmol.pose_stack_from_atom_array(
+                                    arr_in,
+                                    torch.device("cpu"),
+                                    param_db=db,
+                                    missing_density_distance_threshold=gap_thresh,
+                                    no_optH=no_opt_h,
+                                    prepare_ligands=prepare_ligands,
+                                    ligand_ph=ligand_ph,
+                                    packer_seed=seed,
+                                    return_context=True,
+                                )
+                        else:
                             built_ps, built_ctx = tmol.pose_stack_from_atom_array(
                                 arr_in,
                                 torch.device("cpu"),
@@ -541,42 +605,30 @@ class Pose:
                                 packer_seed=seed,
                                 return_context=True,
                             )
-                    else:
-                        built_ps, built_ctx = tmol.pose_stack_from_atom_array(
-                            arr_in,
-                            torch.device("cpu"),
-                            param_db=db,
-                            missing_density_distance_threshold=gap_thresh,
-                            no_optH=no_opt_h,
-                            prepare_ligands=prepare_ligands,
-                            ligand_ph=ligand_ph,
-                            packer_seed=seed,
-                            return_context=True,
+                except Exception as exc:
+                    # Re-emit captured diagnostics if this is NOT a recoverable H-only retry error.
+                    if out_buf is not None and err_buf is not None:
+                        tmol_logger.handlers = prev_tmol_handlers
+                        tmol_logger.propagate = prev_tmol_prop
+                        will_retry = (
+                            strip_hydrogens == "auto"
+                            and isinstance(exc, RuntimeError)
+                            and _is_hydrogen_only_block_error(exc)
                         )
-            except Exception as exc:
-                # Re-emit captured diagnostics if this is NOT a recoverable H-only retry error.
-                if out_buf is not None and err_buf is not None:
-                    tmol_logger.handlers = prev_tmol_handlers
-                    tmol_logger.propagate = prev_tmol_prop
-                    will_retry = (
-                        strip_hydrogens == "auto"
-                        and isinstance(exc, RuntimeError)
-                        and _is_hydrogen_only_block_error(exc)
-                    )
-                    if not will_retry:
-                        if out_buf.getvalue():
-                            sys.stdout.write(out_buf.getvalue())
-                        if err_buf.getvalue():
-                            sys.stderr.write(err_buf.getvalue())
-                        for rec in buffered_records:
-                            logging.getLogger(rec.name).handle(rec)
-                raise
-            finally:
-                if buf_handler is not None:
-                    tmol_logger.handlers = prev_tmol_handlers
-                    tmol_logger.propagate = prev_tmol_prop
-                if prev_threads != 1:
-                    torch.set_num_threads(prev_threads)
+                        if not will_retry:
+                            if out_buf.getvalue():
+                                sys.stdout.write(out_buf.getvalue())
+                            if err_buf.getvalue():
+                                sys.stderr.write(err_buf.getvalue())
+                            for rec in buffered_records:
+                                logging.getLogger(rec.name).handle(rec)
+                    raise
+                finally:
+                    if buf_handler is not None:
+                        tmol_logger.handlers = prev_tmol_handlers
+                        tmol_logger.propagate = prev_tmol_prop
+                    if prev_threads != 1:
+                        torch.set_num_threads(prev_threads)
             final_ps = built_ps if dev.type == "cpu" else _move_pose_stack_to_device(built_ps, dev)
             return final_ps, built_ctx
 
@@ -637,16 +689,17 @@ class Pose:
                 )
 
         if len(chains) == 1:
-            prev_threads = torch.get_num_threads()
-            if prev_threads != 1:
-                torch.set_num_threads(1)
-            try:
-                ps_cpu = tmol.extended_pose_stack_from_sequences(
-                    [chains[0]], device=torch.device("cpu")
-                )
-            finally:
+            with _BUILD_LOCK:
+                prev_threads = torch.get_num_threads()
                 if prev_threads != 1:
-                    torch.set_num_threads(prev_threads)
+                    torch.set_num_threads(1)
+                try:
+                    ps_cpu = tmol.extended_pose_stack_from_sequences(
+                        [chains[0]], device=torch.device("cpu")
+                    )
+                finally:
+                    if prev_threads != 1:
+                        torch.set_num_threads(prev_threads)
             ps = ps_cpu if dev.type == "cpu" else _move_pose_stack_to_device(ps_cpu, dev)
         else:
             # Build each chain separately and merge via AtomArray with distinct chain IDs & offset
@@ -654,17 +707,25 @@ class Pose:
             if len(chains) > len(chain_letters):
                 raise ValueError(f"Too many chains ({len(chains)}); max {len(chain_letters)}.")
             arrays: list[struc.AtomArray] = []
-            for idx, seq in enumerate(chains):
-                single_ps = tmol.extended_pose_stack_from_sequences(
-                    [seq], device=torch.device("cpu")
-                )
-                arr = tmol.atom_array_from_pose_stack(single_ps)
-                if isinstance(arr, struc.AtomArrayStack):
-                    arr = arr[0]
-                arr.chain_id[:] = chain_letters[idx]
-                # Separate chains by 20 Å along Z to prevent initial overlap
-                arr.coord[:, 2] += 20.0 * idx
-                arrays.append(arr)
+            with _BUILD_LOCK:
+                prev_threads = torch.get_num_threads()
+                if prev_threads != 1:
+                    torch.set_num_threads(1)
+                try:
+                    for idx, seq in enumerate(chains):
+                        single_ps = tmol.extended_pose_stack_from_sequences(
+                            [seq], device=torch.device("cpu")
+                        )
+                        arr = tmol.atom_array_from_pose_stack(single_ps)
+                        if isinstance(arr, struc.AtomArrayStack):
+                            arr = arr[0]
+                        arr.chain_id[:] = chain_letters[idx]
+                        # Separate chains by 20 Å along Z to prevent initial overlap
+                        arr.coord[:, 2] += 20.0 * idx
+                        arrays.append(arr)
+                finally:
+                    if prev_threads != 1:
+                        torch.set_num_threads(prev_threads)
             merged = struc.concatenate(arrays)
             return cls.from_atom_array(merged, device=dev, no_opt_h=True, name=name)
 
