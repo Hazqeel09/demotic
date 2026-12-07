@@ -3404,6 +3404,10 @@ class AgentToolbox:
                         props[f.name] = {"type": merged[0] if len(merged) == 1 else merged}
                 else:
                     props[f.name] = {"type": jtype}
+            if hasattr(rcls, "epistemic_label") and "epistemic_label" not in props:
+                props["epistemic_label"] = {"type": ["object", "null"]}
+            if isinstance(getattr(rcls, "passed", None), property) and "passed" not in props:
+                props["passed"] = {"type": "boolean"}
         if extra_props:
             for k, t in extra_props.items():
                 props[k] = {"type": t}
@@ -3513,13 +3517,62 @@ class AgentToolbox:
         }
 
         extra_by_tool: dict[str, dict[str, str | list[str]]] = {
+            "analyze_electrostatics": {"epistemic_label": ["object", "null"]},
+            "analyze_interface": {"epistemic_label": ["object", "null"]},
+            "analyze_solvation": {"epistemic_label": ["object", "null"]},
+            "build_candidate_evidence_report": {"html_output_path": ["string", "null"]},
+            "check_glycan_shield": {
+                "glycan_shield": "object",
+                "binder_glycan_clash": "object",
+                "sensitivity_sweep": ["array", "object"],
+            },
+            "codesign_virtual_cell_to_structure": {
+                "epistemic_label": ["object", "null"],
+                "is_prediction": "boolean",
+                "not_wet_lab_evidence": "boolean",
+            },
+            "developability": {"n_liabilities_total": "integer"},
             "diagnose_pose": {
+                "detail_level": "string",
+                "epistemic_label": ["object", "null"],
                 "failure_bucket": "object",
                 "full_tables_artifact": "object",
+                "n_defects_total": "integer",
+                "summary": "string",
+            },
+            "evaluate_ion_coordination": {
+                "is_prediction": "boolean",
+                "not_wet_lab_evidence": "boolean",
+            },
+            "evaluate_ligand_posebusters": {
+                "is_prediction": "boolean",
+                "not_wet_lab_evidence": "boolean",
+            },
+            "evaluate_nucleic_acid": {
+                "is_prediction": "boolean",
+                "not_wet_lab_evidence": "boolean",
             },
             "plan_confirmation_subset": {"manifest_path": "string"},
-            "run_domain_oracle": {"arah_claim": "object"},
-            "repair_design_spec": {"repaired_spec": "object"},
+            "predict_virtual_cell_shift": {
+                "cell_sentence": "object",
+                "backend_discovery": "object",
+                "epistemic_label": ["object", "null"],
+                "is_prediction": "boolean",
+                "not_wet_lab_evidence": "boolean",
+            },
+            "repair_design_spec": {
+                "repaired_spec": "object",
+                "yaml": "string",
+                "yaml_output_path": ["string", "null"],
+            },
+            "run_domain_oracle": {
+                "arah_artifact_claim": "object",
+                "arah_pinned_commit": "string",
+            },
+            "screen_hla_immunogenicity": {
+                "is_prediction": "boolean",
+                "not_wet_lab_evidence": "boolean",
+            },
         }
 
         out: dict[str, dict[str, object]] = {}
@@ -3619,6 +3672,14 @@ class AgentToolbox:
                 "n_lean4_theorems": "integer",
                 "n_domain_oracles": "integer",
                 "manifest_sha256": "string",
+                "arah_interop": "object",
+                "canonical_donor_ids": ["array", "object"],
+                "domain_oracle_ids": ["array", "object"],
+                "lean4_theorem_ids": ["array", "object"],
+                "lean_provenance": "object",
+                "note": "string",
+                "self_provenance": "object",
+                "tools": ["array", "object"],
             },
             "diagnose_scaling_and_msa": {
                 "noise_scaling_certificate": "object",
@@ -3649,11 +3710,21 @@ class AgentToolbox:
     _CACHED_OUTPUT_DATA_SCHEMAS: dict[str, dict[str, object]] | None = None
 
     @classmethod
-    def _mcp_output_schema_for(cls, tool_name: str) -> dict[str, object]:
+    def _mcp_output_schema_for(
+        cls, tool_name: str, *, injects_data_pose_id: bool = False
+    ) -> dict[str, object]:
         """Per-tool MCP 2025-06-18 ``outputSchema`` declaring both success ``data`` and error recovery branches."""
         if cls._CACHED_OUTPUT_DATA_SCHEMAS is None:
             cls._CACHED_OUTPUT_DATA_SCHEMAS = cls._build_output_data_schemas()
-        data_schema = cls._CACHED_OUTPUT_DATA_SCHEMAS.get(tool_name, {"type": "object"})
+        raw_data_schema = cls._CACHED_OUTPUT_DATA_SCHEMAS.get(tool_name, {"type": "object"})
+        raw_props = raw_data_schema.get("properties")
+        if injects_data_pose_id and isinstance(raw_props, dict) and "pose_id" not in raw_props:
+            data_schema: dict[str, object] = {
+                **raw_data_schema,
+                "properties": {**raw_props, "pose_id": {"type": "string"}},
+            }
+        else:
+            data_schema = raw_data_schema
         return {
             "type": "object",
             "properties": {
@@ -3681,14 +3752,22 @@ class AgentToolbox:
 
     def mcp_tools(self) -> list[dict[str, Any]]:
         """Export tools in MCP 2025-06-18 ``tools/list`` format (compact inputSchema, per-tool outputSchema, _meta preconditions)."""
+        pose_bearing_fields = (
+            {"pose_id", "output_pose_id"}
+            | set(_SINGLE_POSE_HANDLE_FIELDS)
+            | set(_PLURAL_POSE_HANDLE_FIELDS)
+        )
         out: list[dict[str, Any]] = []
         for s in self._specs.values():
             schema = self._compact_json_schema(s.input_model.model_json_schema())
+            injects_pose_id = bool(set(s.input_model.model_fields) & pose_bearing_fields)
             entry: dict[str, Any] = {
                 "name": s.name,
                 "description": _format_description_with_preconditions(s),
                 "inputSchema": schema,
-                "outputSchema": self._mcp_output_schema_for(s.name),
+                "outputSchema": self._mcp_output_schema_for(
+                    s.name, injects_data_pose_id=injects_pose_id
+                ),
             }
             if s.preconditions:
                 entry["_meta"] = {"io.demotic/preconditions": list(s.preconditions)}
