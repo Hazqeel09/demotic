@@ -4139,14 +4139,20 @@ class AgentToolbox:
         sfxn = ScoreFunction.beta2016(device=pose.device, param_db=pose.param_db)
         e0 = sfxn.score(pose)
         if inp.engine.lower() == "fastrelax":
-            rel = FastRelaxMover(
-                sfxn, num_repeats=inp.repeats, constrain_ca=inp.constrain_ca
-            ).apply(pose)
+            fr_mover = FastRelaxMover(sfxn, num_repeats=inp.repeats, constrain_ca=inp.constrain_ca)
+            rel = fr_mover.apply(pose)
+            constrain_ca_applied = fr_mover.last_constrain_ca_applied
+            constraint_weight = fr_mover.last_constraint_weight
+            restraint_atoms_applied = "ca" if constrain_ca_applied else "none"
         elif inp.engine.lower() == "openmm":
-            rel = OpenMMRelaxMover(
+            omm_mover = OpenMMRelaxMover(
                 solvent="gbn2",
                 restraint_atoms="ca" if inp.constrain_ca else "none",
-            ).apply(pose)
+            )
+            rel = omm_mover.apply(pose)
+            constrain_ca_applied = omm_mover.last_restraint_applied
+            constraint_weight = omm_mover.restraint_k_kcal_mol_a2 if constrain_ca_applied else 0.0
+            restraint_atoms_applied = omm_mover.restraint_atoms if constrain_ca_applied else "none"
         else:
             raise ValueError(
                 f"Unknown relax engine {inp.engine!r}; expected 'fastrelax' or 'openmm'."
@@ -4157,7 +4163,13 @@ class AgentToolbox:
             pose_id=inp.output_pose_id or f"{inp.pose_id}_relaxed",
             parent_id=inp.pose_id,
             operation=f"relax_{inp.engine.lower()}",
-            params={"repeats": inp.repeats, "constrain_ca": inp.constrain_ca},
+            params={
+                "repeats": inp.repeats,
+                "constrain_ca": inp.constrain_ca,
+                "constrain_ca_applied": constrain_ca_applied,
+                "constraint_weight": constraint_weight,
+                "restraint_atoms": restraint_atoms_applied,
+            },
             metrics={"total_score": e1},
         )
         return ToolResponse(

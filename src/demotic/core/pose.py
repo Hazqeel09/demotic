@@ -159,48 +159,50 @@ def _is_hydrogen_only_block_error(exc: Exception) -> bool:
 
 def _move_pose_stack_to_device(ps: PoseStack, target_device: torch.device) -> PoseStack:
     """Losslessly transfer a ``tmol.PoseStack`` to ``target_device`` without re-running topology/optH."""
-    if ps.device == target_device:
+    coords_dev = ps.coords.to(target_device)
+    eff_device = coords_dev.device  # concrete indexed device (e.g. cuda:0, never unindexed cuda)
+    if ps.device == eff_device:
         return ps
     pbt = ps.packed_block_types
     new_pbt = PackedBlockTypes.from_restype_list(
         pbt.chem_db,
         pbt.restype_set,
         list(pbt.active_block_types),
-        target_device,
+        eff_device,
     )
     ibs = ps.inter_block_bondsep
     new_ibs = InterBlockBondsep(
-        near_blocks=ibs.near_blocks.to(target_device),
-        bondsep=ibs.bondsep.to(target_device),
+        near_blocks=ibs.near_blocks.to(eff_device),
+        bondsep=ibs.bondsep.to(eff_device),
     )
     cs = ps.constraint_set
     new_cs: ConstraintSet | None = None
     if cs is not None:
         new_cs = ConstraintSet(
-            device=target_device,
+            device=eff_device,
             n_poses=cs.n_poses,
-            constraint_function_inds=cs.constraint_function_inds.to(target_device),
-            constraint_atoms=cs.constraint_atoms.to(target_device),
-            constraint_params=cs.constraint_params.to(target_device),
-            constraint_num_unique_blocks=cs.constraint_num_unique_blocks.to(target_device),
-            constraint_unique_blocks=cs.constraint_unique_blocks.to(target_device),
+            constraint_function_inds=cs.constraint_function_inds.to(eff_device),
+            constraint_atoms=cs.constraint_atoms.to(eff_device),
+            constraint_params=cs.constraint_params.to(eff_device),
+            constraint_num_unique_blocks=cs.constraint_num_unique_blocks.to(eff_device),
+            constraint_unique_blocks=cs.constraint_unique_blocks.to(eff_device),
             constraint_functions=cs.constraint_functions,
         )
     return PoseStack(
         packed_block_types=new_pbt,
-        coords=ps.coords.to(target_device),
-        block_coord_offset=ps.block_coord_offset.to(target_device),
-        block_coord_offset64=ps.block_coord_offset64.to(target_device),
-        inter_residue_connections=ps.inter_residue_connections.to(target_device),
-        inter_residue_connections64=ps.inter_residue_connections64.to(target_device),
+        coords=coords_dev,
+        block_coord_offset=ps.block_coord_offset.to(eff_device),
+        block_coord_offset64=ps.block_coord_offset64.to(eff_device),
+        inter_residue_connections=ps.inter_residue_connections.to(eff_device),
+        inter_residue_connections64=ps.inter_residue_connections64.to(eff_device),
         inter_block_bondsep=new_ibs,
-        block_type_ind=ps.block_type_ind.to(target_device),
-        block_type_ind64=ps.block_type_ind64.to(target_device),
-        chain_id=ps.chain_id.to(target_device),
-        chain_id64=ps.chain_id64.to(target_device),
+        block_type_ind=ps.block_type_ind.to(eff_device),
+        block_type_ind64=ps.block_type_ind64.to(eff_device),
+        chain_id=ps.chain_id.to(eff_device),
+        chain_id64=ps.chain_id64.to(eff_device),
         pdb_info=ps.pdb_info,
         constraint_set=new_cs,
-        device=target_device,
+        device=eff_device,
         split_block_mapping=ps.split_block_mapping,
     )
 
