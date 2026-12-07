@@ -178,9 +178,9 @@ def main() -> None:
         env=env,
     )
 
-    # 4. Strict Acyclic Layered DAG, Adoption Guards & CITATION Parity
+    # 4. Strict Acyclic Layered DAG, Adoption, Zero-Field-Drop & Zero-Ignored-Param Guards
     _run_step(
-        "4/8 Strict DAG, Cycle, Adoption & Zero-Field-Drop Guards",
+        "4/8 Strict DAG, Cycle, Adoption, Zero-Field-Drop & Zero-Ignored-Param Guards",
         [
             py,
             "-m",
@@ -188,7 +188,7 @@ def main() -> None:
             "-q",
             "tests/test_symphony_e2e.py",
             "-k",
-            "test_strict_acyclic_layered_dag_and_report_harmony or test_architectural_adoption_zero_field_drop_and_version_parity",
+            "test_strict_acyclic_layered_dag_and_report_harmony or test_architectural_adoption_zero_field_drop_and_version_parity or test_no_public_parameter_is_silently_ignored",
         ],
         env=env,
     )
