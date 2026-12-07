@@ -383,7 +383,7 @@ class TestPartIXPropertyAndFalsificationGuards:
         ]
         assert "provenance" in elec_data_props and "method_provenance" in elec_data_props
 
-        # Live validation across 20 diverse tools (summary, elided full, multi-branch reports, isError)
+        # Live validation across 23 diverse tools (summary, elided full, multi-branch reports, isError)
         live_calls: list[tuple[str, dict[str, object]]] = [
             ("load_pose", {"path": str(BRS), "pose_id": "brs"}),
             ("load_pose", {"path": str(UBQ), "pose_id": "ubq"}),
@@ -394,6 +394,7 @@ class TestPartIXPropertyAndFalsificationGuards:
             ("diagnose_pose", {"pose_id": "brs", "interface": "A_D"}),
             ("diagnose_pose", {"pose_id": "brs", "interface": "A_D", "detail": "full"}),
             ("developability", {"pose_id": "ubq"}),
+            ("aggregation_propensity", {"pose_id": "ubq"}),
             ("analyze_stability", {"pose_id": "ubq"}),
             ("analyze_stability", {"pose_id": "brs", "interface": "A_D"}),
             ("score_mlip", {"pose_id": "ubq"}),
@@ -404,6 +405,15 @@ class TestPartIXPropertyAndFalsificationGuards:
             ("openbox_autopilot_brief", {"pose_id": "brs", "interface": "A_D"}),
             ("get_capability_manifest", {}),
             ("run_domain_oracle", {"oracle_id": "backbone_kinematics", "pose_id": "ubq"}),
+            ("check_glycan_shield", {"pose_id": "brs", "interface": "A_D"}),
+            (
+                "predict_virtual_cell_shift",
+                {
+                    "expression_tpm": {"EGFR": 120.0, "MET": 40.0},
+                    "perturbation_name": "osi",
+                    "target_genes": ["EGFR"],
+                },
+            ),
             ("score_pose", {"pose_id": "missing_pose_is_error"}),
         ]
         for idx, (tname, args) in enumerate(live_calls, start=10):
@@ -417,11 +427,18 @@ class TestPartIXPropertyAndFalsificationGuards:
             )
             assert reply is not None
             sc = reply["result"]["structuredContent"]
-            undeclared = set(sc.keys()) - set(by_name[tname]["outputSchema"]["properties"].keys())
+            os_ = by_name[tname]["outputSchema"]
+            undeclared = set(sc.keys()) - set(os_["properties"].keys())
             assert not undeclared, (
                 f"{tname} returned undeclared top-level fields: {sorted(undeclared)}"
             )
-            _validate_json_schema(sc, by_name[tname]["outputSchema"], f"{tname}")
+            if sc.get("ok") and isinstance(sc.get("data"), dict) and not sc["data"].get("_elided"):
+                decl_data = set(os_["properties"]["data"].get("properties", {}).keys())
+                undec_data = set(sc["data"].keys()) - decl_data
+                assert not undec_data, (
+                    f"{tname} returned undeclared data fields: {sorted(undec_data)}"
+                )
+            _validate_json_schema(sc, os_, f"{tname}")
 
         # Negative falsification: wrong field type inside data AND broken error branch without recovery_hint MUST fail!
         bad_payload = {
@@ -708,9 +725,14 @@ class TestPartIXPropertyAndFalsificationGuards:
             assert dm.poses_equivalent(pert, ubq, atol=max_e + 1e-4) is True
             assert dm.poses_equivalent(ubq, pert, atol=max(0.0, max_e - 1e-4)) is False
 
-    def test_mcp_content_addressed_elision_dedup_and_bounded_lru_artifact_lifecycle(self) -> None:
-        """Six identical elided calls deduplicate to 1 stable artifact URI; LRU evicts elided-only under cap."""
-        ws = dm.AgentWorkspace(default_device="cpu")
+    @pytest.mark.parametrize("default_device", ["cpu", "auto"])
+    def test_mcp_content_addressed_elision_dedup_and_bounded_lru_artifact_lifecycle(
+        self, default_device: str
+    ) -> None:
+        """Six identical elided calls deduplicate to 1 stable artifact URI on BOTH cpu and auto (CUDA); LRU evicts elided-only."""
+        from demotic.agent.mcp_server import _payloads_equivalent_within_noise
+
+        ws = dm.AgentWorkspace(default_device=default_device)
         tb = dm.AgentToolbox(ws)
         tb.call("load_pose", {"path": str(UBQ), "pose_id": "U"})
         srv = DemoticMCPServer(tb, max_response_bytes=4096)
@@ -732,8 +754,35 @@ class TestPartIXPropertyAndFalsificationGuards:
             links = [b for b in r["result"]["content"] if b.get("type") == "resource_link"]
             assert len(links) == 1
             uris.append(str(links[0]["uri"]))
-        assert len(set(uris)) == 1, f"Expected 1 content-addressed URI, got {uris}"
+        assert len(set(uris)) == 1, f"{default_device}: expected 1 stable URI, got {uris}"
         assert len(ws.list_artifacts()) == 1, ws.list_artifacts()
+
+        # Negative falsification: a genuinely distinct pose (shifted by 0.5 A on one atom) MUST NOT collide!
+        p_orig = ws.get("U")
+        c_mod = p_orig.coords_numpy().copy()
+        c_mod[0, 0] += 0.5
+        ws.register(p_orig.with_coords(c_mod), pose_id="U_pert", operation="perturb")
+        r_pert = srv.handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 90,
+                "method": "tools/call",
+                "params": {
+                    "name": "diagnose_pose",
+                    "arguments": {"pose_id": "U_pert", "detail": "full"},
+                },
+            }
+        )
+        assert r_pert is not None
+        pert_uri = str(
+            [b for b in r_pert["result"]["content"] if b.get("type") == "resource_link"][0]["uri"]
+        )
+        assert pert_uri != uris[0]
+        assert len(ws.list_artifacts()) == 2
+        assert _payloads_equivalent_within_noise({"e": 1.0}, {"e": 1.5}, abs_tol=1e-3) is False
+
+        if default_device != "cpu":
+            return
 
         # Bounded workspace lifecycle: LRU evicts elided artifacts only, never user artifacts, fails loud on single huge payload
         with pytest.raises(ValueError, match="max_artifact_bytes"):
@@ -893,3 +942,132 @@ class TestPartIXPropertyAndFalsificationGuards:
             device="cuda:0",
         )
         assert shift_gpu.provenance is not None and shift_gpu.provenance.device == "cuda:0"
+
+    def test_cuda_scoring_noise_floor_and_4state_reproducibility_verdict(self) -> None:
+        """CPU beta2016 is bit_exact (0.0); CUDA drift <= published size-scaled floor with ICC>=0.999999 & exact veto metrics."""
+        # 1. Noise floor API validation
+        assert dm.cuda_score_noise_floor_reu(1231, device="cpu") == 0.0
+        assert dm.cuda_score_noise_floor_reu(1231, device="cuda") == pytest.approx(
+            dm.CUDA_SCORE_NOISE_FLOOR_REU_PER_1K_ATOMS * 1.231
+        )
+        assert dm.cuda_score_noise_floor_reu(500, device="cuda") == pytest.approx(
+            dm.CUDA_SCORE_NOISE_FLOOR_REU_PER_1K_ATOMS
+        )
+        for bad_n in (0, -10, True):
+            with pytest.raises(ValueError, match="n_atoms"):
+                dm.cuda_score_noise_floor_reu(bad_n)  # type: ignore[arg-type]
+
+        # 2. All 4 states of ReproducibilityVerdict behave strictly as named
+        r_exact = dm.check_reproducibility(lambda x: float(x) * 2.0, [1.0, 2.0], n_repeats=4)
+        assert r_exact.verdict == "bit_exact" and r_exact.deterministic is True
+        assert r_exact.provenance is not None and r_exact.provenance.device == "unknown"
+
+        step_iter = iter([10.0000, 10.0001, 10.0002, 10.0000])
+        r_tol = dm.check_reproducibility(
+            lambda _: next(step_iter), [0], n_repeats=4, atol=1e-3, rtol=0.0
+        )
+        assert r_tol.deterministic is False and r_tol.within_tolerance is True
+        assert r_tol.verdict == "reproducible_within_tol"
+
+        rng = np.random.default_rng(7)
+        r_rel = dm.check_reproducibility(
+            lambda x: float(x) + float(rng.normal(0.0, 0.02)),
+            [0.0, 1.0, 2.0, 3.0, 4.0],
+            n_repeats=5,
+            atol=1e-6,
+            rtol=0.0,
+        )
+        assert r_rel.verdict == "stochastic_reliable"
+
+        r_noisy = dm.check_reproducibility(
+            lambda x: float(x) + float(rng.normal(0.0, 5.0)),
+            [0.0, 0.1, 0.2, 0.3],
+            n_repeats=5,
+            atol=1e-6,
+            rtol=0.0,
+        )
+        assert r_noisy.verdict == "stochastic_noisy"
+
+        # 3. Real ScoreFunction determinism ratchet across ("cpu", "cuda") on 1UBQ & 1BRS
+        devices = ("cpu", "cuda") if torch.cuda.is_available() else ("cpu",)
+        for dev in devices:
+            sf = dm.ScoreFunction(device=dev)
+            for path in (UBQ, BRS):
+                pose = dm.Pose.from_file(path, device=dev)
+                bound = sf.noise_floor_reu(pose)
+                rep = dm.check_reproducibility(
+                    lambda p, sf_cur=sf: float(sf_cur(p)),
+                    [pose],
+                    n_repeats=8,
+                    atol=max(1e-6, bound),
+                    rtol=0.0,
+                )
+                assert rep.max_abs_delta <= bound, (dev, path.name, rep.max_abs_delta, bound)
+                assert rep.provenance is not None and rep.provenance.device == str(pose.device)
+                if dev == "cpu":
+                    assert rep.verdict == "bit_exact"
+                    assert rep.deterministic is True and rep.identical_pair_fraction == 1.0
+                else:
+                    assert rep.verdict in ("bit_exact", "reproducible_within_tol")
+                    if not rep.deterministic:
+                        assert rep.verdict == "reproducible_within_tol"
+
+        # 4. CUDA multi-pose ranking ICC(1,1) + veto-bearing metric exactness + MLIP/OpenMM exactness
+        if torch.cuda.is_available():
+            sf_gpu = dm.ScoreFunction(device="cuda")
+            panel = [dm.Pose.from_file(p, device="cuda") for p in (UBQ, PTC, MEL, BRS)]
+            r_panel = dm.check_reproducibility(
+                lambda p: float(sf_gpu(p)), panel, n_repeats=5, atol=1e-2, rtol=0.0
+            )
+            assert r_panel.icc_1_1 is not None and r_panel.icc_1_1 >= 0.999999
+
+            brs_gpu = panel[-1]
+            for metric_name in (
+                "clashscore",
+                "delta_unsat_hbonds",
+                "exposed_high_risk_liabilities",
+                "packstat",
+                "rama_favored_pct",
+                "sap_positive_sum_5a",
+                "sc_value",
+            ):
+                spec = METRIC_REGISTRY.get(metric_name)
+                m_rep = dm.check_reproducibility(
+                    lambda p, s=spec: (
+                        float(s.fn(p, "A_D"))
+                        if s.scope == "declared_interface_only"
+                        else float(s.fn(p))
+                    ),
+                    [brs_gpu],
+                    n_repeats=4,
+                    atol=0.0,
+                    rtol=0.0,
+                )
+                assert m_rep.verdict == "bit_exact" and m_rep.max_abs_delta == 0.0, (
+                    metric_name,
+                    m_rep.max_abs_delta,
+                )
+
+            ubq_gpu = panel[0]
+            mlip_sf = dm.MLIPScoreFunction()
+            assert (
+                dm.check_reproducibility(
+                    lambda p: float(mlip_sf.score_pose(p).energy.value),
+                    [ubq_gpu],
+                    n_repeats=4,
+                    atol=0.0,
+                    rtol=0.0,
+                ).verdict
+                == "bit_exact"
+            )
+            omm_sf = dm.OpenMMScoreFunction()
+            assert (
+                dm.check_reproducibility(
+                    lambda p: float(omm_sf.score(p)),
+                    [ubq_gpu],
+                    n_repeats=4,
+                    atol=0.0,
+                    rtol=0.0,
+                ).verdict
+                == "bit_exact"
+            )

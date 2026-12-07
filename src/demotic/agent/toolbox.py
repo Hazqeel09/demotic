@@ -3538,7 +3538,7 @@ class AgentToolbox:
                 "failure_bucket": "object",
                 "full_tables_artifact": "object",
                 "n_defects_total": "integer",
-                "summary": "string",
+                "summary": "object",
             },
             "evaluate_ion_coordination": {
                 "is_prediction": "boolean",
