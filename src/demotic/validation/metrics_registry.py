@@ -15,6 +15,7 @@ This prevents a pervasive real-world failure mode (e.g., ranking designs by a ve
 from __future__ import annotations
 
 import builtins
+import difflib
 import inspect
 import math
 from collections.abc import Callable, Mapping, Sequence
@@ -57,9 +58,14 @@ class MetricNotApplicableError(DemoticError):
 
 
 _UNIVERSAL_INVARIANCES: tuple[InvarianceKind, ...] = ("se3_rigid",)
+_VALID_INVARIANCES: frozenset[str] = frozenset(
+    {"se3_rigid", "chain_permutation", "spectator_chain_shift"}
+)
 _SCOPED_ONLY_INVARIANCES: dict[InvarianceKind, frozenset[MetricScope]] = {
     "spectator_chain_shift": frozenset({"declared_interface_only"}),
 }
+_MAX_METAMORPHIC_RTOL: float = 0.25
+_MAX_METAMORPHIC_ATOL: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -83,6 +89,18 @@ class MetricSpec(DemoticReport):
     veto_inclusive: bool = True
 
     def __post_init__(self) -> None:
+        if isinstance(self.invariant_under, (str, bytes)):
+            raise TypeError(
+                f"MetricSpec {self.name!r} invariant_under must be a sequence/tuple of invariance "
+                f"kinds, not a bare string {self.invariant_under!r} "
+                f"(did you mean ({self.invariant_under!r},)?)."
+            )
+        unknown_inv = [k for k in self.invariant_under if k not in _VALID_INVARIANCES]
+        if unknown_inv:
+            raise ValueError(
+                f"MetricSpec {self.name!r} declared unknown invariance kind(s) {unknown_inv}; "
+                f"expected subset of {sorted(_VALID_INVARIANCES)}."
+            )
         missing = [k for k in _UNIVERSAL_INVARIANCES if k not in self.invariant_under]
         if missing:
             raise ValueError(
@@ -619,6 +637,16 @@ def metric(
     return _decorator
 
 
+def _lookup_metric_spec(registry: MetricRegistry, name: str) -> MetricSpec:
+    """Resolve ``name`` from ``registry`` or fail loud with ``ValueError`` + did-you-mean hints."""
+    if name in registry:
+        return registry.get(name)
+    known = sorted(s.name for s in registry.list())
+    matches = difflib.get_close_matches(name, known, n=3, cutoff=0.45)
+    hint = f" Did you mean: {', '.join(repr(m) for m in matches)}?" if matches else ""
+    raise ValueError(f"Unknown registered metric {name!r}.{hint} Registered metrics: {known}.")
+
+
 def certify_metric(
     metric_obj: str | MetricSpec | MetricCallable | Callable[[Any], float],
     controls: Sequence[Any] | np.ndarray,
@@ -640,7 +668,7 @@ def certify_metric(
     spec: MetricSpec
     fn: Callable[[Any], float] | None
     if isinstance(metric_obj, str):
-        spec = METRIC_REGISTRY.get(metric_obj)
+        spec = _lookup_metric_spec(METRIC_REGISTRY, metric_obj)
         fn = spec.fn
     elif isinstance(metric_obj, MetricSpec):
         spec = metric_obj
@@ -993,6 +1021,16 @@ def compile_design_objective(
             f"Unknown normalization mode {normalization!r}; expected 'typical_range', 'explicit_scale', or 'raw'."
         )
 
+    if isinstance(vetoes, (str, bytes)):
+        raise TypeError(
+            f"vetoes must be a mapping or sequence of metric names, not a bare string {vetoes!r} "
+            f"(did you mean vetoes=[{vetoes!r}]?)."
+        )
+    if isinstance(diagnostics, (str, bytes)):
+        raise TypeError(
+            f"diagnostics must be a sequence of metric names, not a bare string {diagnostics!r} "
+            f"(did you mean diagnostics=[{diagnostics!r}]?)."
+        )
     veto_map: dict[str, float | None] = (
         {str(k): (None if v is None else float(v)) for k, v in vetoes.items()}
         if isinstance(vetoes, Mapping)
@@ -1011,7 +1049,7 @@ def compile_design_objective(
     rank_units: dict[str, str] = {}
     rank_specs: dict[str, MetricSpec] = {}
     for m_name, w_raw in rank_weights.items():
-        spec = reg.get(str(m_name))
+        spec = _lookup_metric_spec(reg, str(m_name))
         if spec.role != "rank":
             target_slot = "vetoes=" if spec.role == "veto" else "diagnostics="
             raise EpistemicTypeError(
@@ -1078,7 +1116,7 @@ def compile_design_objective(
 
     veto_gates: list[VetoGate] = []
     for v_name, thr_opt in veto_map.items():
-        spec = reg.get(str(v_name))
+        spec = _lookup_metric_spec(reg, str(v_name))
         if spec.role == "diagnostic":
             raise EpistemicTypeError(
                 f"Epistemic refusal in compile_design_objective({name!r}): metric {spec.name!r} has "
@@ -1102,7 +1140,7 @@ def compile_design_objective(
 
     diag_names: list[str] = []
     for d_name in diagnostics:
-        spec = reg.get(str(d_name))
+        spec = _lookup_metric_spec(reg, str(d_name))
         diag_names.append(spec.name)
 
     gh_cert: TheoremCertificate | None = None
@@ -1193,6 +1231,8 @@ class MetamorphicSuiteReport(DemoticReport):
     skipped: tuple[str, ...]
     unexpected_skips: tuple[str, ...]
     coordinate_precision_floor_A: float
+    rtol: float
+    atol: float
     summary: str
 
 
@@ -1266,14 +1306,46 @@ def run_metamorphic_suite(
     prerequisite skips (e.g. crystal PDB lacking PAE arrays), and raises ``ValueError`` if zero
     checks were executable instead of returning a misleading ``FAILED (0/0)``.
     """
+    for _nm, _v, _upper in (
+        ("rtol", rtol, _MAX_METAMORPHIC_RTOL),
+        ("atol", atol, _MAX_METAMORPHIC_ATOL),
+    ):
+        if isinstance(_v, bool) or not isinstance(_v, (int, float)) or not math.isfinite(float(_v)):
+            raise ValueError(f"{_nm} must be a finite non-negative float, got {_v!r}.")
+        if float(_v) < 0.0:
+            raise ValueError(
+                f"{_nm} must be >= 0 (a negative tolerance fails every check), got {_v!r}."
+            )
+        if float(_v) > _upper:
+            raise ValueError(
+                f"{_nm}={_v!r} exceeds the maximum admissible metamorphic tolerance {_upper}; "
+                "an invariance check with a tolerance that large cannot fail. "
+                "Tighten the tolerance, or use certify_descriptor for calibrated thresholds."
+            )
+    if (
+        isinstance(spectator_shift_A, bool)
+        or not isinstance(spectator_shift_A, (int, float))
+        or not math.isfinite(float(spectator_shift_A))
+    ):
+        raise ValueError(f"spectator_shift_A must be a finite float, got {spectator_shift_A!r}.")
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        raise ValueError(f"seed must be an integer, got {seed!r}.")
+
+    rtol_f = float(rtol)
+    atol_f = float(atol)
     reg = registry if registry is not None else METRIC_REGISTRY
     specs: list[MetricSpec] = []
     if metrics is None:
         specs = list(reg.list())
     else:
+        if isinstance(metrics, (str, bytes)):
+            raise TypeError(
+                f"metrics must be a sequence of metric names, not a bare string {metrics!r} "
+                f"(did you mean metrics=[{metrics!r}]?)."
+            )
         for item in metrics:
             if isinstance(item, str):
-                specs.append(reg.get(item))
+                specs.append(_lookup_metric_spec(reg, item))
             elif isinstance(item, MetricSpec):
                 specs.append(item)
             elif isinstance(item, MetricCallable):
@@ -1285,7 +1357,7 @@ def run_metamorphic_suite(
 
     from demotic.core.provenance import hash_pose
 
-    rng = np.random.default_rng(int(seed))
+    rng = np.random.default_rng(seed)
     arr0 = pose.to_atom_array()
     coords0 = np.asarray(arr0.coord, dtype=np.float64)
     base_hash = hash_pose(pose)
@@ -1424,7 +1496,7 @@ def run_metamorphic_suite(
                 continue
             pert_val = _invoke_metric_spec_fn(spec, p_pert, interface)
             diff = abs(pert_val - base_val)
-            tol = float(atol) + float(rtol) * abs(base_val)
+            tol = atol_f + rtol_f * abs(base_val)
             ok = math.isfinite(base_val) and math.isfinite(pert_val) and (diff <= tol)
             detail = (
                 f"{spec.name} [{inv}]: base={base_val:.6g}, perturbed={pert_val:.6g}, "
@@ -1445,9 +1517,10 @@ def run_metamorphic_suite(
             )
 
     if len(results) == 0:
+        reason_suffix = f" Reasons: {'; '.join(skipped[:8])}" if skipped else ""
         raise ValueError(
             f"Synthesized metamorphic suite on `{pose.name}` executed 0 checks "
-            f"({len(skipped)} skipped). Reasons: {'; '.join(skipped[:8])}"
+            f"({len(skipped)} skipped).{reason_suffix}"
         )
 
     n_pass = sum(1 for r in results if r.passed)
@@ -1460,8 +1533,8 @@ def run_metamorphic_suite(
         else ("INCOMPLETE_SKIPS" if all_app_ok and unexpected_skips else "FAILED")
     )
     summary = (
-        f"Synthesized metamorphic suite on `{pose.name}`: {verdict_txt} "
-        f"({n_pass}/{len(results)} passed, {n_fail} failed, {len(skipped)} skipped "
+        f"Synthesized metamorphic suite on `{pose.name}` (rtol={rtol_f:.3g}, atol={atol_f:.3g}): "
+        f"{verdict_txt} ({n_pass}/{len(results)} passed, {n_fail} failed, {len(skipped)} skipped "
         f"[{len(unexpected_skips)} unexpected])."
     )
     return MetamorphicSuiteReport(
@@ -1478,5 +1551,7 @@ def run_metamorphic_suite(
         skipped=tuple(skipped),
         unexpected_skips=tuple(unexpected_skips),
         coordinate_precision_floor_A=coord_floor_A,
+        rtol=rtol_f,
+        atol=atol_f,
         summary=summary,
     )
