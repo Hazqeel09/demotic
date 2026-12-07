@@ -647,7 +647,8 @@ class TestAgentPreconditionsInterfaceOraclesAndHints:
 
         n_with_pre = 0
         for name, spec in mcp.items():
-            pre = spec["inputSchema"].get("x_preconditions")
+            pre = spec.get("_meta", {}).get("io.demotic/preconditions")
+            assert "x_preconditions" not in spec["inputSchema"], name
             if pre:
                 n_with_pre += 1
                 assert "Preconditions:" in spec["description"], name
@@ -1100,7 +1101,8 @@ class TestPartVIIAuditFixesAndRegressionGuards:
         )
         known_pose_fields = input_handles | {"output_pose_id"}
         preconds_by_name = {
-            t["name"]: t["inputSchema"].get("x_preconditions", []) for t in tb.mcp_tools()
+            t["name"]: t.get("_meta", {}).get("io.demotic/preconditions", [])
+            for t in tb.mcp_tools()
         }
 
         for tname in tb.tool_names:

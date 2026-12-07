@@ -562,10 +562,11 @@ class TestMoonshots12To19AndSolvedSync:
         )
         assert ver_bad["verified"] is False and ver_bad["verification_status"] == "failed"
 
-        # MS-19 precondition schema + pre-dispatch refusal
+        # MS-19 precondition schema (_meta["io.demotic/preconditions"]) + pre-dispatch refusal
         tb = dm.AgentToolbox(dm.AgentWorkspace(default_device="cpu"))
         tools = {t["name"]: t for t in tb.mcp_tools()}
-        assert "x_preconditions" in tools["diagnose_pose"]["inputSchema"]
+        assert "io.demotic/preconditions" in tools["diagnose_pose"].get("_meta", {})
+        assert "x_preconditions" not in tools["diagnose_pose"]["inputSchema"]
         r1 = tb.call("diagnose_pose", {"pose_id": "missing"})
         assert not r1.ok and r1.error_type == "PreconditionViolation"
         tb.call("load_pose", {"path": str(PTC), "pose_id": "ptc"})

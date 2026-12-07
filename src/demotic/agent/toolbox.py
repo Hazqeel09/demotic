@@ -3111,20 +3111,78 @@ class AgentToolbox:
     # ------------------------------------------------------------------
     # Multi-Provider Schema Exporters (OpenAI, Anthropic, Gemini, MCP)
     # ------------------------------------------------------------------
+    @staticmethod
+    def _compact_json_schema(node: dict[str, object]) -> dict[str, object]:
+        """Return a valid JSON Schema Draft 2020-12 copy without Pydantic annotation bloat.
+
+        Strips auto-generated schema ``title`` annotations (never touching keys inside
+        ``properties`` or ``$defs``) and simplifies two-branch nullable ``anyOf`` unions
+        (``[{"type": T, ...}, {"type": "null"}]``) to ``{"type": [T, "null"], ...}``.
+        """
+        work: dict[str, object] = dict(node)
+        raw_any_of = work.get("anyOf")
+        if isinstance(raw_any_of, list) and len(raw_any_of) == 2:
+            a, b = raw_any_of[0], raw_any_of[1]
+            null_branch = {"type": "null"}
+            non_null = a if b == null_branch else (b if a == null_branch else None)
+            if isinstance(non_null, dict) and isinstance(non_null.get("type"), str):
+                base_keys = {k for k in work if k not in ("title", "anyOf")}
+                if not (set(non_null.keys()) & base_keys):
+                    work.pop("anyOf", None)
+                    for ak, av in non_null.items():
+                        work[ak] = [av, "null"] if ak == "type" else av
+
+        out: dict[str, object] = {}
+        for k, v in work.items():
+            if k == "title" and isinstance(v, str):
+                continue
+            if k in ("properties", "$defs") and isinstance(v, dict):
+                out[k] = {
+                    str(pk): (AgentToolbox._compact_json_schema(pv) if isinstance(pv, dict) else pv)
+                    for pk, pv in v.items()
+                }
+            elif k in ("items", "additionalProperties", "contains", "not") and isinstance(v, dict):
+                out[k] = AgentToolbox._compact_json_schema(v)
+            elif k in ("anyOf", "oneOf", "allOf", "prefixItems") and isinstance(v, list):
+                out[k] = [
+                    AgentToolbox._compact_json_schema(item) if isinstance(item, dict) else item
+                    for item in v
+                ]
+            else:
+                out[k] = v
+        return out
+
+    @staticmethod
+    def _mcp_output_schema() -> dict[str, object]:
+        """Canonical MCP 2025-06-18 ``outputSchema`` matching ``ToolResponse.to_dict()``."""
+        return {
+            "type": "object",
+            "properties": {
+                "ok": {"type": "boolean"},
+                "tool": {"type": "string"},
+                "summary": {"type": "string"},
+                "pose_id": {"type": "string"},
+                "data": {"type": "object"},
+                "error_type": {"type": ["string", "null"]},
+                "recovery_hint": {"type": "string"},
+            },
+            "required": ["ok", "tool", "summary"],
+        }
+
     def mcp_tools(self) -> list[dict[str, Any]]:
-        """Export tools in Model Context Protocol (MCP) ``tools/list`` format (description + x_preconditions)."""
+        """Export tools in MCP 2025-06-18 ``tools/list`` format (compact inputSchema, outputSchema, _meta preconditions)."""
         out: list[dict[str, Any]] = []
         for s in self._specs.values():
-            schema = s.input_model.model_json_schema()
+            schema = self._compact_json_schema(s.input_model.model_json_schema())
+            entry: dict[str, Any] = {
+                "name": s.name,
+                "description": _format_description_with_preconditions(s),
+                "inputSchema": schema,
+                "outputSchema": self._mcp_output_schema(),
+            }
             if s.preconditions:
-                schema["x_preconditions"] = list(s.preconditions)
-            out.append(
-                {
-                    "name": s.name,
-                    "description": _format_description_with_preconditions(s),
-                    "inputSchema": schema,
-                }
-            )
+                entry["_meta"] = {"io.demotic/preconditions": list(s.preconditions)}
+            out.append(entry)
         return out
 
     def openai_tools(self) -> list[dict[str, Any]]:
@@ -3643,9 +3701,12 @@ class AgentToolbox:
             ProjectBackboneKinematicsInput,
             self._handle_project_backbone_kinematics,
         )
+        oracle_ids_csv = ", ".join(sorted(ORACLE_REGISTRY.keys()))
         self._register(
             "run_domain_oracle",
-            "Execute any of Demotic's 13 registered domain oracles under a deterministic, SHA-256-sealed contract protocol (backbone_kinematics, site_clearance, interface_quality, glycan_reachability, designability_preflight, icc_reliability, generator_vs_selector, bindcraft_filters, clinical_pk_window, boltzmann_ensemble, orthogonal_selector, preregistered_comparison, manuscript_claim_audit) with optional ARAH bind_artifact_claim bridge payload.",
+            f"Execute any of Demotic's {len(ORACLE_REGISTRY)} registered domain oracles under a "
+            f"deterministic, SHA-256-sealed contract protocol ({oracle_ids_csv}) with optional "
+            "ARAH bind_artifact_claim bridge payload.",
             RunDomainOracleInput,
             self._handle_run_domain_oracle,
         )
@@ -3663,7 +3724,9 @@ class AgentToolbox:
         )
         self._register(
             "get_capability_manifest",
-            "Emit Demotic's SHA-256-fingerprinted machine-readable capability manifest (version, ARAH pinned commit, all 56 Lean-4 theorem families, 14 domain oracles, canonical donor catalog, and all 98 MCP tools).",
+            f"Emit Demotic's SHA-256-fingerprinted machine-readable capability manifest (version, "
+            f"ARAH pinned commit, all {len(THEOREM_REGISTRY)} Lean-4 theorem families, "
+            f"{len(ORACLE_REGISTRY)} domain oracles, canonical donor catalog, and all registered MCP tools).",
             GetCapabilityManifestInput,
             self._handle_get_capability_manifest,
         )
@@ -3805,6 +3868,21 @@ class AgentToolbox:
             EvaluatePerturbationBenchmarkInput,
             self._handle_evaluate_perturbation_benchmark,
         )
+        # Keep get_capability_manifest's advertised tool count synced to exact registry size.
+        cap_spec = self._specs.get("get_capability_manifest")
+        if cap_spec is not None:
+            self._specs["get_capability_manifest"] = ToolSpec(
+                name=cap_spec.name,
+                description=(
+                    f"Emit Demotic's SHA-256-fingerprinted machine-readable capability manifest "
+                    f"(version, ARAH pinned commit, all {len(THEOREM_REGISTRY)} Lean-4 theorem "
+                    f"families, {len(ORACLE_REGISTRY)} domain oracles, canonical donor catalog, "
+                    f"and all {len(self._specs)} MCP tools)."
+                ),
+                input_model=cap_spec.input_model,
+                handler=cap_spec.handler,
+                preconditions=cap_spec.preconditions,
+            )
 
     def _handle_load_pose(self, inp: LoadPoseInput) -> ToolResponse:
         sources = [

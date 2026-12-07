@@ -7,6 +7,7 @@ ligand profiling, mutational scanning, and Pareto campaign ranking over stdio.
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import hashlib
 import json
@@ -18,13 +19,54 @@ from demotic.agent.workspace import AgentWorkspace
 from demotic.core.provenance import _package_version
 from demotic.core.utils import sanitize_json_value
 
-MCP_PROTOCOL_VERSION = "2025-03-26"
+MCP_PROTOCOL_VERSION = "2025-06-18"
+SUPPORTED_MCP_PROTOCOL_VERSIONS: tuple[str, ...] = ("2025-06-18", "2025-03-26")
+DEFAULT_MCP_TOOLS_PAGE_SIZE = 25
 MAX_MCP_MESSAGE_BYTES = 16 * 1024 * 1024  # 16 MiB stdin line cap (anti-DoS)
 MAX_MCP_RESPONSE_BYTES = 64 * 1024  # 64 KiB default outbound tool-response cap (~16K tokens)
 
 
+def _encode_tools_cursor(offset: int, page_size: int) -> str:
+    raw = json.dumps({"o": int(offset), "n": int(page_size)}, separators=(",", ":")).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _decode_tools_cursor(cursor: object, *, total: int, default_page_size: int) -> tuple[int, int]:
+    """Decode an opaque base64url pagination cursor (or non-negative integer offset string)."""
+    if not isinstance(cursor, str) or not cursor:
+        raise ValueError("Invalid pagination cursor: must be a non-empty string.")
+    if cursor.isdigit():
+        offset = int(cursor)
+        page_size = default_page_size
+    else:
+        pad = "=" * ((4 - (len(cursor) % 4)) % 4)
+        try:
+            decoded = base64.urlsafe_b64decode((cursor + pad).encode("ascii"))
+            obj = json.loads(decoded.decode("utf-8"))
+        except Exception as exc:
+            raise ValueError(f"Invalid pagination cursor {cursor!r}.") from exc
+        if not isinstance(obj, dict) or "o" not in obj:
+            raise ValueError(f"Malformed pagination cursor {cursor!r}.")
+        raw_o = obj.get("o")
+        raw_n = obj.get("n", default_page_size)
+        if (
+            isinstance(raw_o, bool)
+            or not isinstance(raw_o, int)
+            or isinstance(raw_n, bool)
+            or not isinstance(raw_n, int)
+        ):
+            raise ValueError(f"Malformed pagination cursor fields in {cursor!r}.")
+        offset = raw_o
+        page_size = raw_n
+    if offset < 0 or (total > 0 and offset >= total) or (total == 0 and offset > 0):
+        raise ValueError(f"Pagination cursor offset {offset} is out of range for {total} tools.")
+    if page_size <= 0:
+        raise ValueError(f"Invalid cursor page_size {page_size}: must be positive.")
+    return offset, page_size
+
+
 def _serialize_tool_text(obj: object) -> str:
-    return json.dumps(obj, indent=2, allow_nan=False)
+    return json.dumps(obj, separators=(",", ":"), allow_nan=False)
 
 
 def _json_size_bytes(obj: object, *, formatted: bool = True) -> int:
@@ -33,7 +75,9 @@ def _json_size_bytes(obj: object, *, formatted: bool = True) -> int:
 
 
 def _make_elision_stub(val: object, *, path: str) -> dict[str, object]:
-    raw_bytes = json.dumps(val, sort_keys=True, allow_nan=False).encode("utf-8")
+    raw_bytes = json.dumps(val, sort_keys=True, separators=(",", ":"), allow_nan=False).encode(
+        "utf-8"
+    )
     digest = hashlib.sha256(raw_bytes).hexdigest()
     stub: dict[str, object] = {
         "_elided": True,
@@ -41,10 +85,7 @@ def _make_elision_stub(val: object, *, path: str) -> dict[str, object]:
         "original_type": type(val).__name__,
         "original_bytes": len(raw_bytes),
         "sha256": digest,
-        "hint": (
-            "Field elided to stay within MCP max_response_bytes; pass detail='summary' "
-            "or query workspace artifacts for full tables."
-        ),
+        "hint": "Elided to fit max_response_bytes; follow resource_link or read artifact_uri.",
     }
     if isinstance(val, dict):
         stub["n_items"] = len(val)
@@ -57,23 +98,48 @@ def _make_elision_stub(val: object, *, path: str) -> dict[str, object]:
     return stub
 
 
+def _combined_result_fits(sanitized: dict[str, object], limit: int, n_elided: int) -> bool:
+    """Check both single-payload text size and combined text + structuredContent wire size."""
+    # Reserve space for artifact_id / artifact_uri stamped onto each elision stub
+    stub_reserve = 220 * n_elided
+    text_str = _serialize_tool_text(sanitized)
+    if len(text_str.encode("utf-8")) + stub_reserve > limit:
+        return False
+    # Combined JSON-RPC envelope (content[0].text + structuredContent + resource_links) <= 2 * limit
+    envelope_reserve = 512 + 320 * n_elided + 2 * stub_reserve
+    wire_bytes = len(
+        json.dumps(
+            {
+                "content": [{"type": "text", "text": text_str}],
+                "structuredContent": sanitized,
+            },
+            allow_nan=False,
+        ).encode("utf-8")
+    )
+    return wire_bytes + envelope_reserve <= 2 * limit
+
+
 def _elide_tool_payload_to_budget(
     payload: dict[str, object],
     max_bytes: int,
-) -> tuple[dict[str, object], list[str]]:
+) -> tuple[dict[str, object], list[tuple[str, object, dict[str, object]]]]:
     """Structurally elide the largest nested fields in ``payload['data']`` until JSON fits ``max_bytes``.
 
-    Preserves RFC 8259 JSON validity and never elides top-level control fields (``ok``, ``tool``,
-    ``summary``, ``pose_id``, ``error_type``, ``recovery_hint``, ``guardrails``).
+    Preserves RFC 8259 JSON validity, never elides top-level control fields (``ok``, ``tool``,
+    ``summary``, ``pose_id``, ``error_type``, ``recovery_hint``, ``guardrails``), and returns
+    ``(bounded_payload, [(field_path, original_value, stub_dict_ref), ...])`` so callers can
+    persist every elided field in the workspace artifact store and emit MCP ``resource_link`` blocks.
     """
     sanitized: dict[str, object] = _sanitize_json(payload)
     limit = max(2048, int(max_bytes))
-    if _json_size_bytes(sanitized, formatted=True) <= limit:
+    if _combined_result_fits(sanitized, limit, 0):
         return sanitized, []
 
+    elided_entries: list[tuple[str, object, dict[str, object]]] = []
     elided_paths: list[str] = []
     data_obj = sanitized.get("data")
     if isinstance(data_obj, dict):
+        orig_data_copy: dict[str, object] = json.loads(json.dumps(data_obj, allow_nan=False))
         data_work: dict[str, object] = json.loads(json.dumps(data_obj, allow_nan=False))
         sanitized["data"] = data_work
 
@@ -106,29 +172,34 @@ def _elide_tool_payload_to_budget(
                     "max_response_bytes": limit,
                     "fields": list(elided_paths),
                 }
-            if _json_size_bytes(sanitized, formatted=True) <= limit:
+            if _combined_result_fits(sanitized, limit, len(elided_entries)):
                 break
             cand = _largest_candidate(data_work, "data")
             if cand is None:
                 break
             _, parent_dict, key, fpath = cand
-            parent_dict[key] = _make_elision_stub(parent_dict[key], path=fpath)
+            orig_val = parent_dict[key]
+            stub = _make_elision_stub(orig_val, path=fpath)
+            parent_dict[key] = stub
             elided_paths.append(fpath)
+            elided_entries.append((fpath, orig_val, stub))
 
         if elided_paths:
             sanitized["_elided"] = {
                 "max_response_bytes": limit,
                 "fields": list(elided_paths),
             }
-        if _json_size_bytes(sanitized, formatted=True) > limit:
-            sanitized["data"] = _make_elision_stub(data_work, path="data")
-            elided_paths.append("data")
+        if not _combined_result_fits(sanitized, limit, len(elided_entries)):
+            stub = _make_elision_stub(orig_data_copy, path="data")
+            sanitized["data"] = stub
+            elided_paths = ["data"]
+            elided_entries = [("data", orig_data_copy, stub)]
             sanitized["_elided"] = {
                 "max_response_bytes": limit,
                 "fields": list(elided_paths),
             }
 
-    return sanitized, elided_paths
+    return sanitized, elided_entries
 
 
 def _sanitize_json(obj: Any) -> Any:
@@ -153,9 +224,20 @@ class DemoticMCPServer:
         toolbox: AgentToolbox | None = None,
         *,
         max_response_bytes: int = MAX_MCP_RESPONSE_BYTES,
+        default_page_size: int | None = None,
     ) -> None:
         self.toolbox = toolbox if toolbox is not None else AgentToolbox(AgentWorkspace())
         self.max_response_bytes = max(2048, int(max_response_bytes))
+        if default_page_size is not None and (
+            isinstance(default_page_size, bool) or int(default_page_size) <= 0
+        ):
+            raise ValueError(
+                f"default_page_size must be a positive integer or None, got {default_page_size!r}."
+            )
+        self.default_page_size: int | None = (
+            int(default_page_size) if default_page_size is not None else None
+        )
+        self._elision_seq: int = 0
 
     def handle_message(self, message: Any) -> dict[str, Any] | None:
         """Process a single parsed JSON-RPC 2.0 request and return the response dict (or None for notifications)."""
@@ -193,8 +275,14 @@ class DemoticMCPServer:
 
         try:
             if method == "initialize":
+                req_ver = params.get("protocolVersion")
+                negotiated_ver = (
+                    req_ver
+                    if isinstance(req_ver, str) and req_ver in SUPPORTED_MCP_PROTOCOL_VERSIONS
+                    else MCP_PROTOCOL_VERSION
+                )
                 result: Any = {
-                    "protocolVersion": MCP_PROTOCOL_VERSION,
+                    "protocolVersion": negotiated_ver,
                     "capabilities": {
                         "tools": {"listChanged": False},
                         "resources": {"subscribe": False, "listChanged": False},
@@ -207,7 +295,56 @@ class DemoticMCPServer:
             elif method == "ping":
                 result = {}
             elif method == "tools/list":
-                result = {"tools": self.toolbox.mcp_tools()}
+                all_tools = self.toolbox.mcp_tools()
+                has_cursor = "cursor" in params and params["cursor"] is not None
+                has_page_size = "page_size" in params and params["page_size"] is not None
+                if not has_cursor and not has_page_size and self.default_page_size is None:
+                    result = {"tools": all_tools}
+                else:
+                    eff_default_ps = (
+                        self.default_page_size
+                        if self.default_page_size is not None
+                        else DEFAULT_MCP_TOOLS_PAGE_SIZE
+                    )
+                    if has_page_size:
+                        raw_ps = params["page_size"]
+                        if isinstance(raw_ps, bool) or not isinstance(raw_ps, int) or raw_ps <= 0:
+                            return {
+                                "jsonrpc": "2.0",
+                                "id": req_id,
+                                "error": {
+                                    "code": -32602,
+                                    "message": "Invalid params: 'page_size' must be a positive integer.",
+                                },
+                            }
+                        req_ps: int | None = raw_ps
+                    else:
+                        req_ps = None
+
+                    if has_cursor:
+                        try:
+                            offset, cur_ps = _decode_tools_cursor(
+                                params["cursor"],
+                                total=len(all_tools),
+                                default_page_size=eff_default_ps,
+                            )
+                        except ValueError as exc:
+                            return {
+                                "jsonrpc": "2.0",
+                                "id": req_id,
+                                "error": {"code": -32602, "message": str(exc)},
+                            }
+                        page_size = req_ps if req_ps is not None else cur_ps
+                    else:
+                        offset = 0
+                        page_size = req_ps if req_ps is not None else eff_default_ps
+
+                    page = all_tools[offset : offset + page_size]
+                    tools_res: dict[str, object] = {"tools": page}
+                    next_offset = offset + page_size
+                    if next_offset < len(all_tools):
+                        tools_res["nextCursor"] = _encode_tools_cursor(next_offset, page_size)
+                    result = tools_res
             elif method == "tools/call":
                 tool_name = params.get("name")
                 if not isinstance(tool_name, str) or not tool_name:
@@ -232,16 +369,66 @@ class DemoticMCPServer:
                         },
                     }
                 resp = self.toolbox.call(tool_name, arguments)
-                bounded_dict, _ = _elide_tool_payload_to_budget(
+                bounded_dict, elided_entries = _elide_tool_payload_to_budget(
                     resp.to_dict(), self.max_response_bytes
                 )
+                resource_links: list[dict[str, object]] = []
+                if elided_entries:
+                    elided_artifacts: dict[str, str] = {}
+                    for fpath, orig_val, stub_ref in elided_entries:
+                        self._elision_seq += 1
+                        art_id = f"elided:{tool_name}:{self._elision_seq}:{fpath}"
+                        self.toolbox.workspace.store_artifact(
+                            art_id,
+                            {"tool": tool_name, "path": fpath, "value": orig_val},
+                            kind="mcp_elided_field",
+                        )
+                        art_uri = f"demotic://workspace/artifacts/{art_id}"
+                        stub_ref["artifact_id"] = art_id
+                        stub_ref["artifact_uri"] = art_uri
+                        elided_artifacts[fpath] = art_uri
+                        resource_links.append(
+                            {
+                                "type": "resource_link",
+                                "uri": art_uri,
+                                "name": fpath,
+                                "description": (
+                                    f"Full unelided value for {fpath!r} from {tool_name}."
+                                ),
+                                "mimeType": "application/json",
+                            }
+                        )
+                    elided_meta = bounded_dict.get("_elided")
+                    if isinstance(elided_meta, dict):
+                        elided_meta["artifacts"] = elided_artifacts
+
+                data_obj = bounded_dict.get("data")
+                if isinstance(data_obj, dict):
+                    ft_art = data_obj.get("full_tables_artifact")
+                    if isinstance(ft_art, dict) and isinstance(ft_art.get("artifact_id"), str):
+                        ft_id = str(ft_art["artifact_id"])
+                        resource_links.append(
+                            {
+                                "type": "resource_link",
+                                "uri": f"demotic://workspace/artifacts/{ft_id}",
+                                "name": ft_id,
+                                "description": (
+                                    f"Offloaded full diagnostic tables for {tool_name}."
+                                ),
+                                "mimeType": "application/json",
+                            }
+                        )
+
+                content_blocks: list[dict[str, object]] = [
+                    {
+                        "type": "text",
+                        "text": _serialize_tool_text(bounded_dict),
+                    },
+                    *resource_links,
+                ]
                 result = {
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": _serialize_tool_text(bounded_dict),
-                        }
-                    ],
+                    "content": content_blocks,
+                    "structuredContent": bounded_dict,
                     "isError": not resp.ok,
                 }
             elif method == "resources/list":
@@ -265,6 +452,17 @@ class DemoticMCPServer:
                             "description": "Index of offloaded large per-residue tables and diagnostic artifacts stored in the workspace.",
                             "mimeType": "application/json",
                         },
+                    ]
+                }
+            elif method == "resources/templates/list":
+                result = {
+                    "resourceTemplates": [
+                        {
+                            "uriTemplate": "demotic://workspace/artifacts/{artifact_id}",
+                            "name": "Workspace Diagnostic Artifact",
+                            "description": "Retrieve an offloaded per-residue table or elided MCP tool field stored in the Demotic workspace.",
+                            "mimeType": "application/json",
+                        }
                     ]
                 }
             elif method == "resources/read":
