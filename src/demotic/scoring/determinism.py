@@ -7,14 +7,19 @@ between launches. On CPU, all 25 beta2016 terms are bit-exact (``0.000e+00``) at
 On CUDA, run-to-run total-energy spread scales with atom count and residue/disulfide composition.
 Empirically calibrated on RTX 3090 (``sm_86``) over 200-1,000 repeats across crystal fixtures:
 
-- ``2PTC`` (4,112 atoms, disulfide-rich, N=1,000): ``sigma_draw = 8.76e-05 REU/1K``,
-  ``6*sigma_pair = 7.44e-04 REU/1K``, observed 1,000-draw max-min range ``5.94e-04 REU/1K``
-  (``2.44e-03 REU`` total).
-- ``1MEL`` (7,596 atoms, N=200): ``sigma_draw = 8.23e-05 REU/1K``,
-  ``6*sigma_pair = 6.98e-04 REU/1K``, observed range ``4.50e-04 REU/1K`` (``3.42e-03 REU``).
-- ``1BRS`` (9,343 atoms, N=200): ``sigma_draw = 6.48e-05 REU/1K``,
+- ``2PTC`` (4,112 atoms, disulfide-rich, N=1,000): ``sigma_draw = 8.76e-05 REU/1K``
+  (chi-square 95% CI ``[8.40e-05, 9.17e-05]``, 99% UCB ``9.24e-05``,
+  ``6*sqrt(2)*UCB99 = 7.84e-04 REU/1K``), observed 1,000-draw max-min range
+  ``5.94e-04 REU/1K`` (``2.44e-03 REU`` total).
+- ``1MEL`` (7,596 atoms, N=200): ``sigma_draw = 8.23e-05 REU/1K``
+  (95% CI ``[7.49e-05, 9.12e-05]``, 99% UCB ``9.31e-05``,
+  ``6*sqrt(2)*UCB99 = 7.90e-04 REU/1K``), observed range ``4.50e-04 REU/1K``
+  (``3.42e-03 REU``).
+- ``1BRS`` (9,343 atoms, N=200): ``sigma_draw = 6.48e-05 REU/1K``
+  (95% CI ``[5.90e-05, 7.18e-05]``, 99% UCB ``7.33e-05``),
   observed range ``3.40e-04 REU/1K`` (``3.17e-03 REU``).
-- ``1UBQ`` (1,231 atoms, N=200): ``sigma_draw = 3.67e-05 REU/1K``,
+- ``1UBQ`` (1,231 atoms, N=200): ``sigma_draw = 3.67e-05 REU/1K``
+  (95% CI ``[3.34e-05, 4.07e-05]``, 99% UCB ``4.15e-05``),
   observed range ``1.98e-04 REU/1K`` (``2.44e-04 REU``).
 
 Multi-pose ranking ``ICC(1,1) = 0.999999999999``. All 7 veto-bearing geometry/surface metrics,
@@ -31,12 +36,14 @@ from __future__ import annotations
 CUDA_SCORE_NOISE_FLOOR_REU_PER_1K_ATOMS: float = 1.0e-03
 """Conservative run-to-run beta2016 total-energy drift bound on CUDA, per 1,000 atoms (REU).
 
-Calibrated to >= 6 sigma pairwise coverage (expected pairwise exceedance < 1e-8) across all 8
-crystal fixtures including worst-case disulfide-rich ``2PTC`` (4,112 atoms, N=1,000 draws:
-``sigma_draw = 8.76e-05 REU/1K``, ``6*sigma_pair = 7.44e-04 REU/1K``, observed 1,000-draw
-max-min range ``5.94e-04 REU/1K``). Treat single-draw CUDA energy differences below
-``cuda_score_noise_floor_reu(n_atoms)`` as hardware-indistinguishable; use
-``cuda_interface_noise_floor_reu`` (or ``InterfaceAnalyzer.noise_floor_reu``) for rigid
+Calibrated to >= 6 sigma pairwise coverage (expected pairwise exceedance < 1e-8) from the
+chi-square 99% upper confidence bound on ``sigma_draw`` across all 8 crystal fixtures including
+disulfide-rich ``2PTC`` (4,112 atoms, N=1,000: ``sigma_draw = 8.76e-05 REU/1K``, 95% CI
+``[8.40e-05, 9.17e-05]``, 99% UCB ``9.24e-05``; ``1MEL`` 99% UCB ``9.31e-05``,
+``6*sqrt(2)*UCB99 = 7.90e-04 REU/1K``), with >= 26% additional headroom to absorb modest
+run-to-run GPU thermal/occupancy variation across independent batches. Treat single-draw CUDA
+energy differences below ``cuda_score_noise_floor_reu(n_atoms)`` as hardware-indistinguishable;
+use ``cuda_interface_noise_floor_reu`` (or ``InterfaceAnalyzer.noise_floor_reu``) for
 ``dG_separated = E(AB) - E(A) - E(B)``, use ``score_ensemble`` or ``interface_score_ensemble``
 for decisions near a threshold, or score on CPU for bit-exact ``0.000e+00`` totals.
 """
