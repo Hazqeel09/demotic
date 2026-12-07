@@ -47,7 +47,6 @@ InvarianceKind = Literal[
     "se3_rigid",
     "chain_permutation",
     "spectator_chain_shift",
-    "atom_order_permutation",
 ]
 MetricScope = Literal["whole_pose", "declared_interface_only", "single_chain", "sequence_only"]
 NormalizationMode = Literal["typical_range", "explicit_scale", "raw"]
@@ -57,7 +56,7 @@ class MetricNotApplicableError(DemoticError):
     """Raised when a registered metric's optional prerequisite (e.g. PAE arrays or off-targets) is absent on a Pose."""
 
 
-_UNIVERSAL_INVARIANCES: tuple[InvarianceKind, ...] = ("se3_rigid", "atom_order_permutation")
+_UNIVERSAL_INVARIANCES: tuple[InvarianceKind, ...] = ("se3_rigid",)
 _SCOPED_ONLY_INVARIANCES: dict[InvarianceKind, frozenset[MetricScope]] = {
     "spectator_chain_shift": frozenset({"declared_interface_only"}),
 }
@@ -81,13 +80,14 @@ class MetricSpec(DemoticReport):
     invariant_under: tuple[InvarianceKind, ...] = _UNIVERSAL_INVARIANCES
     scope: MetricScope = "whole_pose"
     typical_range: tuple[float, float] | None = None
+    veto_inclusive: bool = True
 
     def __post_init__(self) -> None:
         missing = [k for k in _UNIVERSAL_INVARIANCES if k not in self.invariant_under]
         if missing:
             raise ValueError(
                 f"MetricSpec {self.name!r} must declare universal invariances {missing} — every "
-                "physical scalar is invariant under rigid motion and within-residue atom reordering. "
+                "physical scalar is invariant under rigid SE(3) motion. "
                 "Omitting them would silently disable metamorphic coverage."
             )
         for kind, allowed_scopes in _SCOPED_ONLY_INVARIANCES.items():
@@ -355,12 +355,10 @@ _INTERFACE_INVARIANCES: tuple[InvarianceKind, ...] = (
     "se3_rigid",
     "spectator_chain_shift",
     "chain_permutation",
-    "atom_order_permutation",
 )
 _WHOLE_POSE_INVARIANCES: tuple[InvarianceKind, ...] = (
     "se3_rigid",
     "chain_permutation",
-    "atom_order_permutation",
 )
 
 # Pre-register Demotic's core physical & ML metrics with real executable `fn`, `typical_range`, invariances & scope
@@ -587,6 +585,7 @@ def metric(
     invariant_under: Sequence[InvarianceKind] = _UNIVERSAL_INVARIANCES,
     scope: MetricScope = "whole_pose",
     typical_range: tuple[float, float] | None = None,
+    veto_inclusive: bool = True,
     registry: MetricRegistry | None = None,
 ) -> Callable[[Callable[..., float]], MetricCallable]:
     """Decorator registering a metric callable with its physical ``tier``, ``role``, invariances, ``scope``, and ``typical_range``."""
@@ -610,6 +609,7 @@ def metric(
             invariant_under=tuple(invariant_under),
             scope=scope,
             typical_range=typical_range,
+            veto_inclusive=veto_inclusive,
         )
         wrapped = cast(MetricCallable, fn)
         wrapped.metric_spec = spec
@@ -684,11 +684,11 @@ def certify_metric(
         )
     )
     if spec.higher_is_better:
-        ctrl_pass = float(np.mean(c_vals >= thr))
-        dec_rej = float(np.mean(d_vals < thr))
+        ctrl_pass = float(np.mean(c_vals >= thr if spec.veto_inclusive else c_vals > thr))
+        dec_rej = float(np.mean(d_vals < thr if spec.veto_inclusive else d_vals <= thr))
     else:
-        ctrl_pass = float(np.mean(c_vals <= thr))
-        dec_rej = float(np.mean(d_vals > thr))
+        ctrl_pass = float(np.mean(c_vals <= thr if spec.veto_inclusive else c_vals < thr))
+        dec_rej = float(np.mean(d_vals > thr if spec.veto_inclusive else d_vals >= thr))
 
     if len(c_vals) < min_samples_per_class or len(d_vals) < min_samples_per_class:
         verdict: Literal[
@@ -743,6 +743,7 @@ class VetoGate(DemoticReport):
     higher_is_better: bool
     tier: MetricTier
     role: MetricRole
+    veto_inclusive: bool = True
 
 
 @dataclass(frozen=True)
@@ -799,10 +800,17 @@ class CompiledDesignObjective(DemoticReport):
             val = float(metrics_by_name[gate.metric])
             if not math.isfinite(val):
                 raise ValueError(f"Non-finite veto metric {gate.metric}={val!r}.")
-            if (gate.higher_is_better and val < gate.threshold) or (
-                not gate.higher_is_better and val > gate.threshold
-            ):
-                op = ">=" if gate.higher_is_better else "<="
+            if gate.higher_is_better:
+                violated = (
+                    (val < gate.threshold) if gate.veto_inclusive else (val <= gate.threshold)
+                )
+                op = ">=" if gate.veto_inclusive else ">"
+            else:
+                violated = (
+                    (val > gate.threshold) if gate.veto_inclusive else (val >= gate.threshold)
+                )
+                op = "<=" if gate.veto_inclusive else "<"
+            if violated:
                 failed_vetoes.append(f"{gate.metric}={val:.4g} violated {op} {gate.threshold:.4g}")
 
         rank_score = 0.0
@@ -1088,6 +1096,7 @@ def compile_design_objective(
                 higher_is_better=bool(spec.higher_is_better),
                 tier=spec.tier,
                 role=spec.role,
+                veto_inclusive=bool(spec.veto_inclusive),
             )
         )
 
@@ -1274,9 +1283,12 @@ def run_metamorphic_suite(
                     f"Expected metric name, MetricSpec, or MetricCallable; got {type(item).__name__}."
                 )
 
+    from demotic.core.provenance import hash_pose
+
     rng = np.random.default_rng(int(seed))
     arr0 = pose.to_atom_array()
     coords0 = np.asarray(arr0.coord, dtype=np.float64)
+    base_hash = hash_pose(pose)
     n_chains = len(pose.chains)
     max_coord_mag = float(np.max(np.abs(coords0))) if coords0.size else 1.0
     coord_floor_A = float(max_coord_mag * float(np.finfo(np.float32).eps))
@@ -1354,32 +1366,6 @@ def run_metamorphic_suite(
                 p_out.metadata = new_meta
             perturbed_cache[kind] = (p_out, None)
             return p_out, None
-        if kind == "atom_order_permutation":
-            # Deterministically reverse atom order inside each residue (preserves residue identity & coords)
-            perm_blocks: list[np.ndarray] = []
-            keys = list(zip(arr0.chain_id, arr0.res_id, arr0.ins_code, strict=True))
-            start = 0
-            while start < len(keys):
-                end = start + 1
-                while end < len(keys) and keys[end] == keys[start]:
-                    end += 1
-                perm_blocks.append(np.arange(end - 1, start - 1, -1, dtype=np.int64))
-                start = end
-            perm = np.concatenate(perm_blocks) if perm_blocks else np.arange(0, dtype=np.int64)
-            from demotic.core.pose import Pose as _Pose
-
-            p_out = _Pose.from_atom_array(
-                arr0[perm],
-                name=f"{pose.name}_atomperm",
-                device=pose.device,
-                strip_hydrogens="never",
-                no_opt_h=True,
-            )
-            meta = getattr(pose, "metadata", None)
-            if isinstance(meta, Mapping) and meta:
-                p_out.metadata = dict(meta)
-            perturbed_cache[kind] = (p_out, None)
-            return p_out, None
         return None, f"unsupported invariance kind {kind!r}"
 
     results: list[MetamorphicCheckResult] = []
@@ -1419,6 +1405,22 @@ def run_metamorphic_suite(
                 skipped.append(msg)
                 if inv == "spectator_chain_shift" and not interface and n_chains >= 3:
                     unexpected_skips.append(msg)
+                continue
+            # Vacuity guard: a perturbation MUST prove it actually changed the pose before we count a pass.
+            if inv == "se3_rigid":
+                max_move = (
+                    float(np.abs(p_pert.coords_numpy() - coords0).max()) if coords0.size else 0.0
+                )
+                is_vacuous = max_move <= 1e-6
+            else:
+                is_vacuous = hash_pose(p_pert) == base_hash
+            if is_vacuous:
+                msg = (
+                    f"{spec.name}/{inv}: perturbation is the identity "
+                    "(base and perturbed poses are indistinguishable) — check cannot fail and is not counted"
+                )
+                skipped.append(msg)
+                unexpected_skips.append(msg)
                 continue
             pert_val = _invoke_metric_spec_fn(spec, p_pert, interface)
             diff = abs(pert_val - base_val)

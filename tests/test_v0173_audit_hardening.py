@@ -486,7 +486,7 @@ class TestLiveMetamorphicRegistryAndMS12Units:
         brs = dm.Pose.from_file(BRS, device="cpu")
         # Must pass at the exact shipped default tolerance (rtol=1e-3, never loosened in CI!)
         suite = dm.run_metamorphic_suite(brs, interface="A_D")
-        assert suite.n_checks >= 31
+        assert suite.n_checks == 22
         assert suite.all_passed is True
         assert suite.all_applicable_passed is True
         assert suite.unexpected_skips == ()
@@ -1386,7 +1386,7 @@ class TestPartVIIIAuditFixesAndRegressionGuards:
         suite = dm.run_metamorphic_suite(brs, interface="A_D")
         assert suite.all_passed is True
         assert suite.n_unexpected_skips == 0
-        assert suite.n_checks >= 31
+        assert suite.n_checks == 22
         kinds = Counter(r.invariance for r in suite.results)
         for kind in get_args(InvarianceKind):
             assert kinds[kind] > 0, f"InvarianceKind {kind!r} never exercised"
@@ -1395,13 +1395,13 @@ class TestPartVIIIAuditFixesAndRegressionGuards:
         with pytest.raises(ValueError, match="universal invariances"):
             replace(base, name="bad_empty", invariant_under=())
         with pytest.raises(ValueError, match="universal invariances"):
-            replace(base, name="bad_no_atom_perm", invariant_under=("se3_rigid",))
+            replace(base, name="bad_no_se3", invariant_under=("chain_permutation",))
         with pytest.raises(ValueError, match="spectator_chain_shift"):
             replace(
                 base,
                 name="bad_whole_pose_shift",
                 scope="whole_pose",
-                invariant_under=("se3_rigid", "atom_order_permutation", "spectator_chain_shift"),
+                invariant_under=("se3_rigid", "spectator_chain_shift"),
             )
         with pytest.raises(ValueError, match="fraction_0_1"):
             replace(base, name="bad_unit", unit="fraction_0_1", typical_range=(0.0, 100.0))

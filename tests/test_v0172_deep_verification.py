@@ -505,7 +505,7 @@ class TestMoonshots12To19AndSolvedSync:
             name="sc_ad",
             tier="binding",
             role="rank",
-            invariant_under=("se3_rigid", "spectator_chain_shift", "atom_order_permutation"),
+            invariant_under=("se3_rigid", "spectator_chain_shift"),
             scope="declared_interface_only",
             registry=reg,
         )
@@ -517,7 +517,7 @@ class TestMoonshots12To19AndSolvedSync:
             tier="conformational",
             role="veto",
             higher_is_better=False,
-            invariant_under=("se3_rigid", "chain_permutation", "atom_order_permutation"),
+            invariant_under=("se3_rigid", "chain_permutation"),
             scope="whole_pose",
             registry=reg,
         )
@@ -525,7 +525,7 @@ class TestMoonshots12To19AndSolvedSync:
             return float(dm.compute_clashscore(pose, heavy_atoms_only=True).clashscore)
 
         suite = dm.run_metamorphic_suite(brs, interface="A_D", registry=reg)
-        assert suite.all_passed and suite.n_checks == 6
+        assert suite.all_passed and suite.n_checks == 4
 
     def test_ms18_defect_attestation_and_ms19_precondition_toolbox(self, tmp_path: Path) -> None:
         priv, pub = generate_ed25519_keypair()
