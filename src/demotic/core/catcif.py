@@ -317,7 +317,7 @@ class CatCIFArchive:
             if not rep.verified:
                 issue_str = "; ".join(rep.issues) if rep.issues else rep.summary
                 raise RuntimeError(
-                    f"CatCIF read refused for {entry_id!r} in {self.archive_path} "
+                    f"CatCIF integrity failure — read refused for {entry_id!r} in {self.archive_path} "
                     f"(status={rep.verification_status!r}, index_loaded={self.index_loaded}): "
                     f"{issue_str}"
                 )

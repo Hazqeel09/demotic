@@ -1,26 +1,30 @@
 #!/usr/bin/env python3
-"""Local zero-GA-quota CI verification gate for Demotic v0.17.3.
+"""Local zero-GA-quota CI verification gate for Demotic v0.18.1.
 
 Runs Ruff lint + format check, strict Astral `ty` (0 errors, 0 warnings), Meta `pyrefly`
 (0 errors), strict full-AST DAG/cycle/adoption/zero-field-drop/MS-13 guards, cryptographic
 Lean-4.34.1 SHA-256 + pinned manifest + fail-closed live Lean kernel `#print axioms` verification
 (default-strict; fails loud if `lean` is missing unless `DEMOTIC_REQUIRE_LEAN=0`), exact
-32-method self-provenance, lazy-startup, v0.17.2 + v0.17.3 deep verification, property/oracle/
+40-method self-provenance, lazy-startup, v0.17.2 + v0.17.3 + v0.18.0 + v0.18.1 deep verification,
+per-module coverage floor checks (>= 80% across MS-21..MS-30 modules), property/oracle/
 metamorphic suites, and gentle single-threaded pytest locally with peak RSS reporting.
 
 Usage:
     python scripts/verify_ci_local.py          # Full suite (lint + format + ty + pyrefly + audits + all tests)
-    python scripts/verify_ci_local.py --fast   # Fast pre-commit gate (core + v0.15..v0.17.3)
+    python scripts/verify_ci_local.py --fast   # Fast pre-commit gate (core + v0.15..v0.18.1)
 """
 
 from __future__ import annotations
 
 import argparse
+import importlib.util
+import json
 import os
 import resource
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -193,9 +197,9 @@ def main() -> None:
         env=env,
     )
 
-    # 5. v0.17.2 + v0.17.3 + v0.18.0 Deep Verification, Audit Hardening, Property Guards & Moonshots
+    # 5. v0.17.2 + v0.17.3 Deep Verification, Audit Hardening & Property Guards
     _run_step(
-        "5/8 v0.17.2 + v0.17.3 + v0.18.0 Verification, Audit Hardening & tmol/Chaperone Moonshots",
+        "5/8 v0.17.2 + v0.17.3 Verification, Audit Hardening & Property Guards",
         [
             py,
             "-m",
@@ -204,10 +208,93 @@ def main() -> None:
             "tests/test_v0172_deep_verification.py",
             "tests/test_v0173_audit_hardening.py",
             "tests/test_v0173_property_and_falsification_guards.py",
-            "tests/test_v0180_tmol_chaperone_moonshots.py",
         ],
         env=env,
     )
+
+    # 5b. v0.18.0 + v0.18.1 Moonshots, Audit Hardening & Per-Module Coverage Floor (>= 80%)
+    v018_modules = (
+        "src/demotic/core/catcif.py",
+        "src/demotic/interop/chaperone.py",
+        "src/demotic/ligand/fragmentation.py",
+        "src/demotic/movers/conjugates.py",
+        "src/demotic/movers/kinematics.py",
+        "src/demotic/pipeline/autoresearch.py",
+        "src/demotic/pipeline/blocks.py",
+        "src/demotic/pipeline/monitor.py",
+        "src/demotic/pipeline/selection.py",
+        "src/demotic/scoring/batched_engine.py",
+        "src/demotic/scoring/multimodal_terms.py",
+    )
+    if importlib.util.find_spec("coverage") is not None:
+        with tempfile.TemporaryDirectory(prefix="demotic_cov_") as cov_dir:
+            cov_data = str(Path(cov_dir) / ".coverage")
+            cov_json = Path(cov_dir) / "cov.json"
+            _run_step(
+                "5b/8 v0.18.0 + v0.18.1 Moonshots, Audit Hardening & Coverage Collection",
+                [
+                    py,
+                    "-m",
+                    "coverage",
+                    "run",
+                    f"--data-file={cov_data}",
+                    "--source=src/demotic",
+                    "-m",
+                    "pytest",
+                    "-q",
+                    "-p",
+                    "no:jaxtyping",
+                    "tests/test_v0180_tmol_chaperone_moonshots.py",
+                    "tests/test_v0181_audit_hardening_and_properties.py",
+                ],
+                env=env,
+            )
+            _run_step(
+                "5c/8 Enforce >= 80% Per-Module Coverage Floor Across MS-21..MS-30 Modules",
+                [
+                    py,
+                    "-m",
+                    "coverage",
+                    "json",
+                    f"--data-file={cov_data}",
+                    "-o",
+                    str(cov_json),
+                    f"--include={','.join(v018_modules)}",
+                ],
+                env=env,
+            )
+            cov_doc = json.loads(cov_json.read_text(encoding="utf-8"))
+            files_cov = cov_doc.get("files", {})
+            below: list[str] = []
+            for mod_rel in v018_modules:
+                pct = float(
+                    files_cov.get(mod_rel, {}).get("summary", {}).get("percent_covered", 0.0)
+                )
+                if pct < 80.0:
+                    below.append(f"{mod_rel}={pct:.1f}%")
+            if below:
+                sys.exit(
+                    f"FAILED [5c/8 Coverage Floor]: module(s) below 80.0% statement coverage: {below}"
+                )
+            tot_pct = float(cov_doc.get("totals", {}).get("percent_covered", 0.0))
+            print(
+                f"Coverage floor OK: all {len(v018_modules)} MS-21..MS-30 modules >= 80.0% "
+                f"(combined {tot_pct:.1f}%).",
+                flush=True,
+            )
+    else:
+        _run_step(
+            "5b/8 v0.18.0 + v0.18.1 Moonshots & Audit Hardening (coverage pkg not installed)",
+            [
+                py,
+                "-m",
+                "pytest",
+                "-q",
+                "tests/test_v0180_tmol_chaperone_moonshots.py",
+                "tests/test_v0181_audit_hardening_and_properties.py",
+            ],
+            env=env,
+        )
 
     # 6. v0.17.1 External-Oracle, Metamorphic (MS-7), & Moonshot Suite
     _run_step(

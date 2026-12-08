@@ -294,7 +294,7 @@ def verify_oracle_bundle_digest(bundle: OracleEvidenceBundle) -> bool:
     return canonical_sha256(bundle.canonical_payload()) == bundle.artifact_digest
 
 
-def _json_safe_for_digest(obj: Any) -> Any:
+def _json_safe_for_digest(obj: object) -> object:
     """Recursively replace non-JSON runtime objects (Pose, Path) with deterministic canonical digests."""
     if isinstance(obj, Pose):
         return {"__pose_sha256__": hash_pose(obj), "name": obj.name, "n_residues": obj.n_residues}

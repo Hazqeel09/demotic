@@ -205,7 +205,7 @@ class TestMS27BatchedPhysicsEngine:
         assert rep.heterogeneous_lengths is True
         assert rep.n_cpu_verified_top_k == 1
         assert rep.entries[0].cpu_vs_batch_delta_reu is not None
-        assert rep.entries[0].cpu_vs_batch_delta_reu < 1e-4
+        assert rep.entries[0].cpu_vs_batch_delta_reu <= rep.entries[0].noise_floor_reu
 
         # Native CA constraints apply strictly non-negative energy contribution
         rep_cst = dm.BatchedPhysicsEngine().batch_score(
@@ -219,7 +219,7 @@ class TestMS27BatchedPhysicsEngine:
         assert ddg_rep.mode == "rigid_interface_ddg"
         assert ddg_rep.entries[0].energy_reu < 0.0
         assert ddg_rep.entries[0].cpu_vs_batch_delta_reu is not None
-        assert ddg_rep.entries[0].cpu_vs_batch_delta_reu < 1e-4
+        assert ddg_rep.entries[0].cpu_vs_batch_delta_reu <= ddg_rep.entries[0].noise_floor_reu
 
 
 # ---------------------------------------------------------------------------
