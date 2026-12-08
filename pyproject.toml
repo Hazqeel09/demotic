@@ -15,6 +15,7 @@ keywords = [
     "molecular-modeling",
     "pyrosetta-alternative",
     "tmol",
+    "chaperone",
     "openmm",
     "differentiable-physics",
     "interface-analysis",
@@ -82,6 +83,10 @@ mlip = [
 ]
 metrics = [
     "scikit-learn>=1.5.0",
+]
+chaperone = [
+    "polars>=1.0.0",
+    "pyyaml>=6.0",
 ]
 
 [dependency-groups]

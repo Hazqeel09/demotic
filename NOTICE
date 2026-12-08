@@ -18,7 +18,7 @@ Core Scientific Dependencies (installed separately, not vendored)
 -----------------------------------------------------------------
 - PyTorch (BSD-3-Clause), NumPy (BSD-3-Clause), SciPy (BSD-3-Clause), NetworkX (BSD-3-Clause)
 - Biotite (BSD-3-Clause), FreeSASA (MIT), OpenMM (MIT / LGPL-3.0 components), PDBFixer (MIT)
-- RDKit (BSD-3-Clause), tmol (MIT), Pydantic (MIT), Typer (MIT), Rich (MIT), Pillow (MIT-CMU)
+- RDKit (BSD-3-Clause), tmol (BSD-3-Clause), Pydantic (MIT), Typer (MIT), Rich (MIT), Pillow (MIT-CMU)
 
 Optional Model Integrations & Non-OSI Third-Party Terms
 -------------------------------------------------------
@@ -30,3 +30,7 @@ Users who opt into external pretrained models must comply with each model's own 
   Gemma Terms of Use (non-OSI; pin HuggingFace `revision=` SHA for reproducibility).
 - Boltz-2 / Chai-1 / ESMFold (`demotic.predict`): subject to their respective MIT / Apache-2.0 /
   CC-BY-NC or model-weight terms as published upstream.
+- RosettaCommons Chaperone (`chaperone-pipelines`, optional interop via `demotic.interop.chaperone`):
+  Chaperone framework code is MIT; bundled third-party pipeline blocks carry mixed MIT / BSD-3-Clause /
+  CC-BY-NC-SA-4.0 notices upstream (not vendored in Demotic; review upstream THIRD_PARTY_NOTICES.md
+  if you install optional `chaperone-pipelines`).

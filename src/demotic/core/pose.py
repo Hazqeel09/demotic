@@ -33,6 +33,7 @@ from tmol.pose._constraint_set import ConstraintSet
 from tmol.pose._inter_block_bondsep import InterBlockBondsep
 from tmol.pose._packed_block_types import PackedBlockTypes
 
+from demotic.core.catcif import CatCIFArchive, is_catcif_path, split_catcif_path
 from demotic.core.io import (
     StructureFormat,
     atom_array_to_pdb_string,
@@ -318,14 +319,60 @@ class Pose:
         seed: int | None = 42,
         name: str | None = None,
     ) -> Pose:
-        """Load a PDB, mmCIF, ``.pdb.gz``, or ``.cif.gz`` file into a Demotic ``Pose``.
+        """Load a PDB, mmCIF, ``.pdb.gz``, ``.cif.gz``, or ``archive.catcif:entry_id`` into a ``Pose``.
 
         Automatically cleans waters/altlocs/heterogens as requested, handles gzipped
-        RCSB containers transparently, adds/optimizes explicit hydrogens via ``tmol``
-        (deterministically seeded by default), and places tensors on the target device
-        (CUDA if available when ``device='auto'``). Set ``allow_chain_breaks=True`` when
-        loading severely distorted or broken backbones prior to geometric repair.
+        RCSB containers and Chaperone-compatible CatCIF archives transparently (verifying
+        entry SHA-256 on indexed CatCIF reads), adds/optimizes explicit hydrogens via
+        ``tmol`` (deterministically seeded by default), and places tensors on the target
+        device (CUDA if available when ``device='auto'``). Set ``allow_chain_breaks=True``
+        when loading severely distorted or broken backbones prior to geometric repair.
         """
+        if is_catcif_path(path):
+            archive_path, entry_id = split_catcif_path(path)
+            cif_bytes = CatCIFArchive.open(archive_path).read_entry_bytes(
+                entry_id, verify_hash=True
+            )
+            if prepare_ligands:
+                tmp_cif: Path | None = None
+                try:
+                    with tempfile.NamedTemporaryFile(suffix=".cif", delete=False) as tf:
+                        tf.write(cif_bytes)
+                        tmp_cif = Path(tf.name)
+                    with _quiet_atomworks():
+                        raw_arr = tmol.atom_array_from_file(str(tmp_cif), model=model)
+                finally:
+                    if tmp_cif is not None:
+                        tmp_cif.unlink(missing_ok=True)
+                arr = clean_atom_array(
+                    raw_arr,
+                    chains=chains,
+                    remove_waters=remove_waters,
+                    remove_heterogens=False,
+                    convert_mse_to_met=True,
+                )
+            else:
+                arr = load_atom_array_from_string(
+                    cif_bytes.decode("utf-8"),
+                    format="cif",
+                    model=model,
+                    altloc=altloc,
+                    chains=chains,
+                    remove_waters=remove_waters,
+                    remove_heterogens=remove_heterogens,
+                )
+            return cls.from_atom_array(
+                arr,
+                device=device,
+                prepare_ligands=prepare_ligands,
+                ligand_ph=ligand_ph,
+                no_opt_h=no_opt_h,
+                allow_chain_breaks=allow_chain_breaks,
+                strip_hydrogens=strip_hydrogens,
+                seed=seed,
+                name=name or entry_id,
+            )
+
         file_path = Path(path)
         if not file_path.is_file():
             raise FileNotFoundError(f"Structure file not found: {file_path}")
