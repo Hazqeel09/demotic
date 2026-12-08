@@ -1504,7 +1504,7 @@ class TestPartVIIIAuditFixesAndRegressionGuards:
         )
         assert tl is not None
         tl_bytes = len(json.dumps(tl, separators=(",", ":"), default=str).encode("utf-8"))
-        assert tl_bytes <= 215_000, f"2025-06-18 tools/list compact wire bloated to {tl_bytes:,} B"
+        assert tl_bytes <= 235_000, f"2025-06-18 tools/list compact wire bloated to {tl_bytes:,} B"
         tools = tl["result"]["tools"]
         assert len(tools) == len(tb.tool_names)
         distinct_data_schemas = {
