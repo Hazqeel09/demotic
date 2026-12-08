@@ -36,12 +36,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-from demotic.core.catcif import write_catcif_archive
+from demotic.core.catcif import verify_catcif_archive, write_catcif_archive
 from demotic.core.crypto import (
+    VerificationStatus,
     build_in_toto_statement,
     canonical_json_bytes,
     compute_hmac_sha256,
+    compute_verification_status,
     sign_dsse_envelope,
+    verify_dsse_envelope,
+    verify_hmac_sha256,
 )
 from demotic.core.evidence import DemoticReport
 from demotic.core.provenance import ProvenanceStamp, capture_provenance
@@ -623,4 +627,200 @@ def package_order_bundle(
         portfolio_report=portfolio,
         provenance=prov,
         summary=summary,
+    )
+
+
+@dataclass(frozen=True)
+class OrderBundleVerificationReport(DemoticReport):
+    """Fail-closed verification report for an MS-30 wet-lab order bundle."""
+
+    bundle_dir: str
+    verified: bool
+    verification_status: VerificationStatus
+    integrity_mode: str
+    bundle_sha256: str
+    catcif_merkle_root_sha256: str
+    n_files_checked: int
+    missing_files: tuple[str, ...]
+    extra_files: tuple[str, ...]
+    corrupted_files: tuple[str, ...]
+    issues: tuple[str, ...]
+    summary: str
+
+
+def verify_order_bundle(
+    bundle_dir: str | Path,
+    *,
+    ed25519_public_key: str | bytes | None = None,
+    hmac_key: bytes | None = None,
+    require_attested: bool = False,
+) -> OrderBundleVerificationReport:
+    """Fail-closed verifier for an MS-30 order bundle (files, extra-file rejection, CatCIF, DSSE/HMAC)."""
+    root = Path(bundle_dir).resolve()
+    manifest_path = root / "order_bundle_manifest.json"
+    issues: list[str] = []
+    missing_files: list[str] = []
+    extra_files: list[str] = []
+    corrupted_files: list[str] = []
+
+    if not manifest_path.is_file():
+        return OrderBundleVerificationReport(
+            bundle_dir=str(root),
+            verified=False,
+            verification_status="failed",
+            integrity_mode="unknown",
+            bundle_sha256="",
+            catcif_merkle_root_sha256="",
+            n_files_checked=0,
+            missing_files=("order_bundle_manifest.json",),
+            extra_files=(),
+            corrupted_files=(),
+            issues=("Missing order_bundle_manifest.json",),
+            summary=f"Order bundle verification FAILED: missing manifest in {root}.",
+        )
+
+    doc = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(doc, dict):
+        return OrderBundleVerificationReport(
+            bundle_dir=str(root),
+            verified=False,
+            verification_status="failed",
+            integrity_mode="unknown",
+            bundle_sha256="",
+            catcif_merkle_root_sha256="",
+            n_files_checked=0,
+            missing_files=(),
+            extra_files=(),
+            corrupted_files=(),
+            issues=("Malformed order_bundle_manifest.json",),
+            summary=f"Order bundle verification FAILED: malformed manifest in {root}.",
+        )
+
+    raw_files = doc.get("files_sha256")
+    files_sha: dict[str, str] = {}
+    if isinstance(raw_files, dict):
+        files_sha = {str(k): str(v) for k, v in raw_files.items()}
+    else:
+        issues.append("Manifest missing files_sha256 inventory.")
+
+    # Reject any injected unexpected files in the bundle directory
+    expected_names = set(files_sha.keys()) | {"order_bundle_manifest.json"}
+    actual_names = {p.name for p in root.iterdir() if p.is_file()}
+    for ef in sorted(actual_names - expected_names):
+        extra_files.append(ef)
+        issues.append(f"Unexpected extra file in order bundle: {ef}")
+
+    for fname, expected_hex in sorted(files_sha.items()):
+        fp = root / fname
+        if not fp.is_file():
+            missing_files.append(fname)
+            issues.append(f"Missing bundle file: {fname}")
+            continue
+        actual_hex = hashlib.sha256(fp.read_bytes()).hexdigest()
+        if actual_hex != expected_hex:
+            corrupted_files.append(fname)
+            issues.append(f"SHA-256 mismatch for {fname}")
+
+    manifest_core = {
+        k: doc[k]
+        for k in (
+            "schema",
+            "target_id",
+            "scorer_sha256",
+            "n_ordered",
+            "joint_prob_at_least_one_hit",
+            "catcif_merkle_root_sha256",
+            "files_sha256",
+        )
+        if k in doc
+    }
+    core_bytes = _canonical_json(manifest_core).encode("utf-8")
+    actual_bundle_sha = hashlib.sha256(core_bytes).hexdigest()
+    if doc.get("bundle_sha256") != actual_bundle_sha:
+        issues.append("Manifest bundle_sha256 mismatch.")
+
+    # Verify embedded CatCIF archive strictly against manifest Merkle root & attestation
+    catcif_file = root / "order_structures.catcif"
+    expected_merkle = str(doc.get("catcif_merkle_root_sha256", ""))
+    cat_req_status: VerificationStatus | None = None
+    if require_attested:
+        cat_req_status = (
+            "authenticated_symmetric"
+            if (hmac_key is not None and ed25519_public_key is None)
+            else "attested_asymmetric"
+        )
+    cat_ver = verify_catcif_archive(
+        catcif_file,
+        ed25519_public_key=ed25519_public_key,
+        hmac_key=hmac_key,
+        expected_merkle_root=expected_merkle or None,
+        require_status=cat_req_status,
+    )
+    if not cat_ver.verified:
+        issues.extend(f"CatCIF: {iss}" for iss in cat_ver.issues)
+
+    # Verify manifest cryptographic envelope (Ed25519 DSSE or HMAC-SHA256)
+    dsse_env = doc.get("dsse_envelope")
+    hmac_hex = doc.get("hmac_hex")
+    if isinstance(dsse_env, dict):
+        integrity_mode = "attested_ed25519"
+        if ed25519_public_key is None:
+            issues.append(
+                "Ed25519-signed order bundle requires ed25519_public_key for verification."
+            )
+        else:
+            ok_dsse, stmt_bytes, err_msg = verify_dsse_envelope(
+                dsse_env,
+                public_key=ed25519_public_key,
+                expected_artifact_domain=ORDER_BUNDLE_CRYPTO_DOMAIN,
+            )
+            if not ok_dsse or stmt_bytes is None:
+                issues.append(f"Order bundle DSSE verification failed: {err_msg}")
+            else:
+                stmt = json.loads(stmt_bytes.decode("utf-8"))
+                subj_list = stmt.get("subject", []) if isinstance(stmt, dict) else []
+                subj_sha = (
+                    subj_list[0].get("digest", {}).get("sha256")
+                    if isinstance(subj_list, list) and subj_list and isinstance(subj_list[0], dict)
+                    else None
+                )
+                if subj_sha != actual_bundle_sha:
+                    issues.append("Order bundle DSSE subject digest mismatch.")
+    elif isinstance(hmac_hex, str) and hmac_hex:
+        integrity_mode = "authenticated_hmac_sha256"
+        if hmac_key is None or not hmac_key:
+            issues.append("HMAC-sealed order bundle requires hmac_key for verification.")
+        elif not verify_hmac_sha256(
+            core_bytes, hmac_hex, hmac_key, domain=ORDER_BUNDLE_CRYPTO_DOMAIN
+        ):
+            issues.append("Order bundle HMAC-SHA256 verification failed.")
+    else:
+        integrity_mode = "integrity_only_unkeyed_sha256"
+        if ed25519_public_key is not None or hmac_key is not None or require_attested:
+            issues.append(
+                "Order bundle is unkeyed (integrity_only) but cryptographic attestation was required."
+            )
+
+    status = compute_verification_status(checks_ok=not issues, integrity_mode=integrity_mode)
+    if require_attested and status not in ("attested_asymmetric", "authenticated_symmetric"):
+        issues.append(f"Required cryptographic attestation, observed status={status!r}.")
+        status = "failed"
+    verified = status in ("attested_asymmetric", "authenticated_symmetric", "integrity_only")
+
+    return OrderBundleVerificationReport(
+        bundle_dir=str(root),
+        verified=verified,
+        verification_status=status,
+        integrity_mode=integrity_mode,
+        bundle_sha256=actual_bundle_sha,
+        catcif_merkle_root_sha256=cat_ver.merkle_root_sha256,
+        n_files_checked=len(files_sha),
+        missing_files=tuple(missing_files),
+        extra_files=tuple(extra_files),
+        corrupted_files=tuple(corrupted_files),
+        issues=tuple(issues),
+        summary=(
+            f"Order bundle verification {'PASSED' if verified else 'FAILED'} "
+            f"(status={status}, files={len(files_sha)}, issues={len(issues)})."
+        ),
     )

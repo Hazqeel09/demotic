@@ -176,13 +176,22 @@ def _hill_formula(elements: list[str]) -> str:
     return "".join(parts)
 
 
-def _load_structure_with_bonds(path_or_pose: Pose | str | Path) -> tuple[struc.AtomArray, str, str]:
+def _load_structure_with_bonds(
+    path_or_pose: Pose | str | Path,
+    *,
+    catcif_public_key: str | bytes | None = None,
+    catcif_hmac_key: str | bytes | None = None,
+    catcif_require_attested: bool = False,
+    catcif_expected_merkle_root: str | None = None,
+) -> tuple[struc.AtomArray, str, str]:
     """Load an AtomArray with chemical bonds preserved plus a pose name and preferred device."""
     if isinstance(path_or_pose, Pose):
         arr = path_or_pose.to_atom_array()
         if arr.bonds is None:
             arr.bonds = struc.connect_via_distances(arr)
         return arr, path_or_pose.name, str(path_or_pose.device)
+
+    import warnings
 
     import biotite.structure.io.pdb as pdb_io
     import biotite.structure.io.pdbx as pdbx
@@ -191,7 +200,23 @@ def _load_structure_with_bonds(path_or_pose: Pose | str | Path) -> tuple[struc.A
     if is_catcif_path(raw_str):
         archive_path, entry_id = split_catcif_path(raw_str)
         archive = CatCIFArchive.open(archive_path)
-        cif_bytes = archive.read_entry_bytes(entry_id, verify_hash=True)
+        if not archive.index_loaded and not (
+            catcif_require_attested or catcif_public_key is not None or catcif_hmac_key is not None
+        ):
+            warnings.warn(
+                f"CatCIF archive {archive_path} has no signed *.catcif.idx.json; "
+                "entry hashes were recomputed from the archive itself and cannot detect tampering.",
+                UserWarning,
+                stacklevel=3,
+            )
+        cif_bytes = archive.read_entry_bytes(
+            entry_id,
+            verify_hash=True,
+            ed25519_public_key=catcif_public_key,
+            hmac_key=catcif_hmac_key,
+            require_attested=catcif_require_attested,
+            expected_merkle_root=catcif_expected_merkle_root,
+        )
         cf = pdbx.CIFFile.read(io.StringIO(cif_bytes.decode("utf-8")))
         arr_raw = pdbx.get_structure(cf, model=1, include_bonds=True)
         arr = arr_raw[0] if isinstance(arr_raw, struc.AtomArrayStack) else arr_raw
@@ -489,6 +514,10 @@ def decompose_ligand_fragments(
     min_heavy_atoms: int = MIN_FRAGMENT_HEAVY_ATOMS,
     custom_atom_to_fragment: Mapping[str, int] | None = None,
     compute_gradients: bool = True,
+    catcif_public_key: str | bytes | None = None,
+    catcif_hmac_key: str | bytes | None = None,
+    catcif_require_attested: bool = False,
+    catcif_expected_merkle_root: str | None = None,
 ) -> LigandFragmentReport:
     """Decompose a bound ligand into R-group/warhead fragments with exact GPU energies & gradients.
 
@@ -525,7 +554,13 @@ def decompose_ligand_fragments(
             return int(rec.block_ind)
         return int(rec.block_index)
 
-    arr, pose_name, default_dev = _load_structure_with_bonds(path_or_pose)
+    arr, pose_name, default_dev = _load_structure_with_bonds(
+        path_or_pose,
+        catcif_public_key=catcif_public_key,
+        catcif_hmac_key=catcif_hmac_key,
+        catcif_require_attested=catcif_require_attested,
+        catcif_expected_merkle_root=catcif_expected_merkle_root,
+    )
     # Strip crystallographic solvent so receptor partner mask is purely macromolecule + cofactors
     arr = arr[~struc.filter_solvent(arr)].copy()
 

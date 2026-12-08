@@ -2058,6 +2058,20 @@ def catcif_cmd(
         str | None,
         typer.Option("--private-key", help="Optional hex Ed25519 private key for 'create'."),
     ] = None,
+    require_attested: Annotated[
+        bool,
+        typer.Option(
+            "--require-attested",
+            help="Fail closed on 'verify' unless status is attested_asymmetric.",
+        ),
+    ] = False,
+    expected_merkle_root: Annotated[
+        str | None,
+        typer.Option(
+            "--expected-merkle-root",
+            help="Optional expected RFC 6962 Merkle root hex for 'verify'.",
+        ),
+    ] = None,
 ) -> None:
     """MS-26: Create, list, or cryptographically verify Chaperone-compatible CatCIF archives."""
     act = action.strip().lower()
@@ -2090,7 +2104,12 @@ def catcif_cmd(
             )
         )
     elif act == "verify":
-        ver = dm.verify_catcif_archive(archive, ed25519_public_key=public_key)
+        ver = dm.verify_catcif_archive(
+            archive,
+            ed25519_public_key=public_key,
+            expected_merkle_root=expected_merkle_root,
+            require_status="attested_asymmetric" if require_attested else None,
+        )
         typer.echo(_dump_json(ver.to_dict()))
         if not ver.verified:
             raise typer.Exit(code=1)

@@ -211,6 +211,7 @@ class CatCIFVerificationReport(DemoticReport):
     verified: bool
     verification_status: VerificationStatus
     integrity_mode: str
+    index_loaded: bool
     n_entries: int
     archive_bytes: int
     archive_sha256: str
@@ -268,8 +269,57 @@ class CatCIFArchive:
         _ = self.entry_meta(entry_id)
         return f"{self.archive_path}{CATCIF_TAG_SEP}{entry_id}"
 
-    def read_entry_bytes(self, entry_id: str, *, verify_hash: bool = True) -> bytes:
-        """O(1) byte-offset read of a single entry with optional fail-closed SHA-256 verification."""
+    def read_entry_bytes(
+        self,
+        entry_id: str,
+        *,
+        verify_hash: bool = True,
+        ed25519_public_key: str | bytes | None = None,
+        hmac_key: str | bytes | None = None,
+        require_attested: bool = False,
+        expected_merkle_root: str | None = None,
+    ) -> bytes:
+        """O(1) byte-offset read of a single entry with fail-closed SHA-256 & attestation checks.
+
+        Automatically verifies any Ed25519 DSSE or HMAC-SHA256 seal present on the companion
+        ``.idx.json`` index (blocking index-rehash forgery even on default reads), and fails
+        closed whenever ``require_attested=True``, ``ed25519_public_key``, ``hmac_key``, or
+        ``expected_merkle_root`` is violated (including missing/scrubbed ``.idx.json`` files).
+        """
+        idx_mode = (
+            str(self._index_document.get("integrity_mode", "integrity_only_unkeyed_sha256"))
+            if self._index_document is not None
+            else "integrity_only_unkeyed_sha256"
+        )
+        needs_verify = (
+            require_attested
+            or ed25519_public_key is not None
+            or hmac_key is not None
+            or expected_merkle_root is not None
+            or (self.index_loaded and idx_mode != "integrity_only_unkeyed_sha256")
+        )
+        if needs_verify:
+            req_status: VerificationStatus | None = None
+            if require_attested:
+                req_status = (
+                    "authenticated_symmetric"
+                    if (hmac_key is not None and ed25519_public_key is None)
+                    else "attested_asymmetric"
+                )
+            rep = self.verify(
+                ed25519_public_key=ed25519_public_key,
+                hmac_key=hmac_key,
+                expected_merkle_root=expected_merkle_root,
+                require_status=req_status,
+            )
+            if not rep.verified:
+                issue_str = "; ".join(rep.issues) if rep.issues else rep.summary
+                raise RuntimeError(
+                    f"CatCIF read refused for {entry_id!r} in {self.archive_path} "
+                    f"(status={rep.verification_status!r}, index_loaded={self.index_loaded}): "
+                    f"{issue_str}"
+                )
+
         meta = self.entry_meta(entry_id)
         with self.archive_path.open("rb") as fh:
             fh.seek(meta.offset)
@@ -288,8 +338,24 @@ class CatCIFArchive:
                 )
         return data
 
-    def read_entry_text(self, entry_id: str, *, verify_hash: bool = True) -> str:
-        return self.read_entry_bytes(entry_id, verify_hash=verify_hash).decode("utf-8")
+    def read_entry_text(
+        self,
+        entry_id: str,
+        *,
+        verify_hash: bool = True,
+        ed25519_public_key: str | bytes | None = None,
+        hmac_key: str | bytes | None = None,
+        require_attested: bool = False,
+        expected_merkle_root: str | None = None,
+    ) -> str:
+        return self.read_entry_bytes(
+            entry_id,
+            verify_hash=verify_hash,
+            ed25519_public_key=ed25519_public_key,
+            hmac_key=hmac_key,
+            require_attested=require_attested,
+            expected_merkle_root=expected_merkle_root,
+        ).decode("utf-8")
 
     @classmethod
     def create(
@@ -413,7 +479,7 @@ class CatCIFArchive:
         return entries
 
     @classmethod
-    def open(cls, archive_path: str | Path) -> CatCIFArchive:
+    def open(cls, archive_path: str | Path, *, require_index: bool = False) -> CatCIFArchive:
         """Open a ``.catcif`` archive using its O(1) ``.idx.json`` when present, else scanning blocks."""
         p = Path(archive_path)
         if not p.is_file():
@@ -437,6 +503,11 @@ class CatCIFArchive:
                     else {},
                 )
             return cls(p, entries, index_loaded=True, index_document=doc)
+        if require_index:
+            raise FileNotFoundError(
+                f"Required CatCIF signed index not found: {idx_p} "
+                "(refusing raw-scan fallback under require_index=True)."
+            )
         scanned = cls._scan_raw_catcif(p)
         return cls(p, scanned, index_loaded=False, index_document=None)
 
@@ -445,6 +516,8 @@ class CatCIFArchive:
         *,
         ed25519_public_key: str | bytes | None = None,
         hmac_key: str | bytes | None = None,
+        expected_merkle_root: str | None = None,
+        require_status: VerificationStatus | None = None,
     ) -> CatCIFVerificationReport:
         """Fail-closed 5-state integrity, Merkle root, and cryptographic signature verification."""
         issues: list[str] = []
@@ -459,6 +532,7 @@ class CatCIFArchive:
                 verified=False,
                 verification_status="failed",
                 integrity_mode="unknown",
+                index_loaded=self.index_loaded,
                 n_entries=0,
                 archive_bytes=0,
                 archive_sha256="",
@@ -478,12 +552,36 @@ class CatCIFArchive:
             actual_merkle = _rfc6962_merkle_root(
                 [f"{eid}:{scanned[eid].sha256}".encode() for eid in sorted(scanned)]
             )
+            if ed25519_public_key is not None:
+                issues.append(
+                    f"Missing signed CatCIF index {self.index_path.name} "
+                    "(ed25519_public_key was supplied; refusing silent downgrade to integrity_only)."
+                )
+            if hmac_key is not None:
+                issues.append(
+                    f"Missing authenticated CatCIF index {self.index_path.name} "
+                    "(hmac_key was supplied; refusing silent downgrade to integrity_only)."
+                )
+            if expected_merkle_root is not None and actual_merkle != expected_merkle_root:
+                issues.append(
+                    f"RFC 6962 Merkle root mismatch: expected {expected_merkle_root[:16]}, "
+                    f"observed {actual_merkle[:16]}."
+                )
+            if require_status is not None and require_status != "integrity_only":
+                issues.append(
+                    f"Missing signed CatCIF index {self.index_path.name}: required "
+                    f"verification_status={require_status!r}, observed 'integrity_only' "
+                    "(possible index scrubbing)."
+                )
+            status_no_idx: VerificationStatus = "failed" if issues else "integrity_only"
+            verified_no_idx = not issues
             return CatCIFVerificationReport(
                 archive_path=str(self.archive_path),
                 index_path=str(self.index_path),
-                verified=True,
-                verification_status="integrity_only",
+                verified=verified_no_idx,
+                verification_status=status_no_idx,
                 integrity_mode="integrity_only_unkeyed_sha256",
+                index_loaded=False,
                 n_entries=len(scanned),
                 archive_bytes=len(raw),
                 archive_sha256=actual_archive_sha256,
@@ -491,11 +589,17 @@ class CatCIFArchive:
                 corrupted_entries=(),
                 missing_entries=(),
                 extra_entries=(),
-                issues=(),
+                issues=tuple(issues),
                 summary=(
-                    f"CatCIF scanned ({len(scanned)} entries, no index; integrity_only, "
-                    f"merkle={actual_merkle[:12]})."
+                    f"CatCIF verification {'PASSED' if verified_no_idx else 'FAILED'} "
+                    f"({len(scanned)} entries, no signed .idx.json; status={status_no_idx}, "
+                    f"merkle={actual_merkle[:12]}, issues={len(issues)})."
                 ),
+            )
+
+        if not self.index_path.is_file():
+            issues.append(
+                f"CatCIF index {self.index_path} vanished from disk after open (possible index scrubbing)."
             )
 
         doc = self._index_document
@@ -536,6 +640,23 @@ class CatCIFArchive:
         if expected_merkle != actual_merkle:
             issues.append(
                 f"RFC 6962 Merkle root mismatch: expected {expected_merkle[:16]}, observed {actual_merkle[:16]}."
+            )
+        if expected_merkle_root is not None and actual_merkle != expected_merkle_root:
+            issues.append(
+                f"Caller expected_merkle_root mismatch: expected {expected_merkle_root[:16]}, "
+                f"observed {actual_merkle[:16]}."
+            )
+
+        # Fail closed on integrity-mode downgrade when a verification key is explicitly supplied
+        if ed25519_public_key is not None and raw_mode != "attested_ed25519":
+            issues.append(
+                f"Expected integrity_mode='attested_ed25519' (ed25519_public_key supplied), "
+                f"observed {raw_mode!r} (possible index downgrade)."
+            )
+        if hmac_key is not None and raw_mode != "authenticated_hmac_sha256":
+            issues.append(
+                f"Expected integrity_mode='authenticated_hmac_sha256' (hmac_key supplied), "
+                f"observed {raw_mode!r} (possible index downgrade)."
             )
 
         # Reconstruct canonical core payload for signature / HMAC verification
@@ -596,6 +717,9 @@ class CatCIFArchive:
             issues.append(f"Unknown integrity_mode {raw_mode!r}; failing closed.")
 
         status = compute_verification_status(checks_ok=not issues, integrity_mode=raw_mode)
+        if require_status is not None and status != require_status:
+            issues.append(f"Required verification_status={require_status!r}, observed {status!r}.")
+            status = "failed"
         verified = status in (
             "attested_asymmetric",
             "authenticated_symmetric",
@@ -608,6 +732,7 @@ class CatCIFArchive:
             verified=verified,
             verification_status=status,
             integrity_mode=raw_mode,
+            index_loaded=True,
             n_entries=len(self._entries),
             archive_bytes=len(raw),
             archive_sha256=actual_archive_sha256,
@@ -649,10 +774,17 @@ def verify_catcif_archive(
     *,
     ed25519_public_key: str | bytes | None = None,
     hmac_key: str | bytes | None = None,
+    expected_merkle_root: str | None = None,
+    require_status: VerificationStatus | None = None,
 ) -> CatCIFVerificationReport:
     """Verify a ``.catcif`` archive's entries, RFC 6962 Merkle root, and Ed25519/HMAC attestation."""
     arch = CatCIFArchive.open(archive_path)
-    return arch.verify(ed25519_public_key=ed25519_public_key, hmac_key=hmac_key)
+    return arch.verify(
+        ed25519_public_key=ed25519_public_key,
+        hmac_key=hmac_key,
+        expected_merkle_root=expected_merkle_root,
+        require_status=require_status,
+    )
 
 
 __all__ = [

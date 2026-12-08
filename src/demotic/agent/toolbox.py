@@ -321,6 +321,8 @@ class LoadPoseInput(_StrictToolInput):
         description="Repair missing heavy atoms & nonstandard residues via PDBFixer before loading.",
     )
     device: str | None = Field(default=None, description="'auto', 'cuda', or 'cpu'.")
+    catcif_public_key: str | None = Field(default=None)
+    catcif_require_attested: bool = Field(default=False)
 
 
 class ListPosesInput(_StrictToolInput):
@@ -2702,6 +2704,8 @@ class CatCIFArchiveInput(_StrictToolInput):
     pose_ids: list[str] | None = Field(default=None)
     ed25519_private_key: str | None = Field(default=None)
     ed25519_public_key: str | None = Field(default=None)
+    require_attested: bool = Field(default=False)
+    expected_merkle_root: str | None = Field(default=None)
 
 
 class BatchScorePosesInput(_StrictToolInput):
@@ -4692,6 +4696,8 @@ class AgentToolbox:
                     prepare_ligands=inp.prepare_ligands,
                     device=dev,
                     name=inp.pose_id or entry_id,
+                    catcif_public_key=inp.catcif_public_key,
+                    catcif_require_attested=inp.catcif_require_attested,
                 )
                 loaded_obj = pose
                 op = "load_catcif"
@@ -4699,6 +4705,7 @@ class AgentToolbox:
                     "path": catcif_uri,
                     "chains": inp.chains,
                     "prepare_ligands": inp.prepare_ligands,
+                    "catcif_require_attested": inp.catcif_require_attested,
                 }
             else:
                 in_path = self.workspace.resolve_path(inp.path, label="path")
@@ -8120,7 +8127,12 @@ class AgentToolbox:
                 data=data,
                 next_suggested_tools=("load_pose", "catcif_archive"),
             )
-        ver = verify_catcif_archive(arch_path, ed25519_public_key=inp.ed25519_public_key)
+        ver = verify_catcif_archive(
+            arch_path,
+            ed25519_public_key=inp.ed25519_public_key,
+            expected_merkle_root=inp.expected_merkle_root,
+            require_status="attested_asymmetric" if inp.require_attested else None,
+        )
         arch = CatCIFArchive.open(arch_path)
         data = {
             "action": "verify",

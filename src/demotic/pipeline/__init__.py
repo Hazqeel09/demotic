@@ -7,7 +7,9 @@ from .autoresearch import (
     AutoResearchReport,
     FrozenScorerSpec,
     OrderBundleReport,
+    OrderBundleVerificationReport,
     package_order_bundle,
+    verify_order_bundle,
 )
 from .blocks import (
     PIPELINE_RECEIPT_DOMAIN,
@@ -129,6 +131,7 @@ __all__ = [
     "MemorySnapshot",
     "MetricScalar",
     "OrderBundleReport",
+    "OrderBundleVerificationReport",
     "OrderableCandidate",
     "OrderablePortfolioReport",
     "OrthogonalPhysicsSelector",
@@ -161,6 +164,7 @@ __all__ = [
     "refine_structure_portfolio",
     "rerank_multimodel_candidates",
     "select_certified_diverse_portfolio",
+    "verify_order_bundle",
     "verify_reproduction_package",
     "wilson_confidence_interval",
 ]

@@ -20,6 +20,7 @@ import sys
 import tempfile
 import threading
 import time
+import warnings
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal
@@ -335,20 +336,45 @@ class Pose:
         strip_hydrogens: Literal["auto", "never", "always"] = "auto",
         seed: int | None = 42,
         name: str | None = None,
+        catcif_public_key: str | bytes | None = None,
+        catcif_hmac_key: str | bytes | None = None,
+        catcif_require_attested: bool = False,
+        catcif_expected_merkle_root: str | None = None,
     ) -> Pose:
         """Load a PDB, mmCIF, ``.pdb.gz``, ``.cif.gz``, or ``archive.catcif:entry_id`` into a ``Pose``.
 
         Automatically cleans waters/altlocs/heterogens as requested, handles gzipped
         RCSB containers and Chaperone-compatible CatCIF archives transparently (verifying
-        entry SHA-256 on indexed CatCIF reads), adds/optimizes explicit hydrogens via
-        ``tmol`` (deterministically seeded by default), and places tensors on the target
-        device (CUDA if available when ``device='auto'``). Set ``allow_chain_breaks=True``
-        when loading severely distorted or broken backbones prior to geometric repair.
+        entry SHA-256 and any Ed25519/HMAC index attestation on CatCIF reads, and failing
+        closed when ``catcif_require_attested=True`` or a key/Merkle root is supplied),
+        adds/optimizes explicit hydrogens via ``tmol`` (deterministically seeded by
+        default), and places tensors on the target device (CUDA if available when
+        ``device='auto'``). Set ``allow_chain_breaks=True`` when loading severely
+        distorted or broken backbones prior to geometric repair.
         """
         if is_catcif_path(path):
             archive_path, entry_id = split_catcif_path(path)
-            cif_bytes = CatCIFArchive.open(archive_path).read_entry_bytes(
-                entry_id, verify_hash=True
+            arch = CatCIFArchive.open(archive_path)
+            if not arch.index_loaded and not (
+                catcif_require_attested
+                or catcif_public_key is not None
+                or catcif_hmac_key is not None
+            ):
+                warnings.warn(
+                    f"CatCIF archive {archive_path} has no signed *.catcif.idx.json; "
+                    "entry hashes were recomputed from the archive itself and cannot detect "
+                    "tampering or index scrubbing. Pass catcif_public_key=... and "
+                    "catcif_require_attested=True to require cryptographic attestation.",
+                    UserWarning,
+                    stacklevel=2,
+                )
+            cif_bytes = arch.read_entry_bytes(
+                entry_id,
+                verify_hash=True,
+                ed25519_public_key=catcif_public_key,
+                hmac_key=catcif_hmac_key,
+                require_attested=catcif_require_attested,
+                expected_merkle_root=catcif_expected_merkle_root,
             )
             if prepare_ligands:
                 tmp_cif: Path | None = None
