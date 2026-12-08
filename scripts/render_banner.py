@@ -47,7 +47,7 @@ SUPPORT: Final = (
 )
 FOOTER_META: Final = "v0.18.1  \u00b7  PyTorch  \u00b7  OpenMM  \u00b7  C++17  \u00b7  MCP"
 CALLOUT_TOP: Final = ("2PTC interface", "Sc 0.768  \u00b7  \u0394G \u221224.9 REU")
-CALLOUT_BOT: Final = ("Lean-4 + Ed25519", "693 thms  \u00b7  20 live checks")
+CALLOUT_BOT: Final = ("Lean-4 + Ed25519", "693 thms  \u00b7  24 live checks")
 
 # Verified interior studio-paper window coordinates (x, y) in 1024x1024 demotic-sculpture.png:
 # (1) open window inside the lower-left cobalt ribbon loop, (2) narrow gap at lower-right rim.
