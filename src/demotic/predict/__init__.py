@@ -12,6 +12,12 @@ from .backends import (
     StructurePredictor,
     discover_predictors,
 )
+from .geodesic import (
+    GeodesicWaypoint,
+    KinematicPathDisagreementReport,
+    PathDisagreementVerdict,
+    assess_kinematic_path_disagreement,
+)
 from .workflows import (
     ComplexEnsemblePredictionReport,
     ConfirmationScoreMetric,
@@ -42,8 +48,11 @@ __all__ = [
     "DirectoryPredictorBackend",
     "ESMFoldBackend",
     "FamilyPredictionEval",
+    "GeodesicWaypoint",
+    "KinematicPathDisagreementReport",
     "ModelFamily",
     "MonomerCollapseReport",
+    "PathDisagreementVerdict",
     "PredictorAvailability",
     "ProtenixBackend",
     "SelectedSubsetItem",
@@ -52,6 +61,7 @@ __all__ = [
     "SubsetConfirmationPlan",
     "SubsetSelectionMode",
     "TwoStageConfirmationReport",
+    "assess_kinematic_path_disagreement",
     "check_monomer_collapse",
     "cross_family_verify",
     "discover_predictors",

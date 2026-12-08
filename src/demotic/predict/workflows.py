@@ -43,6 +43,10 @@ from demotic.predict.backends import (
     StructurePredictor,
     discover_predictors,
 )
+from demotic.predict.geodesic import (
+    KinematicPathDisagreementReport,
+    assess_kinematic_path_disagreement,
+)
 from demotic.theorems import TheoremCertificate
 from demotic.types import DeviceLike
 from demotic.validation.consensus import PredictorConsensusReport, aggregate_predictor_consensus
@@ -310,6 +314,7 @@ class CrossFamilyVerificationReport:
         "cross_family_confirmed", "cross_family_disagreement", "echo_chamber_only", "rejected"
     ]
     warnings: tuple[str, ...] = ()
+    path_disagreement: KinematicPathDisagreementReport | None = None
     provenance: ProvenanceStamp | None = None
 
     def to_dict(self) -> dict[str, object]:
@@ -324,6 +329,9 @@ class CrossFamilyVerificationReport:
             "warnings": list(self.warnings),
             "evaluations": [e.to_dict() for e in self.evaluations],
             "consensus": self.consensus.to_dict() if self.consensus is not None else None,
+            "path_disagreement": (
+                self.path_disagreement.to_dict() if self.path_disagreement is not None else None
+            ),
             "provenance": self.provenance.to_dict() if self.provenance else None,
         }
 
@@ -466,6 +474,7 @@ def cross_family_verify(
     seed: int = 42,
     seeds: Sequence[int] | None = None,
     device: DeviceLike = "auto",
+    check_path_feasibility: bool = False,
 ) -> CrossFamilyVerificationReport:
     """Verify a binder–target complex across independent predictor families to break echo chambers.
 
@@ -610,6 +619,22 @@ def cross_family_verify(
             "predictions diverge across independent structure predictors."
         )
 
+    path_rep: KinematicPathDisagreementReport | None = None
+    if check_path_feasibility and len(bundles) >= 2:
+        p0, p1 = bundles[0][2].pose, bundles[1][2].pose
+        if p0.n_residues == p1.n_residues:
+            path_rep = assess_kinematic_path_disagreement(p0, p1)
+            if path_rep.verdict == "topologically_incompatible":
+                warnings.append(
+                    f"MS-34 topological incompatibility between {bundles[0][0]} and {bundles[1][0]}: "
+                    f"{path_rep.summary}"
+                )
+            elif path_rep.verdict == "strained_transition":
+                warnings.append(
+                    f"MS-34 strained conformational barrier between {bundles[0][0]} and {bundles[1][0]}: "
+                    f"{path_rep.summary}"
+                )
+
     all_pass = all(e.passes_threshold for e in evals)
     any_pass = any(e.passes_threshold for e in evals)
     if not any_pass:
@@ -618,6 +643,8 @@ def cross_family_verify(
         ] = "rejected"
     elif echo_warn:
         verdict = "echo_chamber_only"
+    elif path_rep is not None and path_rep.verdict == "topologically_incompatible":
+        verdict = "cross_family_disagreement"
     elif all_pass and (consensus is None or not consensus.disagreement_flag):
         verdict = "cross_family_confirmed"
     else:
@@ -625,7 +652,12 @@ def cross_family_verify(
 
     prov = capture_provenance(
         input_sha256=hash_payload([(e.predictor_name, e.family, e.ipsae_min) for e in evals]),
-        parameters={"interface": interface, "n_families": len(families), "verdict": verdict},
+        parameters={
+            "interface": interface,
+            "n_families": len(families),
+            "verdict": verdict,
+            "check_path_feasibility": check_path_feasibility,
+        },
         device="cpu",
     )
     return CrossFamilyVerificationReport(
@@ -639,6 +671,7 @@ def cross_family_verify(
         consensus=consensus,
         verdict=verdict,
         warnings=tuple(warnings),
+        path_disagreement=path_rep,
         provenance=prov,
     )
 
