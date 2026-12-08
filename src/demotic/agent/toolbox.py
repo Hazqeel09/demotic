@@ -8032,7 +8032,7 @@ class AgentToolbox:
             pose_id=inp.pose_id,
             summary=rep.summary,
             data=rep.to_dict(),
-            next_suggested_tools=("analyze_ligand_interface", "kin_optimize_pose"),
+            next_suggested_tools=("analyze_ligand", "kin_optimize_pose"),
             guardrails=tuple(guards),
         )
 
