@@ -417,8 +417,8 @@ def test_architectural_adoption_zero_field_drop_and_version_parity() -> None:
         f"Hand-written to_dict() silently drops fields (AST check): {field_dropping_classes}"
     )
     # Exact zero-slack ratchets (§4.5): any drop fails immediately; adding classes requires an explicit bump.
-    assert len(demotic_report_subclasses) == 57, (
-        f"DemoticReport subclass ratchet mismatch: expected ==57, got {len(demotic_report_subclasses)}"
+    assert len(demotic_report_subclasses) == 72, (
+        f"DemoticReport subclass ratchet mismatch: expected ==72, got {len(demotic_report_subclasses)}"
     )
     assert len(evidence_call_files) == 9, (
         f"Evidence/lattice_meet AST call-site ratchet mismatch: expected ==9, got {len(evidence_call_files)}: {sorted(evidence_call_files)}"
@@ -531,9 +531,13 @@ def test_capture_provenance_never_guesses_the_device() -> None:
             "design/spatial_tme.py",
             "design/translational.py",
             "interop/bundle.py",
+            "interop/chaperone.py",
             "interop/donors.py",
             "interop/recipes.py",
             "landscape/boltzmann.py",
+            "pipeline/autoresearch.py",
+            "pipeline/monitor.py",
+            "pipeline/selection.py",
             "predict/workflows.py",
         }
     )

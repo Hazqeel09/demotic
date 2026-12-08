@@ -35,6 +35,13 @@ from demotic.analysis.solvation import analyze_interface_solvation
 from demotic.analysis.specificity import compute_specificity_margin
 from demotic.analysis.stability import analyze_bound_vs_unbound, analyze_monomer_stability
 from demotic.analysis.surface import compute_shape_complementarity, compute_void_packing_score
+from demotic.core.catcif import (
+    CatCIFArchive,
+    is_catcif_path,
+    split_catcif_path,
+    verify_catcif_archive,
+    write_catcif_archive,
+)
 from demotic.core.pose import Pose
 from demotic.core.prep import prepare_structure
 from demotic.core.utils import atomic_write_text, parse_interface_spec, split_interface_chains
@@ -105,11 +112,20 @@ from demotic.landscape.boltzmann import (
 )
 from demotic.landscape.multistate import analyze_ph_switch
 from demotic.ligand.analyzer import LigandInterfaceAnalyzer
+from demotic.ligand.fragmentation import LigandFragmentReport, decompose_ligand_fragments
+from demotic.movers.conjugates import ConjugatePackReport, pack_conjugated_groups
+from demotic.movers.kinematics import KinematicOptimizationReport, kin_optimize_pose
 from demotic.movers.packing import MutateResidueMover
 from demotic.movers.relax import FastRelaxMover, OpenMMRelaxMover
+from demotic.pipeline.blocks import DesignRow, DesignTable, StructureStepRecord
+from demotic.pipeline.monitor import CampaignGateReport, evaluate_campaign_gate
 from demotic.pipeline.orthogonal_selector import rerank_multimodel_candidates
 from demotic.pipeline.portfolio_refine import PortfolioArmName, refine_structure_portfolio
 from demotic.pipeline.repro import verify_reproduction_package
+from demotic.pipeline.selection import (
+    OrderablePortfolioReport,
+    select_certified_diverse_portfolio,
+)
 from demotic.planning.campaign_planner import (
     compile_campaign_plan,
     discover_designable_epitopes,
@@ -137,7 +153,13 @@ from demotic.planning.voi import (
 )
 from demotic.predict.backends import discover_predictors
 from demotic.predict.workflows import SubsetCandidateSpec, select_confirmation_subset
+from demotic.scoring.batched_engine import (
+    BatchedPhysicsReport,
+    batch_interface_ddg,
+    batch_score_poses,
+)
 from demotic.scoring.mlip import AnalyticalNonbondedBackend, MLIPScoreFunction
+from demotic.scoring.multimodal_terms import MetalNAPhysicsReport, analyze_metal_and_na_physics
 from demotic.scoring.openmm_scoring import OpenMMScoreFunction
 from demotic.scoring.score_function import ScoreFunction
 from demotic.steer.kinematics import check_backbone_kinematics, project_pose_backbone
@@ -2644,6 +2666,72 @@ class EvaluatePerturbationBenchmarkInput(_StrictToolInput):
     )
 
 
+class KinOptimizePoseInput(_StrictToolInput):
+    pose_id: str = Field(description="Workspace pose ID.")
+    bb: bool = Field(default=False, description="Allow backbone torsions.")
+    chi: bool = Field(default=True, description="Allow sidechain chi.")
+    jump: bool = Field(default=False, description="Allow rigid jumps.")
+    max_iter: int = Field(default=50, ge=1, le=500)
+    kin_dtype: Literal["float32", "float64"] = Field(default="float32")
+    ca_restraint_sd_A: float | None = Field(default=None, gt=0.0)
+    output_pose_id: str | None = Field(default=None)
+
+
+class DecomposeLigandFragmentsInput(_StrictToolInput):
+    pose_id: str = Field(description="Workspace pose ID with ligand.")
+    ligand_resname: str | None = Field(default=None)
+    max_fragments: int = Field(default=3, ge=2, le=8)
+    compute_gradients: bool = Field(default=True)
+
+
+class AnalyzeMetalNAPhysicsInput(_StrictToolInput):
+    pose_id: str = Field(description="Workspace pose ID.")
+    compute_gradients: bool = Field(default=True)
+
+
+class PackConjugatedGroupsInput(_StrictToolInput):
+    pose_id: str = Field(description="Workspace pose ID.")
+    protect_disulfides: bool = Field(default=True)
+    seed: int = Field(default=0)
+    output_pose_id: str | None = Field(default=None)
+
+
+class CatCIFArchiveInput(_StrictToolInput):
+    action: Literal["create", "list", "verify"] = Field(description="Archive action.")
+    archive_path: str = Field(description="Sandboxed .catcif path.")
+    pose_ids: list[str] | None = Field(default=None)
+    ed25519_private_key: str | None = Field(default=None)
+    ed25519_public_key: str | None = Field(default=None)
+
+
+class BatchScorePosesInput(_StrictToolInput):
+    pose_ids: list[str] = Field(min_length=1, description="Workspace pose IDs.")
+    interface: str | None = Field(default=None)
+    verify_top_k_on_cpu: int = Field(default=0, ge=0, le=32)
+
+
+class SelectDiversePortfolioInput(_StrictToolInput):
+    pose_ids: list[str] = Field(min_length=1, description="Workspace pose IDs.")
+    metric_values: list[float] = Field(min_length=1, description="Score per pose.")
+    direction: Literal["min", "max"] = Field(default="min")
+    max_seq_identity: float = Field(default=0.5, ge=0.0, le=1.0)
+    target_count: int | None = Field(default=None, ge=1)
+    require_target: bool = Field(default=False)
+    correlation: float = Field(default=0.5, ge=0.0, le=1.0)
+
+
+class EvaluateCampaignGateInput(_StrictToolInput):
+    arm_name: str = Field(description="Arm identifier.")
+    n_passed: int = Field(ge=0)
+    n_total: int = Field(ge=1)
+    baseline_rate: float = Field(default=0.05, ge=0.0, lt=1.0)
+    target_rate: float = Field(default=0.20, gt=0.0, le=1.0)
+    sequential_diffs: list[float] | None = Field(default=None)
+    alpha: float = Field(default=0.05, gt=0.0, lt=1.0)
+    n_exposures: int = Field(default=1, ge=1)
+    diagnostic_rounds_used: int = Field(default=0, ge=0)
+
+
 # ---------------------------------------------------------------------------
 # Tool Response & Tool Spec
 # ---------------------------------------------------------------------------
@@ -3514,6 +3602,13 @@ class AgentToolbox:
             "predict_virtual_cell_shift": (DifferentialExpressionShift,),
             "codesign_virtual_cell_to_structure": (VirtualCellCoDesignReport,),
             "evaluate_perturbation_benchmark": (_ret_dc(evaluate_perturbation_benchmark),),
+            "kin_optimize_pose": (KinematicOptimizationReport,),
+            "decompose_ligand_fragments": (LigandFragmentReport,),
+            "analyze_metal_na_physics": (MetalNAPhysicsReport,),
+            "pack_conjugated_groups": (ConjugatePackReport,),
+            "batch_score_poses": (BatchedPhysicsReport,),
+            "select_diverse_portfolio": (OrderablePortfolioReport,),
+            "evaluate_campaign_gate": (CampaignGateReport,),
         }
 
         extra_by_tool: dict[str, dict[str, str | list[str]]] = {
@@ -3569,6 +3664,8 @@ class AgentToolbox:
                 "arah_artifact_claim": "object",
                 "arah_pinned_commit": "string",
             },
+            "kin_optimize_pose": {"output_pose_id": "string"},
+            "pack_conjugated_groups": {"output_pose_id": "string"},
             "screen_hla_immunogenicity": {
                 "is_prediction": "boolean",
                 "not_wet_lab_evidence": "boolean",
@@ -3629,6 +3726,15 @@ class AgentToolbox:
                 "replaced_pose_ids": ["array", "object"],
             },
             "drop_pose": {"dropped": "boolean", "remaining_poses": "integer"},
+            "catcif_archive": {
+                "action": "string",
+                "archive_path": "string",
+                "index_path": "string",
+                "n_entries": "integer",
+                "entries": ["array", "object"],
+                "merkle_root_sha256": "string",
+                "verification": ["object", "null"],
+            },
             "guided_triage": {
                 "pose_id": "string",
                 "modality": "string",
@@ -4457,6 +4563,54 @@ class AgentToolbox:
             EvaluatePerturbationBenchmarkInput,
             self._handle_evaluate_perturbation_benchmark,
         )
+        self._register(
+            "kin_optimize_pose",
+            "MS-21: tmol FoldForest/MoveMap torsion & jump minimization with Lean-4 BackboneKin.lean certification.",
+            KinOptimizePoseInput,
+            self._handle_kin_optimize_pose,
+        )
+        self._register(
+            "decompose_ligand_fragments",
+            "MS-22: Sub-ligand R-group fragmentation with exact beta2016 energies, autograd forces & additivity check.",
+            DecomposeLigandFragmentsInput,
+            self._handle_decompose_ligand_fragments,
+        )
+        self._register(
+            "analyze_metal_na_physics",
+            "MS-23: Native tmol metal coordination, nucleic-acid torsion & general-torsion decomposition.",
+            AnalyzeMetalNAPhysicsInput,
+            self._handle_analyze_metal_na_physics,
+        )
+        self._register(
+            "pack_conjugated_groups",
+            "MS-24: Lockstep conjugated-group rotamer packing with disulfide CYD protection.",
+            PackConjugatedGroupsInput,
+            self._handle_pack_conjugated_groups,
+        )
+        self._register(
+            "catcif_archive",
+            "MS-26: Create, list, or Ed25519/Merkle-verify Chaperone-compatible CatCIF archives.",
+            CatCIFArchiveInput,
+            self._handle_catcif_archive,
+        )
+        self._register(
+            "batch_score_poses",
+            "MS-27: Heterogeneous GPU batched beta2016 total energy or rigid dG_separated with noise audit.",
+            BatchScorePosesInput,
+            self._handle_batch_score_poses,
+        )
+        self._register(
+            "select_diverse_portfolio",
+            "MS-28: Needleman-Wunsch MIS + Gaussian-copula orderable portfolio with Lean-4 certificate.",
+            SelectDiversePortfolioInput,
+            self._handle_select_diverse_portfolio,
+        )
+        self._register(
+            "evaluate_campaign_gate",
+            "MS-29/30: Wilson CI + zero-pass circuit breaker + GRAPA e-process + Lean-4 attainability gate.",
+            EvaluateCampaignGateInput,
+            self._handle_evaluate_campaign_gate,
+        )
         # Keep get_capability_manifest's advertised tool count synced to exact registry size.
         cap_spec = self._specs.get("get_capability_manifest")
         if cap_spec is not None:
@@ -4524,39 +4678,62 @@ class AgentToolbox:
             op = "load_chai"
             params = {"chai_dir": str(ch_path), "chains": inp.chains}
         elif inp.path:
-            in_path = self.workspace.resolve_path(inp.path, label="path")
-            if inp.fix_structure and inp.prepare_ligands:
-                raise ValueError(
-                    "Cannot combine fix_structure=True with prepare_ligands=True in a single load_pose call "
-                    "(PDBFixer removes non-protein heterogens unless keep_water/ligand handling is run separately). "
-                    "Use prepare_ligands=True directly for clean protein-ligand mmCIF files, or fix_structure=True "
-                    "for canonical protein structures."
-                )
-            if inp.fix_structure:
-                prep_rep = prepare_structure(
-                    in_path,
-                    chains=inp.chains,
-                    device=dev,
-                    name=inp.pose_id or in_path.stem,
-                )
-                pose = prep_rep.pose
-                prep_info = prep_rep.to_dict()
-            else:
+            if is_catcif_path(inp.path):
+                arch_raw, entry_id = split_catcif_path(inp.path)
+                arch_resolved = self.workspace.resolve_path(arch_raw, label="path")
+                if inp.fix_structure:
+                    raise ValueError(
+                        "fix_structure=True is not supported directly on CatCIF URIs; load first then prep."
+                    )
+                catcif_uri = f"{arch_resolved}:{entry_id}"
                 pose = Pose.from_file(
-                    in_path,
+                    catcif_uri,
                     chains=inp.chains,
                     prepare_ligands=inp.prepare_ligands,
                     device=dev,
-                    name=inp.pose_id or in_path.stem,
+                    name=inp.pose_id or entry_id,
                 )
-            loaded_obj = pose
-            op = "load_file"
-            params = {
-                "path": str(in_path),
-                "chains": inp.chains,
-                "prepare_ligands": inp.prepare_ligands,
-                "fix_structure": inp.fix_structure,
-            }
+                loaded_obj = pose
+                op = "load_catcif"
+                params = {
+                    "path": catcif_uri,
+                    "chains": inp.chains,
+                    "prepare_ligands": inp.prepare_ligands,
+                }
+            else:
+                in_path = self.workspace.resolve_path(inp.path, label="path")
+                if inp.fix_structure and inp.prepare_ligands:
+                    raise ValueError(
+                        "Cannot combine fix_structure=True with prepare_ligands=True in a single load_pose call "
+                        "(PDBFixer removes non-protein heterogens unless keep_water/ligand handling is run separately). "
+                        "Use prepare_ligands=True directly for clean protein-ligand mmCIF files, or fix_structure=True "
+                        "for canonical protein structures."
+                    )
+                if inp.fix_structure:
+                    prep_rep = prepare_structure(
+                        in_path,
+                        chains=inp.chains,
+                        device=dev,
+                        name=inp.pose_id or in_path.stem,
+                    )
+                    pose = prep_rep.pose
+                    prep_info = prep_rep.to_dict()
+                else:
+                    pose = Pose.from_file(
+                        in_path,
+                        chains=inp.chains,
+                        prepare_ligands=inp.prepare_ligands,
+                        device=dev,
+                        name=inp.pose_id or in_path.stem,
+                    )
+                loaded_obj = pose
+                op = "load_file"
+                params = {
+                    "path": str(in_path),
+                    "chains": inp.chains,
+                    "prepare_ligands": inp.prepare_ligands,
+                    "fix_structure": inp.fix_structure,
+                }
         else:
             if inp.sequence is None:
                 raise ValueError(
@@ -7800,5 +7977,249 @@ class AgentToolbox:
             summary=rep.summary,
             data=rep.to_dict(),
             next_suggested_tools=("codesign_virtual_cell_to_structure", "run_domain_oracle"),
+            guardrails=tuple(guards),
+        )
+
+    def _handle_kin_optimize_pose(self, inp: KinOptimizePoseInput) -> ToolResponse:
+        pose = self.workspace.get(inp.pose_id)
+        opt_pose, rep = kin_optimize_pose(
+            pose,
+            bb=inp.bb,
+            chi=inp.chi,
+            jump=inp.jump,
+            max_iter=inp.max_iter,
+            kin_dtype=inp.kin_dtype,
+            ca_restraint_sd_A=inp.ca_restraint_sd_A,
+        )
+        out_id = inp.output_pose_id or f"{inp.pose_id}_kin"
+        self.workspace.register(
+            opt_pose,
+            pose_id=out_id,
+            operation="kin_optimize_pose",
+            parent_id=inp.pose_id,
+            params={"bb": inp.bb, "chi": inp.chi, "jump": inp.jump, "kin_dtype": inp.kin_dtype},
+        )
+        data = rep.to_dict()
+        data["output_pose_id"] = out_id
+        return ToolResponse(
+            ok=True,
+            tool="kin_optimize_pose",
+            pose_id=out_id,
+            summary=rep.summary,
+            data=data,
+            next_suggested_tools=("explain_diff", "score_pose", "catcif_archive"),
+        )
+
+    def _handle_decompose_ligand_fragments(
+        self, inp: DecomposeLigandFragmentsInput
+    ) -> ToolResponse:
+        pose = self.workspace.get(inp.pose_id)
+        rep = decompose_ligand_fragments(
+            pose,
+            ligand_resname=inp.ligand_resname,
+            device=str(pose.device),
+            max_fragments=inp.max_fragments,
+            compute_gradients=inp.compute_gradients,
+        )
+        guards: list[str] = []
+        if not rep.additivity_verified:
+            guards.append(
+                f"Fragment additivity residual {rep.additivity_residual_reu:+.4f} REU exceeded noise floor."
+            )
+        return ToolResponse(
+            ok=True,
+            tool="decompose_ligand_fragments",
+            pose_id=inp.pose_id,
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("analyze_ligand_interface", "kin_optimize_pose"),
+            guardrails=tuple(guards),
+        )
+
+    def _handle_analyze_metal_na_physics(self, inp: AnalyzeMetalNAPhysicsInput) -> ToolResponse:
+        pose = self.workspace.get(inp.pose_id)
+        rep = analyze_metal_and_na_physics(pose, compute_gradients=inp.compute_gradients)
+        return ToolResponse(
+            ok=True,
+            tool="analyze_metal_na_physics",
+            pose_id=inp.pose_id,
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("score_pose", "kin_optimize_pose"),
+        )
+
+    def _handle_pack_conjugated_groups(self, inp: PackConjugatedGroupsInput) -> ToolResponse:
+        pose = self.workspace.get(inp.pose_id)
+        packed, rep = pack_conjugated_groups(
+            pose,
+            protect_disulfides=inp.protect_disulfides,
+            seed=inp.seed,
+        )
+        out_id = inp.output_pose_id or f"{inp.pose_id}_conjpack"
+        self.workspace.register(
+            packed,
+            pose_id=out_id,
+            operation="pack_conjugated_groups",
+            parent_id=inp.pose_id,
+            params={"protect_disulfides": inp.protect_disulfides, "seed": inp.seed},
+        )
+        data = rep.to_dict()
+        data["output_pose_id"] = out_id
+        return ToolResponse(
+            ok=True,
+            tool="pack_conjugated_groups",
+            pose_id=out_id,
+            summary=rep.summary,
+            data=data,
+            next_suggested_tools=("explain_diff", "score_pose"),
+        )
+
+    def _handle_catcif_archive(self, inp: CatCIFArchiveInput) -> ToolResponse:
+        arch_path = self.workspace.resolve_path(inp.archive_path, label="archive_path")
+        if inp.action == "create":
+            pids = inp.pose_ids or [str(p["pose_id"]) for p in self.workspace.list_poses()]
+            if not pids:
+                raise ValueError("No poses available in workspace to archive into CatCIF.")
+            entries = {pid: self.workspace.get(pid).to_pdb_string() for pid in pids}
+            arch = write_catcif_archive(
+                arch_path,
+                entries,
+                ed25519_private_key=inp.ed25519_private_key,
+            )
+            data: dict[str, object] = {
+                "action": "create",
+                "archive_path": str(arch.archive_path),
+                "index_path": str(arch.index_path),
+                "n_entries": arch.n_entries,
+                "entries": arch.list_entries(),
+                "merkle_root_sha256": arch.merkle_root_sha256,
+                "verification": None,
+            }
+            return ToolResponse(
+                ok=True,
+                tool="catcif_archive",
+                summary=f"Created CatCIF archive {arch.archive_path.name} with {arch.n_entries} entries (merkle={arch.merkle_root_sha256[:12]}).",
+                data=data,
+                next_suggested_tools=("catcif_archive", "load_pose"),
+            )
+        if inp.action == "list":
+            arch = CatCIFArchive.open(arch_path)
+            data = {
+                "action": "list",
+                "archive_path": str(arch.archive_path),
+                "index_path": str(arch.index_path),
+                "n_entries": arch.n_entries,
+                "entries": arch.list_entries(),
+                "merkle_root_sha256": arch.merkle_root_sha256,
+                "verification": None,
+            }
+            return ToolResponse(
+                ok=True,
+                tool="catcif_archive",
+                summary=f"Listed CatCIF archive {arch.archive_path.name}: {arch.n_entries} entries.",
+                data=data,
+                next_suggested_tools=("load_pose", "catcif_archive"),
+            )
+        ver = verify_catcif_archive(arch_path, ed25519_public_key=inp.ed25519_public_key)
+        arch = CatCIFArchive.open(arch_path)
+        data = {
+            "action": "verify",
+            "archive_path": str(arch.archive_path),
+            "index_path": str(arch.index_path),
+            "n_entries": ver.n_entries,
+            "entries": arch.list_entries(),
+            "merkle_root_sha256": ver.merkle_root_sha256,
+            "verification": ver.to_dict(),
+        }
+        return ToolResponse(
+            ok=True,
+            tool="catcif_archive",
+            summary=ver.summary,
+            data=data,
+            next_suggested_tools=("load_pose",),
+            guardrails=() if ver.verified else tuple(ver.issues),
+        )
+
+    def _handle_batch_score_poses(self, inp: BatchScorePosesInput) -> ToolResponse:
+        poses = [self.workspace.get(pid) for pid in inp.pose_ids]
+        if inp.interface is not None:
+            rep = batch_interface_ddg(
+                poses,
+                inp.interface,
+                verify_top_k_on_cpu=inp.verify_top_k_on_cpu,
+            )
+        else:
+            rep = batch_score_poses(
+                poses,
+                verify_top_k_on_cpu=inp.verify_top_k_on_cpu,
+            )
+        guards: list[str] = []
+        if rep.noise_ambiguous_adjacent_pairs:
+            guards.append(
+                f"{len(rep.noise_ambiguous_adjacent_pairs)} adjacent pair(s) fall within CUDA scatter noise floor; verify top-K on CPU."
+            )
+        return ToolResponse(
+            ok=True,
+            tool="batch_score_poses",
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("select_diverse_portfolio", "kin_optimize_pose"),
+            guardrails=tuple(guards),
+        )
+
+    def _handle_select_diverse_portfolio(self, inp: SelectDiversePortfolioInput) -> ToolResponse:
+        if len(inp.pose_ids) != len(inp.metric_values):
+            raise ValueError(
+                f"pose_ids ({len(inp.pose_ids)}) and metric_values ({len(inp.metric_values)}) must have equal length."
+            )
+        rows = [
+            DesignRow(
+                design_id=pid,
+                sequence=self.workspace.get(pid).sequence(),
+                structures=(StructureStepRecord(name=pid, path=pid, step_name="workspace"),),
+                metrics={"score": float(val)},
+            )
+            for pid, val in zip(inp.pose_ids, inp.metric_values, strict=True)
+        ]
+        rep = select_certified_diverse_portfolio(
+            DesignTable(rows),
+            metric_col="score",
+            direction=inp.direction,
+            max_seq_identity=inp.max_seq_identity,
+            target_count=inp.target_count,
+            require_target=inp.require_target,
+            correlation=inp.correlation,
+        )
+        return ToolResponse(
+            ok=True,
+            tool="select_diverse_portfolio",
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("catcif_archive", "evaluate_campaign_gate"),
+        )
+
+    def _handle_evaluate_campaign_gate(self, inp: EvaluateCampaignGateInput) -> ToolResponse:
+        rep = evaluate_campaign_gate(
+            inp.arm_name,
+            n_passed=inp.n_passed,
+            n_total=inp.n_total,
+            baseline_rate=inp.baseline_rate,
+            target_rate=inp.target_rate,
+            sequential_diffs=inp.sequential_diffs,
+            alpha=inp.alpha,
+            n_exposures=inp.n_exposures,
+            diagnostic_rounds_used=inp.diagnostic_rounds_used,
+        )
+        guards: list[str] = []
+        if rep.circuit_breaker_triggered:
+            guards.append(
+                f"Zero-pass circuit breaker triggered ({rep.n_passed}/{rep.n_total}): do NOT scale arm."
+            )
+        return ToolResponse(
+            ok=True,
+            tool="evaluate_campaign_gate",
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("select_diverse_portfolio", "batch_score_poses"),
             guardrails=tuple(guards),
         )

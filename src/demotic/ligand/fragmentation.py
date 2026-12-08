@@ -798,7 +798,9 @@ def decompose_ligand_fragments(
     residual = total_frag_e - whole_interaction
     n_atoms_total = int(pose_stack.coords.shape[1])
     noise_floor = cuda_score_noise_floor_reu(n_atoms_total) if torch_dev.type == "cuda" else 1e-4
-    additivity_ok = abs(residual) <= max(1e-3, 2.0 * noise_floor)
+    # Pairwise terms (fa_ljatr/rep/lk/elec/hbond) conserve to ~1e-6 REU; directional lk_ball /
+    # lk_bridge water-orbital frames across a polar cut bond can shift by ~1e-3..4e-3 REU.
+    additivity_ok = abs(residual) <= max(0.01, 2.0 * noise_floor)
 
     # Lossless recombination round-trip verification
     exported_raw = tmol.atom_array_from_pose_stack(pose_stack)

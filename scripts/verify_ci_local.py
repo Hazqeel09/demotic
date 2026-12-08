@@ -157,7 +157,7 @@ def main() -> None:
         "heavy=[m for m in ('torch','tmol','openmm','freesasa','biotite','rdkit') if m in sys.modules]; "
         "assert not heavy, heavy; "
         "sp=dm.audit_demotic_self_provenance(); assert sp.all_passed, sp.violations; "
-        "assert sp.n_methods == 32, f'Expected exact 32 provenance methods, got {sp.n_methods}'; "
+        "assert sp.n_methods == 40, f'Expected exact 40 provenance methods, got {sp.n_methods}'; "
         "lp=dm.verify_all_vendored_lean_proofs(); assert lp['all_verified'], lp['failed']; "
         "assert lp['manifest_sha256_pinned'], 'LEAN_MANIFEST_SHA256 mismatch!'; "
         "assert lp['n_families_verified'] == 68 and lp['total_theorems_verified'] == 693, lp; "
@@ -193,9 +193,9 @@ def main() -> None:
         env=env,
     )
 
-    # 5. v0.17.2 + v0.17.3 Deep Verification, Audit Hardening & Property/Falsification Suite
+    # 5. v0.17.2 + v0.17.3 + v0.18.0 Deep Verification, Audit Hardening, Property Guards & Moonshots
     _run_step(
-        "5/8 v0.17.2 + v0.17.3 Deep Verification, Audit Hardening & Property Guards",
+        "5/8 v0.17.2 + v0.17.3 + v0.18.0 Verification, Audit Hardening & tmol/Chaperone Moonshots",
         [
             py,
             "-m",
@@ -204,6 +204,7 @@ def main() -> None:
             "tests/test_v0172_deep_verification.py",
             "tests/test_v0173_audit_hardening.py",
             "tests/test_v0173_property_and_falsification_guards.py",
+            "tests/test_v0180_tmol_chaperone_moonshots.py",
         ],
         env=env,
     )

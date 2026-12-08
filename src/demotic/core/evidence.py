@@ -807,6 +807,123 @@ METHOD_PROVENANCE_REGISTRY: dict[str, MethodProvenance] = {
             "Self-comparison on 2PTC/1VFB/1BRS yields DockQ=1.000, TM-score=1.000, lDDT=1.000; exact SE(3) invariance",
         ),
     ),
+    "tmol_kinematic_optimization": MethodProvenance(
+        method_id="tmol_kinematic_optimization",
+        named_method="Native tmol FoldForest / MoveMap Internal-Coordinate Torsion & Jump Minimization",
+        citation="RosettaCommons tmol 1.0 (BSD-3-Clause); Alford et al. (2017) JCTC 13:3031; Lean 4 BackboneKin.lean",
+        fidelity="faithful",
+        validation_scope="retrospective_held_out",
+        known_approximations=(
+            "Internal-coordinate kinematics preserves ideal covalent bond lengths/angles by construction "
+            "(float64 path routes through PyTorch LBFGS strong-Wolfe because upstream tmol LBFGS_Armijo C++ "
+            "line-search kernel is float32-only).",
+        ),
+        reference_anchors=(
+            "1UBQ float64 torsion minimization: 195.06 -> 187.56 REU, max backbone bond drift 0.000e+00 A, "
+            "unselected atom displacement 0.0000 A",
+        ),
+    ),
+    "tmol_ligand_fragment_attribution": MethodProvenance(
+        method_id="tmol_ligand_fragment_attribution",
+        named_method="Sub-Ligand Covalent R-Group Fragmentation & Differentiable Per-Fragment RosettaGenFF Attribution",
+        citation="RosettaCommons tmol 1.0 ligand fragmentation & calculate_fragment_interactions (BSD-3-Clause)",
+        fidelity="faithful",
+        validation_scope="retrospective_held_out",
+        known_approximations=(
+            "Partitions ligands across non-ring heavy-atom bridge bonds (min 3 heavy atoms/fragment, max 4 connections); "
+            "fragment-fragment covalent couplings remain isolated from fragment-receptor interaction energies.",
+        ),
+        reference_anchors=(
+            "1STP (BTN, 3 fragments) and 1HSG (MK1, 3 fragments): exact additivity against _unsplit_pose_stack "
+            "(+4.7e-7 REU on 1STP) and 100% lossless atom recombination via recombine_fragmented_ligands",
+        ),
+    ),
+    "tmol_metal_and_na_physics": MethodProvenance(
+        method_id="tmol_metal_and_na_physics",
+        named_method="Native tmol Metal-Coordination, Nucleic-Acid Torsion & General-Torsion Energy Decomposition",
+        citation="RosettaCommons tmol 1.0 MetalCoordinationEnergyTerm & NaTorsionEnergyTerm (BSD-3-Clause)",
+        fidelity="faithful",
+        validation_scope="retrospective_held_out",
+        known_approximations=(
+            "Classical Rosetta beta2016 coordination geometry and NA backbone/sugar-pucker potentials in REU; "
+            "does not replace DFT/QM ligand-field theory for transition-metal spin-state transitions.",
+        ),
+        reference_anchors=(
+            "2PTC crystallographic Ca2+ binding site: E_metal=0.752 REU matching exact donor shell "
+            "(E:70:OE2, E:72:O, E:75:O, E:80:OE2)",
+        ),
+    ),
+    "tmol_conjugate_lockstep_packing": MethodProvenance(
+        method_id="tmol_conjugate_lockstep_packing",
+        named_method="Lockstep Conjugated-Group Rotamer Packing with Disulfide CYD Protection",
+        citation="RosettaCommons tmol 1.0 _find_conjugated_groups & PackRotamers (BSD-3-Clause)",
+        fidelity="faithful",
+        validation_scope="retrospective_held_out",
+        known_approximations=(
+            "Discrete Dunbrack rotamer library sampling with deterministic RNG seeding; protects covalent "
+            "disulfide cysteines (CYD) by default to prevent bond rupture.",
+        ),
+        reference_anchors=(
+            "2PTC (18 disulfide cysteines): 428.21 -> -48.27 REU with max disulfide SG drift 0.0000 A",
+        ),
+    ),
+    "catcif_cryptographic_archive": MethodProvenance(
+        method_id="catcif_cryptographic_archive",
+        named_method="Chaperone-Compatible CatCIF Concatenated mmCIF Archive with RFC 6962 Merkle & Ed25519 DSSE Seal",
+        citation="RosettaCommons Chaperone CatCIF stream format; RFC 6962 Merkle Tree; RFC 8032 Ed25519 DSSE",
+        fidelity="faithful",
+        validation_scope="retrospective_held_out",
+        known_approximations=(
+            "O(1) byte-offset random access requires companion .idx.json sidecar; fail-closed SHA-256 "
+            "verification detects any 1-byte archive or index tampering.",
+        ),
+        reference_anchors=(
+            "Lossless Pose.from_file round-trip on 1UBQ/2PTC/1STP with 100% 1-byte tamper rejection",
+        ),
+    ),
+    "tmol_batched_physics_engine": MethodProvenance(
+        method_id="tmol_batched_physics_engine",
+        named_method="Heterogeneous-Length GPU PoseStack Batch Scoring, Native ConstraintSets & CUDA-Graph Audit",
+        citation="RosettaCommons tmol 1.0 PoseStackBuilder & ConstraintSet (BSD-3-Clause)",
+        fidelity="faithful",
+        validation_scope="retrospective_held_out",
+        known_approximations=(
+            "CUDA scatter-accumulated beta2016 terms carry size-scaled run-to-run drift bounded by "
+            "cuda_score_noise_floor_reu (1.0e-3 REU / 1K atoms); adjacent noise-ambiguous pairs are "
+            "explicitly flagged and optionally resolved via bit-exact CPU canonical verification.",
+        ),
+        reference_anchors=(
+            "Heterogeneous [1UBQ, 2PTC] batch + 3-launch rigid dG_separated + CUDA-graph grad cosine 1.000000",
+        ),
+    ),
+    "certified_mis_copula_portfolio": MethodProvenance(
+        method_id="certified_mis_copula_portfolio",
+        named_method="Exact Needleman-Wunsch MIS Diversity Selection + Order-Invariant Gaussian Copula Hit Portfolio",
+        citation="Needleman & Wunsch (1970); Henikoff & Henikoff (1992) BLOSUM62; Lean 4 PortfolioCopula.lean",
+        fidelity="faithful",
+        validation_scope="retrospective_held_out",
+        known_approximations=(
+            "Joint P(>=1 hit) under Gaussian copula depends on calibrated marginal hit probabilities and "
+            "specified latent correlation rho; diversity ceiling is enforced strictly on pairwise global identity.",
+        ),
+        reference_anchors=(
+            "Hard provenance guard + fail-loud require_target + exact pairwise seq_id <= max_seq_identity guarantee",
+        ),
+    ),
+    "autoresearch_iron_laws_gate": MethodProvenance(
+        method_id="autoresearch_iron_laws_gate",
+        named_method="Closed-Loop AutoResearch 6-Iron-Law Gate (Frozen Scorer SHA-256, RFC 6962 Ledger, Wilson CI, GRAPA E-Process)",
+        citation="Wilson (1927) JASA; Waudby-Smith & Ramdas (2024) JRSS-B; Lean 4 NoisyBisect.lean & AnytimeEValue.lean",
+        fidelity="faithful",
+        validation_scope="retrospective_held_out",
+        known_approximations=(
+            "Zero-pass 1-diagnostic circuit breaker triggers at n_passed == 0 for n_total >= 5; "
+            "promotion requires matching frozen scorer_sha256, condition parity, and anytime-valid or non-overlapping CI lift.",
+        ),
+        reference_anchors=(
+            "Mechanically blocks scorer-threshold drift (Iron Law 1) and zero-pass scaling (Iron Law 3) with ValueError",
+        ),
+    ),
 }
 
 

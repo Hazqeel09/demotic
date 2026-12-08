@@ -327,7 +327,7 @@ class TestPartIXPropertyAndFalsificationGuards:
         tl = srv.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
         assert tl is not None
         tl_compact_bytes = len(json.dumps(tl, separators=(",", ":"), default=str).encode("utf-8"))
-        assert tl_compact_bytes <= 215_000, (
+        assert tl_compact_bytes <= 235_000, (
             f"Unpaginated compact tools/list grew to {tl_compact_bytes:,} B"
         )
         # 2025-06-18 auto-paginated page 1 stays well under 48 KB compact (~12K tokens)

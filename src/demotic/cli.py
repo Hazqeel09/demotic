@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import typer
 from rich.console import Console
@@ -15,7 +15,7 @@ import demotic as dm
 
 app = typer.Typer(
     name="demotic",
-    help="Demotic: Open-source, GPU-native, differentiable macromolecular modeling & design.",
+    help="Demotic: Source-available (Modified MIT), GPU-native, differentiable macromolecular modeling & design.",
     no_args_is_help=True,
 )
 console = Console()
@@ -2038,3 +2038,227 @@ def virtual_cell_cmd(
         min_engageable_tpm=float(raw.get("min_engageable_tpm", 15.0)),
     )
     typer.echo(_dump_json(crep.to_dict()))
+
+
+@app.command("catcif")
+def catcif_cmd(
+    action: Annotated[
+        str, typer.Argument(help="Action: 'create', 'list', or 'verify' a CatCIF archive.")
+    ],
+    archive: Annotated[Path, typer.Argument(help="Path to .catcif archive.")],
+    inputs: Annotated[
+        list[Path] | None,
+        typer.Option("-i", "--input", help="Input PDB/mmCIF structure(s) for 'create'."),
+    ] = None,
+    public_key: Annotated[
+        str | None,
+        typer.Option("--public-key", help="Optional hex Ed25519 public key for 'verify'."),
+    ] = None,
+    private_key: Annotated[
+        str | None,
+        typer.Option("--private-key", help="Optional hex Ed25519 private key for 'create'."),
+    ] = None,
+) -> None:
+    """MS-26: Create, list, or cryptographically verify Chaperone-compatible CatCIF archives."""
+    act = action.strip().lower()
+    if act == "create":
+        if not inputs:
+            raise typer.BadParameter("Provide at least one -i/--input structure for 'create'.")
+        entries: dict[str, Path] = {p.stem: p for p in inputs}
+        arch = dm.write_catcif_archive(archive, entries, ed25519_private_key=private_key)
+        typer.echo(
+            _dump_json(
+                {
+                    "archive_path": str(arch.archive_path),
+                    "index_path": str(arch.index_path),
+                    "n_entries": arch.n_entries,
+                    "entries": arch.list_entries(),
+                    "merkle_root_sha256": arch.merkle_root_sha256,
+                }
+            )
+        )
+    elif act == "list":
+        arch = dm.CatCIFArchive.open(archive)
+        typer.echo(
+            _dump_json(
+                {
+                    "archive_path": str(arch.archive_path),
+                    "n_entries": arch.n_entries,
+                    "entries": arch.list_entries(),
+                    "merkle_root_sha256": arch.merkle_root_sha256,
+                }
+            )
+        )
+    elif act == "verify":
+        ver = dm.verify_catcif_archive(archive, ed25519_public_key=public_key)
+        typer.echo(_dump_json(ver.to_dict()))
+        if not ver.verified:
+            raise typer.Exit(code=1)
+    else:
+        raise typer.BadParameter(f"Unknown catcif action {action!r}; expected create|list|verify.")
+
+
+@app.command("kin-optimize")
+def kin_optimize_cmd(
+    structure: Annotated[str, typer.Argument(help="PDB/mmCIF or archive.catcif:entry_id.")],
+    output: Annotated[
+        Path | None, typer.Option("-o", "--output", help="Optional output PDB path.")
+    ] = None,
+    bb: Annotated[bool, typer.Option("--bb/--no-bb")] = False,
+    chi: Annotated[bool, typer.Option("--chi/--no-chi")] = True,
+    jump: Annotated[bool, typer.Option("--jump/--no-jump")] = False,
+    max_iter: Annotated[int, typer.Option("--max-iter")] = 50,
+    kin_dtype: Annotated[str, typer.Option("--kin-dtype")] = "float32",
+    ca_restraint_sd: Annotated[float | None, typer.Option("--ca-restraint-sd")] = None,
+    device: Annotated[str, typer.Option("--device")] = "auto",
+) -> None:
+    """MS-21: tmol FoldForest/MoveMap torsion & jump minimization with Lean-4 certification."""
+    if kin_dtype not in ("float32", "float64"):
+        raise typer.BadParameter("kin_dtype must be 'float32' or 'float64'.")
+    pose = dm.Pose.from_file(structure, device=device)
+    dtype_lit: Literal["float32", "float64"] = "float64" if kin_dtype == "float64" else "float32"
+    opt_pose, rep = dm.kin_optimize_pose(
+        pose,
+        bb=bb,
+        chi=chi,
+        jump=jump,
+        max_iter=max_iter,
+        kin_dtype=dtype_lit,
+        ca_restraint_sd_A=ca_restraint_sd,
+    )
+    if output is not None:
+        opt_pose.dump_pdb(output)
+    typer.echo(_dump_json(rep.to_dict()))
+
+
+@app.command("fragment-ligand")
+def fragment_ligand_cmd(
+    structure: Annotated[str, typer.Argument(help="Ligand-bound mmCIF/PDB or CatCIF URI.")],
+    ligand_resname: Annotated[str | None, typer.Option("--ligand")] = None,
+    max_fragments: Annotated[int, typer.Option("--max-fragments")] = 3,
+    compute_gradients: Annotated[bool, typer.Option("--gradients/--no-gradients")] = True,
+    device: Annotated[str, typer.Option("--device")] = "auto",
+) -> None:
+    """MS-22: Sub-ligand R-group fragmentation & differentiable RosettaGenFF attribution."""
+    rep = dm.decompose_ligand_fragments(
+        structure,
+        ligand_resname=ligand_resname,
+        device=device,
+        max_fragments=max_fragments,
+        compute_gradients=compute_gradients,
+    )
+    typer.echo(_dump_json(rep.to_dict()))
+
+
+@app.command("metal-na")
+def metal_na_cmd(
+    structure: Annotated[str, typer.Argument(help="Metal/nucleic-acid PDB/mmCIF or CatCIF URI.")],
+    compute_gradients: Annotated[bool, typer.Option("--gradients/--no-gradients")] = True,
+    device: Annotated[str, typer.Option("--device")] = "auto",
+) -> None:
+    """MS-23: Native tmol metal coordination, nucleic-acid torsion & general-torsion analysis."""
+    pose = dm.Pose.from_file(structure, remove_heterogens=False, device=device)
+    rep = dm.analyze_metal_and_na_physics(pose, compute_gradients=compute_gradients)
+    typer.echo(_dump_json(rep.to_dict()))
+
+
+@app.command("batch-score")
+def batch_score_cmd(
+    structures: Annotated[
+        list[str], typer.Argument(help="One or more PDB/mmCIF/CatCIF structure paths.")
+    ],
+    interface: Annotated[
+        str | None, typer.Option("-i", "--interface", help="Optional interface split for dG_sep.")
+    ] = None,
+    verify_top_k_cpu: Annotated[int, typer.Option("--verify-top-k-cpu")] = 0,
+    device: Annotated[str, typer.Option("--device")] = "auto",
+) -> None:
+    """MS-27: Heterogeneous GPU batched beta2016 total energy or rigid dG_separated."""
+    poses = [dm.Pose.from_file(s, device=device) for s in structures]
+    if interface is not None:
+        rep = dm.batch_interface_ddg(poses, interface, verify_top_k_on_cpu=verify_top_k_cpu)
+    else:
+        rep = dm.batch_score_poses(poses, verify_top_k_on_cpu=verify_top_k_cpu)
+    typer.echo(_dump_json(rep.to_dict()))
+
+
+@app.command("artifact")
+def artifact_cmd(
+    path: Annotated[Path, typer.Argument(help="Artifact file to read safely within bounds.")],
+    view: Annotated[str, typer.Option("--view")] = "raw",
+    section: Annotated[str | None, typer.Option("--section")] = None,
+    cursor: Annotated[int, typer.Option("--cursor")] = 0,
+    max_lines: Annotated[int, typer.Option("--max-lines")] = 200,
+    max_bytes: Annotated[int, typer.Option("--max-bytes")] = 20480,
+    tail: Annotated[bool, typer.Option("--tail")] = False,
+) -> None:
+    """MS-29: Bounded agent-safe artifact reader (raw, sections, section, summary)."""
+    v_lit: Literal["raw", "sections", "section", "summary"]
+    if view == "raw":
+        v_lit = "raw"
+    elif view == "sections":
+        v_lit = "sections"
+    elif view == "section":
+        v_lit = "section"
+    elif view == "summary":
+        v_lit = "summary"
+    else:
+        raise typer.BadParameter(f"Unknown view {view!r}; expected raw|sections|section|summary.")
+    rep = dm.read_bounded_artifact(
+        path,
+        view=v_lit,
+        section=section,
+        cursor=cursor,
+        max_lines=max_lines,
+        max_bytes=max_bytes,
+        tail=tail,
+    )
+    typer.echo(_dump_json(rep.to_dict()))
+
+
+@app.command("campaign-inspect")
+def campaign_inspect_cmd(
+    campaign_dir: Annotated[Path, typer.Argument(help="Demotic/Chaperone campaign directory.")],
+    view: Annotated[str, typer.Option("--view")] = "summary",
+    rank_by: Annotated[str | None, typer.Option("--rank-by")] = None,
+    max_items: Annotated[int, typer.Option("--max-items")] = 10,
+) -> None:
+    """MS-29: Read-only bounded decision view over a Demotic or Chaperone campaign directory."""
+    cv_lit: Literal["summary", "failures", "funnel", "candidates"]
+    if view == "summary":
+        cv_lit = "summary"
+    elif view == "failures":
+        cv_lit = "failures"
+    elif view == "funnel":
+        cv_lit = "funnel"
+    elif view == "candidates":
+        cv_lit = "candidates"
+    else:
+        raise typer.BadParameter(
+            f"Unknown campaign view {view!r}; expected summary|failures|funnel|candidates."
+        )
+    rep = dm.inspect_campaign(campaign_dir, view=cv_lit, rank_by=rank_by, max_items=max_items)
+    typer.echo(_dump_json(rep.to_dict()))
+
+
+@app.command("campaign-gate")
+def campaign_gate_cmd(
+    arm_name: Annotated[str, typer.Argument(help="Hypothesis arm name.")],
+    n_passed: Annotated[int, typer.Option("--passed", help="Passing designs count.")],
+    n_total: Annotated[int, typer.Option("--total", help="Total evaluated designs count.")],
+    baseline_rate: Annotated[float, typer.Option("--baseline-rate")] = 0.05,
+    target_rate: Annotated[float, typer.Option("--target-rate")] = 0.20,
+    n_exposures: Annotated[int, typer.Option("--exposures")] = 1,
+    alpha: Annotated[float, typer.Option("--alpha")] = 0.05,
+) -> None:
+    """MS-29/30: Wilson CI + zero-pass breaker + Lean-4 attainability campaign decision gate."""
+    rep = dm.evaluate_campaign_gate(
+        arm_name,
+        n_passed=n_passed,
+        n_total=n_total,
+        baseline_rate=baseline_rate,
+        target_rate=target_rate,
+        alpha=alpha,
+        n_exposures=n_exposures,
+    )
+    typer.echo(_dump_json(rep.to_dict()))
