@@ -117,7 +117,9 @@ class MinimalConstraintSpec:
 
     def __post_init__(self) -> None:
         if self.scope not in ("ca_backbone", "heavy_atoms"):
-            raise ValueError(f"Unsupported scope={self.scope!r}; expected 'ca_backbone' or 'heavy_atoms'.")
+            raise ValueError(
+                f"Unsupported scope={self.scope!r}; expected 'ca_backbone' or 'heavy_atoms'."
+            )
         for name, v in (
             ("steric_min_A", self.steric_min_A),
             ("bond_min_A", self.bond_min_A),
@@ -150,7 +152,9 @@ class MinimalConstraintSpec:
             or not math.isfinite(float(self.vdw_overlap_tol_A))
             or float(self.vdw_overlap_tol_A) < 0.0
         ):
-            raise ValueError(f"vdw_overlap_tol_A must be finite and >= 0, got {self.vdw_overlap_tol_A!r}.")
+            raise ValueError(
+                f"vdw_overlap_tol_A must be finite and >= 0, got {self.vdw_overlap_tol_A!r}."
+            )
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -434,33 +438,34 @@ def _extract_scoped_geometry(
     res_names = tuple(str(arr.res_name[i]).strip().upper() for i in atom_indices)
     atom_names = tuple(str(arr.atom_name[i]).strip() for i in atom_indices)
     elements = tuple(str(arr.element[i]).strip().upper() for i in atom_indices)
-    labels = tuple(
-        f"{c}:{r}:{an}" for c, r, an in zip(chains, res_ids, atom_names, strict=True)
-    )
+    labels = tuple(f"{c}:{r}:{an}" for c, r, an in zip(chains, res_ids, atom_names, strict=True))
 
     adj_bonds: list[tuple[int, int, float, float]] = []
     adj_set_mut: set[tuple[int, int]] = set()
     two_links: list[tuple[int, int]] = []
     same_res_mut: set[tuple[int, int]] = set()
 
-    if spec.scope == "ca_backbone":
-        m = len(atom_indices)
-        has_bond = [False] * max(0, m - 1)
-        for i in range(m - 1):
-            if chains[i] == chains[i + 1]:
-                d_ref = float(np.linalg.norm(ref_coords[i + 1] - ref_coords[i]))
-                if d_ref <= spec.chain_break_cutoff_A:
-                    is_cis_pro = res_names[i + 1] == "PRO" and 2.5 <= d_ref <= 3.35
-                    bmin = spec.cis_pro_bond_min_A if is_cis_pro else spec.bond_min_A
-                    bmax = spec.cis_pro_bond_max_A if is_cis_pro else spec.bond_max_A
-                    adj_bonds.append((i, i + 1, bmin, bmax))
-                    adj_set_mut.add((i, i + 1))
-                    has_bond[i] = True
-        if spec.check_two_link:
-            for i in range(m - 2):
-                if has_bond[i] and has_bond[i + 1]:
-                    two_links.append((i, i + 2))
-    else:
+    ca_local_indices = [i for i, an in enumerate(atom_names) if an == "CA"]
+    m_ca = len(ca_local_indices)
+    has_bond = [False] * max(0, m_ca - 1)
+    for k in range(m_ca - 1):
+        i = ca_local_indices[k]
+        j = ca_local_indices[k + 1]
+        if chains[i] == chains[j]:
+            d_ref = float(np.linalg.norm(ref_coords[j] - ref_coords[i]))
+            if d_ref <= spec.chain_break_cutoff_A:
+                is_cis_pro = res_names[j] == "PRO" and 2.5 <= d_ref <= 3.35
+                bmin = spec.cis_pro_bond_min_A if is_cis_pro else spec.bond_min_A
+                bmax = spec.cis_pro_bond_max_A if is_cis_pro else spec.bond_max_A
+                adj_bonds.append((i, j, bmin, bmax))
+                adj_set_mut.add((i, j))
+                has_bond[k] = True
+    if spec.check_two_link:
+        for k in range(m_ca - 2):
+            if has_bond[k] and has_bond[k + 1]:
+                two_links.append((ca_local_indices[k], ca_local_indices[k + 2]))
+
+    if spec.scope == "heavy_atoms":
         # Heavy-atom scope: exclude intra-residue and sequential peptide-neighbor pairs from VDW clash
         res_keys = [(c, r) for c, r in zip(chains, res_ids, strict=True)]
         by_res: dict[tuple[str, int], list[int]] = {}
@@ -539,62 +544,63 @@ def _find_distance_violations(
     if m < 2:
         return violations
 
+    # 1. Covalent CA-CA bond intervals (enforced in BOTH ca_backbone & heavy_atoms scopes)
+    for i, j, bmin, bmax in geom.adj_bonds:
+        d = float(np.linalg.norm(coords[j] - coords[i]))
+        if d < bmin - tol_A:
+            violations.append(
+                DistanceViolation(
+                    atom_i=i,
+                    atom_j=j,
+                    kind="ca_bond_short",
+                    label=f"bond_short:{geom.labels[i]}-{geom.labels[j]}",
+                    observed_A=d,
+                    target_A=bmin,
+                    delta_A=bmin - d,
+                )
+            )
+        elif d > bmax + tol_A:
+            violations.append(
+                DistanceViolation(
+                    atom_i=i,
+                    atom_j=j,
+                    kind="ca_bond_long",
+                    label=f"bond_long:{geom.labels[i]}-{geom.labels[j]}",
+                    observed_A=d,
+                    target_A=bmax,
+                    delta_A=d - bmax,
+                )
+            )
+    # 2. Optional two-link spans
+    for i, j in geom.two_links:
+        d = float(np.linalg.norm(coords[j] - coords[i]))
+        if d < spec.two_link_min_A - tol_A:
+            violations.append(
+                DistanceViolation(
+                    atom_i=i,
+                    atom_j=j,
+                    kind="two_link_short",
+                    label=f"two_link_short:{geom.labels[i]}-{geom.labels[j]}",
+                    observed_A=d,
+                    target_A=spec.two_link_min_A,
+                    delta_A=spec.two_link_min_A - d,
+                )
+            )
+        elif d > spec.two_link_max_A + tol_A:
+            violations.append(
+                DistanceViolation(
+                    atom_i=i,
+                    atom_j=j,
+                    kind="two_link_long",
+                    label=f"two_link_long:{geom.labels[i]}-{geom.labels[j]}",
+                    observed_A=d,
+                    target_A=spec.two_link_max_A,
+                    delta_A=d - spec.two_link_max_A,
+                )
+            )
+
     if spec.scope == "ca_backbone":
-        # 1. Covalent CA-CA bond intervals
-        for i, j, bmin, bmax in geom.adj_bonds:
-            d = float(np.linalg.norm(coords[j] - coords[i]))
-            if d < bmin - tol_A:
-                violations.append(
-                    DistanceViolation(
-                        atom_i=i,
-                        atom_j=j,
-                        kind="ca_bond_short",
-                        label=f"bond_short:{geom.labels[i]}-{geom.labels[j]}",
-                        observed_A=d,
-                        target_A=bmin,
-                        delta_A=bmin - d,
-                    )
-                )
-            elif d > bmax + tol_A:
-                violations.append(
-                    DistanceViolation(
-                        atom_i=i,
-                        atom_j=j,
-                        kind="ca_bond_long",
-                        label=f"bond_long:{geom.labels[i]}-{geom.labels[j]}",
-                        observed_A=d,
-                        target_A=bmax,
-                        delta_A=d - bmax,
-                    )
-                )
-        # 2. Optional two-link spans
-        for i, j in geom.two_links:
-            d = float(np.linalg.norm(coords[j] - coords[i]))
-            if d < spec.two_link_min_A - tol_A:
-                violations.append(
-                    DistanceViolation(
-                        atom_i=i,
-                        atom_j=j,
-                        kind="two_link_short",
-                        label=f"two_link_short:{geom.labels[i]}-{geom.labels[j]}",
-                        observed_A=d,
-                        target_A=spec.two_link_min_A,
-                        delta_A=spec.two_link_min_A - d,
-                    )
-                )
-            elif d > spec.two_link_max_A + tol_A:
-                violations.append(
-                    DistanceViolation(
-                        atom_i=i,
-                        atom_j=j,
-                        kind="two_link_long",
-                        label=f"two_link_long:{geom.labels[i]}-{geom.labels[j]}",
-                        observed_A=d,
-                        target_A=spec.two_link_max_A,
-                        delta_A=d - spec.two_link_max_A,
-                    )
-                )
-        # 3. Non-adjacent steric clashes via KDTree (O(M log M))
+        # 3. Non-adjacent CA steric clashes via KDTree (O(M log M))
         tree = KDTree(coords)
         for i, j in sorted(tree.query_pairs(r=max(1e-9, spec.steric_min_A - tol_A))):
             if (i, j) in geom.adj_set:
@@ -613,7 +619,7 @@ def _find_distance_violations(
                     )
                 )
     else:
-        # Heavy-atom Bondi VDW steric clashes via KDTree
+        # 3. Heavy-atom Bondi VDW steric clashes via KDTree
         max_rad = max(BONDI_VDW_RADII_A.get(el, 1.70) for el in geom.elements)
         query_r = max(1e-6, 2.0 * max_rad - spec.vdw_overlap_tol_A - tol_A)
         tree = KDTree(coords)
@@ -894,7 +900,9 @@ def certify_minimal_intervention(
         raise ValueError("before and after scoped atom selections do not match.")
 
     floor = compute_lean_displacement_floor(before, constraints=spec)
-    viol_after = _find_distance_violations(geom_after, geom_after.coords, spec, tol_A=spec.feasibility_tol_A)
+    viol_after = _find_distance_violations(
+        geom_after, geom_after.coords, spec, tol_A=spec.feasibility_tol_A
+    )
     n_d_after = _count_d_chirality_violations(after) if spec.check_chirality else 0
     n_viol_after = len(viol_after) + n_d_after
     feasible = n_viol_after == 0
@@ -1133,19 +1141,20 @@ def project_minimal_intervention(
         active_b: list[tuple[int, int, float, float]] = []
         active_two: list[tuple[int, int]] = []
 
+        for i, j, bmin, bmax in geom.adj_bonds:
+            d = float(np.linalg.norm(y[j] - y[i]))
+            if d < bmin + 0.15 or d > bmax - 0.15:
+                active_b.append((i, j, bmin, bmax))
+        for i, j in geom.two_links:
+            d = float(np.linalg.norm(y[j] - y[i]))
+            if d < spec.two_link_min_A + 0.2 or d > spec.two_link_max_A - 0.2:
+                active_two.append((i, j))
+
         if spec.scope == "ca_backbone":
             tree = KDTree(y)
             for i, j in sorted(tree.query_pairs(r=spec.steric_min_A + 0.45)):
                 if (i, j) not in geom.adj_set:
                     active_c.append((i, j, spec.steric_min_A))
-            for i, j, bmin, bmax in geom.adj_bonds:
-                d = float(np.linalg.norm(y[j] - y[i]))
-                if d < bmin + 0.15 or d > bmax - 0.15:
-                    active_b.append((i, j, bmin, bmax))
-            for i, j in geom.two_links:
-                d = float(np.linalg.norm(y[j] - y[i]))
-                if d < spec.two_link_min_A + 0.2 or d > spec.two_link_max_A - 0.2:
-                    active_two.append((i, j))
         else:
             max_rad = max(BONDI_VDW_RADII_A.get(el, 1.70) for el in geom.elements)
             query_r = max(1e-6, 2.0 * max_rad - spec.vdw_overlap_tol_A + 0.35)
@@ -1323,7 +1332,9 @@ def verify_minimal_intervention_catcif(
 
     if not mp.is_file():
         issues.append(f"Missing companion blame manifest '{mp.name}'.")
-        prov = capture_provenance(device="cpu", parameters={"method": "verify_minimal_intervention_catcif"})
+        prov = capture_provenance(
+            device="cpu", parameters={"method": "verify_minimal_intervention_catcif"}
+        )
         return BlameCatCIFVerificationReport(
             archive_path=str(ap),
             blame_manifest_path=str(mp),
@@ -1343,7 +1354,9 @@ def verify_minimal_intervention_catcif(
         raw_doc = json.loads(mp.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         issues.append(f"Corrupted blame manifest JSON: {exc}")
-        prov = capture_provenance(device="cpu", parameters={"method": "verify_minimal_intervention_catcif"})
+        prov = capture_provenance(
+            device="cpu", parameters={"method": "verify_minimal_intervention_catcif"}
+        )
         return BlameCatCIFVerificationReport(
             archive_path=str(ap),
             blame_manifest_path=str(mp),
@@ -1434,7 +1447,9 @@ def verify_minimal_intervention_catcif(
                     issues.append(f"Blame manifest Ed25519 DSSE failed: {err}")
     elif mode == "authenticated_hmac_sha256":
         if hmac_key is None:
-            issues.append("Blame manifest requires hmac_key for authenticated_hmac_sha256 verification.")
+            issues.append(
+                "Blame manifest requires hmac_key for authenticated_hmac_sha256 verification."
+            )
         else:
             hk_bytes = hmac_key.encode("utf-8") if isinstance(hmac_key, str) else bytes(hmac_key)
             mac_hex = str(raw_doc.get("hmac_sha256", ""))

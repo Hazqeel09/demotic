@@ -499,7 +499,7 @@ class TestV0180LiveMCPTools:
     def test_all_8_new_mcp_tools_live_and_schema_clean(self, tmp_path: Path) -> None:
         ws = dm.AgentWorkspace(default_device="cpu", sandbox_root=FIXTURES.parent.parent)
         tb = dm.AgentToolbox(ws)
-        assert len(tb.tool_names) == 106
+        assert len(tb.tool_names) == 109
 
         # Load fixtures into workspace
         assert tb.call("load_pose", {"path": str(PDB_1UBQ), "pose_id": "ubq"}).ok

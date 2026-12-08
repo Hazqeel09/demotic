@@ -51,6 +51,7 @@ PDB_1UBQ = FIXTURES / "1UBQ.pdb"
 PDB_2PTC = FIXTURES / "2PTC.pdb"
 PDB_1BRS = FIXTURES / "1BRS.pdb"
 CIF_1HSG = FIXTURES / "1HSG.cif"
+PDB_1MEL = FIXTURES / "1MEL.pdb"
 
 
 def _tamper_catcif_entry_and_reindex(
@@ -885,3 +886,550 @@ class TestV0180DeepBranchCoverage:
         if not dm.detect_chaperone_runtime().chaperone_installed:
             with pytest.raises(ImportError, match="chaperone-pipelines is not installed"):
                 dm.to_chaperone_handler(t_handler)
+
+
+# ---------------------------------------------------------------------------
+# MS-31..MS-35: Minimal-Intervention Paradigm Property & Falsification Suite
+# ---------------------------------------------------------------------------
+
+
+def _make_local_ca_clash(pose: dm.Pose, idx_a: int, idx_b: int, dist_A: float = 1.2) -> dm.Pose:
+    arr = pose.to_atom_array()
+    c = np.asarray(arr.coord, dtype=np.float64).copy()
+    ca_idx = np.where(arr.atom_name == "CA")[0]
+    ai_ca = ca_idx[idx_a]
+    bi_ca = ca_idx[idx_b]
+    vec = c[ai_ca] - c[bi_ca]
+    nrm = float(np.linalg.norm(vec))
+    unit = vec / nrm if nrm > 1e-8 else np.array([1.0, 0.0, 0.0])
+    target_ca = c[bi_ca] + dist_A * unit
+    delta = target_ca - c[ai_ca]
+    # Shift the entire residue rigidly so covalent intra-residue geometry stays intact!
+    res_mask = (arr.chain_id == arr.chain_id[ai_ca]) & (arr.res_id == arr.res_id[ai_ca])
+    c[res_mask] += delta
+    return pose.with_coords(c)
+
+
+class TestMS31MinimalInterventionProperties:
+    def test_primal_dual_soundness_and_cis_proline_preservation(self) -> None:
+        # 1UBQ local clash -> exact rational L <= U, L_dual >= L_match, low rho, certifies_accuracy=False
+        p_ubq = dm.Pose.from_file(CIF_1UBQ, device="cpu")
+        p_bad = _make_local_ca_clash(p_ubq, 10, 11, dist_A=1.2)
+        rep_pose, cert = dm.project_minimal_intervention(p_bad)
+        assert cert.feasible is True
+        assert cert.certifies_accuracy is False
+        assert cert.irreparable_within_budget is False
+        assert cert.lagrangian_dual_lower_bound_A2 >= cert.matching_lower_bound_A2 - 1e-9
+        assert cert.displacement_sq_lower_bound_A2 > 0.0
+        assert cert.displacement_sq_achieved_A2 >= cert.displacement_sq_lower_bound_A2 - 1e-6
+        assert cert.optimality_ratio is not None and 1.0 <= cert.optimality_ratio <= 1.6
+        assert cert.bound_coverage_fraction == pytest.approx(1.0)
+        assert cert.n_violations_after == 0
+        assert len(cert.per_atom_blame) >= cert.n_displaced_atoms
+        assert len(cert.lean_certificates) >= 1
+        d = cert.to_dict()
+        assert d["certifies_accuracy"] is False and d["feasible"] is True
+        assert "/" in cert.lower_bound_exact_fraction or cert.lower_bound_exact_fraction.isdigit()
+
+        # Verify rep_pose re-certified against itself has L=0, U=0, rho=1.0, exactly_minimal=True
+        c_self = dm.certify_minimal_intervention(rep_pose, rep_pose)
+        assert c_self.feasible is True and c_self.displacement_sq_achieved_A2 == pytest.approx(0.0)
+        assert c_self.optimality_ratio == pytest.approx(1.0) and c_self.exactly_minimal is True
+
+        # Moving an already-feasible pose yields optimality_ratio = inf (never falsely optimal!)
+        p_mv = rep_pose.with_coords(
+            rep_pose.coords_numpy().astype(np.float64) + np.array([0.05, 0.0, 0.0])
+        )
+        c_mv = dm.certify_minimal_intervention(rep_pose, p_mv)
+        assert c_mv.feasible is True
+        assert c_mv.optimality_ratio is not None and not np.isfinite(c_mv.optimality_ratio)
+        assert c_mv.exactly_minimal is False
+
+        # 1MEL has native cis-Prolines (~2.95 A): must be preserved cleanly with tight rho!
+        p_mel = dm.Pose.from_file(PDB_1MEL, device="cpu")
+        p_mel_bad = _make_local_ca_clash(p_mel, 5, 6, dist_A=1.8)
+        _, c_mel = dm.project_minimal_intervention(p_mel_bad)
+        assert c_mel.feasible is True
+        assert c_mel.optimality_ratio is not None and c_mel.optimality_ratio <= 1.5
+        assert c_mel.displacement_sq_achieved_A2 >= c_mel.displacement_sq_lower_bound_A2 - 1e-6
+
+    def test_star_triangle_dual_dominates_matching_and_heavy_atom_scope(self) -> None:
+        # Triangle/star defect: pull CA 10 close to CA 11, 12, and 30 -> dual strictly beats matching!
+        p_ubq = dm.Pose.from_file(CIF_1UBQ, device="cpu")
+        arr = p_ubq.to_atom_array()
+        c = np.asarray(arr.coord, dtype=np.float64).copy()
+        ca_idx = np.where(arr.atom_name == "CA")[0]
+        # Collapse 3 non-adjacent CAs toward one cluster center to create overlapping clash graph
+        center = c[ca_idx[10]].copy()
+        c[ca_idx[25]] = center + np.array([1.2, 0.0, 0.0])
+        c[ca_idx[40]] = center + np.array([0.0, 1.2, 0.0])
+        c[ca_idx[55]] = center + np.array([0.0, 0.0, 1.2])
+        arr_star = arr.copy()
+        arr_star.coord = c.astype(np.float32)
+        p_star = dm.Pose.from_atom_array(arr_star)
+        fl = dm.compute_lean_displacement_floor(p_star)
+        assert fl.lagrangian_dual_lower_bound_A2 > fl.matching_lower_bound_A2
+        assert fl.lower_bound_A2 == pytest.approx(fl.lagrangian_dual_lower_bound_A2)
+        assert len(fl.shadow_prices) >= 3
+        assert (
+            fl.to_dict()["lagrangian_dual_lower_bound_A2"] > fl.to_dict()["matching_lower_bound_A2"]
+        )
+
+        _, cert_star = dm.project_minimal_intervention(p_star)
+        assert cert_star.feasible is True
+        assert (
+            cert_star.displacement_sq_achieved_A2 >= cert_star.displacement_sq_lower_bound_A2 - 1e-6
+        )
+
+        # Heavy-atom scope on local heavy-atom clash
+        p_ha_bad = _make_local_ca_clash(p_ubq, 10, 11, dist_A=1.5)
+        spec_ha = dm.MinimalConstraintSpec(scope="heavy_atoms")
+        _, cert_ha = dm.project_minimal_intervention(
+            p_ha_bad, constraints=spec_ha, max_outer_iters=6
+        )
+        assert cert_ha.scope == "heavy_atoms"
+        assert cert_ha.displacement_sq_lower_bound_A2 > 0.0
+        assert cert_ha.displacement_sq_achieved_A2 >= cert_ha.displacement_sq_lower_bound_A2 - 1e-5
+
+    def test_chirality_drops_bound_coverage_honestly_and_input_validation(self) -> None:
+        # Mirror-reflecting 1UBQ makes all L-amino acids D-chiral -> bound_coverage_fraction < 1.0!
+        p_ubq = dm.Pose.from_file(CIF_1UBQ, device="cpu")
+        arr = p_ubq.to_atom_array()
+        c_mir = np.asarray(arr.coord, dtype=np.float64).copy()
+        c_mir[:, 0] = -c_mir[:, 0]
+        arr_mir = arr.copy()
+        arr_mir.coord = c_mir.astype(np.float32)
+        p_mir = dm.Pose.from_atom_array(arr_mir)
+        fl_mir = dm.compute_lean_displacement_floor(p_mir)
+        assert fl_mir.n_uncovered_violations > 0
+        assert fl_mir.bound_coverage_fraction < 1.0
+
+        # Validation error paths
+        with pytest.raises(ValueError, match="bond_min_A < bond_max_A"):
+            dm.MinimalConstraintSpec(bond_min_A=4.0, bond_max_A=3.5)
+        with pytest.raises(ValueError, match="steric_min_A"):
+            dm.MinimalConstraintSpec(steric_min_A=0.0)
+        with pytest.raises(ValueError, match="budget_A2"):
+            dm.certify_minimal_intervention(p_ubq, p_ubq, budget_A2=-1.0)
+        with pytest.raises(ValueError, match="budget_A2"):
+            dm.project_minimal_intervention(p_ubq, budget_A2=-0.1)
+        p_ptc = dm.Pose.from_file(PDB_2PTC, device="cpu")
+        with pytest.raises(ValueError, match="identical atom counts"):
+            dm.certify_minimal_intervention(p_ubq, p_ptc)
+
+
+class TestMS32BlameCatCIFCryptographicTamper:
+    def test_ed25519_hmac_unsigned_sealing_and_fail_closed_tamper_matrix(
+        self, tmp_path: Path
+    ) -> None:
+        p_ubq = dm.Pose.from_file(CIF_1UBQ, device="cpu")
+        p_bad = _make_local_ca_clash(p_ubq, 10, 11, dist_A=1.2)
+        p_rep, cert = dm.project_minimal_intervention(p_bad)
+
+        priv, pub = generate_ed25519_keypair()
+        _, wrong_pub = generate_ed25519_keypair()
+        hkey = b"demotic-ms32-hmac-secret-key-01"
+
+        # 1. Ed25519 DSSE attested bundle
+        arch_ed = tmp_path / "ed.catcif"
+        _, m_ed = dm.seal_minimal_intervention_catcif(
+            p_bad, p_rep, cert, arch_ed, ed25519_private_key=priv
+        )
+        ver_ok = dm.verify_minimal_intervention_catcif(
+            arch_ed, ed25519_public_key=pub, require_attested=True
+        )
+        assert ver_ok.verified is True and ver_ok.verification_status == "attested_asymmetric"
+        assert ver_ok.n_blame_entries == len(cert.per_atom_blame)
+        assert ver_ok.to_dict()["verified"] is True
+
+        # Wrong public key -> fails closed
+        ver_wrong = dm.verify_minimal_intervention_catcif(
+            arch_ed, ed25519_public_key=wrong_pub, require_attested=True
+        )
+        assert ver_wrong.verified is False and ver_wrong.verification_status == "failed"
+
+        # 1-byte tamper inside .blame.json -> fails closed
+        tampered_txt = m_ed.read_text(encoding="utf-8").replace(
+            '"feasible": true', '"feasible": false', 1
+        )
+        m_ed.write_text(tampered_txt, encoding="utf-8")
+        ver_tamper = dm.verify_minimal_intervention_catcif(arch_ed, ed25519_public_key=pub)
+        assert ver_tamper.verified is False and ver_tamper.verification_status == "failed"
+
+        # 2. HMAC-SHA256 authenticated bundle + wrong HMAC key refusal
+        arch_hm = tmp_path / "hm.catcif"
+        dm.seal_minimal_intervention_catcif(p_bad, p_rep, cert, arch_hm, hmac_key=hkey)
+        ver_hm = dm.verify_minimal_intervention_catcif(
+            arch_hm, hmac_key=hkey, require_attested=True
+        )
+        assert ver_hm.verified is True and ver_hm.verification_status == "authenticated_symmetric"
+        ver_hm_bad = dm.verify_minimal_intervention_catcif(arch_hm, hmac_key=b"wrong-key")
+        assert ver_hm_bad.verified is False and ver_hm_bad.verification_status == "failed"
+
+        # 3. Unsigned bundle: passes unkeyed integrity, refused when require_attested=True
+        arch_un = tmp_path / "un.catcif"
+        _, m_un = dm.seal_minimal_intervention_catcif(p_bad, p_rep, cert, arch_un)
+        ver_un = dm.verify_minimal_intervention_catcif(arch_un)
+        assert ver_un.verified is True
+        ver_un_strict = dm.verify_minimal_intervention_catcif(arch_un, require_attested=True)
+        assert ver_un_strict.verified is False
+
+        # Missing & corrupted manifest -> fail closed
+        m_un.write_text("{broken json", encoding="utf-8")
+        assert dm.verify_minimal_intervention_catcif(arch_un).verified is False
+        m_un.unlink()
+        assert dm.verify_minimal_intervention_catcif(arch_un).verified is False
+
+        with pytest.raises(ValueError, match="at most one"):
+            dm.seal_minimal_intervention_catcif(
+                p_bad,
+                p_rep,
+                cert,
+                tmp_path / "both.catcif",
+                ed25519_private_key=priv,
+                hmac_key=hkey,
+            )
+
+
+class TestMS33StructuralReachProperties:
+    def test_interface_reach_taxonomy_noise_ambiguity_disulfides_and_monomer(self) -> None:
+        p_ptc = dm.Pose.from_file(PDB_2PTC, device="cpu")
+        rep_cuda = dm.analyze_structural_reach(
+            p_ptc, interface="E_I", max_ablations=4, noise_floor_policy="cuda_bound"
+        )
+        assert rep_cuda.n_never_scored > 100
+        assert rep_cuda.n_not_ablated > 0
+        assert rep_cuda.noise_floor_reu > 0.0
+        assert len(rep_cuda.inputs_digest) == 64
+        assert "NOT" in rep_cuda.honesty_caveat or "not" in rep_cuda.honesty_caveat.lower()
+        assert len(rep_cuda.do_not_mutate_residues) >= 12  # protects 2PTC disulfides!
+        assert rep_cuda.to_dict()["inputs_digest"] == rep_cuda.inputs_digest
+
+        # Tight threshold triggers real load_bearing hotspot (I:39 ARG) + changes inputs_digest
+        rep_tight = dm.analyze_structural_reach(
+            p_ptc,
+            interface="E_I",
+            max_dG_separated=rep_cuda.baseline_energy_reu + 1.5,
+            max_ablations=4,
+            noise_floor_policy="cuda_bound",
+        )
+        assert rep_tight.n_load_bearing >= 1
+        assert rep_tight.inputs_digest != rep_cuda.inputs_digest
+
+        # Gate within 0.5 * noise_floor triggers noise_ambiguous instead of false certainty
+        rep_ambig = dm.analyze_structural_reach(
+            p_ptc,
+            interface="E_I",
+            max_dG_separated=rep_cuda.baseline_energy_reu + 0.5 * rep_cuda.noise_floor_reu,
+            min_sc=None,
+            min_dSASA=None,
+            max_ablations=3,
+            noise_floor_policy="cuda_bound",
+        )
+        assert rep_ambig.n_noise_ambiguous >= 1
+        assert len(rep_ambig.noise_ambiguous_residues) == rep_ambig.n_noise_ambiguous
+
+        # Monomer mode with explicit residue_labels + cpu_cross_thread & exact policies
+        p_ubq = dm.Pose.from_file(CIF_1UBQ, device="cpu")
+        rep_mono = dm.analyze_structural_reach(
+            p_ubq,
+            interface=None,
+            residue_labels=["A:1", "A:2"],
+            max_ablations=2,
+            noise_floor_policy="cpu_cross_thread",
+        )
+        assert rep_mono.interface is None and rep_mono.noise_floor_reu > 0.0
+        assert rep_mono.n_never_scored == 0
+        rep_exact = dm.analyze_structural_reach(
+            p_ubq,
+            interface=None,
+            residue_labels=["A:1"],
+            max_ablations=1,
+            noise_floor_policy="exact",
+        )
+        assert rep_exact.noise_floor_reu == 0.0
+
+        # Error paths
+        with pytest.raises(ValueError, match="interaction_shell_A"):
+            dm.analyze_structural_reach(p_ubq, interaction_shell_A=-1.0)
+        with pytest.raises(ValueError, match="max_ablations"):
+            dm.analyze_structural_reach(p_ubq, max_ablations=-1)
+
+
+class TestMS34KinematicPathDisagreement:
+    def test_soft_continuous_vs_chirality_incompatible_and_cross_family_integration(self) -> None:
+        p1 = dm.Pose.from_file(CIF_1UBQ, device="cpu")
+        arr1 = p1.to_atom_array()
+        c1 = np.asarray(arr1.coord, dtype=np.float64)
+
+        # 1. Soft shear -> conformational_continuous + safe consensus_midpoint_pose
+        arr_soft = arr1.copy()
+        z_norm = (c1[:, 2] - c1[:, 2].mean()) / max(float(c1[:, 2].std()), 1.0)
+        arr_soft.coord = (
+            c1 + np.column_stack([0.35 * z_norm, np.zeros_like(z_norm), np.zeros_like(z_norm)])
+        ).astype(np.float32)
+        p_soft = dm.Pose.from_atom_array(arr_soft)
+        g_soft = dm.assess_kinematic_path_disagreement(p1, p_soft, n_waypoints=5)
+        assert g_soft.verdict == "conformational_continuous"
+        assert g_soft.consensus_safe is True and g_soft.consensus_midpoint_pose is not None
+        assert g_soft.chirality_conflict is False
+        assert g_soft.to_dict()["has_consensus_midpoint_pose"] is True
+
+        # 2. Mirror reflection -> topologically_incompatible + chirality_conflict + midpoint refused
+        arr_mir = arr1.copy()
+        c_mir = c1.copy()
+        c_mir[:, 0] = -c_mir[:, 0]
+        arr_mir.coord = c_mir.astype(np.float32)
+        p_mir = dm.Pose.from_atom_array(arr_mir)
+        g_mir = dm.assess_kinematic_path_disagreement(p1, p_mir, n_waypoints=5)
+        assert g_mir.verdict == "topologically_incompatible"
+        assert g_mir.chirality_conflict is True
+        assert g_mir.consensus_safe is False and g_mir.consensus_midpoint_pose is None
+        assert g_mir.to_dict()["has_consensus_midpoint_pose"] is False
+
+        # 3. cross_family_verify(..., check_path_feasibility=True) integration
+        from demotic.predict.backends import PredictedComplex
+
+        p2 = dm.Pose.from_file(PDB_2PTC, device="cpu")
+        arr2 = p2.to_atom_array()
+        c2 = np.asarray(arr2.coord, dtype=np.float64)
+        arr2_mir = arr2.copy()
+        c2_mir = c2.copy()
+        c2_mir[:, 0] = -c2_mir[:, 0]
+        arr2_mir.coord = c2_mir.astype(np.float32)
+        p2_mir = dm.Pose.from_atom_array(arr2_mir)
+        cf = dm.cross_family_verify(
+            interface="E_I",
+            predictions=[
+                (
+                    "boltz_sim",
+                    "boltz",
+                    PredictedComplex(
+                        pose=p2,
+                        pae=None,
+                        plddt=np.full(p2.n_residues, 90.0),
+                        source="boltz",
+                        iptm=0.88,
+                        ptm=0.88,
+                    ),
+                ),
+                (
+                    "chai_sim",
+                    "chai",
+                    PredictedComplex(
+                        pose=p2_mir,
+                        pae=None,
+                        plddt=np.full(p2.n_residues, 90.0),
+                        source="chai",
+                        iptm=0.88,
+                        ptm=0.88,
+                    ),
+                ),
+            ],
+            check_path_feasibility=True,
+        )
+        assert cf.path_disagreement is not None
+        assert cf.path_disagreement.verdict == "topologically_incompatible"
+        assert cf.path_disagreement.chirality_conflict is True
+
+        # Validation errors
+        with pytest.raises(ValueError, match="n_waypoints"):
+            dm.assess_kinematic_path_disagreement(p1, p_soft, n_waypoints=0)
+        with pytest.raises(ValueError, match="identical non-zero CA counts"):
+            dm.assess_kinematic_path_disagreement(p1, p2)
+
+
+class TestMS35IrreparabilityPipelineMCPAndCLI:
+    def test_certified_irreparability_and_end_to_end_predict_repair_gate_pipeline(
+        self, tmp_path: Path
+    ) -> None:
+        from demotic.predict.backends import CallablePredictorBackend, PredictedComplex
+
+        p_ubq = dm.Pose.from_file(CIF_1UBQ, device="cpu")
+        p_bad = _make_local_ca_clash(p_ubq, 10, 11, dist_A=1.2)
+        fl = dm.compute_lean_displacement_floor(p_bad)
+        assert fl.lower_bound_A2 > 1.0
+
+        # Direct MS-35 refusal when budget_A2 < L (U = 0.0, zero wasted repair work)
+        unmoved, ir_cert = dm.project_minimal_intervention(p_bad, budget_A2=0.5 * fl.lower_bound_A2)
+        assert ir_cert.irreparable_within_budget is True
+        assert ir_cert.feasible is False
+        assert ir_cert.displacement_sq_achieved_A2 == pytest.approx(0.0)
+        assert dm.hash_pose(unmoved) == dm.hash_pose(p_bad)
+
+        # End-to-end DemoticPredictBlock >> DemoticMinimalRepairBlock >> DemoticProofGateBlock
+        priv, pub = generate_ed25519_keypair()
+
+        def _pred_bad(seq: str, name: str, seed: int, dev: object) -> PredictedComplex:
+            return PredictedComplex(
+                pose=p_bad,
+                pae=None,
+                plddt=np.full(p_bad.n_residues, 91.0),
+                source="custom",
+                ptm=0.90,
+            )
+
+        def _pred_ref(seq: str, name: str, seed: int, dev: object) -> PredictedComplex:
+            return PredictedComplex(
+                pose=p_ubq,
+                pae=None,
+                plddt=np.full(p_ubq.n_residues, 94.0),
+                source="custom",
+                ptm=0.95,
+            )
+
+        blk_pred_bad = dm.DemoticPredictBlock(
+            CallablePredictorBackend(name="sim_bad", family="custom", monomer_fn=_pred_bad),
+            output_archive=tmp_path / "preds_bad.catcif",
+            ed25519_private_key=priv,
+        )
+        blk_pred_ref = dm.DemoticPredictBlock(
+            CallablePredictorBackend(name="sim_ref", family="custom", monomer_fn=_pred_ref),
+            output_archive=tmp_path / "preds_ref.catcif",
+            ed25519_private_key=priv,
+        )
+        assert blk_pred_bad.config_sha256 != blk_pred_ref.config_sha256
+
+        blk_repair = dm.DemoticMinimalRepairBlock(
+            output_dir=tmp_path / "repairs",
+            budget_A2=50.0,
+            max_optimality_ratio=2.0,
+            ed25519_private_key=priv,
+        )
+        blk_gate = dm.DemoticProofGateBlock(min_metrics={"minimal_repair_coverage": 0.99})
+        tbl = dm.DesignTable([dm.DesignRow(design_id="d1", sequence=p_ubq.sequence())])
+        rep = (blk_pred_bad >> blk_repair >> blk_gate).run(tbl, signing_key=priv)
+        assert rep.n_output_rows == 1
+        row0 = rep.output_table.rows[0]
+        assert row0.metrics["minimal_repair_accepted"] is True
+        assert row0.metrics["minimal_repair_certifies_accuracy"] is False
+        ver_b = dm.verify_minimal_intervention_catcif(
+            tmp_path / "repairs" / "d1.catcif", ed25519_public_key=pub, require_attested=True
+        )
+        assert ver_b.verified is True and ver_b.verification_status == "attested_asymmetric"
+
+        # MS-35 Irreparable branch with HMAC signing + drop_unaccepted=True
+        hkey = b"demotic-ms35-pipeline-hmac-key!"
+        blk_irrep = dm.DemoticMinimalRepairBlock(
+            output_dir=tmp_path / "irrep",
+            budget_A2=0.05,
+            drop_unaccepted=False,
+            hmac_key=hkey,
+        )
+        rep_ir = (blk_pred_bad >> blk_irrep).run(tbl, hmac_key=hkey)
+        assert rep_ir.output_table.rows[0].metrics["minimal_repair_irreparable"] is True
+        assert rep_ir.output_table.rows[0].metrics["minimal_repair_accepted"] is False
+        ir_file = tmp_path / "irrep" / "irreparable_certificates.json"
+        assert ir_file.is_file()
+        ir_doc = json.loads(ir_file.read_text(encoding="utf-8"))
+        assert ir_doc["n_irreparable"] == 1 and "hmac_sha256" in ir_doc["receipts"][0]
+
+        # Multi-chain complex prediction in DemoticPredictBlock
+        p_ptc = dm.Pose.from_file(PDB_2PTC, device="cpu")
+
+        def _pred_cplx(seqs: dict[str, str], name: str, seed: int, dev: object) -> PredictedComplex:
+            return PredictedComplex(
+                pose=p_ptc,
+                pae=None,
+                plddt=np.full(p_ptc.n_residues, 89.0),
+                source="custom",
+                iptm=0.85,
+                ptm=0.88,
+            )
+
+        blk_cplx = dm.DemoticPredictBlock(
+            CallablePredictorBackend(name="sim_cplx", family="custom", complex_fn=_pred_cplx),
+            output_archive=tmp_path / "cplx.catcif",
+            chain_ids=("E", "I"),
+        )
+        tbl_cplx = dm.DesignTable(
+            [dm.DesignRow(design_id="c1", sequence=f"{p_ptc.sequence('E')}/{p_ptc.sequence('I')}")]
+        )
+        out_cplx = blk_cplx.run(tbl_cplx)
+        assert out_cplx.rows[0].metrics["pred_iptm"] == pytest.approx(0.85)
+
+    def test_mcp_3_new_tools_live_schema_clean_and_wire_budgets(self, tmp_path: Path) -> None:
+        from demotic.agent.mcp_server import DemoticMCPServer
+
+        ws = AgentWorkspace(sandbox_root=tmp_path, default_device="cpu")
+        tb = AgentToolbox(workspace=ws)
+        assert len(tb.tool_names) == 109
+
+        # Verify wire budgets across all 3 MCP protocol revisions
+        for rev, max_b in [
+            ("2025-06-18", 48_000),
+            ("2025-03-26", 100_000),
+            ("2024-11-05", 100_000),
+        ]:
+            srv = DemoticMCPServer(toolbox=tb)
+            srv.handle_message(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": rev,
+                        "capabilities": {},
+                        "clientInfo": {"name": "pytest", "version": "1"},
+                    },
+                }
+            )
+            res = srv.handle_message(
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
+            )
+            assert res is not None
+            wire = len(json.dumps(res, separators=(",", ":")).encode("utf-8"))
+            assert wire <= max_b, f"MCP {rev} wire budget exceeded: {wire} > {max_b}"
+
+        p1 = dm.Pose.from_file(CIF_1UBQ, device="cpu")
+        p_bad = _make_local_ca_clash(p1, 10, 11, dist_A=1.2)
+        ws.register(p1, pose_id="ubq_ref", operation="test")
+        ws.register(p_bad, pose_id="ubq_bad", operation="test")
+
+        schemas = {t["name"]: t["outputSchema"] for t in tb.mcp_tools()}
+
+        def _assert_clean(name: str, resp: dm.ToolResponse) -> None:
+            assert resp.ok is True, resp
+            decl = set(schemas[name]["properties"]["data"]["properties"].keys())
+            extra = set(resp.data.keys()) - decl
+            assert not extra, f"{name} emitted undeclared data keys: {extra}"
+
+        r_min = tb.call(
+            "certify_minimal_repair",
+            {"pose_id": "ubq_bad", "seal_catcif_path": str(tmp_path / "mcp_rep.catcif")},
+        )
+        _assert_clean("certify_minimal_repair", r_min)
+        assert r_min.data["feasible"] is True and r_min.data["catcif_archive_path"] is not None
+
+        # Certify mode with explicit after_pose_id
+        r_cert = tb.call(
+            "certify_minimal_repair",
+            {"pose_id": "ubq_bad", "after_pose_id": r_min.data["output_pose_id"]},
+        )
+        _assert_clean("certify_minimal_repair", r_cert)
+
+        r_reach = tb.call(
+            "analyze_structural_reach",
+            {"pose_id": "ubq_ref", "max_ablations": 1, "noise_floor_policy": "exact"},
+        )
+        _assert_clean("analyze_structural_reach", r_reach)
+
+        r_path = tb.call(
+            "assess_path_disagreement",
+            {
+                "reference_pose_id": "ubq_ref",
+                "query_pose_id": r_min.data["output_pose_id"],
+                "n_waypoints": 5,
+                "store_midpoint_pose_id": "ubq_mid",
+            },
+        )
+        _assert_clean("assess_path_disagreement", r_path)
+        assert r_path.data["midpoint_pose_id"] == "ubq_mid"
+
+        for tname in (
+            "certify_minimal_repair",
+            "analyze_structural_reach",
+            "assess_path_disagreement",
+        ):
+            er = tb.call(tname, {})
+            assert er.ok is False and er.recovery_hint

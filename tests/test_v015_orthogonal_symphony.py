@@ -509,12 +509,12 @@ class TestV015OraclesMCPAndCLI:
 
         ws = dm.AgentWorkspace(default_device="cpu")
         tb = dm.AgentToolbox(ws)
-        assert len(tb.tool_names) == 106
+        assert len(tb.tool_names) == 109
 
         man = tb.call("get_capability_manifest", {})
         assert man.ok is True
         assert man.data["demotic_version"] == "0.18.1"
-        assert man.data["n_tools"] == 106
+        assert man.data["n_tools"] == 109
         assert man.data["n_lean4_theorems"] == 68
         assert man.data["n_domain_oracles"] == 14
 

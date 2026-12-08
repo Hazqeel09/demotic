@@ -161,7 +161,7 @@ def main() -> None:
         "heavy=[m for m in ('torch','tmol','openmm','freesasa','biotite','rdkit') if m in sys.modules]; "
         "assert not heavy, heavy; "
         "sp=dm.audit_demotic_self_provenance(); assert sp.all_passed, sp.violations; "
-        "assert sp.n_methods == 40, f'Expected exact 40 provenance methods, got {sp.n_methods}'; "
+        "assert sp.n_methods == 44, f'Expected exact 44 provenance methods, got {sp.n_methods}'; "
         "lp=dm.verify_all_vendored_lean_proofs(); assert lp['all_verified'], lp['failed']; "
         "assert lp['manifest_sha256_pinned'], 'LEAN_MANIFEST_SHA256 mismatch!'; "
         "assert lp['n_families_verified'] == 68 and lp['total_theorems_verified'] == 693, lp; "
@@ -214,7 +214,9 @@ def main() -> None:
 
     # 5b. v0.18.0 + v0.18.1 Moonshots, Audit Hardening & Per-Module Coverage Floor (>= 80%)
     v018_modules = (
+        "src/demotic/analysis/minimal_intervention.py",
         "src/demotic/core/catcif.py",
+        "src/demotic/diagnostics/reach.py",
         "src/demotic/interop/chaperone.py",
         "src/demotic/ligand/fragmentation.py",
         "src/demotic/movers/conjugates.py",
@@ -223,6 +225,7 @@ def main() -> None:
         "src/demotic/pipeline/blocks.py",
         "src/demotic/pipeline/monitor.py",
         "src/demotic/pipeline/selection.py",
+        "src/demotic/predict/geodesic.py",
         "src/demotic/scoring/batched_engine.py",
         "src/demotic/scoring/multimodal_terms.py",
     )
@@ -250,7 +253,7 @@ def main() -> None:
                 env=env,
             )
             _run_step(
-                "5c/8 Enforce >= 80% Per-Module Coverage Floor Across MS-21..MS-30 Modules",
+                "5c/8 Enforce >= 80% Per-Module Coverage Floor Across MS-21..MS-35 Modules",
                 [
                     py,
                     "-m",
@@ -278,7 +281,7 @@ def main() -> None:
                 )
             tot_pct = float(cov_doc.get("totals", {}).get("percent_covered", 0.0))
             print(
-                f"Coverage floor OK: all {len(v018_modules)} MS-21..MS-30 modules >= 80.0% "
+                f"Coverage floor OK: all {len(v018_modules)} MS-21..MS-35 modules >= 80.0% "
                 f"(combined {tot_pct:.1f}%).",
                 flush=True,
             )
