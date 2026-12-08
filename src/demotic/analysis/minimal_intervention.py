@@ -34,6 +34,7 @@ import hashlib
 import hmac
 import json
 import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -72,6 +73,13 @@ from demotic.theorems import (
 
 BLAME_CATCIF_CRYPTO_DOMAIN: str = "demotic.minimal_intervention.blame.v1"
 ConstraintScope = Literal["ca_backbone", "heavy_atoms"]
+StopReason = Literal[
+    "already_feasible",
+    "feasible",
+    "fixed_point_infeasible",
+    "max_iters_infeasible",
+    "irreparable_within_budget",
+]
 ViolationKind = Literal[
     "ca_steric_clash",
     "ca_bond_short",
@@ -259,10 +267,12 @@ class DisplacementFloorResult:
     lower_bound_A2: float
     matching_lower_bound_A2: float
     lagrangian_dual_lower_bound_A2: float
+    chiral_lower_bound_A2: float
     lower_bound_exact_fraction: str
     n_distance_violations: int
+    n_chiral_violations: int
     n_uncovered_violations: int
-    bound_coverage_fraction: float
+    bound_coverage_fraction: float | None
     matching_pairs: tuple[tuple[int, int, float], ...]
     shadow_prices: tuple[DualShadowPrice, ...]
     dual_loads_by_atom: dict[int, float]
@@ -273,10 +283,16 @@ class DisplacementFloorResult:
             "lower_bound_A2": round(self.lower_bound_A2, 6),
             "matching_lower_bound_A2": round(self.matching_lower_bound_A2, 6),
             "lagrangian_dual_lower_bound_A2": round(self.lagrangian_dual_lower_bound_A2, 6),
+            "chiral_lower_bound_A2": round(self.chiral_lower_bound_A2, 6),
             "lower_bound_exact_fraction": self.lower_bound_exact_fraction,
             "n_distance_violations": self.n_distance_violations,
+            "n_chiral_violations": self.n_chiral_violations,
             "n_uncovered_violations": self.n_uncovered_violations,
-            "bound_coverage_fraction": round(self.bound_coverage_fraction, 4),
+            "bound_coverage_fraction": (
+                None
+                if self.bound_coverage_fraction is None
+                else round(self.bound_coverage_fraction, 4)
+            ),
             "matching_pairs": [
                 [int(i), int(j), round(float(d), 5)] for i, j, d in self.matching_pairs
             ],
@@ -303,10 +319,16 @@ class MinimalInterventionCertificate(DemoticReport):
     displacement_sq_lower_bound_A2: float
     matching_lower_bound_A2: float
     lagrangian_dual_lower_bound_A2: float
+    chiral_lower_bound_A2: float
     lower_bound_exact_fraction: str
     optimality_ratio: float | None
-    exactly_minimal: bool
-    bound_coverage_fraction: float
+    exactly_minimal: bool | None
+    bound_coverage_fraction: float | None
+    converged: bool
+    n_outer_iters_used: int
+    stop_reason: StopReason
+    residual_violation_classes: tuple[str, ...]
+    residual_violation_counts: dict[str, int]
     n_violations_before: int
     n_violations_after: int
     n_displaced_atoms: int
@@ -333,6 +355,7 @@ class MinimalInterventionCertificate(DemoticReport):
             "displacement_sq_lower_bound_A2": round(self.displacement_sq_lower_bound_A2, 6),
             "matching_lower_bound_A2": round(self.matching_lower_bound_A2, 6),
             "lagrangian_dual_lower_bound_A2": round(self.lagrangian_dual_lower_bound_A2, 6),
+            "chiral_lower_bound_A2": round(self.chiral_lower_bound_A2, 6),
             "lower_bound_exact_fraction": self.lower_bound_exact_fraction,
             "optimality_ratio": (
                 None
@@ -340,7 +363,16 @@ class MinimalInterventionCertificate(DemoticReport):
                 else round(self.optimality_ratio, 6)
             ),
             "exactly_minimal": self.exactly_minimal,
-            "bound_coverage_fraction": round(self.bound_coverage_fraction, 4),
+            "bound_coverage_fraction": (
+                None
+                if self.bound_coverage_fraction is None
+                else round(self.bound_coverage_fraction, 4)
+            ),
+            "converged": self.converged,
+            "n_outer_iters_used": self.n_outer_iters_used,
+            "stop_reason": self.stop_reason,
+            "residual_violation_classes": list(self.residual_violation_classes),
+            "residual_violation_counts": dict(self.residual_violation_counts),
             "n_violations_before": self.n_violations_before,
             "n_violations_after": self.n_violations_after,
             "n_displaced_atoms": self.n_displaced_atoms,
@@ -655,6 +687,120 @@ def _find_distance_violations(
 # ---------------------------------------------------------------------------
 
 
+def _find_d_chirality_quads(
+    geom: _ScopedGeometry,
+    coords: np.ndarray,
+    *,
+    vol_threshold: float = -0.25,
+) -> list[tuple[str, int, int, int, int, float]]:
+    """Locate D-chiral ``(N, CA, C, CB)`` local-index quads in ``heavy_atoms`` scoped geometry."""
+    res_atoms: dict[tuple[str, int], dict[str, int]] = {}
+    res_names: dict[tuple[str, int], str] = {}
+    for loc_i in range(len(geom.atom_indices)):
+        an = geom.atom_names[loc_i]
+        if an not in ("N", "CA", "C", "CB"):
+            continue
+        rk = (geom.chains[loc_i], geom.res_ids[loc_i])
+        res_atoms.setdefault(rk, {})[an] = loc_i
+        res_names[rk] = geom.res_names[loc_i]
+
+    quads: list[tuple[str, int, int, int, int, float]] = []
+    for rk in sorted(res_atoms):
+        if res_names.get(rk) == "GLY":
+            continue
+        amap = res_atoms[rk]
+        if not all(k in amap for k in ("N", "CA", "C", "CB")):
+            continue
+        i_n, i_ca, i_c, i_cb = amap["N"], amap["CA"], amap["C"], amap["CB"]
+        v_n = coords[i_n] - coords[i_ca]
+        v_c = coords[i_c] - coords[i_ca]
+        v_cb = coords[i_cb] - coords[i_ca]
+        vol = float(np.dot(np.cross(v_n, v_c), v_cb))
+        if vol < vol_threshold:
+            quads.append((f"chirality_d_isomer:{rk[0]}:{rk[1]}", i_n, i_ca, i_c, i_cb, vol))
+    return quads
+
+
+def _solve_lagrangian_dual_exact(
+    violations: Sequence[DistanceViolation],
+    n_atoms: int,
+    *,
+    max_dual_iters: int = 400,
+) -> tuple[Fraction, list[DualShadowPrice], dict[int, float]]:
+    """Solve concave Lagrangian QP dual and evaluate ``D(lambda)`` in exact rational arithmetic."""
+    if not violations:
+        return Fraction(0), [], {}
+    m_v = len(violations)
+    lam = np.zeros(m_v, dtype=np.float64)
+    g = np.zeros(n_atoms, dtype=np.float64)
+    for _ in range(max(1, int(max_dual_iters))):
+        max_chg = 0.0
+        for idx, v in enumerate(violations):
+            old = lam[idx]
+            gi = g[v.atom_i] - old
+            gj = g[v.atom_j] - old
+            new = max(0.0, 0.5 * (v.delta_A - gi - gj))
+            if new != old:
+                diff = new - old
+                lam[idx] = new
+                g[v.atom_i] += diff
+                g[v.atom_j] += diff
+                if abs(diff) > max_chg:
+                    max_chg = abs(diff)
+        if max_chg < 1e-12:
+            break
+
+    g_frac: dict[int, Fraction] = {}
+    lin_frac = Fraction(0)
+    shadow_list: list[DualShadowPrice] = []
+    for idx, v in enumerate(violations):
+        lam_f = float(lam[idx])
+        if lam_f > 1e-12:
+            lam_q = _frac_exact(lam_f)
+            d_q = _frac_floor(v.delta_A)
+            lin_frac += 2 * lam_q * d_q
+            g_frac[v.atom_i] = g_frac.get(v.atom_i, Fraction(0)) + lam_q
+            g_frac[v.atom_j] = g_frac.get(v.atom_j, Fraction(0)) + lam_q
+            shadow_list.append(
+                DualShadowPrice(
+                    atom_i=v.atom_i,
+                    atom_j=v.atom_j,
+                    kind=v.kind,
+                    label=v.label,
+                    delta_A=v.delta_A,
+                    lambda_A=lam_f,
+                )
+            )
+    quad_frac = sum((gv * gv for gv in g_frac.values()), Fraction(0))
+    dual_frac = max(Fraction(0), lin_frac - quad_frac)
+    shadow_list.sort(key=lambda sp: (-sp.lambda_A, sp.atom_i, sp.atom_j))
+    dual_loads = {int(k): float(v) for k, v in g_frac.items() if v > 0}
+    return dual_frac, shadow_list, dual_loads
+
+
+def _chiral_eckart_young_floor_exact(
+    coords: np.ndarray,
+    d_quads: Sequence[tuple[str, int, int, int, int, float]],
+) -> tuple[Fraction, set[int]]:
+    """Compute exact-rational Eckart-Young chirality lower bound sum(sigma_3(M_r)^2).
+
+    Backed by ``DemoticInvariants.coplanar_projection_lower_bound`` (Theorem 25): any repair
+    crossing the coplanar manifold from D-chirality to L-chirality must displace the 4 centered
+    atoms ``(N, CA, C, CB)`` by at least ``sigma_3(M_r)^2``. Floored downward by ``1e-9`` so
+    floating-point rounding can never overestimate ``L``.
+    """
+    chiral_frac = Fraction(0)
+    chiral_atoms: set[int] = set()
+    for _, i_n, i_ca, i_c, i_cb, _ in d_quads:
+        x4 = coords[[i_n, i_ca, i_c, i_cb]]
+        m4 = x4 - np.mean(x4, axis=0, keepdims=True)
+        _, svals, _ = np.linalg.svd(m4, full_matrices=False)
+        s3_sq = float(svals[2] * svals[2]) if len(svals) >= 3 else 0.0
+        chiral_frac += _frac_floor(max(0.0, s3_sq - 1e-9))
+        chiral_atoms.update((i_n, i_ca, i_c, i_cb))
+    return chiral_frac, chiral_atoms
+
+
 def compute_lean_displacement_floor(
     pose: Pose,
     *,
@@ -663,25 +809,49 @@ def compute_lean_displacement_floor(
 ) -> DisplacementFloorResult:
     """Compute the Lean-4-certified lower bound ``L <= OPT`` on squared repair displacement.
 
-    Combines Edmonds' Blossom exact maximum-weight matching (``StericPack.clash_repair_displacement``)
-    with exact-rational Lagrangian QP duality (``DemoticInvariants.lagrangian_square_completion``
-    & ``dual_coordinate_ascent_optimal_gain``), strictly dominating matching on overlapping
-    clashes (stars, triangles, dense clusters) while certifying soundness in ``fractions.Fraction``.
+    Combines Edmonds' Blossom exact maximum-weight matching (``StericPack.clash_repair_displacement``),
+    exact-rational Lagrangian QP duality (``DemoticInvariants.lagrangian_square_completion`` &
+    ``dual_coordinate_ascent_optimal_gain``), and — in ``heavy_atoms`` scope — the exact
+    Eckart-Young coplanar chirality floor (``DemoticInvariants.coplanar_projection_lower_bound`` &
+    ``disjoint_block_lower_bound_sum``). Returns ``bound_coverage_fraction=None`` when the input
+    has zero violations (refusing vacuous 100% coverage over an empty violation set).
     """
     spec = constraints or MinimalConstraintSpec()
     geom = _extract_scoped_geometry(pose, spec)
     violations = _find_distance_violations(geom, geom.coords, spec, tol_A=0.0)
-    n_uncovered = _count_d_chirality_violations(pose) if spec.check_chirality else 0
-    total_v = len(violations) + n_uncovered
-    coverage = 1.0 if total_v == 0 else float(len(violations)) / float(total_v)
 
-    if not violations:
+    if spec.check_chirality:
+        if spec.scope == "heavy_atoms":
+            d_quads = _find_d_chirality_quads(geom, geom.coords)
+            n_chiral = len(d_quads)
+            chiral_frac, chiral_atoms = _chiral_eckart_young_floor_exact(geom.coords, d_quads)
+            n_uncovered = 0  # Every D-chiral quad is covered by the Eckart-Young floor!
+        else:
+            d_quads = []
+            n_chiral = _count_d_chirality_violations(pose)
+            chiral_frac = Fraction(0)
+            chiral_atoms = set()
+            n_uncovered = n_chiral  # ca_backbone rigid shifts cannot alter intra-residue chirality
+    else:
+        d_quads = []
+        n_chiral = 0
+        chiral_frac = Fraction(0)
+        chiral_atoms = set()
+        n_uncovered = 0
+
+    total_v = len(violations) + n_chiral
+    covered_v = total_v - n_uncovered
+    coverage: float | None = None if total_v == 0 else float(covered_v) / float(total_v)
+
+    if not violations and chiral_frac == 0:
         return DisplacementFloorResult(
             lower_bound_A2=0.0,
             matching_lower_bound_A2=0.0,
             lagrangian_dual_lower_bound_A2=0.0,
+            chiral_lower_bound_A2=0.0,
             lower_bound_exact_fraction="0",
             n_distance_violations=0,
+            n_chiral_violations=n_chiral,
             n_uncovered_violations=n_uncovered,
             bound_coverage_fraction=coverage,
             matching_pairs=(),
@@ -711,64 +881,33 @@ def compute_lean_displacement_floor(
         match_frac += (d_q * d_q) / 2
     matching_pairs_list.sort(key=lambda t: (-t[2], t[0], t[1]))
 
-    # 2. Concave Lagrangian QP Dual D(lam) = 2*sum(lam_e*d_e) - sum_i(g_i^2), lam_e >= 0
-    # Exact closed-form coordinate ascent (DemoticInvariants.dual_coordinate_ascent_optimal_gain)
-    m_v = len(violations)
-    lam = np.zeros(m_v, dtype=np.float64)
-    g = np.zeros(n_atoms, dtype=np.float64)
-    for _ in range(max(1, int(max_dual_iters))):
-        max_chg = 0.0
-        for idx, v in enumerate(violations):
-            old = lam[idx]
-            gi = g[v.atom_i] - old
-            gj = g[v.atom_j] - old
-            new = max(0.0, 0.5 * (v.delta_A - gi - gj))
-            if new != old:
-                diff = new - old
-                lam[idx] = new
-                g[v.atom_i] += diff
-                g[v.atom_j] += diff
-                if abs(diff) > max_chg:
-                    max_chg = abs(diff)
-        if max_chg < 1e-12:
-            break
+    # 2. Concave Lagrangian QP Dual over all distance violations
+    dual_frac, shadow_list, dual_loads = _solve_lagrangian_dual_exact(
+        violations, n_atoms, max_dual_iters=max_dual_iters
+    )
 
-    # Re-evaluate D(lam) in EXACT rational arithmetic with downward-rounded delta_e so
-    # floating-point rounding can NEVER inflate the certified lower bound!
-    g_frac: dict[int, Fraction] = {}
-    lin_frac = Fraction(0)
-    shadow_list: list[DualShadowPrice] = []
-    for idx, v in enumerate(violations):
-        lam_f = float(lam[idx])
-        if lam_f > 1e-12:
-            lam_q = _frac_exact(lam_f)
-            d_q = _frac_floor(v.delta_A)
-            lin_frac += 2 * lam_q * d_q
-            g_frac[v.atom_i] = g_frac.get(v.atom_i, Fraction(0)) + lam_q
-            g_frac[v.atom_j] = g_frac.get(v.atom_j, Fraction(0)) + lam_q
-            shadow_list.append(
-                DualShadowPrice(
-                    atom_i=v.atom_i,
-                    atom_j=v.atom_j,
-                    kind=v.kind,
-                    label=v.label,
-                    delta_A=v.delta_A,
-                    lambda_A=lam_f,
-                )
+    # 3. Disjoint composition with Eckart-Young chirality floor (Lean Theorem 26)
+    disjoint_combined_frac = chiral_frac
+    if chiral_frac > 0 and violations:
+        disjoint_viols = [
+            v for v in violations if v.atom_i not in chiral_atoms and v.atom_j not in chiral_atoms
+        ]
+        if disjoint_viols:
+            disjoint_dual, _, _ = _solve_lagrangian_dual_exact(
+                disjoint_viols, n_atoms, max_dual_iters=max_dual_iters
             )
-    quad_frac = sum((gv * gv for gv in g_frac.values()), Fraction(0))
-    dual_frac = max(Fraction(0), lin_frac - quad_frac)
-    best_frac = max(match_frac, dual_frac)
+            disjoint_combined_frac = chiral_frac + disjoint_dual
 
-    shadow_list.sort(key=lambda sp: (-sp.lambda_A, sp.atom_i, sp.atom_j))
-    dual_loads = {int(k): float(v) for k, v in g_frac.items() if v > 0}
+    best_frac = max(match_frac, dual_frac, disjoint_combined_frac)
 
     return DisplacementFloorResult(
         lower_bound_A2=float(best_frac),
         matching_lower_bound_A2=float(match_frac),
         lagrangian_dual_lower_bound_A2=float(dual_frac),
+        chiral_lower_bound_A2=float(chiral_frac),
         lower_bound_exact_fraction=f"{best_frac.numerator}/{best_frac.denominator}",
         n_distance_violations=len(violations),
+        n_chiral_violations=n_chiral,
         n_uncovered_violations=n_uncovered,
         bound_coverage_fraction=coverage,
         matching_pairs=tuple(matching_pairs_list),
@@ -830,6 +969,7 @@ def _compute_atom_blame(
     floor: DisplacementFloorResult,
     seeded_atoms: frozenset[int],
     *,
+    chiral_labels_by_atom: Mapping[int, str] | None = None,
     tol_disp_A: float = 1e-6,
 ) -> tuple[AtomBlame, ...]:
     """Construct MS-32 per-atom causal displacement blame entries."""
@@ -837,6 +977,9 @@ def _compute_atom_blame(
     for v in floor.violations:
         incident.setdefault(v.atom_i, []).append(v.label)
         incident.setdefault(v.atom_j, []).append(v.label)
+    if chiral_labels_by_atom:
+        for loc_i, clbl in chiral_labels_by_atom.items():
+            incident.setdefault(loc_i, []).append(clbl)
 
     blames: list[AtomBlame] = []
     for loc_i in range(len(geom_before.coords)):
@@ -848,7 +991,12 @@ def _compute_atom_blame(
         forced = tuple(sorted(set(incident.get(loc_i, ())))) or ("coupled_constraint_propagation",)
         has_bond = any(lbl.startswith(("bond_", "two_link_")) for lbl in forced)
         has_clash = any("clash" in lbl for lbl in forced)
-        if has_clash and has_bond:
+        has_chiral = any(lbl.startswith("chirality_") for lbl in forced)
+        if has_chiral and (has_clash or has_bond):
+            licensed = "DemoticInvariants.coplanar_projection_lower_bound+DemoticInvariants.disjoint_block_lower_bound_sum"
+        elif has_chiral:
+            licensed = "DemoticInvariants.coplanar_projection_lower_bound"
+        elif has_clash and has_bond:
             licensed = "StericPack.clash_repair_displacement+DemoticInvariants.lagrangian_square_completion"
         elif has_clash:
             licensed = "StericPack.clash_repair_displacement"
@@ -882,11 +1030,17 @@ def certify_minimal_intervention(
     constraints: MinimalConstraintSpec | None = None,
     budget_A2: float | None = None,
     seeded_atoms: frozenset[int] = frozenset(),
+    converged: bool | None = None,
+    n_outer_iters_used: int = 0,
+    stop_reason: StopReason | None = None,
 ) -> MinimalInterventionCertificate:
     """Certify a repaired structure ``after`` relative to ``before`` via primal-dual Lean bounds.
 
     Computes achieved squared displacement ``U = ||Y - X||^2`` and Lean-certified lower bound
     ``L <= OPT`` purely from Euclidean geometry (no ``beta2016`` score enters the gate).
+    When ``before`` has zero violations and was not displaced, refuses to make a vacuous
+    optimality claim (``optimality_ratio=None``, ``exactly_minimal=None``,
+    ``bound_coverage_fraction=None``, ``stop_reason="already_feasible"``).
     """
     if budget_A2 is not None and (
         isinstance(budget_A2, bool) or not math.isfinite(float(budget_A2)) or float(budget_A2) < 0.0
@@ -908,8 +1062,16 @@ def certify_minimal_intervention(
         geom_after, geom_after.coords, spec, tol_A=spec.feasibility_tol_A
     )
     n_d_after = _count_d_chirality_violations(after) if spec.check_chirality else 0
+    n_viol_before = floor.n_distance_violations + floor.n_chiral_violations
     n_viol_after = len(viol_after) + n_d_after
     feasible = n_viol_after == 0
+
+    res_counts: dict[str, int] = {}
+    for va in viol_after:
+        res_counts[va.kind] = res_counts.get(va.kind, 0) + 1
+    if n_d_after > 0:
+        res_counts["chirality_d_isomer"] = n_d_after
+    res_classes = tuple(sorted(res_counts))
 
     diffs = geom_after.coords - geom_before.coords
     disp_sq_vec = np.sum(diffs * diffs, axis=-1)
@@ -921,18 +1083,42 @@ def certify_minimal_intervention(
     irreparable = budget_A2 is not None and l_bound > float(budget_A2) + 1e-12
 
     opt_ratio: float | None
+    exactly_minimal: bool | None
     if not feasible:
         opt_ratio = None
+        exactly_minimal = None
+    elif n_viol_before == 0:
+        if u_achieved <= 1e-10:
+            # Refuse vacuous optimality claim when the input was already feasible and unmoved!
+            opt_ratio = None
+            exactly_minimal = None
+        else:
+            # Pointless displacement of an already-feasible pose is provably non-minimal (rho=inf).
+            opt_ratio = float("inf")
+            exactly_minimal = False
     elif l_bound <= 1e-12:
-        opt_ratio = 1.0 if u_achieved <= 1e-10 else float("inf")
+        opt_ratio = None
+        exactly_minimal = None
     else:
         opt_ratio = max(1.0, u_achieved / l_bound)
+        exactly_minimal = bool(math.isfinite(opt_ratio) and abs(opt_ratio - 1.0) <= 1e-3)
 
-    exactly_minimal = bool(
-        feasible
-        and opt_ratio is not None
-        and math.isfinite(opt_ratio)
-        and abs(opt_ratio - 1.0) <= 1e-3
+    resolved_stop: StopReason
+    if stop_reason is not None:
+        resolved_stop = stop_reason
+    elif irreparable:
+        resolved_stop = "irreparable_within_budget"
+    elif n_viol_before == 0 and feasible:
+        resolved_stop = "already_feasible"
+    elif feasible:
+        resolved_stop = "feasible"
+    else:
+        resolved_stop = "fixed_point_infeasible"
+
+    resolved_converged = (
+        converged
+        if converged is not None
+        else (feasible or resolved_stop == "fixed_point_infeasible")
     )
 
     # Binding constraints in `after` (within 1e-2 A of the constraint boundary)
@@ -942,7 +1128,21 @@ def certify_minimal_intervention(
         if abs(d_now - v.target_A) <= 1e-2:
             binding.append(v.label)
 
-    blames = _compute_atom_blame(geom_before, geom_after.coords, floor, seeded_atoms)
+    chiral_labels_by_atom: dict[int, str] = {}
+    if spec.scope == "heavy_atoms" and spec.check_chirality:
+        for clbl, i_n, i_ca, i_c, i_cb, _ in _find_d_chirality_quads(
+            geom_before, geom_before.coords
+        ):
+            for idx_a in (i_n, i_ca, i_c, i_cb):
+                chiral_labels_by_atom[idx_a] = clbl
+
+    blames = _compute_atom_blame(
+        geom_before,
+        geom_after.coords,
+        floor,
+        seeded_atoms,
+        chiral_labels_by_atom=chiral_labels_by_atom,
+    )
     lean_certs = _build_lean_certificates(after, geom_after, floor, spec)
 
     prov = capture_provenance(
@@ -952,28 +1152,57 @@ def certify_minimal_intervention(
             "scope": spec.scope,
             "feasible": feasible,
             "irreparable_within_budget": irreparable,
+            "stop_reason": resolved_stop,
             "budget_A2": budget_A2,
             "U_A2": round(u_achieved, 6),
             "L_A2": round(l_bound, 6),
         },
     )
-    rho_txt = (
-        "n/a (infeasible)"
-        if opt_ratio is None
-        else ("inf" if not math.isfinite(opt_ratio) else f"{opt_ratio:.3f}x")
+    cov_txt = (
+        "n/a"
+        if floor.bound_coverage_fraction is None
+        else f"{100.0 * floor.bound_coverage_fraction:.1f}%"
     )
     if irreparable:
         summary = (
             f"IRREPARABLE within budget={budget_A2} A^2: Lean-certified floor "
             f"L={l_bound:.4f} A^2 > budget (U={u_achieved:.4f} A^2, "
-            f"violations={len(floor.violations)}+{floor.n_uncovered_violations})."
+            f"violations={floor.n_distance_violations}+{floor.n_chiral_violations})."
+        )
+    elif n_viol_before == 0 and feasible and u_achieved <= 1e-10:
+        summary = (
+            f"MinimalInterventionCertificate ({spec.scope}): input already feasible "
+            "(0 violations); no intervention required and no optimality claim is made."
+        )
+    elif n_viol_before == 0 and feasible:
+        summary = (
+            f"MinimalInterventionCertificate ({spec.scope}): input already feasible "
+            f"(0 violations) but displaced by U={u_achieved:.4f} A^2 (rho=inf, non-minimal)."
+        )
+    elif not feasible:
+        res_txt = ", ".join(f"{k}={v}" for k, v in sorted(res_counts.items()))
+        hint = ""
+        if spec.scope == "ca_backbone" and list(res_counts.keys()) == ["chirality_d_isomer"]:
+            hint = (
+                " — scope='ca_backbone' applies rigid per-residue shifts and cannot invert "
+                "intra-residue D-chirality; rerun with scope='heavy_atoms'."
+            )
+        summary = (
+            f"MinimalInterventionCertificate ({spec.scope}): INFEASIBLE after "
+            f"{n_outer_iters_used} outer iter(s) ({resolved_stop}; residual: {res_txt}; "
+            f"U={u_achieved:.4f} A^2, L={l_bound:.4f} A^2, coverage={cov_txt}){hint}"
         )
     else:
+        rho_txt = (
+            "n/a"
+            if opt_ratio is None
+            else ("inf" if not math.isfinite(opt_ratio) else f"{opt_ratio:.3f}x")
+        )
         summary = (
-            f"MinimalInterventionCertificate ({spec.scope}): feasible={feasible}, "
+            f"MinimalInterventionCertificate ({spec.scope}): feasible=True, "
             f"U={u_achieved:.4f} A^2, L={l_bound:.4f} A^2 (matching={floor.matching_lower_bound_A2:.4f}, "
-            f"dual={floor.lagrangian_dual_lower_bound_A2:.4f}), rho={rho_txt}, "
-            f"coverage={100.0 * floor.bound_coverage_fraction:.1f}%, displaced={n_displaced} atom(s)."
+            f"dual={floor.lagrangian_dual_lower_bound_A2:.4f}, chiral={floor.chiral_lower_bound_A2:.4f}), "
+            f"rho={rho_txt}, coverage={cov_txt}, displaced={n_displaced} atom(s)."
         )
     return MinimalInterventionCertificate(
         pose_name=before.name,
@@ -987,11 +1216,17 @@ def certify_minimal_intervention(
         displacement_sq_lower_bound_A2=l_bound,
         matching_lower_bound_A2=floor.matching_lower_bound_A2,
         lagrangian_dual_lower_bound_A2=floor.lagrangian_dual_lower_bound_A2,
+        chiral_lower_bound_A2=floor.chiral_lower_bound_A2,
         lower_bound_exact_fraction=floor.lower_bound_exact_fraction,
         optimality_ratio=opt_ratio,
         exactly_minimal=exactly_minimal,
         bound_coverage_fraction=floor.bound_coverage_fraction,
-        n_violations_before=len(floor.violations) + floor.n_uncovered_violations,
+        converged=resolved_converged,
+        n_outer_iters_used=n_outer_iters_used,
+        stop_reason=resolved_stop,
+        residual_violation_classes=res_classes,
+        residual_violation_counts=res_counts,
+        n_violations_before=n_viol_before,
         n_violations_after=n_viol_after,
         n_displaced_atoms=n_displaced,
         max_atom_displacement_A=max_disp,
@@ -1012,10 +1247,12 @@ def _al_objective_and_grad(
     c_loc: list[tuple[int, int, float, tuple[str, int, int]]],
     b_loc: list[tuple[int, int, float, float, tuple[str, int, int]]],
     t_loc: list[tuple[int, int, tuple[str, int, int]]],
+    chiral_loc: list[tuple[int, int, int, int, tuple[str, int, int]]],
     nu: dict[tuple[str, int, int], float],
     mu: float,
     two_link_min_A: float,
     two_link_max_A: float,
+    chiral_target_vol: float,
 ) -> tuple[float, np.ndarray]:
     ys = flat.reshape(-1, 3)
     dx = ys - x0_sub
@@ -1070,6 +1307,24 @@ def _al_objective_and_grad(
             gvec = (lam_v + mu * viol) * u
             grad[ia] += gvec
             grad[ja] -= gvec
+    for i_n, i_ca, i_c, i_cb, key in chiral_loc:
+        v_n = ys[i_n] - ys[i_ca]
+        v_c = ys[i_c] - ys[i_ca]
+        v_cb = ys[i_cb] - ys[i_ca]
+        vol = float(np.dot(np.cross(v_n, v_c), v_cb))
+        viol = chiral_target_vol - vol
+        if viol > 0.0:
+            lam_v = nu.get(key, 0.0)
+            val += lam_v * viol + 0.5 * mu * viol * viol
+            coeff = -(lam_v + mu * viol)
+            g_cb = np.cross(v_n, v_c)
+            g_n = np.cross(v_c, v_cb)
+            g_c = np.cross(v_cb, v_n)
+            g_ca = -(g_n + g_c + g_cb)
+            grad[i_n] += coeff * g_n
+            grad[i_ca] += coeff * g_ca
+            grad[i_c] += coeff * g_c
+            grad[i_cb] += coeff * g_cb
     return val, grad.reshape(-1)
 
 
@@ -1086,11 +1341,13 @@ def project_minimal_intervention(
        ``L > budget_A2``, refuses immediately (MS-35 Certified Irreparability) with zero
        wasted optimization compute.
     2. Seeds disjoint matching clashes with Lean's exact ``StericPack.clash_repair_attained``
-       symmetric half-delta move, then runs Active-Set Float64 Augmented Lagrangian L-BFGS-B
-       strictly over the active violation neighborhood (preserving exact ``0.0000 A`` displacement
-       on all uninvolved atoms).
+       symmetric half-delta move — and in ``heavy_atoms`` scope seeds D-chiral residues along
+       their exact Eckart-Young minimum-norm singular mode — then runs Active-Set Float64
+       Augmented Lagrangian L-BFGS-B strictly over the active violation neighborhood
+       (preserving exact ``0.0000 A`` displacement on all uninvolved atoms).
     3. Propagates residue CA displacements rigidly to sidechain atoms (for ``scope="ca_backbone"``)
-       or updates heavy atoms directly, and emits a verified ``MinimalInterventionCertificate``.
+       or updates heavy atoms directly, and emits a verified ``MinimalInterventionCertificate``
+       with explicit convergence & residual diagnostics.
     """
     if budget_A2 is not None and (
         isinstance(budget_A2, bool) or not math.isfinite(float(budget_A2)) or float(budget_A2) < 0.0
@@ -1104,14 +1361,38 @@ def project_minimal_intervention(
 
     # MS-35 Certified Irreparability pre-flight wall: refuse immediately if L > budget_A2!
     if budget_A2 is not None and floor.lower_bound_A2 > float(budget_A2) + 1e-12:
-        cert = certify_minimal_intervention(pose, pose, constraints=spec, budget_A2=budget_A2)
-        return pose, cert
-
-    if not floor.violations:
-        cert = certify_minimal_intervention(pose, pose, constraints=spec, budget_A2=budget_A2)
+        cert = certify_minimal_intervention(
+            pose,
+            pose,
+            constraints=spec,
+            budget_A2=budget_A2,
+            converged=True,
+            n_outer_iters_used=0,
+            stop_reason="irreparable_within_budget",
+        )
         return pose, cert
 
     geom = _extract_scoped_geometry(pose, spec)
+    initial_d_quads = (
+        _find_d_chirality_quads(geom, geom.coords)
+        if (spec.scope == "heavy_atoms" and spec.check_chirality)
+        else []
+    )
+    if not floor.violations and not initial_d_quads:
+        stop_r: StopReason = (
+            "fixed_point_infeasible" if floor.n_chiral_violations > 0 else "already_feasible"
+        )
+        cert = certify_minimal_intervention(
+            pose,
+            pose,
+            constraints=spec,
+            budget_A2=budget_A2,
+            converged=True,
+            n_outer_iters_used=0,
+            stop_reason=stop_r,
+        )
+        return pose, cert
+
     x0 = geom.coords.copy()
     y = x0.copy()
 
@@ -1137,13 +1418,38 @@ def project_minimal_intervention(
         seeded_set.add(lo)
         seeded_set.add(hi)
 
+    # Seed D-chiral quads in heavy_atoms scope along their exact Eckart-Young singular mode!
+    chiral_target_vol = 0.05
+    for _, i_n, i_ca, i_c, i_cb, _ in initial_d_quads:
+        x4 = y[[i_n, i_ca, i_c, i_cb]]
+        m4 = x4 - np.mean(x4, axis=0, keepdims=True)
+        u_svd, svals, vt = np.linalg.svd(m4, full_matrices=False)
+        if len(svals) >= 3 and svals[2] > 1e-12:
+            step_dir = -float(svals[2]) * np.outer(u_svd[:, 2], vt[2, :])
+            y_cand = x4 + 1.15 * step_dir
+            v_test = float(
+                np.dot(
+                    np.cross(y_cand[0] - y_cand[1], y_cand[2] - y_cand[1]), y_cand[3] - y_cand[1]
+                )
+            )
+            if v_test <= 0.0:
+                y_cand = x4 - 1.15 * step_dir
+            y[[i_n, i_ca, i_c, i_cb]] = y_cand
+            seeded_set.update((i_n, i_ca, i_c, i_cb))
+
     # Active-Set Float64 Augmented Lagrangian L-BFGS-B minimizing 0.5*||Y - X0||^2
     mu = 50.0
     nu: dict[tuple[str, int, int], float] = {}
-    for _ in range(int(max_outer_iters)):
+    iters_used = 0
+    converged_flag = False
+    fixed_point_plateau = False
+    prev_max_viol: float | None = None
+    for outer_idx in range(int(max_outer_iters)):
+        iters_used = outer_idx + 1
         active_c: list[tuple[int, int, float]] = []
         active_b: list[tuple[int, int, float, float]] = []
         active_two: list[tuple[int, int]] = []
+        active_chiral: list[tuple[int, int, int, int]] = []
 
         for i, j, bmin, bmax in geom.adj_bonds:
             d = float(np.linalg.norm(y[j] - y[i]))
@@ -1171,6 +1477,19 @@ def project_minimal_intervention(
                 d_min = max(1.2, ri + rj - spec.vdw_overlap_tol_A)
                 if float(np.linalg.norm(y[j] - y[i])) < d_min + 0.35:
                     active_c.append((i, j, d_min))
+            if spec.check_chirality:
+                seen_chiral: set[tuple[int, int, int, int]] = set()
+                for _, i_n, i_ca, i_c, i_cb, _ in initial_d_quads:
+                    q_tup = (i_n, i_ca, i_c, i_cb)
+                    seen_chiral.add(q_tup)
+                    active_chiral.append(q_tup)
+                for _, i_n, i_ca, i_c, i_cb, _ in _find_d_chirality_quads(
+                    geom, y, vol_threshold=chiral_target_vol + 0.25
+                ):
+                    q_tup = (i_n, i_ca, i_c, i_cb)
+                    if q_tup not in seen_chiral:
+                        seen_chiral.add(q_tup)
+                        active_chiral.append(q_tup)
 
         act_atoms_set: set[int] = set(seeded_set)
         for i, j, _ in active_c:
@@ -1182,25 +1501,46 @@ def project_minimal_intervention(
         for i, j in active_two:
             act_atoms_set.add(i)
             act_atoms_set.add(j)
+        for i_n, i_ca, i_c, i_cb in active_chiral:
+            act_atoms_set.update((i_n, i_ca, i_c, i_cb))
         if not act_atoms_set:
+            converged_flag = True
             break
 
         act_atoms = sorted(act_atoms_set)
         a_map = {a: idx for idx, a in enumerate(act_atoms)}
         x0_sub = x0[act_atoms]
+        y_prev_sub = y[act_atoms].copy()
         c_loc = [(a_map[i], a_map[j], dmin, ("c", i, j)) for i, j, dmin in active_c]
         b_loc = [(a_map[i], a_map[j], bmin, bmax, ("b", i, j)) for i, j, bmin, bmax in active_b]
         t_loc = [(a_map[i], a_map[j], ("t", i, j)) for i, j in active_two]
+        chiral_loc = [
+            (a_map[i_n], a_map[i_ca], a_map[i_c], a_map[i_cb], ("chi", i_ca, i_cb))
+            for i_n, i_ca, i_c, i_cb in active_chiral
+        ]
 
         res = minimize(
             _al_objective_and_grad,
-            y[act_atoms].reshape(-1),
-            args=(x0_sub, c_loc, b_loc, t_loc, nu, mu, spec.two_link_min_A, spec.two_link_max_A),
+            y_prev_sub.reshape(-1),
+            args=(
+                x0_sub,
+                c_loc,
+                b_loc,
+                t_loc,
+                chiral_loc,
+                nu,
+                mu,
+                spec.two_link_min_A,
+                spec.two_link_max_A,
+                chiral_target_vol,
+            ),
             method="L-BFGS-B",
             jac=True,
             options={"ftol": 1e-13, "gtol": 1e-10, "maxiter": 250},
         )
-        y[act_atoms] = res.x.reshape(-1, 3)
+        y_new_sub = res.x.reshape(-1, 3)
+        step_norm = float(np.max(np.abs(y_new_sub - y_prev_sub))) if len(y_new_sub) else 0.0
+        y[act_atoms] = y_new_sub
 
         max_viol = 0.0
         for ia, ja, dmin, key in c_loc:
@@ -1218,8 +1558,26 @@ def project_minimal_intervention(
             viol = max(0.0, spec.two_link_min_A - d, d - spec.two_link_max_A)
             max_viol = max(max_viol, viol)
             nu[key] = max(0.0, nu.get(key, 0.0) + mu * viol)
+        for i_n, i_ca, i_c, i_cb, key in chiral_loc:
+            v_n = y[act_atoms[i_n]] - y[act_atoms[i_ca]]
+            v_c = y[act_atoms[i_c]] - y[act_atoms[i_ca]]
+            v_cb = y[act_atoms[i_cb]] - y[act_atoms[i_ca]]
+            vol = float(np.dot(np.cross(v_n, v_c), v_cb))
+            viol = max(0.0, chiral_target_vol - vol)
+            max_viol = max(max_viol, viol)
+            nu[key] = max(0.0, nu.get(key, 0.0) + mu * viol)
         if max_viol <= 0.5 * spec.feasibility_tol_A:
+            converged_flag = True
             break
+        if (
+            prev_max_viol is not None
+            and step_norm < 1e-7
+            and abs(prev_max_viol - max_viol) < 1e-7
+            and mu >= 1e5
+        ):
+            fixed_point_plateau = True
+            break
+        prev_max_viol = max_viol
         mu = min(mu * 4.0, 1e6)
 
     # Apply displacements onto a new Pose (rigid per-residue shift for ca_backbone!)
@@ -1242,12 +1600,31 @@ def project_minimal_intervention(
         new_coords[geom.atom_indices] = y
 
     repaired_pose = pose.with_coords(new_coords)
+    # Determine exact stop_reason before building final certificate
+    geom_after_chk = _extract_scoped_geometry(repaired_pose, spec, reference_pose=pose)
+    rem_dist = _find_distance_violations(
+        geom_after_chk, geom_after_chk.coords, spec, tol_A=spec.feasibility_tol_A
+    )
+    rem_d = _count_d_chirality_violations(repaired_pose) if spec.check_chirality else 0
+    if len(rem_dist) + rem_d == 0:
+        final_stop: StopReason = "feasible"
+        final_conv = True
+    elif converged_flag or fixed_point_plateau:
+        final_stop = "fixed_point_infeasible"
+        final_conv = True
+    else:
+        final_stop = "max_iters_infeasible"
+        final_conv = False
+
     cert = certify_minimal_intervention(
         pose,
         repaired_pose,
         constraints=spec,
         budget_A2=budget_A2,
         seeded_atoms=frozenset(seeded_set),
+        converged=final_conv,
+        n_outer_iters_used=iters_used,
+        stop_reason=final_stop,
     )
     return repaired_pose, cert
 

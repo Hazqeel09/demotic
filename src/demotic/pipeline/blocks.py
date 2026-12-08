@@ -1596,21 +1596,32 @@ class DemoticMinimalRepairBlock(DesignBlock):
             )
 
             rho_val = cert.optimality_ratio
+            already_clean = (
+                cert.feasible
+                and cert.n_violations_before == 0
+                and cert.displacement_sq_achieved_A2 <= 1e-10
+            )
             accepted = (
                 cert.feasible
                 and not cert.irreparable_within_budget
-                and rho_val is not None
-                and math.isfinite(rho_val)
-                and rho_val <= self.max_optimality_ratio
+                and (
+                    already_clean
+                    or (
+                        rho_val is not None
+                        and math.isfinite(rho_val)
+                        and rho_val <= self.max_optimality_ratio
+                    )
+                )
             )
             mets: dict[str, MetricScalar] = {
                 "minimal_repair_accepted": accepted,
                 "minimal_repair_feasible": cert.feasible,
                 "minimal_repair_irreparable": cert.irreparable_within_budget,
+                "minimal_repair_stop_reason": cert.stop_reason,
                 "minimal_repair_L_A2": cert.displacement_sq_lower_bound_A2,
                 "minimal_repair_U_A2": cert.displacement_sq_achieved_A2,
                 "minimal_repair_rho": (
-                    float(rho_val) if (rho_val is not None and math.isfinite(rho_val)) else -1.0
+                    float(rho_val) if (rho_val is not None and math.isfinite(rho_val)) else None
                 ),
                 "minimal_repair_coverage": cert.bound_coverage_fraction,
                 "minimal_repair_n_displaced": cert.n_displaced_atoms,
