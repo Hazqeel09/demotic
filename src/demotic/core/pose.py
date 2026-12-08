@@ -198,12 +198,29 @@ _POSE_STACK_DERIVED_FIELDS: frozenset[str] = frozenset(
 )
 
 
+_POSE_STACK_EPHEMERAL_CACHE_FIELDS: frozenset[str] = frozenset(
+    {
+        # Lazy per-device score-term caches attached dynamically by tmol.score.* during scoring;
+        # safely dropped on cross-device transfer and recomputed on the target device.
+        "_fragment_interaction_mapping_data",
+        "_hbond_allow_split_pairs",
+        "_lk_ball_allow_split_backward",
+        "_lk_ball_no_lockstep",
+        "_na_torsion_annotation",
+        "na_torsion_has_na",
+        "na_torsion_pose_params",
+    }
+)
+
+
 def _move_pose_stack_to_device(ps: PoseStack, target_device: torch.device) -> PoseStack:
     """Losslessly transfer a ``tmol.PoseStack`` to ``target_device`` without re-running topology/optH."""
     unknown_attrs = sorted(
         a
         for a in vars(ps)
-        if a not in _POSE_STACK_TRANSFERRED_FIELDS and a not in _POSE_STACK_DERIVED_FIELDS
+        if a not in _POSE_STACK_TRANSFERRED_FIELDS
+        and a not in _POSE_STACK_DERIVED_FIELDS
+        and a not in _POSE_STACK_EPHEMERAL_CACHE_FIELDS
     )
     if unknown_attrs:
         raise RuntimeError(

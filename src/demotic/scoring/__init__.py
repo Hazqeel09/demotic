@@ -6,6 +6,15 @@ import importlib
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from .batched_engine import (
+        BatchedPhysicsEngine,
+        BatchedPhysicsReport,
+        BatchedScoreEntry,
+        CapturedGraphVerification,
+        NativeConstraintSpec,
+        batch_interface_ddg,
+        batch_score_poses,
+    )
     from .determinism import (
         CUDA_SCATTER_NONDETERMINISTIC_TERMS,
         CUDA_SCORE_NOISE_FLOOR_REU_PER_1K_ATOMS,
@@ -29,6 +38,12 @@ if TYPE_CHECKING:
         discover_mlip_backends,
         evaluate_multifidelity_mlip,
     )
+    from .multimodal_terms import (
+        MetalNAPhysicsReport,
+        MetalSiteEnergy,
+        NucleicAcidResidueStrain,
+        analyze_metal_and_na_physics,
+    )
     from .openmm_scoring import OpenMMEnergyBreakdown, OpenMMScoreFunction
     from .restraints import (
         DihedralRestraint,
@@ -46,10 +61,32 @@ if TYPE_CHECKING:
     )
 
 _LAZY_SUBMODULES: frozenset[str] = frozenset(
-    {"determinism", "mlip", "openmm_scoring", "restraints", "score_function"}
+    {
+        "batched_engine",
+        "determinism",
+        "mlip",
+        "multimodal_terms",
+        "openmm_scoring",
+        "restraints",
+        "score_function",
+    }
 )
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
+    "BatchedPhysicsEngine": ("demotic.scoring.batched_engine", "BatchedPhysicsEngine"),
+    "BatchedPhysicsReport": ("demotic.scoring.batched_engine", "BatchedPhysicsReport"),
+    "BatchedScoreEntry": ("demotic.scoring.batched_engine", "BatchedScoreEntry"),
+    "CapturedGraphVerification": ("demotic.scoring.batched_engine", "CapturedGraphVerification"),
+    "NativeConstraintSpec": ("demotic.scoring.batched_engine", "NativeConstraintSpec"),
+    "batch_interface_ddg": ("demotic.scoring.batched_engine", "batch_interface_ddg"),
+    "batch_score_poses": ("demotic.scoring.batched_engine", "batch_score_poses"),
+    "MetalNAPhysicsReport": ("demotic.scoring.multimodal_terms", "MetalNAPhysicsReport"),
+    "MetalSiteEnergy": ("demotic.scoring.multimodal_terms", "MetalSiteEnergy"),
+    "NucleicAcidResidueStrain": ("demotic.scoring.multimodal_terms", "NucleicAcidResidueStrain"),
+    "analyze_metal_and_na_physics": (
+        "demotic.scoring.multimodal_terms",
+        "analyze_metal_and_na_physics",
+    ),
     "CUDA_SCATTER_NONDETERMINISTIC_TERMS": (
         "demotic.scoring.determinism",
         "CUDA_SCATTER_NONDETERMINISTIC_TERMS",
@@ -112,8 +149,12 @@ def __dir__() -> list[str]:
 
 
 __all__ = [
+    "BatchedPhysicsEngine",
+    "BatchedPhysicsReport",
+    "BatchedScoreEntry",
     "CUDA_SCATTER_NONDETERMINISTIC_TERMS",
     "CUDA_SCORE_NOISE_FLOOR_REU_PER_1K_ATOMS",
+    "CapturedGraphVerification",
     "EV_TO_KCAL_MOL",
     "ASECalculatorBackend",
     "AnalyticalNonbondedBackend",
@@ -129,7 +170,11 @@ __all__ = [
     "MLIPRawOutput",
     "MLIPScoreFunction",
     "MLIPScoreReport",
+    "MetalNAPhysicsReport",
+    "MetalSiteEnergy",
     "MultiFidelityMLIPReport",
+    "NativeConstraintSpec",
+    "NucleicAcidResidueStrain",
     "OpenMMEnergyBreakdown",
     "OpenMMScoreFunction",
     "Restraint",
@@ -137,7 +182,10 @@ __all__ = [
     "ScoreBreakdown",
     "ScoreFunction",
     "TorchCallableMLIPBackend",
+    "analyze_metal_and_na_physics",
     "audit_conservative_forces",
+    "batch_interface_ddg",
+    "batch_score_poses",
     "cuda_interface_noise_floor_reu",
     "cuda_score_noise_floor_reu",
     "discover_mlip_backends",
