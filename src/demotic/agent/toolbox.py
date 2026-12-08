@@ -31,6 +31,13 @@ from demotic.analysis.metrics import (
     compute_clashscore,
     compute_ramachandran,
 )
+from demotic.analysis.minimal_intervention import (
+    MinimalConstraintSpec,
+    MinimalInterventionCertificate,
+    certify_minimal_intervention,
+    project_minimal_intervention,
+    seal_minimal_intervention_catcif,
+)
 from demotic.analysis.solvation import analyze_interface_solvation
 from demotic.analysis.specificity import compute_specificity_margin
 from demotic.analysis.stability import analyze_bound_vs_unbound, analyze_monomer_stability
@@ -94,6 +101,7 @@ from demotic.diagnostics.mintfig import (
     verify_minted_figure,
 )
 from demotic.diagnostics.portfolio import select_hit_portfolio
+from demotic.diagnostics.reach import StructuralReachReport, analyze_structural_reach
 from demotic.diagnostics.repair import DesignRepairer
 from demotic.dynamics.md import MDSolventModel, md_stability
 from demotic.interop import (
@@ -152,6 +160,10 @@ from demotic.planning.voi import (
     plan_next_action,
 )
 from demotic.predict.backends import discover_predictors
+from demotic.predict.geodesic import (
+    KinematicPathDisagreementReport,
+    assess_kinematic_path_disagreement,
+)
 from demotic.predict.workflows import SubsetCandidateSpec, select_confirmation_subset
 from demotic.scoring.batched_engine import (
     BatchedPhysicsReport,
@@ -2736,6 +2748,38 @@ class EvaluateCampaignGateInput(_StrictToolInput):
     diagnostic_rounds_used: int = Field(default=0, ge=0)
 
 
+class CertifyMinimalRepairInput(_StrictToolInput):
+    pose_id: str
+    after_pose_id: str | None = Field(default=None)
+    scope: Literal["ca_backbone", "heavy_atoms"] = Field(default="ca_backbone")
+    budget_A2: float | None = Field(default=None, ge=0.0)
+    max_outer_iters: int = Field(default=8, ge=1, le=20)
+    output_pose_id: str | None = Field(default=None)
+    seal_catcif_path: str | None = Field(default=None)
+    ed25519_private_key: str | None = Field(default=None)
+
+
+class AnalyzeStructuralReachInput(_StrictToolInput):
+    pose_id: str
+    interface: str | None = Field(default=None)
+    max_dG_separated: float = Field(default=-10.0)
+    min_sc: float | None = Field(default=0.55)
+    min_dSASA: float | None = Field(default=600.0)
+    max_ablations: int = Field(default=8, ge=0, le=64)
+    noise_floor_policy: Literal["observed_device", "cuda_bound", "cpu_cross_thread", "exact"] = (
+        Field(default="observed_device")
+    )
+    protect_disulfides: bool = Field(default=True)
+
+
+class AssessPathDisagreementInput(_StrictToolInput):
+    reference_pose_id: str
+    query_pose_id: str
+    n_waypoints: int = Field(default=7, ge=3, le=21)
+    scope: Literal["ca_backbone", "heavy_atoms"] = Field(default="ca_backbone")
+    store_midpoint_pose_id: str | None = Field(default=None)
+
+
 # ---------------------------------------------------------------------------
 # Tool Response & Tool Spec
 # ---------------------------------------------------------------------------
@@ -3613,10 +3657,22 @@ class AgentToolbox:
             "batch_score_poses": (BatchedPhysicsReport,),
             "select_diverse_portfolio": (OrderablePortfolioReport,),
             "evaluate_campaign_gate": (CampaignGateReport,),
+            "certify_minimal_repair": (MinimalInterventionCertificate,),
+            "analyze_structural_reach": (StructuralReachReport,),
+            "assess_path_disagreement": (KinematicPathDisagreementReport,),
         }
 
         extra_by_tool: dict[str, dict[str, str | list[str]]] = {
             "analyze_electrostatics": {"epistemic_label": ["object", "null"]},
+            "assess_path_disagreement": {
+                "has_consensus_midpoint_pose": "boolean",
+                "midpoint_pose_id": ["string", "null"],
+            },
+            "certify_minimal_repair": {
+                "output_pose_id": ["string", "null"],
+                "catcif_archive_path": ["string", "null"],
+                "blame_manifest_path": ["string", "null"],
+            },
             "analyze_interface": {"epistemic_label": ["object", "null"]},
             "analyze_solvation": {"epistemic_label": ["object", "null"]},
             "build_candidate_evidence_report": {"html_output_path": ["string", "null"]},
@@ -4614,6 +4670,24 @@ class AgentToolbox:
             "MS-29/30: Wilson CI + zero-pass circuit breaker + GRAPA e-process + Lean-4 attainability gate.",
             EvaluateCampaignGateInput,
             self._handle_evaluate_campaign_gate,
+        )
+        self._register(
+            "certify_minimal_repair",
+            "MS-31/32/35: Primal-dual minimal repair, Lean-4 displacement floor, irreparability wall & blame CatCIF.",
+            CertifyMinimalRepairInput,
+            self._handle_certify_minimal_repair,
+        )
+        self._register(
+            "analyze_structural_reach",
+            "MS-33: Input-scoped residue ablation reach & GPU/CPU noise-floor ambiguity classifier.",
+            AnalyzeStructuralReachInput,
+            self._handle_analyze_structural_reach,
+        )
+        self._register(
+            "assess_path_disagreement",
+            "MS-34: Geodesic path-feasibility & chirality conflict check between two poses.",
+            AssessPathDisagreementInput,
+            self._handle_assess_path_disagreement,
         )
         # Keep get_capability_manifest's advertised tool count synced to exact registry size.
         cap_spec = self._specs.get("get_capability_manifest")
@@ -8233,5 +8307,140 @@ class AgentToolbox:
             summary=rep.summary,
             data=rep.to_dict(),
             next_suggested_tools=("select_diverse_portfolio", "batch_score_poses"),
+            guardrails=tuple(guards),
+        )
+
+    def _handle_certify_minimal_repair(self, inp: CertifyMinimalRepairInput) -> ToolResponse:
+        before = self.workspace.get(inp.pose_id)
+        spec = MinimalConstraintSpec(scope=inp.scope)
+        out_id: str | None = None
+        if inp.after_pose_id is not None:
+            after = self.workspace.get(inp.after_pose_id)
+            cert = certify_minimal_intervention(
+                before,
+                after,
+                constraints=spec,
+                budget_A2=inp.budget_A2,
+            )
+            out_id = inp.after_pose_id
+        else:
+            after, cert = project_minimal_intervention(
+                before,
+                constraints=spec,
+                budget_A2=inp.budget_A2,
+                max_outer_iters=inp.max_outer_iters,
+            )
+            if not cert.irreparable_within_budget:
+                out_id = inp.output_pose_id or f"{inp.pose_id}_minrepair"
+                self.workspace.register(
+                    after,
+                    pose_id=out_id,
+                    operation="certify_minimal_repair",
+                    parent_id=inp.pose_id,
+                    params={"scope": inp.scope, "budget_A2": inp.budget_A2},
+                )
+
+        cat_path: str | None = None
+        blame_path: str | None = None
+        if inp.seal_catcif_path is not None and not cert.irreparable_within_budget:
+            resolved = self.workspace.resolve_path(inp.seal_catcif_path, label="seal_catcif_path")
+            arch, mpath = seal_minimal_intervention_catcif(
+                before,
+                after,
+                cert,
+                resolved,
+                ed25519_private_key=inp.ed25519_private_key,
+            )
+            cat_path = str(arch.archive_path)
+            blame_path = str(mpath)
+
+        data = cert.to_dict()
+        data["output_pose_id"] = out_id
+        data["catcif_archive_path"] = cat_path
+        data["blame_manifest_path"] = blame_path
+        guards: list[str] = [
+            "MinimalInterventionCertificate certifies constraint feasibility & squared-displacement minimality ONLY (certifies_accuracy=False)."
+        ]
+        if cert.irreparable_within_budget:
+            guards.append(
+                f"IRREPARABLE within budget={cert.budget_A2} A^2: Lean floor L={cert.displacement_sq_lower_bound_A2:.4f} A^2 exceeds budget."
+            )
+        elif not cert.feasible:
+            guards.append(
+                f"Repaired pose still has {cert.n_violations_after} remaining constraint violation(s)."
+            )
+        return ToolResponse(
+            ok=True,
+            tool="certify_minimal_repair",
+            pose_id=out_id or inp.pose_id,
+            summary=cert.summary,
+            data=data,
+            next_suggested_tools=("explain_diff", "analyze_structural_reach", "catcif_archive"),
+            guardrails=tuple(guards),
+        )
+
+    def _handle_analyze_structural_reach(self, inp: AnalyzeStructuralReachInput) -> ToolResponse:
+        pose = self.workspace.get(inp.pose_id)
+        rep = analyze_structural_reach(
+            pose,
+            interface=inp.interface,
+            max_dG_separated=inp.max_dG_separated,
+            min_sc=inp.min_sc,
+            min_dSASA=inp.min_dSASA,
+            max_ablations=inp.max_ablations,
+            noise_floor_policy=inp.noise_floor_policy,
+            protect_disulfides=inp.protect_disulfides,
+        )
+        guards: list[str] = [rep.honesty_caveat]
+        if rep.n_noise_ambiguous > 0:
+            guards.append(
+                f"{rep.n_noise_ambiguous} residue(s) fall within the substrate noise floor ({rep.noise_floor_reu:.4e} REU); verify on single-thread CPU or ensemble."
+            )
+        return ToolResponse(
+            ok=True,
+            tool="analyze_structural_reach",
+            pose_id=inp.pose_id,
+            summary=rep.summary,
+            data=rep.to_dict(),
+            next_suggested_tools=("mutate_pose", "certify_minimal_repair", "diagnose_pose"),
+            guardrails=tuple(guards),
+        )
+
+    def _handle_assess_path_disagreement(self, inp: AssessPathDisagreementInput) -> ToolResponse:
+        pose_a = self.workspace.get(inp.reference_pose_id)
+        pose_b = self.workspace.get(inp.query_pose_id)
+        spec = MinimalConstraintSpec(scope=inp.scope)
+        rep = assess_kinematic_path_disagreement(
+            pose_a,
+            pose_b,
+            n_waypoints=inp.n_waypoints,
+            constraints=spec,
+        )
+        mid_id: str | None = None
+        if (
+            inp.store_midpoint_pose_id is not None
+            and rep.consensus_safe
+            and rep.consensus_midpoint_pose is not None
+        ):
+            mid_id = inp.store_midpoint_pose_id
+            self.workspace.register(
+                rep.consensus_midpoint_pose,
+                pose_id=mid_id,
+                operation="assess_path_disagreement_midpoint",
+                parent_id=inp.reference_pose_id,
+                params={"query_pose_id": inp.query_pose_id, "n_waypoints": inp.n_waypoints},
+            )
+        data = rep.to_dict()
+        data["midpoint_pose_id"] = mid_id
+        guards: list[str] = []
+        if not rep.consensus_safe:
+            guards.append(rep.recommendation)
+        return ToolResponse(
+            ok=True,
+            tool="assess_path_disagreement",
+            pose_id=mid_id or inp.reference_pose_id,
+            summary=rep.summary,
+            data=data,
+            next_suggested_tools=("certify_minimal_repair", "explain_diff"),
             guardrails=tuple(guards),
         )

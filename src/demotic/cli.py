@@ -2281,3 +2281,110 @@ def campaign_gate_cmd(
         n_exposures=n_exposures,
     )
     typer.echo(_dump_json(rep.to_dict()))
+
+
+@app.command("minimal-repair")
+def minimal_repair_cmd(
+    structure: Annotated[str, typer.Argument(help="PDB/mmCIF or archive.catcif:entry_id.")],
+    output: Annotated[
+        Path | None, typer.Option("-o", "--output", help="Optional output PDB path.")
+    ] = None,
+    seal_catcif: Annotated[
+        Path | None,
+        typer.Option("--seal-catcif", help="Optional sealed Blame CatCIF archive path."),
+    ] = None,
+    scope: Annotated[str, typer.Option("--scope")] = "ca_backbone",
+    budget_a2: Annotated[float | None, typer.Option("--budget-a2")] = None,
+    max_outer_iters: Annotated[int, typer.Option("--max-outer-iters")] = 8,
+    device: Annotated[str, typer.Option("--device")] = "cpu",
+) -> None:
+    """MS-31/32/35: Primal-dual minimal-intervention repair with Lean-4 displacement floor."""
+    if scope not in ("ca_backbone", "heavy_atoms"):
+        raise typer.BadParameter("scope must be 'ca_backbone' or 'heavy_atoms'.")
+    scope_lit: Literal["ca_backbone", "heavy_atoms"] = (
+        "heavy_atoms" if scope == "heavy_atoms" else "ca_backbone"
+    )
+    pose = dm.Pose.from_file(structure, device=device)
+    repaired, cert = dm.project_minimal_intervention(
+        pose,
+        constraints=dm.MinimalConstraintSpec(scope=scope_lit),
+        budget_A2=budget_a2,
+        max_outer_iters=max_outer_iters,
+    )
+    if output is not None and not cert.irreparable_within_budget:
+        repaired.dump_pdb(output)
+    if seal_catcif is not None and not cert.irreparable_within_budget:
+        dm.seal_minimal_intervention_catcif(pose, repaired, cert, seal_catcif)
+    typer.echo(_dump_json(cert.to_dict()))
+    if cert.irreparable_within_budget:
+        raise typer.Exit(code=2)
+
+
+@app.command("structural-reach")
+def structural_reach_cmd(
+    structure: Annotated[str, typer.Argument(help="PDB/mmCIF or archive.catcif:entry_id.")],
+    interface: Annotated[
+        str | None, typer.Option("-i", "--interface", help="Optional interface split e.g. E_I.")
+    ] = None,
+    max_dg: Annotated[float, typer.Option("--max-dg")] = -10.0,
+    min_sc: Annotated[float | None, typer.Option("--min-sc")] = 0.55,
+    min_dsasa: Annotated[float | None, typer.Option("--min-dsasa")] = 600.0,
+    max_ablations: Annotated[int, typer.Option("--max-ablations")] = 8,
+    noise_policy: Annotated[str, typer.Option("--noise-policy")] = "observed_device",
+    device: Annotated[str, typer.Option("--device")] = "auto",
+) -> None:
+    """MS-33: Input-scoped residue ablation reach & GPU/CPU noise-floor ambiguity classifier."""
+    pol_lit: Literal["observed_device", "cuda_bound", "cpu_cross_thread", "exact"]
+    if noise_policy == "observed_device":
+        pol_lit = "observed_device"
+    elif noise_policy == "cuda_bound":
+        pol_lit = "cuda_bound"
+    elif noise_policy == "cpu_cross_thread":
+        pol_lit = "cpu_cross_thread"
+    elif noise_policy == "exact":
+        pol_lit = "exact"
+    else:
+        raise typer.BadParameter(
+            "noise_policy must be observed_device|cuda_bound|cpu_cross_thread|exact."
+        )
+    pose = dm.Pose.from_file(structure, device=device)
+    rep = dm.analyze_structural_reach(
+        pose,
+        interface=interface,
+        max_dG_separated=max_dg,
+        min_sc=min_sc,
+        min_dSASA=min_dsasa,
+        max_ablations=max_ablations,
+        noise_floor_policy=pol_lit,
+    )
+    typer.echo(_dump_json(rep.to_dict()))
+
+
+@app.command("path-disagreement")
+def path_disagreement_cmd(
+    structure_a: Annotated[str, typer.Argument(help="Reference PDB/mmCIF or CatCIF URI.")],
+    structure_b: Annotated[str, typer.Argument(help="Query PDB/mmCIF or CatCIF URI.")],
+    n_waypoints: Annotated[int, typer.Option("--waypoints")] = 7,
+    scope: Annotated[str, typer.Option("--scope")] = "ca_backbone",
+    midpoint_out: Annotated[
+        Path | None, typer.Option("--midpoint-out", help="Write consensus midpoint PDB if safe.")
+    ] = None,
+    device: Annotated[str, typer.Option("--device")] = "cpu",
+) -> None:
+    """MS-34: Geodesic path-feasibility & chirality conflict classifier between two structures."""
+    if scope not in ("ca_backbone", "heavy_atoms"):
+        raise typer.BadParameter("scope must be 'ca_backbone' or 'heavy_atoms'.")
+    scope_lit: Literal["ca_backbone", "heavy_atoms"] = (
+        "heavy_atoms" if scope == "heavy_atoms" else "ca_backbone"
+    )
+    pose_a = dm.Pose.from_file(structure_a, device=device)
+    pose_b = dm.Pose.from_file(structure_b, device=device)
+    rep = dm.assess_kinematic_path_disagreement(
+        pose_a,
+        pose_b,
+        n_waypoints=n_waypoints,
+        constraints=dm.MinimalConstraintSpec(scope=scope_lit),
+    )
+    if midpoint_out is not None and rep.consensus_safe and rep.consensus_midpoint_pose is not None:
+        rep.consensus_midpoint_pose.dump_pdb(midpoint_out)
+    typer.echo(_dump_json(rep.to_dict()))

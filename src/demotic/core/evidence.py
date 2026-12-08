@@ -926,6 +926,71 @@ METHOD_PROVENANCE_REGISTRY: dict[str, MethodProvenance] = {
             "Mechanically blocks scorer-threshold drift (Iron Law 1) and zero-pass scaling (Iron Law 3) with ValueError",
         ),
     ),
+    "minimal_intervention_certificate": MethodProvenance(
+        method_id="minimal_intervention_certificate",
+        named_method="Primal-Dual Minimal-Intervention Repair & Lean-4 Exact-Rational Displacement Lower Bound",
+        citation="Lagrangian QP Dual + Active-Set Float64 AL-LBFGS; Lean 4 DemoticInvariants.lean Theorems 21-24",
+        fidelity="faithful",
+        validation_scope="retrospective_held_out",
+        known_approximations=(
+            "Certifies physical constraint feasibility and squared-displacement minimality (L <= OPT <= U) ONLY; "
+            "explicitly does NOT certify biological accuracy (certifies_accuracy=False). Bound coverage drops "
+            "below 100% whenever non-pairwise constraints (e.g. D-amino-acid chirality inversions) are active.",
+        ),
+        reference_anchors=(
+            "1UBQ/1MEL/2PTC crystal perturbation benchmarks: exact rational L <= U across all fixtures, "
+            "cis-Proline preserved on 1MEL (rho=1.001x), L_dual >= L_matching universally",
+        ),
+    ),
+    "coordinate_blame_catcif": MethodProvenance(
+        method_id="coordinate_blame_catcif",
+        named_method="Tamper-Evident Per-Atom Coordinate-Blame CatCIF Sealing & Fail-Closed Verification",
+        citation="CatCIF stream format; RFC 6962 Merkle Tree; RFC 8032 Ed25519 DSSE; domain-separated HMAC-SHA256",
+        fidelity="faithful",
+        validation_scope="retrospective_held_out",
+        known_approximations=(
+            "Per-atom causal attribution traces violated distance constraints, Lagrangian shadow prices, "
+            "and Lean theorems through .blame.json bound to the CatCIF Merkle root; requires companion "
+            ".idx.json and .blame.json files for fail-closed verification.",
+        ),
+        reference_anchors=(
+            "1UBQ Ed25519 DSSE + HMAC blame sealing: 100% fail-closed rejection on 1-byte archive, index, "
+            "or .blame.json tampering and wrong-key attempts",
+        ),
+    ),
+    "structural_reach_ablation": MethodProvenance(
+        method_id="structural_reach_ablation",
+        named_method="Input-Scoped Single-Residue Ablation Reach & Substrate Noise-Floor Ambiguity Classifier",
+        citation="Rigid MutateResidueMover single-site alanine ablation; calibrated CUDA/CPU beta2016 noise floors",
+        fidelity="faithful",
+        validation_scope="retrospective_held_out",
+        known_approximations=(
+            "Classifies single-residue rigid ablations only (never_scored / load_bearing / scored_without_effect / "
+            "noise_ambiguous / not_ablated) scoped to inputs_digest. Does NOT prove mutational safety, "
+            "multi-site epistasis, expression, or folding stability.",
+        ),
+        reference_anchors=(
+            "2PTC E_I crystal interface: separates load_bearing hotspots (I:39 ARG, +3.93 REU), protected "
+            "disulfides (18 CYD), never_scored distal shell (169 res), and CUDA noise_ambiguous margins",
+        ),
+    ),
+    "kinematic_path_infeasibility": MethodProvenance(
+        method_id="kinematic_path_infeasibility",
+        named_method="Kabsch-Aligned Discrete Geodesic Continuation & Chirality-Conflict Path Disagreement Classifier",
+        citation="Kabsch (1976) Acta Cryst A32; MS-31 float64 AL-LBFGS feasible-set projection",
+        fidelity="approximate",
+        validation_scope="retrospective_held_out",
+        known_approximations=(
+            "Chirality inversion detection is an exact topological obstruction; steric/detour barrier checks "
+            "use K-waypoint discrete geodesic continuation with local AL-LBFGS projection rather than "
+            "exhaustive global motion planning, so strained_transition/topologically_incompatible verdicts "
+            "from steric barriers are conservative warnings against naive coordinate averaging.",
+        ),
+        reference_anchors=(
+            "1UBQ soft conformational shear -> conformational_continuous (detour=1.000, safe midpoint); "
+            "1UBQ & 2PTC mirror chirality inversions -> topologically_incompatible (midpoint refused)",
+        ),
+    ),
 }
 
 

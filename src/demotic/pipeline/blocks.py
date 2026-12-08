@@ -1489,3 +1489,384 @@ class DemoticKinRelaxBlock(DesignBlock):
         return DesignTable(
             updated, metadata={**table.metadata, "kin_relax_archive": str(archive.archive_path)}
         )
+
+
+class DemoticMinimalRepairBlock(DesignBlock):
+    """MS-31 / MS-32 / MS-35 primal-dual minimal-intervention repair block (zero score in gate).
+
+    Projects each structure onto its feasible Euclidean constraint set via float64 Augmented
+    Lagrangian L-BFGS-B, seals accepted repairs + per-atom coordinate blame into CatCIF
+    (``seal_minimal_intervention_catcif``), and immediately refuses designs whose Lean-certified
+    displacement floor ``L`` exceeds ``budget_A2`` (writing a machine-readable irreparability
+    receipt without wasting compute).
+    """
+
+    def __init__(
+        self,
+        output_dir: str | Path,
+        *,
+        scope: Literal["ca_backbone", "heavy_atoms"] = "ca_backbone",
+        budget_A2: float | None = None,
+        max_optimality_ratio: float = 2.0,
+        max_outer_iters: int = 8,
+        drop_unaccepted: bool = False,
+        ed25519_private_key: str | bytes | None = None,
+        hmac_key: bytes | None = None,
+        device: str = "cpu",
+        step_name: str = "minimal_repair",
+        required_structure_steps: Sequence[str] = (),
+    ) -> None:
+        if ed25519_private_key is not None and hmac_key is not None:
+            raise ValueError("Provide at most one of ed25519_private_key or hmac_key.")
+        if max_optimality_ratio < 1.0 or not math.isfinite(max_optimality_ratio):
+            raise ValueError(
+                f"max_optimality_ratio must be finite and >= 1.0, got {max_optimality_ratio!r}."
+            )
+        if budget_A2 is not None and (not math.isfinite(budget_A2) or budget_A2 < 0.0):
+            raise ValueError(f"budget_A2 must be finite and >= 0, got {budget_A2!r}.")
+        self.name = step_name
+        self.output_dir = Path(output_dir)
+        self.scope: Literal["ca_backbone", "heavy_atoms"] = scope
+        self.budget_A2 = budget_A2
+        self.max_optimality_ratio = float(max_optimality_ratio)
+        self.max_outer_iters = int(max_outer_iters)
+        self.drop_unaccepted = bool(drop_unaccepted)
+        self._ed25519_private_key = ed25519_private_key
+        self._hmac_key = hmac_key
+        self.device = device
+        self.required_structure_steps = tuple(required_structure_steps)
+        self._last_device = "cpu"
+
+    def config_dict(self) -> dict[str, object]:
+        signing_fingerprint: str = "none"
+        if self._ed25519_private_key is not None:
+            signing_fingerprint = (
+                "ed25519:" + ed25519_public_key_from_private(self._ed25519_private_key)[:16]
+            )
+        elif self._hmac_key is not None:
+            signing_fingerprint = "hmac:" + hashlib.sha256(self._hmac_key).hexdigest()[:16]
+        return {
+            "block_class": f"{type(self).__module__}.{type(self).__qualname__}",
+            "block_name": self.name,
+            "output_dir": str(self.output_dir),
+            "scope": self.scope,
+            "budget_A2": self.budget_A2,
+            "max_optimality_ratio": self.max_optimality_ratio,
+            "max_outer_iters": self.max_outer_iters,
+            "drop_unaccepted": self.drop_unaccepted,
+            "signing_fingerprint": signing_fingerprint,
+            "device": self.device,
+            "required_structure_steps": list(self.required_structure_steps),
+        }
+
+    def observed_device(self) -> str:
+        return self._last_device
+
+    def run(self, table: DesignTable) -> DesignTable:
+        if len(table) == 0:
+            return table
+
+        from demotic.analysis.minimal_intervention import (
+            MinimalConstraintSpec,
+            project_minimal_intervention,
+            seal_minimal_intervention_catcif,
+        )
+        from demotic.core.pose import Pose
+        from demotic.theorems.base import attest_theorem_certificate
+
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        spec = MinimalConstraintSpec(scope=self.scope)
+
+        updated: list[DesignRow] = []
+        irreparable_receipts: list[dict[str, object]] = []
+
+        for r in table.rows:
+            lp = r.latest_path
+            if lp is None:
+                raise ValueError(
+                    f"DemoticMinimalRepairBlock: row {r.design_id!r} has no structure path."
+                )
+            pose = Pose.from_file(lp, device=self.device)
+            self._last_device = str(pose.device)
+            repaired_pose, cert = project_minimal_intervention(
+                pose,
+                constraints=spec,
+                budget_A2=self.budget_A2,
+                max_outer_iters=self.max_outer_iters,
+            )
+
+            rho_val = cert.optimality_ratio
+            accepted = (
+                cert.feasible
+                and not cert.irreparable_within_budget
+                and rho_val is not None
+                and math.isfinite(rho_val)
+                and rho_val <= self.max_optimality_ratio
+            )
+            mets: dict[str, MetricScalar] = {
+                "minimal_repair_accepted": accepted,
+                "minimal_repair_feasible": cert.feasible,
+                "minimal_repair_irreparable": cert.irreparable_within_budget,
+                "minimal_repair_L_A2": cert.displacement_sq_lower_bound_A2,
+                "minimal_repair_U_A2": cert.displacement_sq_achieved_A2,
+                "minimal_repair_rho": (
+                    float(rho_val) if (rho_val is not None and math.isfinite(rho_val)) else -1.0
+                ),
+                "minimal_repair_coverage": cert.bound_coverage_fraction,
+                "minimal_repair_n_displaced": cert.n_displaced_atoms,
+                "minimal_repair_certifies_accuracy": cert.certifies_accuracy,
+            }
+
+            if cert.irreparable_within_budget:
+                attested_certs: list[dict[str, object]] = []
+                for lc in cert.lean_certificates:
+                    if self._ed25519_private_key is not None:
+                        att = attest_theorem_certificate(
+                            lc,
+                            ed25519_private_key=self._ed25519_private_key,
+                            input_sha256=cert.before_pose_sha256,
+                            metric_id="minimal_repair_irreparability_wall",
+                        )
+                        attested_certs.append(dict(att.to_dict()))
+                    else:
+                        attested_certs.append(dict(lc.to_dict()))
+                rec: dict[str, object] = {
+                    "design_id": r.design_id,
+                    "before_pose_sha256": cert.before_pose_sha256,
+                    "budget_A2": cert.budget_A2,
+                    "lower_bound_A2": cert.displacement_sq_lower_bound_A2,
+                    "lower_bound_exact_fraction": cert.lower_bound_exact_fraction,
+                    "margin_over_budget_A2": (
+                        cert.displacement_sq_lower_bound_A2 - float(cert.budget_A2)
+                        if cert.budget_A2 is not None
+                        else 0.0
+                    ),
+                    "lean_certificates": attested_certs,
+                    "summary": cert.summary,
+                }
+                rec_bytes = canonical_json_bytes(rec)
+                rec_sha = hashlib.sha256(rec_bytes).hexdigest()
+                rec["receipt_sha256"] = rec_sha
+                if self._hmac_key is not None:
+                    rec["hmac_sha256"] = compute_hmac_sha256(
+                        rec_bytes,
+                        self._hmac_key,
+                        domain=PIPELINE_RECEIPT_DOMAIN,
+                    )
+                irreparable_receipts.append(rec)
+                mets["minimal_repair_refutation_sha256"] = rec_sha
+
+            if accepted:
+                safe_id = "".join(c if c.isalnum() or c in "-_" else "_" for c in r.design_id)
+                arch_path = self.output_dir / f"{safe_id}.catcif"
+                arch, mpath = seal_minimal_intervention_catcif(
+                    pose,
+                    repaired_pose,
+                    cert,
+                    arch_path,
+                    ed25519_private_key=self._ed25519_private_key,
+                    hmac_key=self._hmac_key,
+                )
+                after_meta = arch.entry_meta("after")
+                mets["minimal_repair_blame_manifest"] = str(mpath)
+                updated.append(
+                    r.with_update(
+                        sequence=r.sequence or repaired_pose.sequence(),
+                        append_structure=StructureStepRecord(
+                            name=r.design_id,
+                            path=arch.uri_for("after"),
+                            step_name=self.name,
+                            sha256=after_meta.sha256,
+                            metadata={
+                                "scope": self.scope,
+                                "L_A2": round(cert.displacement_sq_lower_bound_A2, 6),
+                                "U_A2": round(cert.displacement_sq_achieved_A2, 6),
+                                "rho": round(float(rho_val), 4) if rho_val is not None else None,
+                                "blame_manifest": str(mpath),
+                            },
+                        ),
+                        add_metrics=mets,
+                    )
+                )
+            elif not self.drop_unaccepted:
+                updated.append(
+                    r.with_update(
+                        sequence=r.sequence or pose.sequence(),
+                        add_metrics=mets,
+                    )
+                )
+
+        new_meta = dict(table.metadata)
+        new_meta["minimal_repair_dir"] = str(self.output_dir)
+        if irreparable_receipts:
+            irrep_path = self.output_dir / "irreparable_certificates.json"
+            atomic_write_text(
+                irrep_path,
+                json.dumps(
+                    {
+                        "schema_version": "demotic.irreparable_certificates.v1",
+                        "block_name": self.name,
+                        "n_irreparable": len(irreparable_receipts),
+                        "receipts": irreparable_receipts,
+                    },
+                    indent=2,
+                    sort_keys=True,
+                )
+                + "\n",
+            )
+            new_meta["irreparable_certificates_path"] = str(irrep_path)
+        return DesignTable(updated, metadata=new_meta)
+
+
+class DemoticPredictBlock(DesignBlock):
+    """Composable structure-prediction block wrapping any ``StructurePredictor`` backend.
+
+    Enables end-to-end ``DemoticPredictBlock >> DemoticMinimalRepairBlock >> DemoticProofGateBlock``
+    pipelines across Boltz, Chai, Protenix, ESMFold, Directory, or Callable predictor backends,
+    sealing predicted structures into CatCIF with step provenance and confidence metrics.
+    """
+
+    def __init__(
+        self,
+        backend: object,
+        output_archive: str | Path,
+        *,
+        chain_ids: Sequence[str] | None = None,
+        seed: int = 42,
+        device: str = "auto",
+        ed25519_private_key: str | bytes | None = None,
+        hmac_key: bytes | None = None,
+        step_name: str = "predicted",
+        required_structure_steps: Sequence[str] = (),
+    ) -> None:
+        from demotic.predict.backends import StructurePredictor
+
+        if not isinstance(backend, StructurePredictor):
+            raise TypeError(
+                f"DemoticPredictBlock backend must implement StructurePredictor, got {type(backend).__name__}."
+            )
+        if ed25519_private_key is not None and hmac_key is not None:
+            raise ValueError("Provide at most one of ed25519_private_key or hmac_key.")
+        self.name = step_name
+        self._backend: StructurePredictor = backend
+        self.output_archive = Path(output_archive)
+        self.chain_ids = tuple(chain_ids) if chain_ids is not None else None
+        self.seed = int(seed)
+        self.device = device
+        self._ed25519_private_key = ed25519_private_key
+        self._hmac_key = hmac_key
+        self.required_structure_steps = tuple(required_structure_steps)
+        self._last_device = "cpu"
+
+    def config_dict(self) -> dict[str, object]:
+        backend_repr: dict[str, object] = {
+            "backend_class": f"{type(self._backend).__module__}.{type(self._backend).__qualname__}",
+            "backend_name": self._backend.name,
+            "backend_family": self._backend.family,
+        }
+        for attr in ("_monomer_fn", "_complex_fn", "directory", "model_name"):
+            if hasattr(self._backend, attr):
+                val = getattr(self._backend, attr)
+                if val is not None:
+                    rep, _ = _canonical_config_value(val)
+                    backend_repr[attr.lstrip("_")] = rep
+        return {
+            "block_class": f"{type(self).__module__}.{type(self).__qualname__}",
+            "block_name": self.name,
+            "backend": backend_repr,
+            "output_archive": str(self.output_archive),
+            "chain_ids": list(self.chain_ids) if self.chain_ids is not None else None,
+            "seed": self.seed,
+            "device": self.device,
+            "required_structure_steps": list(self.required_structure_steps),
+        }
+
+    def observed_device(self) -> str:
+        return self._last_device
+
+    def run(self, table: DesignTable) -> DesignTable:
+        if len(table) == 0:
+            return table
+
+        predicted_pdbs: dict[str, str] = {}
+        metrics_by_id: dict[str, dict[str, MetricScalar]] = {}
+        seqs_by_id: dict[str, str] = {}
+
+        for r in table.rows:
+            seq_str = r.sequence.strip()
+            if not seq_str:
+                raise ValueError(f"DemoticPredictBlock: row {r.design_id!r} has an empty sequence.")
+            parts = [p.strip() for p in seq_str.split("/") if p.strip()]
+            if len(parts) > 1:
+                cids = (
+                    list(self.chain_ids)
+                    if self.chain_ids is not None
+                    else [chr(ord("A") + i) for i in range(len(parts))]
+                )
+                if len(cids) != len(parts):
+                    raise ValueError(
+                        f"DemoticPredictBlock: chain_ids length ({len(cids)}) != sequence chains ({len(parts)}) for {r.design_id!r}."
+                    )
+                pred = self._backend.predict_complex(
+                    dict(zip(cids, parts, strict=True)),
+                    name=r.design_id,
+                    seed=self.seed,
+                    device=self.device,
+                )
+            else:
+                pred = self._backend.predict_monomer(
+                    parts[0],
+                    name=r.design_id,
+                    seed=self.seed,
+                    device=self.device,
+                )
+            self._last_device = str(pred.pose.device)
+            predicted_pdbs[r.design_id] = pred.pose.to_pdb_string()
+            seqs_by_id[r.design_id] = seq_str
+            mets: dict[str, MetricScalar] = {
+                "pred_backend": self._backend.name,
+                "pred_family": self._backend.family,
+                "pred_source": str(pred.source),
+            }
+            if pred.iptm is not None:
+                mets["pred_iptm"] = float(pred.iptm)
+            if pred.ptm is not None:
+                mets["pred_ptm"] = float(pred.ptm)
+            if pred.plddt is not None and len(pred.plddt) > 0:
+                mets["pred_mean_plddt"] = float(sum(float(x) for x in pred.plddt) / len(pred.plddt))
+            metrics_by_id[r.design_id] = mets
+
+        archive = write_catcif_archive(
+            self.output_archive,
+            predicted_pdbs,
+            ed25519_private_key=self._ed25519_private_key,
+            hmac_key=self._hmac_key,
+        )
+        updated: list[DesignRow] = []
+        for r in table.rows:
+            meta = archive.entry_meta(r.design_id)
+            updated.append(
+                r.with_update(
+                    sequence=seqs_by_id[r.design_id],
+                    append_structure=StructureStepRecord(
+                        name=r.design_id,
+                        path=archive.uri_for(r.design_id),
+                        step_name=self.name,
+                        sha256=meta.sha256,
+                        metadata={
+                            "backend": self._backend.name,
+                            "family": self._backend.family,
+                            "seed": self.seed,
+                        },
+                    ),
+                    add_metrics=metrics_by_id[r.design_id],
+                )
+            )
+        return DesignTable(
+            updated,
+            metadata={
+                **table.metadata,
+                "predicted_archive": str(archive.archive_path),
+                "predicted_backend": self._backend.name,
+            },
+        )
