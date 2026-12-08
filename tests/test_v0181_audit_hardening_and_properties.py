@@ -1420,11 +1420,11 @@ class TestMS35IrreparabilityPipelineMCPAndCLI:
                 "reference_pose_id": "ubq_ref",
                 "query_pose_id": r_min.data["output_pose_id"],
                 "n_waypoints": 5,
-                "store_midpoint_pose_id": "ubq_mid",
+                "output_pose_id": "ubq_mid",
             },
         )
         _assert_clean("assess_path_disagreement", r_path)
-        assert r_path.data["midpoint_pose_id"] == "ubq_mid"
+        assert r_path.data["output_pose_id"] == "ubq_mid"
 
         for tname in (
             "certify_minimal_repair",

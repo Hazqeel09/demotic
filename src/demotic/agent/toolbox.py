@@ -2777,7 +2777,7 @@ class AssessPathDisagreementInput(_StrictToolInput):
     query_pose_id: str
     n_waypoints: int = Field(default=7, ge=3, le=21)
     scope: Literal["ca_backbone", "heavy_atoms"] = Field(default="ca_backbone")
-    store_midpoint_pose_id: str | None = Field(default=None)
+    output_pose_id: str | None = Field(default=None)
 
 
 # ---------------------------------------------------------------------------
@@ -3666,7 +3666,7 @@ class AgentToolbox:
             "analyze_electrostatics": {"epistemic_label": ["object", "null"]},
             "assess_path_disagreement": {
                 "has_consensus_midpoint_pose": "boolean",
-                "midpoint_pose_id": ["string", "null"],
+                "output_pose_id": ["string", "null"],
             },
             "certify_minimal_repair": {
                 "output_pose_id": ["string", "null"],
@@ -8418,11 +8418,11 @@ class AgentToolbox:
         )
         mid_id: str | None = None
         if (
-            inp.store_midpoint_pose_id is not None
+            inp.output_pose_id is not None
             and rep.consensus_safe
             and rep.consensus_midpoint_pose is not None
         ):
-            mid_id = inp.store_midpoint_pose_id
+            mid_id = inp.output_pose_id
             self.workspace.register(
                 rep.consensus_midpoint_pose,
                 pose_id=mid_id,
@@ -8431,7 +8431,7 @@ class AgentToolbox:
                 params={"query_pose_id": inp.query_pose_id, "n_waypoints": inp.n_waypoints},
             )
         data = rep.to_dict()
-        data["midpoint_pose_id"] = mid_id
+        data["output_pose_id"] = mid_id
         guards: list[str] = []
         if not rep.consensus_safe:
             guards.append(rep.recommendation)

@@ -1150,11 +1150,11 @@ class TestPartVIIAuditFixesAndRegressionGuards:
             assert r.data.get("error_category") == "precondition_violation", (tool_name, r)
 
     def test_zero_arg_certifiers_never_return_certified(self) -> None:
-        """All 64 exported certify_* functions refuse zero-arg default evaluations."""
+        """All 65 exported certify_* functions refuse zero-arg default evaluations."""
         cert_fns = [
             n for n in sorted(dm.__all__) if n.startswith("certify_") and callable(getattr(dm, n))
         ]
-        assert len(cert_fns) == 64
+        assert len(cert_fns) == 65
         for name in cert_fns:
             fn = getattr(dm, name)
             with pytest.raises((TypeError, ValueError)):
