@@ -45,7 +45,7 @@ SUPPORT: Final = (
     "PyTorch physics and Lean-4 checks for",
     "proteins, ligands, RNA, and ensembles.",
 )
-FOOTER_META: Final = "v0.17.3  \u00b7  PyTorch  \u00b7  OpenMM  \u00b7  C++17  \u00b7  MCP"
+FOOTER_META: Final = "v0.18.0  \u00b7  PyTorch  \u00b7  OpenMM  \u00b7  C++17  \u00b7  MCP"
 CALLOUT_TOP: Final = ("2PTC interface", "Sc 0.768  \u00b7  \u0394G \u221224.9 REU")
 CALLOUT_BOT: Final = ("Lean-4 + Ed25519", "693 thms  \u00b7  20 live checks")
 
