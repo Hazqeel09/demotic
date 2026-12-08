@@ -38,7 +38,7 @@ TheoremVerdict = Literal[
 THEOREM_CERT_CRYPTO_DOMAIN = "demotic.theorem_certificate.v1"
 
 # Hard-pinned SHA-256 of `lean_manifest.json` bytes (prevents local manifest + proof rewrite forgery)
-LEAN_MANIFEST_SHA256: str = "e44529721f643139c1233260689aaa6a571355c8fe86b4b643e3afc54450349e"
+LEAN_MANIFEST_SHA256: str = "fb7df4b33a5143ee6f9210e302339e0a2f2a6e5503a10ad1a3f01c8a3bd219e6"
 LEAN_UPSTREAM_URL: str = "https://github.com/Hazqeel09/solved"
 
 _THEOREMS_DIR = Path(__file__).resolve().parent

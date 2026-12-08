@@ -6,8 +6,8 @@ zero `axiom`, zero `native_decide`. Machine-verified directly by `lean` (plus `#
 verification) in Demotic's local CI gate (`scripts/verify_ci_local.py`) and via
 `demotic.theorems.verify_local_lean_invariants()`.
 
-Formally proves 20 public integer-arithmetic, combinatorics, and epistemic-lattice invariants
-(21 declarations including private helper `int_sq_nonneg`):
+Formally proves 24 public integer-arithmetic, combinatorics, convex-duality, and epistemic-lattice
+invariants (25 declarations including private helper `int_sq_nonneg`):
   1.  `betting_factor_pos` — bounded betting factor positivity (`|d| ≤ M`, `0 ≤ λ < D`)
   2.  `betting_prod_comm` — commutativity of pairwise integer betting factors
   3.  `listProd_swap_head` — list-product invariance under adjacent swaps (generators of S_n)
@@ -28,6 +28,10 @@ Formally proves 20 public integer-arithmetic, combinatorics, and epistemic-latti
   18. `epistemic_meet_le_left` — MS-4 lattice meet never upgrades fidelity or validation scope
   19. `exposure_ledger_monotone` — MS-2 M-peek exposure barrier `M * B ≥ B` for `M ≥ 1`
   20. `surrogate_paradox_zero_feasible` — MS-5 `ρ_TS² + ρ_SY² ≤ D²` makes `ρ_TY = 0` feasible
+  21. `lagrangian_square_completion` — MS-31 per-atom dual square completion `2 g s - g² ≤ s²`
+  22. `weighted_cauchy_schwarz_pair` — MS-31 weighted vertex-split dual `αβ(a+b)² ≤ (α+β)(αa²+βb²)`
+  23. `minimal_repair_irreparability_wall` — MS-35 refutation gap `(L ≤ U ∧ B < L) → B < U`
+  24. `dual_coordinate_ascent_optimal_gain` — MS-31 exact coordinate-ascent quadratic gain ceiling
 -/
 
 namespace DemoticInvariants
@@ -244,6 +248,85 @@ theorem surrogate_paradox_zero_feasible (D r_TS r_SY : Int)
     have hd : (D * D) * (D * D - r_TS * r_TS - r_SY * r_SY) =
         (D * D) * (D * D) - (D * D) * (r_TS * r_TS) - (D * D) * (r_SY * r_SY) := by
       rw [Int.mul_sub, Int.mul_sub]
+    omega
+  omega
+
+/-- 21. MS-31 Lagrangian QP dual square-completion inequality:
+for every atom displacement `s` and dual load `g`, `2 * g * s - g² ≤ s²`, establishing
+unconditional soundness of `D(λ) = 2 ∑ λ_e δ_e - ∑ g_i(λ)² ≤ ∑ s_i²` for all `λ ≥ 0`. -/
+theorem lagrangian_square_completion (s g : Int) :
+    2 * (g * s) - g * g ≤ s * s := by
+  have hsq : 0 ≤ (s - g) * (s - g) := int_sq_nonneg (s - g)
+  have hexp : (s - g) * (s - g) = s * s - 2 * (g * s) + g * g := by
+    rw [Int.sub_mul, Int.mul_sub, Int.mul_sub, Int.mul_comm s g]
+    omega
+  omega
+
+/-- 22. MS-31 Weighted Cauchy–Schwarz pair inequality (vertex-split harmonic dual):
+for weights `α, β` and displacements `a, b`,
+`α * β * (a + b)² ≤ (α + β) * (α * a² + β * b²)`. -/
+theorem weighted_cauchy_schwarz_pair (α β a b : Int) :
+    (α * β) * ((a + b) * (a + b)) ≤
+      (α + β) * (α * (a * a) + β * (b * b)) := by
+  have h1 : (a + b) * (a + b) = a * a + 2 * (a * b) + b * b := by
+    rw [Int.add_mul, Int.mul_add, Int.mul_add, Int.mul_comm b a]
+    omega
+  have h6 : (α + β) * (α * (a * a) + β * (b * b)) =
+      (α * α) * (a * a) + (α * β) * (b * b) + (β * α) * (a * a) + (β * β) * (b * b) := by
+    rw [Int.add_mul, Int.mul_add, Int.mul_add]
+    have m1 : α * (α * (a * a)) = (α * α) * (a * a) := (Int.mul_assoc α α (a * a)).symm
+    have m2 : α * (β * (b * b)) = (α * β) * (b * b) := (Int.mul_assoc α β (b * b)).symm
+    have m3 : β * (α * (a * a)) = (β * α) * (a * a) := (Int.mul_assoc β α (a * a)).symm
+    have m4 : β * (β * (b * b)) = (β * β) * (b * b) := (Int.mul_assoc β β (b * b)).symm
+    rw [m1, m2, m3, m4]
+    omega
+  have h7 : (α * β) * ((a + b) * (a + b)) =
+      (α * β) * (a * a) + 2 * ((α * β) * (a * b)) + (α * β) * (b * b) := by
+    rw [h1, Int.mul_add, Int.mul_add]
+    have hm : (α * β) * (2 * (a * b)) = 2 * ((α * β) * (a * b)) := by
+      rw [← Int.mul_assoc, Int.mul_comm (α * β) 2, Int.mul_assoc]
+    rw [hm]
+  have h8 : (β * α) * (a * a) = (α * β) * (a * a) := by rw [Int.mul_comm β α]
+  have h9 : (α * α) * (a * a) + (β * β) * (b * b) - 2 * ((α * β) * (a * b)) =
+      (α * a - β * b) * (α * a - β * b) := by
+    have hsq2 : (α * a - β * b) * (α * a - β * b) =
+        (α * a) * (α * a) - 2 * ((α * a) * (β * b)) + (β * b) * (β * b) := by
+      rw [Int.sub_mul, Int.mul_sub, Int.mul_sub, Int.mul_comm (β * b) (α * a)]
+      omega
+    have ha2 : (α * a) * (α * a) = (α * α) * (a * a) := by
+      rw [Int.mul_assoc, ← Int.mul_assoc a α a, Int.mul_comm a α, Int.mul_assoc α a a, ← Int.mul_assoc]
+    have hb2 : (β * b) * (β * b) = (β * β) * (b * b) := by
+      rw [Int.mul_assoc, ← Int.mul_assoc b β b, Int.mul_comm b β, Int.mul_assoc β b b, ← Int.mul_assoc]
+    have hab2 : (α * a) * (β * b) = (α * β) * (a * b) := by
+      rw [Int.mul_assoc, ← Int.mul_assoc a β b, Int.mul_comm a β, Int.mul_assoc β a b, ← Int.mul_assoc]
+    rw [hsq2, ha2, hb2, hab2]
+    omega
+  have hsq_pos : 0 ≤ (α * a - β * b) * (α * a - β * b) := int_sq_nonneg (α * a - β * b)
+  omega
+
+/-- 23. MS-35 Certified Irreparability (Refutation Gap): whenever a sound lower bound `L ≤ U`
+strictly exceeds the declared displacement budget `B`, no feasible repair can satisfy `U ≤ B`. -/
+theorem minimal_repair_irreparability_wall (L U B : Int) (hbound : L ≤ U) (hbudget : B < L) :
+    B < U := by
+  omega
+
+/-- 24. MS-31 Exact Coordinate-Ascent Quadratic Gain Ceiling: for residual `r = δ - g_i - g_j`
+and step `d`, the dual gain `2 * d * r - 2 * d²` satisfies `4 * (2 * d * r - 2 * d²) ≤ 2 * r²`,
+attained uniquely at the closed-form step `2 * d = r`. -/
+theorem dual_coordinate_ascent_optimal_gain (d r : Int) :
+    4 * (2 * (d * r) - 2 * (d * d)) ≤ 2 * (r * r) := by
+  have hsq : 0 ≤ (r - 2 * d) * (r - 2 * d) := int_sq_nonneg (r - 2 * d)
+  have hexp : (r - 2 * d) * (r - 2 * d) = r * r - 4 * (d * r) + 4 * (d * d) := by
+    have h1 : (r - 2 * d) * (r - 2 * d) =
+        r * r - r * (2 * d) - (2 * d) * r + (2 * d) * (2 * d) := by
+      rw [Int.sub_mul, Int.mul_sub, Int.mul_sub]
+      omega
+    have h2 : r * (2 * d) = 2 * (d * r) := by
+      rw [Int.mul_comm r (2 * d), Int.mul_assoc]
+    have h3 : (2 * d) * r = 2 * (d * r) := Int.mul_assoc 2 d r
+    have h4 : (2 * d) * (2 * d) = 4 * (d * d) := by
+      rw [Int.mul_assoc, ← Int.mul_assoc d 2 d, Int.mul_comm d 2, Int.mul_assoc 2 d d, ← Int.mul_assoc]
+      omega
     omega
   omega
 

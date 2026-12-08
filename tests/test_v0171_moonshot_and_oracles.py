@@ -523,7 +523,7 @@ class TestLean68AndStatisticalMoonshots:
         assert vp["total_theorems_verified"] == 693 and vp["total_declarations_verified"] == 949
 
         lk = dm.verify_local_lean_invariants()
-        assert lk["sha256_ok"] is True and lk["clean_tokens"] is True and lk["n_invariants"] == 20
+        assert lk["sha256_ok"] is True and lk["clean_tokens"] is True and lk["n_invariants"] == 24
         if lk.get("lean_available"):
             assert lk["verified"] is True and lk["axioms_ok"] is True and lk["version_ok"] is True
 

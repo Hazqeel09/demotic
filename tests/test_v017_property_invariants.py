@@ -695,7 +695,7 @@ class TestFormalLeanAndProvenanceInvariants:
         lk = dm.verify_local_lean_invariants()
         assert lk["sha256_ok"] is True
         assert lk["clean_tokens"] is True
-        assert lk["n_invariants"] == 20
+        assert lk["n_invariants"] == 24
         has_lean = bool(shutil.which("lean") or (Path.home() / ".elan" / "bin" / "lean").is_file())
         if has_lean:
             assert lk["checked_by_lean_kernel"] is True
