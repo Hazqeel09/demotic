@@ -16,10 +16,15 @@ Key guarantees beyond vanilla pipeline frameworks:
 
 from __future__ import annotations
 
+import dataclasses
+import functools
 import hashlib
+import hmac as _hmac_mod
 import json
 import math
 import time
+import types
+import warnings
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -31,15 +36,29 @@ from demotic.core.crypto import (
     build_in_toto_statement,
     canonical_json_bytes,
     compute_hmac_sha256,
+    ed25519_public_key_from_private,
     sign_dsse_envelope,
+    verify_dsse_envelope,
+    verify_hmac_sha256,
 )
 from demotic.core.evidence import DemoticReport
 from demotic.core.provenance import ProvenanceStamp, capture_provenance
 from demotic.core.utils import atomic_write_text
 
 MetricScalar = float | int | str | bool | None
+CacheIntegrity = Literal[
+    "recomputed",
+    "memory_verified",
+    "digest_verified",
+    "cryptographically_verified",
+]
 
 PIPELINE_RECEIPT_DOMAIN = "demotic.pipeline.blocks.v1"
+PIPELINE_CACHE_CRYPTO_DOMAIN = "demotic.pipeline.cache.v1"
+
+_OPAQUE_CONFIG_MARKERS: frozenset[str] = frozenset(
+    {"__opaque_type__", "__empty_cell__", "__max_depth_type__"}
+)
 
 
 def _canonical_json(obj: object) -> str:
@@ -48,6 +67,164 @@ def _canonical_json(obj: object) -> str:
 
 def _sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _canonical_code_object(code: types.CodeType, _depth: int) -> dict[str, object]:
+    """Deterministically serialize a Python code object's bytecode and constants."""
+    consts: list[object] = []
+    for c in code.co_consts:
+        if isinstance(c, types.CodeType):
+            consts.append(_canonical_code_object(c, _depth + 1))
+        else:
+            rep, _ = _canonical_config_value(c, _depth + 1)
+            consts.append(rep)
+    return {
+        "__code_sha256__": hashlib.sha256(code.co_code).hexdigest(),
+        "co_names": list(code.co_names),
+        "co_varnames": list(code.co_varnames),
+        "co_freevars": list(code.co_freevars),
+        "co_argcount": code.co_argcount,
+        "co_kwonlyargcount": code.co_kwonlyargcount,
+        "co_consts": consts,
+    }
+
+
+def _canonical_config_value(val: object, _depth: int = 0) -> tuple[object, bool]:
+    """Convert a block config value into a JSON-safe canonical structure plus cacheability flag.
+
+    Returns ``(json_safe_representation, is_cacheable)``. Primitives, paths, collections,
+    dataclasses, nested ``DesignBlock``s, and Python functions/lambdas/partials (including
+    bytecode, defaults, and closure cell values) are canonically serialized and cacheable.
+    Opaque stateful objects (e.g., arbitrary class instances without ``config_dict()``,
+    connections, or C callables) are tagged with ``__opaque_type__`` and marked
+    ``is_cacheable=False`` so two distinct opaque instances never silently collide in cache.
+    """
+    if _depth >= 8:
+        return (
+            {
+                "__max_depth_type__": f"{type(val).__module__}.{type(val).__qualname__}",
+                "__id__": id(val),
+            },
+            False,
+        )
+    if val is None or isinstance(val, (bool, int, str)):
+        return val, True
+    if isinstance(val, float):
+        return (val, True) if math.isfinite(val) else ({"__nonfinite_float__": str(val)}, True)
+    if isinstance(val, (bytes, bytearray)):
+        return {"__bytes_sha256__": hashlib.sha256(bytes(val)).hexdigest()}, True
+    if isinstance(val, Path):
+        return {"__path__": str(val)}, True
+    if isinstance(val, Mapping):
+        out_m: dict[str, object] = {}
+        ok_all = True
+        for k, v in sorted(val.items(), key=lambda kv: str(kv[0])):
+            rep, ok = _canonical_config_value(v, _depth + 1)
+            out_m[str(k)] = rep
+            ok_all = ok_all and ok
+        return out_m, ok_all
+    if isinstance(val, (list, tuple)):
+        out_l: list[object] = []
+        ok_all = True
+        for item in val:
+            rep, ok = _canonical_config_value(item, _depth + 1)
+            out_l.append(rep)
+            ok_all = ok_all and ok
+        return (out_l if isinstance(val, list) else {"__tuple__": out_l}), ok_all
+    if isinstance(val, (set, frozenset)):
+        reps: list[object] = []
+        ok_all = True
+        for item in val:
+            rep, ok = _canonical_config_value(item, _depth + 1)
+            reps.append(rep)
+            ok_all = ok_all and ok
+        reps.sort(key=_canonical_json)
+        return {"__set__": reps}, ok_all
+    if isinstance(val, types.FunctionType):
+        ok_all = True
+        defaults_rep: object = None
+        if val.__defaults__ is not None:
+            defaults_rep, ok_d = _canonical_config_value(val.__defaults__, _depth + 1)
+            ok_all = ok_all and ok_d
+        kwdefaults_rep: object = None
+        if val.__kwdefaults__ is not None:
+            kwdefaults_rep, ok_kw = _canonical_config_value(val.__kwdefaults__, _depth + 1)
+            ok_all = ok_all and ok_kw
+        closure_rep: list[object] = []
+        if val.__closure__ is not None:
+            for cell in val.__closure__:
+                try:
+                    c_val = cell.cell_contents
+                except ValueError:
+                    closure_rep.append({"__empty_cell__": True})
+                    ok_all = False
+                    continue
+                c_rep, ok_c = _canonical_config_value(c_val, _depth + 1)
+                closure_rep.append(c_rep)
+                ok_all = ok_all and ok_c
+        return (
+            {
+                "__function__": f"{val.__module__}.{val.__qualname__}",
+                "code": _canonical_code_object(val.__code__, _depth + 1),
+                "defaults": defaults_rep,
+                "kwdefaults": kwdefaults_rep,
+                "closure": closure_rep,
+            },
+            ok_all,
+        )
+    if isinstance(val, functools.partial):
+        fn_rep, ok_f = _canonical_config_value(val.func, _depth + 1)
+        args_rep, ok_a = _canonical_config_value(val.args, _depth + 1)
+        kw_rep, ok_k = _canonical_config_value(val.keywords or {}, _depth + 1)
+        return (
+            {"__partial__": {"func": fn_rep, "args": args_rep, "keywords": kw_rep}},
+            ok_f and ok_a and ok_k,
+        )
+    if isinstance(val, types.MethodType):
+        fn_rep, ok_f = _canonical_config_value(val.__func__, _depth + 1)
+        self_rep, ok_s = _canonical_config_value(val.__self__, _depth + 1)
+        return {"__method__": {"func": fn_rep, "self": self_rep}}, ok_f and ok_s
+    if dataclasses.is_dataclass(val) and not isinstance(val, type):
+        dc_fields: dict[str, object] = {}
+        ok_all = True
+        for f in dataclasses.fields(val):
+            rep, ok = _canonical_config_value(getattr(val, f.name), _depth + 1)
+            dc_fields[f.name] = rep
+            ok_all = ok_all and ok
+        return (
+            {
+                "__dataclass__": f"{type(val).__module__}.{type(val).__qualname__}",
+                "fields": dc_fields,
+            },
+            ok_all,
+        )
+    cfg_fn = getattr(val, "config_dict", None)
+    if callable(cfg_fn) and not isinstance(val, type):
+        cfg_rep, ok_cfg = _canonical_config_value(cfg_fn(), _depth + 1)
+        return (
+            {
+                "__configurable__": f"{type(val).__module__}.{type(val).__qualname__}",
+                "config": cfg_rep,
+            },
+            ok_cfg,
+        )
+    return (
+        {
+            "__opaque_type__": f"{type(val).__module__}.{type(val).__qualname__}",
+            "__id__": id(val),
+        },
+        False,
+    )
+
+
+def _contains_opaque_marker(obj: object) -> bool:
+    if isinstance(obj, Mapping):
+        if any(k in _OPAQUE_CONFIG_MARKERS for k in obj):
+            return True
+        return any(_contains_opaque_marker(v) for v in obj.values())
+    if isinstance(obj, (list, tuple)):
+        return any(_contains_opaque_marker(v) for v in obj)
+    return False
 
 
 @dataclass(frozen=True)
@@ -350,8 +527,50 @@ class DesignTable:
         archive_path: str | Path,
         *,
         step_name: str = "catcif_input",
+        ed25519_public_key: str | bytes | None = None,
+        hmac_key: str | bytes | None = None,
+        require_attested: bool = False,
+        expected_merkle_root: str | None = None,
     ) -> DesignTable:
         arch = CatCIFArchive.open(archive_path)
+        if not arch.index_loaded:
+            if require_attested or ed25519_public_key is not None or hmac_key is not None:
+                raise RuntimeError(
+                    f"CatCIF archive '{arch.archive_path}' has no companion index sidecar "
+                    "(.idx.json); refusing to load under cryptographic verification."
+                )
+            warnings.warn(
+                f"CatCIF archive '{arch.archive_path}' has no companion index sidecar (.idx.json); "
+                "loaded via raw-scan without Merkle root or signature attestation. Pass "
+                "ed25519_public_key=... or require_attested=True to enforce fail-closed verification.",
+                UserWarning,
+                stacklevel=2,
+            )
+        if (
+            require_attested
+            or ed25519_public_key is not None
+            or hmac_key is not None
+            or expected_merkle_root is not None
+            or (arch.index_loaded and arch.integrity_mode != "integrity_only_unkeyed_sha256")
+        ):
+            req_status: Literal["attested_asymmetric", "authenticated_symmetric"] | None = None
+            if require_attested:
+                req_status = (
+                    "authenticated_symmetric"
+                    if (hmac_key is not None and ed25519_public_key is None)
+                    else "attested_asymmetric"
+                )
+            vrep = arch.verify(
+                ed25519_public_key=ed25519_public_key,
+                hmac_key=hmac_key,
+                expected_merkle_root=expected_merkle_root,
+                require_status=req_status,
+            )
+            if not vrep.verified:
+                issue_str = "; ".join(vrep.issues) if vrep.issues else vrep.summary
+                raise RuntimeError(
+                    f"CatCIF archive verification failed for '{arch.archive_path}': {issue_str}"
+                )
         rows: list[DesignRow] = []
         for entry_id in arch.list_entries():
             meta = arch.entry_meta(entry_id)
@@ -481,6 +700,7 @@ class BlockStepReceipt:
     device: str
     required_structure_steps: tuple[str, ...]
     note: str
+    cache_integrity: CacheIntegrity = "recomputed"
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -492,6 +712,7 @@ class BlockStepReceipt:
             "n_in": self.n_in,
             "n_out": self.n_out,
             "cache_hit": self.cache_hit,
+            "cache_integrity": self.cache_integrity,
             "elapsed_s": round(self.elapsed_s, 6),
             "device": self.device,
             "required_structure_steps": list(self.required_structure_steps),
@@ -542,14 +763,37 @@ class DesignBlock(ABC):
     required_structure_steps: tuple[str, ...] = ()
 
     def config_dict(self) -> dict[str, object]:
+        """Return a canonical, cache-key-safe description of this block's configuration.
+
+        Automatically captures ``block_class``, ``block_name``, ``required_structure_steps``,
+        and all public (non-underscore) instance attributes via ``_canonical_config_value`` so
+        custom subclasses with constructor parameters never silently collide in cache. Override
+        ``config_dict()`` if a block stores configuration in private attributes.
+        """
+        attrs: dict[str, object] = {}
+        for k, v in sorted(vars(self).items()):
+            if k.startswith("_") or k in ("name", "required_structure_steps"):
+                continue
+            rep, _ = _canonical_config_value(v)
+            attrs[k] = rep
         return {
+            "block_class": f"{type(self).__module__}.{type(self).__qualname__}",
             "block_name": self.name,
             "required_structure_steps": list(self.required_structure_steps),
+            "attrs": attrs,
         }
+
+    def is_cacheable(self) -> bool:
+        """Return True iff this block's configuration has no opaque/unserializable state."""
+        rep, ok = _canonical_config_value(self.config_dict())
+        return ok and not _contains_opaque_marker(rep)
 
     @property
     def config_sha256(self) -> str:
-        return _sha256_text(_canonical_json(self.config_dict()))
+        raw_cfg = dict(self.config_dict())
+        raw_cfg.setdefault("block_class", f"{type(self).__module__}.{type(self).__qualname__}")
+        rep, _ = _canonical_config_value(raw_cfg)
+        return _sha256_text(_canonical_json(rep))
 
     def observed_device(self) -> str:
         return "cpu"
@@ -600,6 +844,228 @@ class VerifiedBlockPipeline:
             )
         raise TypeError(f"Cannot chain VerifiedBlockPipeline with {type(other).__name__}.")
 
+    def _write_disk_cache(
+        self,
+        cache_key: str,
+        *,
+        block: DesignBlock,
+        cfg_sha: str,
+        step_in_sha: str,
+        table: DesignTable,
+        signing_key: str | bytes | None,
+        hmac_key: bytes | None,
+    ) -> None:
+        if self.cache_dir is None:
+            return
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        jsonl_path = self.cache_dir / f"{cache_key}.jsonl"
+        meta_path = self.cache_dir / f"{cache_key}.cache_meta.json"
+        table.to_jsonl(jsonl_path)
+        file_sha = hashlib.sha256(jsonl_path.read_bytes()).hexdigest()
+        meta_core: dict[str, object] = {
+            "schema_version": "demotic.pipeline_cache_meta.v1",
+            "cache_key": cache_key,
+            "block_name": block.name,
+            "block_config_sha256": cfg_sha,
+            "input_table_sha256": step_in_sha,
+            "file_sha256": file_sha,
+            "table_sha256": table.table_sha256,
+            "n_rows": len(table),
+        }
+        meta_doc: dict[str, object] = dict(meta_core)
+        if signing_key is not None:
+            stmt = build_in_toto_statement(
+                subject_name=f"{cache_key}.jsonl",
+                subject_sha256=file_sha,
+                predicate_type="https://demotic.bio/attestations/pipeline-cache-entry/v1",
+                predicate=meta_core,
+            )
+            meta_doc["integrity_mode"] = "attested_ed25519"
+            meta_doc["dsse_envelope"] = sign_dsse_envelope(
+                canonical_json_bytes(stmt),
+                private_key=signing_key,
+                artifact_domain=PIPELINE_CACHE_CRYPTO_DOMAIN,
+            )
+        elif hmac_key is not None:
+            meta_doc["integrity_mode"] = "authenticated_hmac_sha256"
+            meta_doc["hmac_sha256"] = compute_hmac_sha256(
+                canonical_json_bytes(meta_core),
+                hmac_key,
+                domain=PIPELINE_CACHE_CRYPTO_DOMAIN,
+            )
+        else:
+            meta_doc["integrity_mode"] = "integrity_only"
+        atomic_write_text(meta_path, _canonical_json(meta_doc) + "\n")
+
+    def _read_disk_cache(
+        self,
+        cache_key: str,
+        *,
+        block: DesignBlock,
+        cfg_sha: str,
+        step_in_sha: str,
+        signing_key: str | bytes | None,
+        hmac_key: bytes | None,
+        cache_public_key: str | bytes | None,
+    ) -> tuple[DesignTable, Literal["digest_verified", "cryptographically_verified"]] | None:
+        if self.cache_dir is None:
+            return None
+        jsonl_path = self.cache_dir / f"{cache_key}.jsonl"
+        meta_path = self.cache_dir / f"{cache_key}.cache_meta.json"
+        if not jsonl_path.is_file():
+            return None
+        if not meta_path.is_file():
+            raise RuntimeError(
+                f"Pipeline disk cache integrity failure for '{jsonl_path}': missing companion "
+                f"'{meta_path.name}'. Refusing to trust unverified cache file."
+            )
+        try:
+            raw_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise RuntimeError(
+                f"Pipeline disk cache metadata '{meta_path}' is unreadable or corrupted: {exc}"
+            ) from exc
+        if not isinstance(raw_meta, Mapping):
+            raise RuntimeError(f"Pipeline disk cache metadata '{meta_path}' must be a JSON object.")
+
+        if (
+            raw_meta.get("schema_version") != "demotic.pipeline_cache_meta.v1"
+            or raw_meta.get("cache_key") != cache_key
+            or raw_meta.get("block_name") != block.name
+            or raw_meta.get("block_config_sha256") != cfg_sha
+            or raw_meta.get("input_table_sha256") != step_in_sha
+        ):
+            raise RuntimeError(
+                f"Pipeline disk cache metadata mismatch in '{meta_path}' "
+                f"(key/block/config/input binding failed)."
+            )
+
+        raw_bytes = jsonl_path.read_bytes()
+        actual_file_sha = hashlib.sha256(raw_bytes).hexdigest()
+        expected_file_sha = raw_meta.get("file_sha256")
+        if not isinstance(expected_file_sha, str) or not _hmac_mod.compare_digest(
+            actual_file_sha, expected_file_sha
+        ):
+            raise RuntimeError(
+                f"Pipeline disk cache tamper detected in '{jsonl_path}': SHA-256 mismatch "
+                f"(actual={actual_file_sha[:16]}..., expected={str(expected_file_sha)[:16]}...)."
+            )
+
+        loaded = DesignTable.from_jsonl(jsonl_path)
+        expected_table_sha = raw_meta.get("table_sha256")
+        expected_n_rows = raw_meta.get("n_rows")
+        if (
+            not isinstance(expected_table_sha, str)
+            or not _hmac_mod.compare_digest(loaded.table_sha256, expected_table_sha)
+            or expected_n_rows != len(loaded)
+        ):
+            raise RuntimeError(
+                f"Pipeline disk cache lineage digest mismatch in '{jsonl_path}'."
+            )
+
+        meta_core: dict[str, object] = {
+            "schema_version": "demotic.pipeline_cache_meta.v1",
+            "cache_key": cache_key,
+            "block_name": block.name,
+            "block_config_sha256": cfg_sha,
+            "input_table_sha256": step_in_sha,
+            "file_sha256": actual_file_sha,
+            "table_sha256": loaded.table_sha256,
+            "n_rows": len(loaded),
+        }
+        mode = raw_meta.get("integrity_mode")
+        expected_pub: str | bytes | None = (
+            ed25519_public_key_from_private(signing_key)
+            if signing_key is not None
+            else cache_public_key
+        )
+
+        if expected_pub is not None:
+            if mode != "attested_ed25519":
+                raise RuntimeError(
+                    f"Refusing to reuse unauthenticated disk cache entry '{jsonl_path}' "
+                    f"(integrity_mode={mode!r}) under Ed25519 signing/verification; "
+                    "delete stale cache or re-run with use_cache=False."
+                )
+            env = raw_meta.get("dsse_envelope")
+            if not isinstance(env, Mapping):
+                raise RuntimeError(
+                    f"Pipeline disk cache '{meta_path}' claims attested_ed25519 but lacks dsse_envelope."
+                )
+            expected_stmt = build_in_toto_statement(
+                subject_name=f"{cache_key}.jsonl",
+                subject_sha256=actual_file_sha,
+                predicate_type="https://demotic.bio/attestations/pipeline-cache-entry/v1",
+                predicate=meta_core,
+            )
+            ok, _, err = verify_dsse_envelope(
+                env,
+                public_key=expected_pub,
+                expected_artifact_domain=PIPELINE_CACHE_CRYPTO_DOMAIN,
+                expected_payload_bytes=canonical_json_bytes(expected_stmt),
+            )
+            if not ok:
+                raise RuntimeError(
+                    f"Pipeline disk cache Ed25519 DSSE verification failed for '{jsonl_path}': {err}"
+                )
+            return loaded, "cryptographically_verified"
+
+        if hmac_key is not None:
+            if mode != "authenticated_hmac_sha256":
+                raise RuntimeError(
+                    f"Refusing to reuse unauthenticated disk cache entry '{jsonl_path}' "
+                    f"(integrity_mode={mode!r}) under HMAC signing; delete stale cache or "
+                    "re-run with use_cache=False."
+                )
+            mac_hex = raw_meta.get("hmac_sha256")
+            if not isinstance(mac_hex, str) or not verify_hmac_sha256(
+                canonical_json_bytes(meta_core),
+                mac_hex,
+                hmac_key,
+                domain=PIPELINE_CACHE_CRYPTO_DOMAIN,
+            ):
+                raise RuntimeError(
+                    f"Pipeline disk cache HMAC-SHA256 verification failed for '{jsonl_path}'."
+                )
+            return loaded, "cryptographically_verified"
+
+        # Unsigned read: still auto-verify any claimed Ed25519 DSSE envelope for self-consistency
+        if mode == "attested_ed25519":
+            env = raw_meta.get("dsse_envelope")
+            sigs = env.get("signatures") if isinstance(env, Mapping) else None
+            emb_pub = (
+                sigs[0].get("public_key_hex")
+                if isinstance(sigs, list) and sigs and isinstance(sigs[0], Mapping)
+                else None
+            )
+            if not isinstance(env, Mapping) or not isinstance(emb_pub, str) or not emb_pub:
+                raise RuntimeError(
+                    f"Pipeline disk cache '{meta_path}' claims attested_ed25519 with malformed DSSE envelope."
+                )
+            expected_stmt = build_in_toto_statement(
+                subject_name=f"{cache_key}.jsonl",
+                subject_sha256=actual_file_sha,
+                predicate_type="https://demotic.bio/attestations/pipeline-cache-entry/v1",
+                predicate=meta_core,
+            )
+            ok, _, err = verify_dsse_envelope(
+                env,
+                public_key=emb_pub,
+                expected_artifact_domain=PIPELINE_CACHE_CRYPTO_DOMAIN,
+                expected_payload_bytes=canonical_json_bytes(expected_stmt),
+            )
+            if not ok:
+                raise RuntimeError(
+                    f"Pipeline disk cache embedded DSSE signature invalid in '{jsonl_path}': {err}"
+                )
+            return loaded, "digest_verified"
+
+        if mode not in ("integrity_only", "authenticated_hmac_sha256"):
+            raise RuntimeError(
+                f"Pipeline disk cache '{meta_path}' has unrecognized integrity_mode={mode!r}."
+            )
+        return loaded, "digest_verified"
+
     def run(
         self,
         table: DesignTable,
@@ -607,10 +1073,22 @@ class VerifiedBlockPipeline:
         use_cache: bool = True,
         signing_key: str | bytes | None = None,
         hmac_key: bytes | None = None,
+        cache_public_key: str | bytes | None = None,
     ) -> VerifiedPipelineReport:
-        """Execute every block with fail-closed provenance checks & tamper-evident receipts."""
+        """Execute every block with fail-closed provenance checks & tamper-evident receipts.
+
+        When ``cache_dir`` is configured, disk cache files are paired with a fail-closed
+        ``{key}.cache_meta.json`` manifest recording SHA-256 file + lineage digests and,
+        when ``signing_key`` or ``hmac_key`` is provided, Ed25519 DSSE or HMAC-SHA256
+        authentication. Signing a pipeline refuses to reuse any unverified or unauthenticated
+        on-disk cache file (raising ``RuntimeError``).
+        """
         if signing_key is not None and hmac_key is not None:
             raise ValueError("Provide at most one of signing_key (Ed25519) or hmac_key (HMAC).")
+        if signing_key is not None and cache_public_key is not None:
+            raise ValueError(
+                "Do not pass both signing_key and cache_public_key; signing_key derives its own public key."
+            )
 
         current = table
         input_sha = table.table_sha256
@@ -622,33 +1100,55 @@ class VerifiedBlockPipeline:
             step_in_sha = current.table_sha256
             cfg_sha = block.config_sha256
             cache_key = _sha256_text(f"{block.name}:{cfg_sha}:{step_in_sha}")
+            block_cacheable = block.is_cacheable()
 
             t0 = time.perf_counter()
             cache_hit = False
+            cache_integrity: CacheIntegrity = "recomputed"
             next_table: DesignTable | None = None
 
-            if use_cache:
+            if use_cache and block_cacheable:
                 if cache_key in self._mem_cache:
                     next_table = self._mem_cache[cache_key]
                     cache_hit = True
+                    cache_integrity = "memory_verified"
                 elif self.cache_dir is not None:
-                    cpath = self.cache_dir / f"{cache_key}.jsonl"
-                    if cpath.is_file():
-                        next_table = DesignTable.from_jsonl(cpath)
+                    disk_res = self._read_disk_cache(
+                        cache_key,
+                        block=block,
+                        cfg_sha=cfg_sha,
+                        step_in_sha=step_in_sha,
+                        signing_key=signing_key,
+                        hmac_key=hmac_key,
+                        cache_public_key=cache_public_key,
+                    )
+                    if disk_res is not None:
+                        next_table, cache_integrity = disk_res
                         self._mem_cache[cache_key] = next_table
                         cache_hit = True
 
             if next_table is None:
                 next_table = block.run(current)
-                if use_cache:
+                if use_cache and block_cacheable:
                     self._mem_cache[cache_key] = next_table
-                    if self.cache_dir is not None:
-                        self.cache_dir.mkdir(parents=True, exist_ok=True)
-                        next_table.to_jsonl(self.cache_dir / f"{cache_key}.jsonl")
+                    self._write_disk_cache(
+                        cache_key,
+                        block=block,
+                        cfg_sha=cfg_sha,
+                        step_in_sha=step_in_sha,
+                        table=next_table,
+                        signing_key=signing_key,
+                        hmac_key=hmac_key,
+                    )
 
             elapsed = time.perf_counter() - t0
             dev = block.observed_device()
             observed_devices.append(dev)
+            note = (
+                "cache_hit"
+                if cache_hit
+                else ("uncacheable_opaque_config" if not block_cacheable else "executed")
+            )
             receipts.append(
                 BlockStepReceipt(
                     step_index=idx,
@@ -659,10 +1159,11 @@ class VerifiedBlockPipeline:
                     n_in=len(current),
                     n_out=len(next_table),
                     cache_hit=cache_hit,
+                    cache_integrity=cache_integrity,
                     elapsed_s=elapsed,
                     device=dev,
                     required_structure_steps=block.required_structure_steps,
-                    note="cache_hit" if cache_hit else "executed",
+                    note=note,
                 )
             )
             current = next_table
@@ -752,6 +1253,7 @@ class DemoticPhysicsBlock(DesignBlock):
 
     def config_dict(self) -> dict[str, object]:
         return {
+            "block_class": f"{type(self).__module__}.{type(self).__qualname__}",
             "block_name": self.name,
             "device": self.device,
             "interface_chains": self.interface_chains,
@@ -844,13 +1346,17 @@ class DemoticProofGateBlock(DesignBlock):
         self.drop_failed = drop_failed
 
     def config_dict(self) -> dict[str, object]:
+        pred_rep: object = None
+        if self.predicate is not None:
+            pred_rep, _ = _canonical_config_value(self.predicate)
         return {
+            "block_class": f"{type(self).__module__}.{type(self).__qualname__}",
             "block_name": self.name,
             "max_metrics": self.max_metrics,
             "min_metrics": self.min_metrics,
             "required_structure_steps": list(self.required_structure_steps),
             "drop_failed": self.drop_failed,
-            "has_predicate": self.predicate is not None,
+            "predicate": pred_rep,
         }
 
     def run(self, table: DesignTable) -> DesignTable:
@@ -912,6 +1418,7 @@ class DemoticKinRelaxBlock(DesignBlock):
 
     def config_dict(self) -> dict[str, object]:
         return {
+            "block_class": f"{type(self).__module__}.{type(self).__qualname__}",
             "block_name": self.name,
             "output_archive": str(self.output_archive),
             "device": self.device,

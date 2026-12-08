@@ -12,8 +12,10 @@ from .autoresearch import (
     verify_order_bundle,
 )
 from .blocks import (
+    PIPELINE_CACHE_CRYPTO_DOMAIN,
     PIPELINE_RECEIPT_DOMAIN,
     BlockStepReceipt,
+    CacheIntegrity,
     DemoticKinRelaxBlock,
     DemoticPhysicsBlock,
     DemoticProofGateBlock,
@@ -91,6 +93,7 @@ from .stages import ImmutableStageError, StageIntegrityError, StagePipeline, Sta
 
 __all__ = [
     "ORDER_BUNDLE_CRYPTO_DOMAIN",
+    "PIPELINE_CACHE_CRYPTO_DOMAIN",
     "PIPELINE_RECEIPT_DOMAIN",
     "ArtifactViewMode",
     "AutoResearchArmRecord",
@@ -101,6 +104,7 @@ __all__ = [
     "BatchRunner",
     "BlockStepReceipt",
     "BoundedArtifactSlice",
+    "CacheIntegrity",
     "CampaignDecisionView",
     "CampaignGateReport",
     "CampaignRunReport",

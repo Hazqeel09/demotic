@@ -625,6 +625,7 @@ class DemoticSelectBlock(DesignBlock):
 
     def config_dict(self) -> dict[str, object]:
         return {
+            "block_class": f"{type(self).__module__}.{type(self).__qualname__}",
             "block_name": self.name,
             "metric_col": self.metric_col,
             "direction": self.direction,

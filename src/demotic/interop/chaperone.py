@@ -33,6 +33,7 @@ from demotic.pipeline.blocks import (
     DesignTable,
     MetricScalar,
     StructureStepRecord,
+    _canonical_config_value,
 )
 
 
@@ -311,9 +312,12 @@ class ChaperoneBlockAdapter(DesignBlock):
         self.use_live_handler = use_live_handler
 
     def config_dict(self) -> dict[str, object]:
+        wrapped_rep, _ = _canonical_config_value(self._wrapped)
         return {
+            "block_class": f"{type(self).__module__}.{type(self).__qualname__}",
             "block_name": self.name,
             "wrapped_type": type(self._wrapped).__qualname__,
+            "wrapped": wrapped_rep,
             "required_structure_steps": list(self.required_structure_steps),
             "use_live_handler": self.use_live_handler,
         }

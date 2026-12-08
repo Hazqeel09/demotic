@@ -269,6 +269,13 @@ class CatCIFArchive:
         _ = self.entry_meta(entry_id)
         return f"{self.archive_path}{CATCIF_TAG_SEP}{entry_id}"
 
+    @property
+    def integrity_mode(self) -> str:
+        """Integrity mode declared in the companion ``.idx.json`` (or ``integrity_only_unkeyed_sha256``)."""
+        if self._index_document is None:
+            return "integrity_only_unkeyed_sha256"
+        return str(self._index_document.get("integrity_mode", "integrity_only_unkeyed_sha256"))
+
     def read_entry_bytes(
         self,
         entry_id: str,
@@ -286,17 +293,12 @@ class CatCIFArchive:
         closed whenever ``require_attested=True``, ``ed25519_public_key``, ``hmac_key``, or
         ``expected_merkle_root`` is violated (including missing/scrubbed ``.idx.json`` files).
         """
-        idx_mode = (
-            str(self._index_document.get("integrity_mode", "integrity_only_unkeyed_sha256"))
-            if self._index_document is not None
-            else "integrity_only_unkeyed_sha256"
-        )
         needs_verify = (
             require_attested
             or ed25519_public_key is not None
             or hmac_key is not None
             or expected_merkle_root is not None
-            or (self.index_loaded and idx_mode != "integrity_only_unkeyed_sha256")
+            or (self.index_loaded and self.integrity_mode != "integrity_only_unkeyed_sha256")
         )
         if needs_verify:
             req_status: VerificationStatus | None = None
