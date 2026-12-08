@@ -2296,7 +2296,7 @@
   "lean_toolchain": "leanprover/lean4:v4.34.1",
   "lean_upstream_url": "https://github.com/Hazqeel09/solved",
   "local_invariants_file": "DemoticInvariants.lean",
-  "local_invariants_sha256": "6773a3e0f3478eb21207cf7523ca028ac1090ee32b291c2cba1005b3b85bc72f",
+  "local_invariants_sha256": "223f2dd136a44ed883adcdcb76c0341515eb007de3832d245d64238eabe4800e",
   "local_invariants_theorems": [
     "betting_factor_pos",
     "betting_prod_comm",
@@ -2321,12 +2321,14 @@
     "lagrangian_square_completion",
     "weighted_cauchy_schwarz_pair",
     "minimal_repair_irreparability_wall",
-    "dual_coordinate_ascent_optimal_gain"
+    "dual_coordinate_ascent_optimal_gain",
+    "coplanar_projection_lower_bound",
+    "disjoint_block_lower_bound_sum"
   ],
   "n_families": 68,
   "schema_version": "demotic.lean_manifest.v2",
   "support_files_sha256": {
-    "DemoticInvariants.lean": "6773a3e0f3478eb21207cf7523ca028ac1090ee32b291c2cba1005b3b85bc72f",
+    "DemoticInvariants.lean": "223f2dd136a44ed883adcdcb76c0341515eb007de3832d245d64238eabe4800e",
     "Formal/Geometry/SpectralCheeger.lean": "afcf7e354a2b0258bb1be603e4f0766281a28cbc33edd7ca68fa4b4b10346e3a",
     "Formal/Geometry/SpectralGraph.lean": "6cad185c4f079fb7a58454555ea26e120b1a551a749c927c1eb0476f1c33d023",
     "Formal/Stats/Divergence.lean": "ad36ff5f7d34bcc2e38e1eea567d25dd783dd513f72b701c2935c6d2e7612aa8",

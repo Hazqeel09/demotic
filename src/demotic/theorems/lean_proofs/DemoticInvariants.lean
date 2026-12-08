@@ -330,4 +330,65 @@ theorem dual_coordinate_ascent_optimal_gain (d r : Int) :
     omega
   omega
 
+/-- 25. MS-31/35 Coplanar Chirality Projection Lower Bound (3D Lagrange / Cauchy–Schwarz identity):
+for any 3D atom displacement `(dx, dy, dz)` and plane normal `(wx, wy, wz)`,
+`(dx·wx + dy·wy + dz·wz)² ≤ (dx² + dy² + dz²) * (wx² + wy² + wz²)`.
+Summing over the 4 centered atoms `(N, CA, C, CB)` of a D-chiral residue proves that any repair
+crossing the coplanar manifold (`z · w = 0`) satisfies `σ₃(M_r)² ≤ ‖Y_r − X_r‖_F²`. -/
+theorem coplanar_projection_lower_bound (dx dy dz wx wy wz : Int) :
+    (dx * wx + dy * wy + dz * wz) * (dx * wx + dy * wy + dz * wz) ≤
+      (dx * dx + dy * dy + dz * dz) * (wx * wx + wy * wy + wz * wz) := by
+  have h1 : 0 ≤ (dx * wy - dy * wx) * (dx * wy - dy * wx) := int_sq_nonneg _
+  have h2 : 0 ≤ (dy * wz - dz * wy) * (dy * wz - dz * wy) := int_sq_nonneg _
+  have h3 : 0 ≤ (dz * wx - dx * wz) * (dz * wx - dx * wz) := int_sq_nonneg _
+  have hprod : ∀ a b c d : Int, (a * b) * (c * d) = (a * c) * (b * d) := by
+    intro a b c d
+    rw [Int.mul_assoc, ← Int.mul_assoc b c d, Int.mul_comm b c, Int.mul_assoc c b d, ← Int.mul_assoc]
+  have hsq : ∀ a b : Int, (a - b) * (a - b) = a * a - 2 * (a * b) + b * b := by
+    intro a b
+    rw [Int.sub_mul, Int.mul_sub, Int.mul_sub, Int.mul_comm b a]
+    omega
+  have hlhs :
+      (dx * wx + dy * wy + dz * wz) * (dx * wx + dy * wy + dz * wz) =
+        (dx * dx) * (wx * wx) + (dy * dy) * (wy * wy) + (dz * dz) * (wz * wz) +
+        2 * ((dx * wx) * (dy * wy)) + 2 * ((dx * wx) * (dz * wz)) + 2 * ((dy * wy) * (dz * wz)) := by
+    rw [Int.add_mul, Int.add_mul, Int.mul_add, Int.mul_add, Int.mul_add, Int.mul_add, Int.mul_add, Int.mul_add]
+    rw [hprod dx wx dx wx, hprod dy wy dy wy, hprod dz wz dz wz]
+    rw [Int.mul_comm (dy * wy) (dx * wx), Int.mul_comm (dz * wz) (dx * wx), Int.mul_comm (dz * wz) (dy * wy)]
+    omega
+  have hrhs :
+      (dx * dx + dy * dy + dz * dz) * (wx * wx + wy * wy + wz * wz) =
+        (dx * dx) * (wx * wx) + (dx * dx) * (wy * wy) + (dx * dx) * (wz * wz) +
+        (dy * dy) * (wx * wx) + (dy * dy) * (wy * wy) + (dy * dy) * (wz * wz) +
+        (dz * dz) * (wx * wx) + (dz * dz) * (wy * wy) + (dz * dz) * (wz * wz) := by
+    rw [Int.add_mul, Int.add_mul, Int.mul_add, Int.mul_add, Int.mul_add, Int.mul_add, Int.mul_add, Int.mul_add]
+    omega
+  have hc1 : (dx * wy - dy * wx) * (dx * wy - dy * wx) =
+      (dx * dx) * (wy * wy) - 2 * ((dx * wx) * (dy * wy)) + (dy * dy) * (wx * wx) := by
+    rw [hsq, hprod dx wy dx wy, hprod dy wx dy wx]
+    have hm : (dx * wy) * (dy * wx) = (dx * wx) * (dy * wy) := by
+      rw [hprod dx wy dy wx, Int.mul_comm wy wx, hprod dx dy wx wy]
+    rw [hm]
+  have hc2 : (dy * wz - dz * wy) * (dy * wz - dz * wy) =
+      (dy * dy) * (wz * wz) - 2 * ((dy * wy) * (dz * wz)) + (dz * dz) * (wy * wy) := by
+    rw [hsq, hprod dy wz dy wz, hprod dz wy dz wy]
+    have hm : (dy * wz) * (dz * wy) = (dy * wy) * (dz * wz) := by
+      rw [hprod dy wz dz wy, Int.mul_comm wz wy, hprod dy dz wy wz]
+    rw [hm]
+  have hc3 : (dz * wx - dx * wz) * (dz * wx - dx * wz) =
+      (dz * dz) * (wx * wx) - 2 * ((dx * wx) * (dz * wz)) + (dx * dx) * (wz * wz) := by
+    rw [hsq, hprod dz wx dz wx, hprod dx wz dx wz]
+    have hm : (dz * wx) * (dx * wz) = (dx * wx) * (dz * wz) := by
+      rw [hprod dz wx dx wz, Int.mul_comm dz dx, hprod dx dz wx wz]
+    rw [hm]
+  omega
+
+/-- 26. MS-31 Disjoint Atom-Block Lower-Bound Composition: combining a chirality floor `L_1 ≤ U_1`
+on D-chiral residues with a pairwise dual floor `L_2 ≤ U_2` on disjoint remaining atoms, and taking
+the maximum against any global pairwise dual `L_0 ≤ U_1 + U_2`, remains unconditionally sound. -/
+theorem disjoint_block_lower_bound_sum (L0 L1 L2 U1 U2 : Int)
+    (h0 : L0 ≤ U1 + U2) (h1 : L1 ≤ U1) (h2 : L2 ≤ U2) :
+    max L0 (L1 + L2) ≤ U1 + U2 := by
+  omega
+
 end DemoticInvariants
