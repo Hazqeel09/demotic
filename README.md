@@ -10,7 +10,7 @@
 
 **Molecular modeling, design, and formal physics checks on PyTorch, OpenMM, and Lean 4.**
 
-[![Version 0.18.0](https://img.shields.io/badge/version-0.18.0-brightgreen.svg)](pyproject.toml)
+[![Version 0.18.1](https://img.shields.io/badge/version-0.18.1-brightgreen.svg)](pyproject.toml)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](pyproject.toml)
 [![License: Modified MIT (attribution)](https://img.shields.io/badge/License-Modified%20MIT%20(attribution)-blue.svg)](LICENSE)
 
@@ -20,7 +20,7 @@ Demotic is a GPU-accelerated Python platform for modeling, designing, and stress
 
 - **Real physics, not black-box guesses:** Score, relax, fragment, and steer structures with differentiable GPU Rosetta (`beta2016` via `tmol 1.0`: `FoldForest`/`MoveMap` kinematics, sub-ligand R-group fragmentation, metal/NA physics, conjugate lockstep packing, heterogeneous batched GPU scoring + CUDA graphs), OpenMM AMBER, 83-element ML potentials, and a native C++17+OpenMP geometry engine (`<5 ms` lazy import, universal wheel).
 - **Mathematically verified, not hand-waved:** Back design gates, experimental attainability, statistical bounds, diverse MIS + Gaussian-copula portfolios, and 6-Iron-Law autonomous design loops with **68 vendored Lean 4 (`v4.34.1`) theorem families** (693 theorems) plus **20 live kernel-checked invariants**.
-- **Honest about precision and uncertainty:** Every method declares its self-audited fidelity tier (`40` registered methods). CPU scoring is bit-exact (`0.0`); GPU scatter drift stays within a published `>=6-sigma` noise floor (`1.0e-3` REU / 1K atoms), while all 7 geometry veto metrics, OpenMM, MLIPs, and sealed oracles remain bit-exact on CUDA. Structures (CatCIF archives), figures, and order bundles can be sealed with fail-closed Ed25519 / RFC 6962 Merkle attestations.
+- **Honest about precision and uncertainty:** Every method declares its self-audited fidelity tier (`40` registered methods). CPU scoring is bit-exact (`0.0`) at a fixed `torch.get_num_threads()` and batch shape (sealed oracles pin it to 1, and cross-thread / multi-pose CPU batch drift stays within `5.0e-4` REU / 1K atoms); GPU scatter drift stays within a published `>=6-sigma` noise floor (`1.0e-3` REU / 1K atoms), while all 7 geometry veto metrics, OpenMM, MLIPs, and sealed oracles remain bit-exact on CUDA. Structures (CatCIF archives), pipeline caches, figures, and order bundles can be sealed and verified fail-closed with Ed25519 / RFC 6962 Merkle attestations.
 - **Built for both scientists and AI agents:** Run Demotic from Python, **68 CLI commands**, Chaperone-compatible `DesignTable`/`VerifiedBlockPipeline` workflows, or connect Claude, Cursor, Codex, or Antigravity over a sandboxed **106-tool MCP server** (`2025-06-18` with full `2025-03-26` and `2024-11-05` support).
 
 The name comes from the Demotic script on the Rosetta Stone: the everyday script that unlocked the inscription. For full numerical guarantees, reproducibility bounds, and cryptographic specs, see [docs/PROVENANCE_AND_ARCHITECTURE.md](docs/PROVENANCE_AND_ARCHITECTURE.md).
@@ -226,7 +226,7 @@ assert dm.verify_local_lean_invariants()["axioms_ok"]
 
 ### Comparison
 
-| Area | Legacy PyRosetta | Ad-hoc glue scripts | Demotic v0.18.0 |
+| Area | Legacy PyRosetta | Ad-hoc glue scripts | Demotic v0.18.1 |
 | :--- | :--- | :--- | :--- |
 | **License** | Academic / paid commercial | Mixed licenses | Source-available Modified MIT (free for everyone; public attribution required above $100K/mo revenue; no fees or revenue share; see `NOTICE`) |
 | **Execution** | Single-structure CPU C++ | Subprocess wrappers | Heterogeneous batched PyTorch GPU (`tmol 1.0` + CUDA graphs) + C++17/OpenMP + OpenMM (`<5 ms` lazy import) |
@@ -356,7 +356,7 @@ AST tests (covering `import`, `from ... import`, relative imports, `importlib.im
 
 ## Contributing
 
-Run the 8-stage local CI gate (ruff lint and format, strict Astral `ty` + Meta `pyrefly`, lazy import, 40-method self-provenance, 68 Lean 4 proofs + 20 live kernel invariants, AST DAG/adoption/device guards, metamorphic suites, v0.18.0 moonshots, and full pytest) before opening a pull request.
+Run the 8-stage local CI gate (ruff lint and format, strict Astral `ty` + Meta `pyrefly`, lazy import, 40-method self-provenance, 68 Lean 4 proofs + 20 live kernel invariants, AST DAG/adoption/device guards, metamorphic suites, v0.18.0/v0.18.1 moonshots & per-module coverage floors, and full pytest) before opening a pull request.
 
 ```bash
 uv run python scripts/verify_ci_local.py
@@ -373,7 +373,7 @@ If you use Demotic in research, cite [CITATION.cff](CITATION.cff) or use the Bib
   author = {Demotic Contributors},
   title = {Demotic: Molecular Modeling, Design, and Formal Physics Checks on PyTorch, OpenMM, and Lean 4},
   url = {https://github.com/Hazqeel09/demotic},
-  version = {0.18.0},
+  version = {0.18.1},
   year = {2026}
 }
 ```

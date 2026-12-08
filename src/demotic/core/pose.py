@@ -182,6 +182,7 @@ def pinned_single_thread_cpu():
             if prev_threads != 1:
                 torch.set_num_threads(prev_threads)
 
+
 _POSE_STACK_TRANSFERRED_FIELDS: frozenset[str] = frozenset(
     {
         "packed_block_types",

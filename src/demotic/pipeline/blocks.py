@@ -959,9 +959,7 @@ class VerifiedBlockPipeline:
             or not _hmac_mod.compare_digest(loaded.table_sha256, expected_table_sha)
             or expected_n_rows != len(loaded)
         ):
-            raise RuntimeError(
-                f"Pipeline disk cache lineage digest mismatch in '{jsonl_path}'."
-            )
+            raise RuntimeError(f"Pipeline disk cache lineage digest mismatch in '{jsonl_path}'.")
 
         meta_core: dict[str, object] = {
             "schema_version": "demotic.pipeline_cache_meta.v1",

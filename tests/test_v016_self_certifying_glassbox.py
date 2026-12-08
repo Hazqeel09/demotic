@@ -95,7 +95,7 @@ import demotic as dm
 dt_ms = (time.perf_counter() - t0) * 1000.0
 heavy = [m for m in ("torch", "tmol", "openmm", "freesasa", "biotite", "rdkit") if m in sys.modules]
 assert not heavy, f"Eager heavy imports: {heavy}"
-assert dm.__version__ == "0.18.0"
+assert dm.__version__ == "0.18.1"
 assert dm.audit_demotic_self_provenance().all_passed
 assert dm.verify_all_vendored_lean_proofs()["all_verified"]
 _ = dm.certify_debye_huckel(ionic_strength_M=0.15)

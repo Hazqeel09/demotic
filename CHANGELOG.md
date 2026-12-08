@@ -3,6 +3,36 @@
 All notable changes to **Demotic** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [0.18.1] - 2026-12-08
+
+### Security & Cryptographic Hardening
+- **Fail-Closed CatCIF Read Path (`demotic.core.catcif`, `demotic.core.pose`, `demotic.ligand.fragmentation`, `demotic.pipeline.blocks`, `demotic.agent.toolbox`, `demotic.cli`)**:
+  - Closed all four CatCIF forgery vectors across every reader (`Pose.from_file`, `CatCIFArchive.read_entry_bytes`/`read_entry_text`, `verify_catcif_archive`, `decompose_ligand_fragments`, `DesignTable.from_catcif`, `AgentToolbox.load_pose`/`catcif_archive`, and `demotic catcif verify`):
+    - **Attack A (index re-hash with stale signature)**: automatically verifies any companion `.idx.json` declaring `attested_ed25519` or `authenticated_hmac_sha256` even on default reads.
+    - **Attack B (index scrubbing / deleting `.idx.json`)**: fails closed (`status="failed"`, `index_loaded=False`) whenever any verification key, `require_attested=True`, or `require_status` is provided, and emits an explicit `UserWarning` on unkeyed raw-scan fallback.
+    - **Attack C (`integrity_mode` downgrade)**: rejects downgraded unsigned indices whenever a verification key or `require_attested=True` is supplied.
+    - **Attack D (attacker keypair re-signing)**: rejects mismatched keys against caller `catcif_public_key` / `ed25519_public_key` and mismatched `expected_merkle_root`.
+  - Added `CatCIFArchive.integrity_mode`, `CatCIFArchive.open(..., require_index=...)`, `CatCIFVerificationReport.index_loaded`, and `require_status` on `verify_catcif_archive`.
+- **Fail-Closed MS-30 Order Bundle Verification (`demotic.pipeline.autoresearch`)**:
+  - Added `OrderBundleVerificationReport(DemoticReport)` (`72 -> 73` `DemoticReport` subclasses) and `verify_order_bundle(bundle_dir, *, ed25519_public_key=None, hmac_key=None, require_attested=False)`, verifying every manifest file SHA-256, rejecting injected extra files and missing files, verifying the embedded CatCIF archive against its manifest Merkle root and attestation, and verifying Ed25519 DSSE / domain-separated HMAC-SHA256 signatures.
+- **Authenticated `VerifiedBlockPipeline` On-Disk Cache & Collision-Free `DesignBlock` Config Hashing (`demotic.pipeline.blocks`, `demotic.pipeline.selection`, `demotic.interop.chaperone`)**:
+  - Upgraded `DesignBlock.config_dict()` to automatically capture `block_class`, `block_name`, `required_structure_steps`, and all public instance attributes recursively (supporting primitives, `Path`, collections, dataclasses, nested configurable blocks, and Python functions/lambdas/partials including bytecode, defaults, and closure cell values), fixing parameter collisions on custom subclasses, `DemoticProofGateBlock(predicate=...)`, and `ChaperoneBlockAdapter(...)`. Blocks containing opaque/unserializable state report `is_cacheable() == False` and safely bypass caching rather than risking false hits.
+  - Paired every on-disk `{cache_key}.jsonl` cache file with an atomic `{cache_key}.cache_meta.json` sidecar binding `cache_key`, `block_name`, `block_config_sha256`, `input_table_sha256`, `file_sha256`, `table_sha256`, and optional Ed25519 DSSE / HMAC-SHA256 authentication (`PIPELINE_CACHE_CRYPTO_DOMAIN = "demotic.pipeline.cache.v1"`). Refuses raw JSONL edits, missing sidecars, wrong keys, and unauthenticated (`integrity_only`) disk cache entries whenever `signing_key`, `hmac_key`, or `cache_public_key` is active, and records `cache_integrity` (`recomputed | memory_verified | digest_verified | cryptographically_verified`) directly inside signed `BlockStepReceipt`s.
+
+### Numerical Determinism & Provenance
+- **Thread-Count-Invariant Sealed Domain Oracles & `ProvenanceStamp.torch_num_threads` (`demotic.core.pose`, `demotic.core.provenance`, `demotic.interop.oracles`)**:
+  - Added re-entrant `_BUILD_LOCK`-backed `pinned_single_thread_cpu()` in `demotic.core.pose` (reused across `Pose.from_atom_array`, `Pose.from_sequence`, `run_domain_oracle`, and `BatchedPhysicsEngine`).
+  - Wrapped `run_domain_oracle` in `pinned_single_thread_cpu()` (and canonicalized `orthogonal_selector` candidate `Pose`s + `device="cpu"`), eliminating cross-thread `beta2016` drift (`2.44e-03 REU` on `1BRS`) so sealed `artifact_digest`s replay bit-identically across `torch.set_num_threads()` in `{1, 2, 4, 8}` and across CPU/CUDA while restoring the caller's thread count on exit.
+  - Added `ProvenanceStamp.torch_num_threads: int | None` populated lazily via `sys.modules.get("torch")` (preserving 0 eager heavy imports and `<5 ms` cold startup).
+- **Empirically Calibrated CPU Multi-Thread & Multi-Pose Batch Noise Floors (`demotic.scoring.determinism`, `demotic.scoring.batched_engine`, `demotic.analysis.interface`)**:
+  - Empirically measured CPU `beta2016` OpenMP float32 reduction-order drift across `1UBQ`, `2PTC`, `1BRS`, and `1MEL` over `n_threads in {1, 2, 4, 8}` (max `2.85e-04 REU/1K` cross-thread, `2.74e-04 REU/1K` multi-pose CPU batch vs. canonical single-pose, exact `0.000e+00` at `n_threads == 1`) and published `CPU_CROSS_THREAD_NOISE_FLOOR_REU_PER_1K_ATOMS = 5.0e-04`, `cpu_cross_thread_noise_floor_reu()`, and `cpu_batch_noise_floor_reu()`.
+  - Updated `BatchedPhysicsEngine.batch_score` and `batch_interface_ddg` to report calibrated CPU batch `noise_floor_reu` at `n_poses > 1` & `n_threads > 1` (exact `0.0` at `n_threads == 1` or `n_poses == 1`) and run top-K canonical CPU verification under `pinned_single_thread_cpu()`.
+  - Clarified CPU fixed-thread bit-exactness, `sigma_draw` 95% CI / 99% UCB independent-sample variation, and packed `InterfaceAnalyzer.noise_floor_reu` empirical bounds across docstrings, `AGENTS.md`, `README.md`, and `docs/PROVENANCE_AND_ARCHITECTURE.md`.
+
+### Testing, Coverage & Tooling
+- Added `tests/test_v0181_audit_hardening_and_properties.py` turning every audit finding into parametrized falsifiable property tests (CatCIF Attacks A–D, `verify_order_bundle`, cross-thread oracle invariance across `nt in {1,2,4,8}`, CPU batch noise floors across `nt in {1,2,8}`, pipeline config collision & disk-cache tamper defenses, real 3D ideal-geometry DNA 4-mer MS-23 physics, MS-27 interchain anchors + CUDA-graph verification, MS-29 bounded pagination/campaign views/gates, and Chaperone duck-typed bridges).
+- Lifted statement coverage across all 11 MS-21..MS-30 modules from `76%` to **`90%`** combined (`batched_engine 99%`, `multimodal_terms 97%`, `chaperone 93%`, `blocks 91%`, `catcif 90%`, `kinematics 90%`, `monitor 90%`, `fragmentation 89%`, `autoresearch 89%`, `selection 84%`, `conjugates 83%`), enforced an automated `>= 80%` per-module coverage floor in `scripts/verify_ci_local.py`, and documented `-p no:jaxtyping` coverage usage in `CONTRIBUTING.md`.
+
 ## [0.18.0] - 2026-12-08
 
 ### Added — Deep `tmol 1.0.0` + `chaperone` Fusion & 10 New-Paradigm Moonshots (`MS-21`..`MS-30`)
