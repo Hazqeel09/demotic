@@ -1434,6 +1434,7 @@ class DemoticReport:
     """
 
     _NON_SERIALIZED_FIELDS: ClassVar[frozenset[str]] = frozenset()
+    _ATTR_HINTS: ClassVar[dict[str, str]] = {}
 
     def to_dict(self) -> dict[str, object]:
         if not dataclasses.is_dataclass(self):
@@ -1457,6 +1458,9 @@ class DemoticReport:
             else []
         )
         matches = difflib.get_close_matches(name, field_names, n=3, cutoff=0.45)
+        explicit = type(self)._ATTR_HINTS.get(name)
+        if explicit is not None and explicit in field_names and explicit not in matches:
+            matches = [explicit, *matches[:2]]
         hint = f" Did you mean: {', '.join(repr(m) for m in matches)}?" if matches else ""
         avail = (
             f" Available fields: {', '.join(field_names[:16])}"

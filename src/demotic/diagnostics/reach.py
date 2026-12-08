@@ -22,7 +22,7 @@ import json
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import ClassVar, Literal
 
 import numpy as np
 from scipy.spatial import KDTree
@@ -54,7 +54,7 @@ NoiseFloorPolicy = Literal["observed_device", "cuda_bound", "cpu_cross_thread", 
 
 @dataclass(frozen=True)
 class ResidueReachEntry:
-    """Ablation-based structural reach classification for a single residue."""
+    """Graded ablation-based structural reach classification for a single residue."""
 
     residue_index: int
     residue_label: str
@@ -67,6 +67,8 @@ class ResidueReachEntry:
     delta_energy_reu: float | None
     delta_sc: float | None
     delta_dsasa_A2: float | None
+    floor_multiples: float | None
+    margin_fraction_consumed: float | None
     flipped_gates: tuple[str, ...]
     note: str
 
@@ -91,6 +93,16 @@ class ResidueReachEntry:
             "delta_dsasa_A2": (
                 None if self.delta_dsasa_A2 is None else round(self.delta_dsasa_A2, 2)
             ),
+            "floor_multiples": (
+                None
+                if self.floor_multiples is None or not math.isfinite(self.floor_multiples)
+                else round(self.floor_multiples, 3)
+            ),
+            "margin_fraction_consumed": (
+                None
+                if self.margin_fraction_consumed is None
+                else round(self.margin_fraction_consumed, 4)
+            ),
             "flipped_gates": list(self.flipped_gates),
             "note": self.note,
         }
@@ -98,7 +110,9 @@ class ResidueReachEntry:
 
 @dataclass(frozen=True)
 class StructuralReachReport(DemoticReport):
-    """Input-scoped ablation reach taxonomy over a Pose with explicit noise-floor ambiguity."""
+    """Input-scoped graded ablation reach taxonomy over a Pose with explicit noise-floor ambiguity."""
+
+    _ATTR_HINTS: ClassVar[dict[str, str]] = {"residues": "entries"}
 
     pose_name: str
     pose_sha256: str
@@ -107,6 +121,8 @@ class StructuralReachReport(DemoticReport):
     device: str
     noise_floor_policy: NoiseFloorPolicy
     noise_floor_reu: float
+    load_bearing_ddg_reu: float
+    margin_fraction_threshold: float
     baseline_energy_reu: float
     baseline_sc: float | None
     baseline_dsasa_A2: float | None
@@ -124,6 +140,16 @@ class StructuralReachReport(DemoticReport):
     provenance: ProvenanceStamp
     summary: str
 
+    def counts_by_class(self) -> dict[ReachClass, int]:
+        """Return exact counts for all 5 reach classes (guaranteed to sum to ``n_residues_total``)."""
+        return {
+            "never_scored": self.n_never_scored,
+            "load_bearing": self.n_load_bearing,
+            "scored_without_effect": self.n_scored_without_effect,
+            "noise_ambiguous": self.n_noise_ambiguous,
+            "not_ablated": self.n_not_ablated,
+        }
+
     def to_dict(self) -> dict[str, object]:
         return {
             "pose_name": self.pose_name,
@@ -133,6 +159,8 @@ class StructuralReachReport(DemoticReport):
             "device": self.device,
             "noise_floor_policy": self.noise_floor_policy,
             "noise_floor_reu": round(self.noise_floor_reu, 6),
+            "load_bearing_ddg_reu": round(self.load_bearing_ddg_reu, 4),
+            "margin_fraction_threshold": round(self.margin_fraction_threshold, 4),
             "baseline_energy_reu": round(self.baseline_energy_reu, 4),
             "baseline_sc": None if self.baseline_sc is None else round(self.baseline_sc, 4),
             "baseline_dsasa_A2": (
@@ -162,26 +190,25 @@ def _resolve_noise_floor(
 ) -> float:
     if policy == "exact":
         return 0.0
+    dev = str(pose.device).strip().lower()
     if interface is not None:
         pa, pb = parse_interface_spec(pose, interface)
         cids = pose._atom_array_readonly().chain_id
         n_a = int(np.count_nonzero(np.isin(cids, list(pa))))
         n_b = int(np.count_nonzero(np.isin(cids, list(pb))))
         n_ab = n_a + n_b
-        if policy == "cuda_bound":
+        if policy == "cuda_bound" or (policy == "observed_device" and dev.startswith("cuda")):
             return cuda_interface_noise_floor_reu(n_ab, n_a, n_b, device="cuda")
-        if policy == "cpu_cross_thread":
-            return (
-                cpu_cross_thread_noise_floor_reu(n_ab)
-                + cpu_cross_thread_noise_floor_reu(n_a)
-                + cpu_cross_thread_noise_floor_reu(n_b)
-            )
-        return cuda_interface_noise_floor_reu(n_ab, n_a, n_b, device=str(pose.device))
-    if policy == "cuda_bound":
+        # Both "cpu_cross_thread" and "observed_device" on CPU use the published cross-thread floor
+        # so `noise_ambiguous` stays reachable and portable across CPU thread counts (use "exact" for 0.0).
+        return (
+            cpu_cross_thread_noise_floor_reu(n_ab, device="cpu")
+            + cpu_cross_thread_noise_floor_reu(n_a, device="cpu")
+            + cpu_cross_thread_noise_floor_reu(n_b, device="cpu")
+        )
+    if policy == "cuda_bound" or (policy == "observed_device" and dev.startswith("cuda")):
         return cuda_score_noise_floor_reu(pose.n_atoms, device="cuda")
-    if policy == "cpu_cross_thread":
-        return cpu_cross_thread_noise_floor_reu(pose.n_atoms)
-    return cuda_score_noise_floor_reu(pose.n_atoms, device=str(pose.device))
+    return cpu_cross_thread_noise_floor_reu(pose.n_atoms, device="cpu")
 
 
 def analyze_structural_reach(
@@ -193,18 +220,23 @@ def analyze_structural_reach(
     min_dSASA: float | None = 600.0,
     max_total_score_reu: float | None = None,
     interaction_shell_A: float = 10.0,
-    max_ablations: int = 12,
+    max_ablations: int = 16,
     residue_labels: Sequence[str] | None = None,
     noise_floor_policy: NoiseFloorPolicy = "observed_device",
+    load_bearing_ddg_reu: float = 1.5,
+    margin_fraction_threshold: float = 0.50,
     protect_disulfides: bool = True,
 ) -> StructuralReachReport:
-    """Classify every residue's structural reach for declared gates via real physical ablations.
+    """Classify every residue's graded structural reach for declared gates via real ablations.
 
-    Ablates prioritized candidate residues (up to ``max_ablations``) to Alanine (or Glycine for
-    existing Alanines) without stochastic repacking and compares each gate verdict & energy shift
-    against the published hardware/thread noise floor. Every output carries an exact
-    ``inputs_digest`` and explicitly warns that ``scored_without_effect`` never proves universal
-    mutation safety.
+    Ablates prioritized candidate residues (up to ``max_ablations``; when ``residue_labels`` is
+    omitted on an interface, stratifies between core contact hotspots and outer-shell boundary
+    probes) to Alanine (or Glycine for existing Alanines) without stochastic repacking. Classifies
+    each residue by gate flips, graded destabilization (``delta_energy_reu >= load_bearing_ddg_reu``,
+    default ``1.5`` REU following Bogan & Thorn / Kortemme & Baker hotspot thresholds), safety-margin
+    consumption (``margin_fraction_consumed >= margin_fraction_threshold``), and substrate noise-floor
+    ambiguity (``|delta_energy_reu| <= 2 * noise_floor_reu``). Every output carries an exact
+    ``inputs_digest`` and warns that ``scored_without_effect`` never proves universal mutation safety.
     """
     if max_ablations < 0:
         raise ValueError(f"max_ablations must be >= 0, got {max_ablations}.")
@@ -214,6 +246,14 @@ def analyze_structural_reach(
         )
     if noise_floor_policy not in ("observed_device", "cuda_bound", "cpu_cross_thread", "exact"):
         raise ValueError(f"Unknown noise_floor_policy={noise_floor_policy!r}.")
+    if not math.isfinite(load_bearing_ddg_reu) or load_bearing_ddg_reu <= 0.0:
+        raise ValueError(
+            f"load_bearing_ddg_reu must be finite and > 0, got {load_bearing_ddg_reu!r}."
+        )
+    if not math.isfinite(margin_fraction_threshold) or not (0.0 < margin_fraction_threshold <= 1.0):
+        raise ValueError(
+            f"margin_fraction_threshold must lie in (0, 1], got {margin_fraction_threshold!r}."
+        )
 
     residues = pose.residues
     arr = pose._atom_array_readonly()
@@ -310,6 +350,8 @@ def analyze_structural_reach(
                     delta_energy_reu=None,
                     delta_sc=None,
                     delta_dsasa_A2=None,
+                    floor_multiples=None,
+                    margin_fraction_consumed=None,
                     flipped_gates=(),
                     note="Non-canonical or ligand residue excluded from standard sidechain ablation.",
                 )
@@ -335,6 +377,8 @@ def analyze_structural_reach(
                         delta_energy_reu=None,
                         delta_sc=None,
                         delta_dsasa_A2=None,
+                        floor_multiples=None,
+                        margin_fraction_consumed=None,
                         flipped_gates=(),
                         note=f"Outside {interaction_shell_A:.1f} A cross-interface interaction shell.",
                     )
@@ -347,8 +391,22 @@ def analyze_structural_reach(
         candidates.append((prio, r.index))
 
     candidates.sort(key=lambda t: (t[0], t[1]))
-    to_ablate = [ridx for _, ridx in candidates[:max_ablations]]
-    overflow = [ridx for _, ridx in candidates[max_ablations:]]
+    # Stratify default interface budget across core contacts + outer-shell noise-floor boundary probes
+    if (
+        requested_set is None
+        and interface is not None
+        and len(candidates) > max_ablations
+        and max_ablations >= 4
+    ):
+        n_outer = max(2, min(4, max_ablations // 4))
+        n_core = max_ablations - n_outer
+        picked = candidates[:n_core] + candidates[-n_outer:]
+        picked_set = {ridx for _, ridx in picked}
+        to_ablate = [ridx for _, ridx in picked]
+        overflow = [ridx for _, ridx in candidates if ridx not in picked_set]
+    else:
+        to_ablate = [ridx for _, ridx in candidates[:max_ablations]]
+        overflow = [ridx for _, ridx in candidates[max_ablations:]]
 
     entries_by_idx: dict[int, ResidueReachEntry] = {
         e.residue_index: e for e in never_scored_entries
@@ -369,6 +427,8 @@ def analyze_structural_reach(
             delta_energy_reu=None,
             delta_sc=None,
             delta_dsasa_A2=None,
+            floor_multiples=None,
+            margin_fraction_consumed=None,
             flipped_gates=(),
             note=f"Ablation budget (max_ablations={max_ablations}) exhausted; status unknown.",
         )
@@ -388,6 +448,8 @@ def analyze_structural_reach(
                     delta_energy_reu=None,
                     delta_sc=None,
                     delta_dsasa_A2=None,
+                    floor_multiples=None,
+                    margin_fraction_consumed=None,
                     flipped_gates=(),
                     note="Excluded by caller residue_labels filter; not ablated.",
                 )
@@ -410,6 +472,8 @@ def analyze_structural_reach(
                 delta_energy_reu=None,
                 delta_sc=None,
                 delta_dsasa_A2=None,
+                floor_multiples=None,
+                margin_fraction_consumed=1.0,
                 flipped_gates=("covalent_disulfide_anchor",),
                 note="Protected covalent disulfide cysteine (DO-NOT-MUTATE structural anchor).",
             )
@@ -429,6 +493,8 @@ def analyze_structural_reach(
                 delta_energy_reu=None,
                 delta_sc=None,
                 delta_dsasa_A2=None,
+                floor_multiples=None,
+                margin_fraction_consumed=None,
                 flipped_gates=(),
                 note="Glycine has no sidechain beyond H to ablate.",
             )
@@ -444,6 +510,7 @@ def analyze_structural_reach(
         d_sc: float | None = None
         d_dsasa: float | None = None
         energy_margin_ambiguous = False
+        margin_fracs: list[float] = []
 
         if ia is not None:
             m_rep = ia.analyze(mut_pose)
@@ -455,12 +522,23 @@ def analyze_structural_reach(
                 or abs(base_energy - float(max_dG_separated)) <= noise_floor
             ):
                 energy_margin_ambiguous = True
+            e_slack = float(max_dG_separated) - base_energy
+            if d_e > 0.0:
+                margin_fracs.append(d_e / e_slack if e_slack > 1e-9 else 1.0)
+            else:
+                margin_fracs.append(0.0)
             if min_sc is not None and base_sc is not None:
                 d_sc = float(m_rep.sc_value) - base_sc
                 mut_gates["sc_value"] = float(m_rep.sc_value) >= float(min_sc)
+                sc_slack = base_sc - float(min_sc)
+                if d_sc < 0.0:
+                    margin_fracs.append((-d_sc) / sc_slack if sc_slack > 1e-9 else 1.0)
             if min_dSASA is not None and base_dsasa is not None:
                 d_dsasa = float(m_rep.dSASA_int) - base_dsasa
                 mut_gates["dSASA_int"] = float(m_rep.dSASA_int) >= float(min_dSASA)
+                ds_slack = base_dsasa - float(min_dSASA)
+                if d_dsasa < 0.0:
+                    margin_fracs.append((-d_dsasa) / ds_slack if ds_slack > 1e-9 else 1.0)
         else:
             mut_energy = float(sfxn.score(mut_pose))
             d_e = mut_energy - base_energy
@@ -473,32 +551,49 @@ def analyze_structural_reach(
                 or abs(base_energy - eff_cap) <= noise_floor
             ):
                 energy_margin_ambiguous = True
+            e_slack = eff_cap - base_energy
+            if d_e > 0.0:
+                margin_fracs.append(d_e / e_slack if e_slack > 1e-9 else 1.0)
+            else:
+                margin_fracs.append(0.0)
 
         for gname, base_ok in base_gates.items():
             if mut_gates.get(gname) != base_ok:
                 flipped.append(gname)
 
-        # Noise-aware reach classification!
+        floor_mult: float | None = abs(d_e) / noise_floor if noise_floor > 0.0 else None
+        margin_frac = max(margin_fracs) if margin_fracs else 0.0
+
+        # Graded + noise-aware reach classification!
         non_energy_flip = any(g != "dG_separated" and g != "total_score_reu" for g in flipped)
-        if non_energy_flip or (
-            flipped and abs(d_e) > pair_noise_tol and not energy_margin_ambiguous
-        ):
+        exceeds_noise = abs(d_e) > pair_noise_tol
+        if non_energy_flip or (flipped and exceeds_noise and not energy_margin_ambiguous):
             rclass: ReachClass = "load_bearing"
             note = (
-                f"Ablating {r.res_name}->{target_aa} flipped gate(s) {flipped} (dE={d_e:+.3f} REU)."
+                f"Ablating {r.res_name}->{target_aa} flipped gate(s) {flipped} "
+                f"(dE={d_e:+.3f} REU, margin={100.0 * margin_frac:.1f}%)."
             )
         elif noise_floor > 0.0 and (abs(d_e) <= pair_noise_tol or energy_margin_ambiguous):
             rclass = "noise_ambiguous"
             note = (
-                f"Ablation |dE|={abs(d_e):.4e} REU or gate margin lies within published noise floor "
-                f"(2*floor={pair_noise_tol:.4e} REU); effect unmeasurable, not absent."
+                f"Ablation |dE|={abs(d_e):.4e} REU ({floor_mult or 0.0:.2f}x floor) or gate margin "
+                f"lies within published noise floor (2*floor={pair_noise_tol:.4e} REU); effect "
+                "unmeasurable, not absent."
+            )
+        elif exceeds_noise and (
+            d_e >= float(load_bearing_ddg_reu) or margin_frac >= float(margin_fraction_threshold)
+        ):
+            rclass = "load_bearing"
+            note = (
+                f"Graded hotspot: ablating {r.res_name}->{target_aa} destabilized by "
+                f"dE={d_e:+.3f} REU (margin={100.0 * margin_frac:.1f}% consumed); DO NOT MUTATE blindly."
             )
         else:
             rclass = "scored_without_effect"
             note = (
-                f"Ablation shifted energy by {d_e:+.3f} REU without flipping declared gates; "
-                "DOES NOT imply mutation safety on other assays/targets."
-            )
+                f"Ablation shifted energy by {d_e:+.3f} REU without crossing hotspot/gate thresholds "
+                "(margin={:.1f}%); DOES NOT imply mutation safety on other assays/targets."
+            ).format(100.0 * margin_frac)
 
         entries_by_idx[ridx] = ResidueReachEntry(
             residue_index=r.index,
@@ -512,6 +607,8 @@ def analyze_structural_reach(
             delta_energy_reu=d_e,
             delta_sc=d_sc,
             delta_dsasa_A2=d_dsasa,
+            floor_multiples=floor_mult,
+            margin_fraction_consumed=margin_frac,
             flipped_gates=tuple(flipped),
             note=note,
         )
@@ -542,6 +639,8 @@ def analyze_structural_reach(
         "max_ablations": max_ablations,
         "noise_floor_policy": noise_floor_policy,
         "noise_floor_reu": round(noise_floor, 8),
+        "load_bearing_ddg_reu": round(float(load_bearing_ddg_reu), 4),
+        "margin_fraction_threshold": round(float(margin_fraction_threshold), 4),
     }
     inputs_digest = hashlib.sha256(
         json.dumps(inp_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -549,8 +648,8 @@ def analyze_structural_reach(
 
     caveat = (
         f"Input-scoped reach (inputs_digest={inputs_digest[:16]}): measured strictly on this pose "
-        "and declared gate thresholds. `scored_without_effect` does NOT mean safe to mutate, and "
-        "`noise_ambiguous` means the ablation shift lies below the published numerical noise floor."
+        "and declared gate/hotspot thresholds. `scored_without_effect` does NOT mean safe to mutate, "
+        "and `noise_ambiguous` means the ablation shift lies within the published numerical noise floor."
     )
     prov = capture_provenance(
         pose=pose,
@@ -560,6 +659,7 @@ def analyze_structural_reach(
             "inputs_digest": inputs_digest[:16],
             "noise_floor_policy": noise_floor_policy,
             "noise_floor_reu": round(noise_floor, 6),
+            "load_bearing_ddg_reu": round(float(load_bearing_ddg_reu), 4),
         },
     )
     summary = (
@@ -575,6 +675,8 @@ def analyze_structural_reach(
         device=str(pose.device),
         noise_floor_policy=noise_floor_policy,
         noise_floor_reu=noise_floor,
+        load_bearing_ddg_reu=float(load_bearing_ddg_reu),
+        margin_fraction_threshold=float(margin_fraction_threshold),
         baseline_energy_reu=base_energy,
         baseline_sc=base_sc,
         baseline_dsasa_A2=base_dsasa,

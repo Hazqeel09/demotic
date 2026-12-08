@@ -115,10 +115,18 @@ def cuda_score_noise_floor_reu(n_atoms: int, *, device: str = "cuda") -> float:
     return CUDA_SCORE_NOISE_FLOOR_REU_PER_1K_ATOMS * max(1.0, n_atoms / 1000.0)
 
 
-def cpu_cross_thread_noise_floor_reu(n_atoms: int) -> float:
-    """Return the conservative CPU beta2016 reduction-order drift bound across thread counts (REU)."""
+def cpu_cross_thread_noise_floor_reu(n_atoms: int, *, device: str = "cpu") -> float:
+    """Return the conservative CPU beta2016 reduction-order drift bound across thread counts (REU).
+
+    Symmetric with :func:`cuda_score_noise_floor_reu`: returns exact ``0.0`` for non-CPU
+    devices (e.g. ``device="cuda"``), and scales linearly with system size on CPU
+    (``CPU_CROSS_THREAD_NOISE_FLOOR_REU_PER_1K_ATOMS * max(1.0, n_atoms / 1000.0)``).
+    """
     if isinstance(n_atoms, bool) or not isinstance(n_atoms, int) or n_atoms <= 0:
         raise ValueError(f"n_atoms must be a positive integer, got {n_atoms!r}.")
+    dev = str(device).strip().lower()
+    if dev != "cpu":
+        return 0.0
     return CPU_CROSS_THREAD_NOISE_FLOOR_REU_PER_1K_ATOMS * max(1.0, n_atoms / 1000.0)
 
 
@@ -127,12 +135,14 @@ def cpu_batch_noise_floor_reu(
     *,
     n_poses: int = 2,
     n_threads: int = 1,
+    device: str = "cpu",
 ) -> float:
     """Return the CPU beta2016 batch-vs-single-pose drift bound (in REU).
 
-    Returns exact ``0.0`` when ``n_poses <= 1`` or ``n_threads <= 1`` (single-threaded CPU
-    scoring is bit-identical across single-pose, homogeneous, and heterogeneous batches), and
-    :func:`cpu_cross_thread_noise_floor_reu` when ``n_poses > 1`` and ``n_threads > 1``.
+    Returns exact ``0.0`` when ``device != "cpu"``, ``n_poses <= 1``, or ``n_threads <= 1``
+    (single-threaded CPU scoring is bit-identical across single-pose, homogeneous, and
+    heterogeneous batches), and :func:`cpu_cross_thread_noise_floor_reu` when ``n_poses > 1``
+    and ``n_threads > 1`` on CPU.
     """
     if isinstance(n_atoms, bool) or not isinstance(n_atoms, int) or n_atoms <= 0:
         raise ValueError(f"n_atoms must be a positive integer, got {n_atoms!r}.")
@@ -140,9 +150,9 @@ def cpu_batch_noise_floor_reu(
         raise ValueError(f"n_poses must be a positive integer, got {n_poses!r}.")
     if isinstance(n_threads, bool) or not isinstance(n_threads, int) or n_threads <= 0:
         raise ValueError(f"n_threads must be a positive integer, got {n_threads!r}.")
-    if n_poses <= 1 or n_threads <= 1:
+    if str(device).strip().lower() != "cpu" or n_poses <= 1 or n_threads <= 1:
         return 0.0
-    return cpu_cross_thread_noise_floor_reu(n_atoms)
+    return cpu_cross_thread_noise_floor_reu(n_atoms, device=device)
 
 
 def cuda_interface_noise_floor_reu(
