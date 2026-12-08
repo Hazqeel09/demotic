@@ -16,8 +16,11 @@ if TYPE_CHECKING:
         batch_score_poses,
     )
     from .determinism import (
+        CPU_CROSS_THREAD_NOISE_FLOOR_REU_PER_1K_ATOMS,
         CUDA_SCATTER_NONDETERMINISTIC_TERMS,
         CUDA_SCORE_NOISE_FLOOR_REU_PER_1K_ATOMS,
+        cpu_batch_noise_floor_reu,
+        cpu_cross_thread_noise_floor_reu,
         cuda_interface_noise_floor_reu,
         cuda_score_noise_floor_reu,
     )
@@ -87,6 +90,10 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
         "demotic.scoring.multimodal_terms",
         "analyze_metal_and_na_physics",
     ),
+    "CPU_CROSS_THREAD_NOISE_FLOOR_REU_PER_1K_ATOMS": (
+        "demotic.scoring.determinism",
+        "CPU_CROSS_THREAD_NOISE_FLOOR_REU_PER_1K_ATOMS",
+    ),
     "CUDA_SCATTER_NONDETERMINISTIC_TERMS": (
         "demotic.scoring.determinism",
         "CUDA_SCATTER_NONDETERMINISTIC_TERMS",
@@ -94,6 +101,14 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "CUDA_SCORE_NOISE_FLOOR_REU_PER_1K_ATOMS": (
         "demotic.scoring.determinism",
         "CUDA_SCORE_NOISE_FLOOR_REU_PER_1K_ATOMS",
+    ),
+    "cpu_batch_noise_floor_reu": (
+        "demotic.scoring.determinism",
+        "cpu_batch_noise_floor_reu",
+    ),
+    "cpu_cross_thread_noise_floor_reu": (
+        "demotic.scoring.determinism",
+        "cpu_cross_thread_noise_floor_reu",
     ),
     "cuda_interface_noise_floor_reu": (
         "demotic.scoring.determinism",
@@ -152,6 +167,7 @@ __all__ = [
     "BatchedPhysicsEngine",
     "BatchedPhysicsReport",
     "BatchedScoreEntry",
+    "CPU_CROSS_THREAD_NOISE_FLOOR_REU_PER_1K_ATOMS",
     "CUDA_SCATTER_NONDETERMINISTIC_TERMS",
     "CUDA_SCORE_NOISE_FLOOR_REU_PER_1K_ATOMS",
     "CapturedGraphVerification",
@@ -186,6 +202,8 @@ __all__ = [
     "audit_conservative_forces",
     "batch_interface_ddg",
     "batch_score_poses",
+    "cpu_batch_noise_floor_reu",
+    "cpu_cross_thread_noise_floor_reu",
     "cuda_interface_noise_floor_reu",
     "cuda_score_noise_floor_reu",
     "discover_mlip_backends",

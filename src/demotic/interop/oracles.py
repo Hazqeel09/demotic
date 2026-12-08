@@ -19,7 +19,7 @@ from typing import Any, Literal
 
 from demotic.analysis.interface import InterfaceAnalyzer
 from demotic.analysis.metrics import check_site_steric_clearance
-from demotic.core.pose import Pose
+from demotic.core.pose import Pose, pinned_single_thread_cpu
 from demotic.core.provenance import ProvenanceStamp, capture_provenance, hash_pose
 from demotic.design.cellgemma import (
     PerturbationSpec,
@@ -331,16 +331,43 @@ def run_domain_oracle(
     seed: int = 42,
     budget_limit: int | None = None,
 ) -> OracleEvidenceBundle:
-    """Execute one registered Demotic domain oracle under a deterministic, digest-sealed contract."""
+    """Execute one registered Demotic domain oracle under a deterministic, digest-sealed contract.
+
+    Canonicalizes structure inputs to single-threaded CPU (via ``pinned_single_thread_cpu()``) so
+    SHA-256-sealed ``artifact_digest`` values replay bit-identically across CPU/CUDA devices and
+    across host ``torch.get_num_threads()`` configurations.
+    """
     if oracle_id not in ORACLE_REGISTRY:
         raise ValueError(f"Unknown oracle_id {oracle_id!r}; available: {sorted(ORACLE_REGISTRY)}.")
     if budget_limit is not None and int(budget_limit) < 1:
         raise ValueError(f"budget_limit must be >= 1 or None, got {budget_limit}.")
 
+    with pinned_single_thread_cpu() as caller_threads:
+        return _run_domain_oracle_pinned(
+            oracle_id,
+            pose=pose,
+            config=config,
+            sealed_holdout=sealed_holdout,
+            seed=seed,
+            budget_limit=budget_limit,
+            caller_threads=caller_threads,
+        )
+
+
+def _run_domain_oracle_pinned(
+    oracle_id: OracleId,
+    *,
+    pose: Pose | None,
+    config: Mapping[str, Any] | None,
+    sealed_holdout: bool,
+    seed: int,
+    budget_limit: int | None,
+    caller_threads: int,
+) -> OracleEvidenceBundle:
     entry = ORACLE_REGISTRY[oracle_id]
     cfg = dict(config or {})
-    # Canonicalize Pose inputs to CPU (lossless transfer) so SHA-256-sealed oracle digests
-    # replay bit-identically across CPU and CUDA without float32 GPU/CPU FMA reduction drift.
+    # Canonicalize Pose inputs to single-threaded CPU (lossless transfer) so SHA-256-sealed oracle
+    # digests replay bit-identically across CPU/CUDA devices and host thread counts.
     if pose is not None and pose.device.type != "cpu":
         pose = pose.to("cpu")
     config_digest = canonical_sha256(
@@ -650,13 +677,17 @@ def run_domain_oracle(
             raise ValueError(
                 "oracle 'orthogonal_selector' requires config['candidates'] mapping >= 2 structures."
             )
+        cands_cpu = {
+            k: (v.to("cpu") if isinstance(v, Pose) and v.device.type != "cpu" else v)
+            for k, v in cands.items()
+        }
         srep = rerank_multimodel_candidates(
-            cands,
+            cands_cpu,
             neural_confidences=cfg.get("neural_confidences"),
             source_models=cfg.get("source_models"),
             interface=cfg.get("interface"),
             physics_weight=float(cfg.get("physics_weight", 0.65)),
-            device=str(cfg.get("device", "cpu")),
+            device="cpu",
         )
         passed = srep.winner_feasible
         verdict = "passed" if passed else "failed"
@@ -919,6 +950,8 @@ def run_domain_oracle(
                 "oracle_id": oracle_id,
                 "passed": passed,
                 "sealed_holdout": bool(sealed_holdout),
+                "oracle_pinned_threads": 1,
+                "caller_torch_num_threads": caller_threads,
             },
             device=str(pose.device) if pose is not None else "cpu",
         ),

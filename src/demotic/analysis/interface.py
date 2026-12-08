@@ -196,12 +196,13 @@ class InterfaceAnalyzer:
 
         Matches ``analyze()``'s partner extraction (scoring ``E(AB)`` on ``partner_a + partner_b``
         alone, excluding spectator chains) via triangle-inequality propagation over
-        ``(n_a + n_b, n_a, n_b)``. Returns exact ``0.0`` on CPU. Formally bounds rigid
-        ``dG_separated`` (``pack_separated=False``, ``pack_input=False``) and also empirically
-        bounds same-seed packed ``dG_separated`` (measured at 0.16-0.20x the floor over 120
+        ``(n_a + n_b, n_a, n_b)``. Returns exact ``0.0`` on CPU (at a fixed
+        ``torch.get_num_threads()``). Formally bounds rigid ``dG_separated``
+        (``pack_separated=False``, ``pack_input=False``) and empirically bounds same-seed packed
+        ``dG_separated`` on experimental interfaces (measured at 0.16-0.20x the floor over 120
         CUDA draws across ``2PTC E_I``, ``1MEL A_B``, and ``1VFB AB_C`` with no discrete rotamer
-        jumps; CPU is bit-exact). Different random seeds—or designed interfaces with near-tie
-        rotamer degeneracies—add rotamer-sampling variance quantified by
+        jumps; CPU is bit-exact at a fixed thread count). Different random seeds—or designed
+        interfaces with near-tie rotamer degeneracies—add rotamer-sampling variance quantified by
         ``interface_score_ensemble()``.
         """
         pa, pb = _parse_interface_spec(pose, self.interface)

@@ -162,6 +162,26 @@ def _is_hydrogen_only_block_error(exc: Exception) -> bool:
 
 _BUILD_LOCK = threading.RLock()
 
+
+@contextlib.contextmanager
+def pinned_single_thread_cpu():
+    """Serialize access and pin PyTorch CPU intra-op threads to 1, restoring on exit.
+
+    Re-entrant on the same thread (backed by ``_BUILD_LOCK``) and mutually exclusive across
+    threads so concurrent ``Pose`` builds, sealed domain oracles, and canonical CPU top-K
+    verifications never race on PyTorch's process-global ``torch.set_num_threads`` setting.
+    Yields the caller's prior thread count.
+    """
+    with _BUILD_LOCK:
+        prev_threads = int(torch.get_num_threads())
+        if prev_threads != 1:
+            torch.set_num_threads(1)
+        try:
+            yield prev_threads
+        finally:
+            if prev_threads != 1:
+                torch.set_num_threads(prev_threads)
+
 _POSE_STACK_TRANSFERRED_FIELDS: frozenset[str] = frozenset(
     {
         "packed_block_types",
@@ -646,10 +666,7 @@ class Pose:
             # Always build PoseStack on single-threaded CPU under _BUILD_LOCK, then transfer to `dev`.
             # Serializing the thread pin + logger/stdio capture guarantees thread-safe, device-independent
             # construction even under concurrent CampaignRunner(isolation="thread", max_workers>1).
-            with _BUILD_LOCK:
-                prev_threads = torch.get_num_threads()
-                if prev_threads != 1:
-                    torch.set_num_threads(1)
+            with pinned_single_thread_cpu():
                 out_buf = io.StringIO() if suppress_recoverable_io else None
                 err_buf = io.StringIO() if suppress_recoverable_io else None
                 tmol_logger = logging.getLogger("tmol")
@@ -717,8 +734,6 @@ class Pose:
                     if buf_handler is not None:
                         tmol_logger.handlers = prev_tmol_handlers
                         tmol_logger.propagate = prev_tmol_prop
-                    if prev_threads != 1:
-                        torch.set_num_threads(prev_threads)
             final_ps = built_ps if dev.type == "cpu" else _move_pose_stack_to_device(built_ps, dev)
             return final_ps, built_ctx
 
@@ -779,17 +794,10 @@ class Pose:
                 )
 
         if len(chains) == 1:
-            with _BUILD_LOCK:
-                prev_threads = torch.get_num_threads()
-                if prev_threads != 1:
-                    torch.set_num_threads(1)
-                try:
-                    ps_cpu = tmol.extended_pose_stack_from_sequences(
-                        [chains[0]], device=torch.device("cpu")
-                    )
-                finally:
-                    if prev_threads != 1:
-                        torch.set_num_threads(prev_threads)
+            with pinned_single_thread_cpu():
+                ps_cpu = tmol.extended_pose_stack_from_sequences(
+                    [chains[0]], device=torch.device("cpu")
+                )
             ps = ps_cpu if dev.type == "cpu" else _move_pose_stack_to_device(ps_cpu, dev)
         else:
             # Build each chain separately and merge via AtomArray with distinct chain IDs & offset
@@ -797,25 +805,18 @@ class Pose:
             if len(chains) > len(chain_letters):
                 raise ValueError(f"Too many chains ({len(chains)}); max {len(chain_letters)}.")
             arrays: list[struc.AtomArray] = []
-            with _BUILD_LOCK:
-                prev_threads = torch.get_num_threads()
-                if prev_threads != 1:
-                    torch.set_num_threads(1)
-                try:
-                    for idx, seq in enumerate(chains):
-                        single_ps = tmol.extended_pose_stack_from_sequences(
-                            [seq], device=torch.device("cpu")
-                        )
-                        arr = tmol.atom_array_from_pose_stack(single_ps)
-                        if isinstance(arr, struc.AtomArrayStack):
-                            arr = arr[0]
-                        arr.chain_id[:] = chain_letters[idx]
-                        # Separate chains by 20 Å along Z to prevent initial overlap
-                        arr.coord[:, 2] += 20.0 * idx
-                        arrays.append(arr)
-                finally:
-                    if prev_threads != 1:
-                        torch.set_num_threads(prev_threads)
+            with pinned_single_thread_cpu():
+                for idx, seq in enumerate(chains):
+                    single_ps = tmol.extended_pose_stack_from_sequences(
+                        [seq], device=torch.device("cpu")
+                    )
+                    arr = tmol.atom_array_from_pose_stack(single_ps)
+                    if isinstance(arr, struc.AtomArrayStack):
+                        arr = arr[0]
+                    arr.chain_id[:] = chain_letters[idx]
+                    # Separate chains by 20 Å along Z to prevent initial overlap
+                    arr.coord[:, 2] += 20.0 * idx
+                    arrays.append(arr)
             merged = struc.concatenate(arrays)
             return cls.from_atom_array(merged, device=dev, no_opt_h=True, name=name)
 

@@ -889,8 +889,10 @@ METHOD_PROVENANCE_REGISTRY: dict[str, MethodProvenance] = {
         validation_scope="retrospective_held_out",
         known_approximations=(
             "CUDA scatter-accumulated beta2016 terms carry size-scaled run-to-run drift bounded by "
-            "cuda_score_noise_floor_reu (1.0e-3 REU / 1K atoms); adjacent noise-ambiguous pairs are "
-            "explicitly flagged and optionally resolved via bit-exact CPU canonical verification.",
+            "cuda_score_noise_floor_reu (1.0e-3 REU / 1K atoms), and multi-pose multi-threaded CPU "
+            "batches carry OpenMP float32 reduction-order drift bounded by cpu_batch_noise_floor_reu "
+            "(5.0e-4 REU / 1K atoms; exact 0.0 at n_threads=1); adjacent noise-ambiguous pairs are "
+            "explicitly flagged and optionally resolved via canonical single-threaded CPU verification.",
         ),
         reference_anchors=(
             "Heterogeneous [1UBQ, 2PTC] batch + 3-launch rigid dG_separated + CUDA-graph grad cosine 1.000000",

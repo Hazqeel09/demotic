@@ -10,6 +10,7 @@ top-ranked finalists.
 
 from __future__ import annotations
 
+import contextlib
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -27,10 +28,11 @@ from tmol.score.constraint._utility import (
 )
 
 from demotic.core.evidence import DemoticReport
-from demotic.core.pose import Pose
+from demotic.core.pose import Pose, pinned_single_thread_cpu
 from demotic.core.provenance import ProvenanceStamp, capture_provenance
 from demotic.core.utils import parse_interface_spec
 from demotic.scoring.determinism import (
+    cpu_batch_noise_floor_reu,
     cuda_interface_noise_floor_reu,
     cuda_score_noise_floor_reu,
 )
@@ -191,6 +193,8 @@ class BatchedPhysicsEngine:
         with torch.no_grad():
             energies = wpsm(ps_batch.coords).detach().cpu().numpy().astype(np.float64).tolist()
 
+        n_threads = int(torch.get_num_threads())
+        n_poses = len(pose_list)
         raw_rows = [
             (
                 i,
@@ -198,29 +202,43 @@ class BatchedPhysicsEngine:
                 pose_list[i].n_atoms,
                 pose_list[i].n_residues,
                 float(energies[i]),
-                cuda_score_noise_floor_reu(pose_list[i].n_atoms, device=str(dev)),
+                (
+                    cpu_batch_noise_floor_reu(
+                        pose_list[i].n_atoms, n_poses=n_poses, n_threads=n_threads
+                    )
+                    if dev.type == "cpu"
+                    else cuda_score_noise_floor_reu(pose_list[i].n_atoms, device=str(dev))
+                ),
             )
-            for i in range(len(pose_list))
+            for i in range(n_poses)
         ]
         order = sorted(range(len(raw_rows)), key=lambda idx: (raw_rows[idx][4], idx))
 
-        # Optional bit-exact CPU verification of top-K finalists (lowest energy first)
+        # Optional canonical CPU verification of top-K finalists (lowest energy first).
+        # Pin single-threaded CPU for CUDA or multi-pose batches so cpu_verified_energy_reu
+        # is canonical across host thread counts while remaining within noise_floor_reu.
         cpu_verified: dict[int, tuple[float, float]] = {}
         n_verify = min(int(verify_top_k_on_cpu), len(order))
         if n_verify > 0:
-            cpu_sfxn = ScoreFunction.beta2016(device="cpu")
-            for pos in order[:n_verify]:
-                p_cpu = pose_list[pos].to("cpu") if dev.type != "cpu" else pose_list[pos]
-                if constraints:
-                    ps_cpu_c, cst_w = _compile_native_constraints(p_cpu.pose_stack, constraints)
-                    c_sf = cpu_sfxn.clone()
-                    c_sf.set_weight(ScoreType.constraint, cst_w)
-                    wm_c = c_sf._sfxn_for(p_cpu).render_whole_pose_scoring_module(ps_cpu_c)
-                    with torch.no_grad():
-                        e_cpu = float(wm_c(ps_cpu_c.coords)[0].item())
-                else:
-                    e_cpu = float(cpu_sfxn.score(p_cpu))
-                cpu_verified[pos] = (e_cpu, abs(e_cpu - raw_rows[pos][4]))
+            pin_ctx = (
+                pinned_single_thread_cpu()
+                if (dev.type != "cpu" or n_poses > 1)
+                else contextlib.nullcontext()
+            )
+            with pin_ctx:
+                cpu_sfxn = ScoreFunction.beta2016(device="cpu")
+                for pos in order[:n_verify]:
+                    p_cpu = pose_list[pos].to("cpu") if dev.type != "cpu" else pose_list[pos]
+                    if constraints:
+                        ps_cpu_c, cst_w = _compile_native_constraints(p_cpu.pose_stack, constraints)
+                        c_sf = cpu_sfxn.clone()
+                        c_sf.set_weight(ScoreType.constraint, cst_w)
+                        wm_c = c_sf._sfxn_for(p_cpu).render_whole_pose_scoring_module(ps_cpu_c)
+                        with torch.no_grad():
+                            e_cpu = float(wm_c(ps_cpu_c.coords)[0].item())
+                    else:
+                        e_cpu = float(cpu_sfxn.score(p_cpu))
+                    cpu_verified[pos] = (e_cpu, abs(e_cpu - raw_rows[pos][4]))
 
         entries: list[BatchedScoreEntry] = []
         for rank_1, pos in enumerate(order, start=1):
@@ -308,6 +326,8 @@ class BatchedPhysicsEngine:
         e_a = _score_stack(mon_a)
         e_b = _score_stack(mon_b)
 
+        n_threads = int(torch.get_num_threads())
+        n_poses = len(pose_list)
         raw_rows = [
             (
                 i,
@@ -315,24 +335,42 @@ class BatchedPhysicsEngine:
                 works[i].n_atoms,
                 works[i].n_residues,
                 e_ab[i] - (e_a[i] + e_b[i]),
-                cuda_interface_noise_floor_reu(
-                    works[i].n_atoms, mon_a[i].n_atoms, mon_b[i].n_atoms, device=str(dev)
+                (
+                    cpu_batch_noise_floor_reu(
+                        works[i].n_atoms, n_poses=n_poses, n_threads=n_threads
+                    )
+                    + cpu_batch_noise_floor_reu(
+                        mon_a[i].n_atoms, n_poses=n_poses, n_threads=n_threads
+                    )
+                    + cpu_batch_noise_floor_reu(
+                        mon_b[i].n_atoms, n_poses=n_poses, n_threads=n_threads
+                    )
+                    if dev.type == "cpu"
+                    else cuda_interface_noise_floor_reu(
+                        works[i].n_atoms, mon_a[i].n_atoms, mon_b[i].n_atoms, device=str(dev)
+                    )
                 ),
             )
-            for i in range(len(pose_list))
+            for i in range(n_poses)
         ]
         order = sorted(range(len(raw_rows)), key=lambda idx: (raw_rows[idx][4], idx))
 
         cpu_verified: dict[int, tuple[float, float]] = {}
         n_verify = min(int(verify_top_k_on_cpu), len(order))
         if n_verify > 0:
-            cpu_sf = ScoreFunction.beta2016(device="cpu")
-            for pos in order[:n_verify]:
-                w_c = works[pos].to("cpu") if dev.type != "cpu" else works[pos]
-                a_c = mon_a[pos].to("cpu") if dev.type != "cpu" else mon_a[pos]
-                b_c = mon_b[pos].to("cpu") if dev.type != "cpu" else mon_b[pos]
-                dg_cpu = float(cpu_sf.score(w_c) - (cpu_sf.score(a_c) + cpu_sf.score(b_c)))
-                cpu_verified[pos] = (dg_cpu, abs(dg_cpu - raw_rows[pos][4]))
+            pin_ctx = (
+                pinned_single_thread_cpu()
+                if (dev.type != "cpu" or n_poses > 1)
+                else contextlib.nullcontext()
+            )
+            with pin_ctx:
+                cpu_sf = ScoreFunction.beta2016(device="cpu")
+                for pos in order[:n_verify]:
+                    w_c = works[pos].to("cpu") if dev.type != "cpu" else works[pos]
+                    a_c = mon_a[pos].to("cpu") if dev.type != "cpu" else mon_a[pos]
+                    b_c = mon_b[pos].to("cpu") if dev.type != "cpu" else mon_b[pos]
+                    dg_cpu = float(cpu_sf.score(w_c) - (cpu_sf.score(a_c) + cpu_sf.score(b_c)))
+                    cpu_verified[pos] = (dg_cpu, abs(dg_cpu - raw_rows[pos][4]))
 
         entries: list[BatchedScoreEntry] = []
         for rank_1, pos in enumerate(order, start=1):

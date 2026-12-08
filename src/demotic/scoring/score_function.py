@@ -325,7 +325,7 @@ class ScoreFunction:
         return float(energy.item()), coords.grad[0].detach().clone()
 
     def noise_floor_reu(self, pose: Pose) -> float:
-        """Published run-to-run beta2016 total-energy drift bound (``0.0`` on CPU, size-scaled on CUDA)."""
+        """Published run-to-run beta2016 total-energy drift bound (``0.0`` on CPU at a fixed ``torch.get_num_threads()``, size-scaled on CUDA)."""
         return cuda_score_noise_floor_reu(pose.n_atoms, device=str(pose.device))
 
 

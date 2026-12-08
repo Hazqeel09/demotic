@@ -243,6 +243,7 @@ class ProvenanceStamp:
     parameters: dict[str, object] = field(default_factory=dict)
     is_source_checkout: bool = False
     git_untracked_files: tuple[str, ...] = ()
+    torch_num_threads: int | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -257,6 +258,7 @@ class ProvenanceStamp:
             "timestamp_utc": self.timestamp_utc,
             "python_version": self.python_version,
             "torch_version": self.torch_version,
+            "torch_num_threads": self.torch_num_threads,
             "tmol_version": self.tmol_version,
             "device": self.device,
             "hostname": self.hostname,
@@ -326,6 +328,11 @@ def capture_provenance(
         if _torch_mod is not None
         else _package_version("torch", fallback="unknown")
     )
+    torch_threads: int | None = None
+    if _torch_mod is not None:
+        get_nt = getattr(_torch_mod, "get_num_threads", None)
+        if callable(get_nt):
+            torch_threads = int(get_nt())
 
     return ProvenanceStamp(
         demotic_version=_package_version("demotic", fallback=_DEMOTIC_VERSION),
@@ -339,6 +346,7 @@ def capture_provenance(
         timestamp_utc=datetime.now(UTC).isoformat(),
         python_version=platform.python_version(),
         torch_version=torch_ver,
+        torch_num_threads=torch_threads,
         tmol_version=_package_version("tmol", fallback="unknown"),
         device=resolved_dev,
         hostname=socket.gethostname() if include_hostname else "",
