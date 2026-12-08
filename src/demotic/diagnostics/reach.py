@@ -396,7 +396,7 @@ def analyze_structural_reach(
         requested_set is None
         and interface is not None
         and len(candidates) > max_ablations
-        and max_ablations >= 4
+        and max_ablations >= 8
     ):
         n_outer = max(2, min(4, max_ablations // 4))
         n_core = max_ablations - n_outer

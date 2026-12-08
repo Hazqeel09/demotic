@@ -929,17 +929,18 @@ METHOD_PROVENANCE_REGISTRY: dict[str, MethodProvenance] = {
     "minimal_intervention_certificate": MethodProvenance(
         method_id="minimal_intervention_certificate",
         named_method="Primal-Dual Minimal-Intervention Repair & Lean-4 Exact-Rational Displacement Lower Bound",
-        citation="Lagrangian QP Dual + Active-Set Float64 AL-LBFGS; Lean 4 DemoticInvariants.lean Theorems 21-24",
+        citation="Lagrangian QP Dual + Eckart-Young Chirality Floor + Active-Set Float64 AL-LBFGS; Lean 4 DemoticInvariants.lean Theorems 21-26",
         fidelity="faithful",
         validation_scope="retrospective_held_out",
         known_approximations=(
             "Certifies physical constraint feasibility and squared-displacement minimality (L <= OPT <= U) ONLY; "
-            "explicitly does NOT certify biological accuracy (certifies_accuracy=False). Bound coverage drops "
-            "below 100% whenever non-pairwise constraints (e.g. D-amino-acid chirality inversions) are active.",
+            "explicitly does NOT certify biological accuracy (certifies_accuracy=False). Refuses vacuous optimality "
+            "and coverage claims on zero-violation inputs; in ca_backbone scope, D-chiral inversions remain "
+            "uncovered (use heavy_atoms scope for Eckart-Young chirality lower bounds and repair).",
         ),
         reference_anchors=(
             "1UBQ/1MEL/2PTC crystal perturbation benchmarks: exact rational L <= U across all fixtures, "
-            "cis-Proline preserved on 1MEL (rho=1.001x), L_dual >= L_matching universally",
+            "1-16 localized clashes rho=1.004-1.010x, mirror 1UBQ heavy_atoms rho=1.046x (100% coverage)",
         ),
     ),
     "coordinate_blame_catcif": MethodProvenance(

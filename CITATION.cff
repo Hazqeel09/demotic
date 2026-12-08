@@ -30,7 +30,7 @@ abstract: >-
   C++17+OpenMP Connolly shape complementarity with certified
   coordinate-perturbation intervals, SE(3)-canonical FreeSASA burial/solvation,
   68 vendored Lean 4 (v4.34.1) proof families (77 files, 693 theorems / 949
-  declarations, SHA-256 manifest-pinned from Hazqeel09/solved@fd7aec0) plus 24
+  declarations, SHA-256 manifest-pinned from Hazqeel09/solved@fd7aec0) plus 26
   locally kernel-checked invariants with #print axioms auditing, a
   production-wired Evidence epistemic lattice, an RFC 6962 Merkle exposure
   ledger with persisted STH lineage, foreclosure, and negative-result

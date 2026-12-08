@@ -2,7 +2,7 @@
   "copy": {
     "callout_bottom": [
       "Lean-4 + Ed25519",
-      "693 thms  \u00b7  24 live checks"
+      "693 thms  \u00b7  26 live checks"
     ],
     "callout_top": [
       "2PTC interface",
@@ -27,7 +27,7 @@
     },
     "renderer": {
       "path": "scripts/render_banner.py",
-      "sha256": "7cf0c80b7e08ec1e4f7a8ecc75ed87e9c05506d3099989720c35da2c56f66a4e"
+      "sha256": "f62a5d69de001d0445900ca7334ef15008ade93fb498c5239dddb81033763bd6"
     },
     "sculpture": {
       "path": "assets/brand/demotic-sculpture.png",
@@ -44,10 +44,10 @@
         "headline_ink_lc": -100.6,
         "support_lc": -78.1
       },
-      "bytes": 273088,
+      "bytes": 273034,
       "height": 640,
       "output": "assets/brand/demotic-social-dark.png",
-      "sha256": "431ce128122ad936a76581865c19edc29c8f799ba8a76c9931fe20b3f23eff06",
+      "sha256": "fabe1163111c373ced399b61195b386e56efd5019706ea5d1a4c04a9203bfab1",
       "theme": "dark",
       "width": 1280
     },
@@ -58,10 +58,10 @@
         "headline_ink_lc": 99.3,
         "support_lc": 86.6
       },
-      "bytes": 260276,
+      "bytes": 259935,
       "height": 640,
       "output": "assets/brand/demotic-social.png",
-      "sha256": "0948366665019cfff06a34c29b67a027132a22017ff17f6d25f52046a9246d10",
+      "sha256": "99bf5eaba02370056fe0da36bb1e2cf259ce6ab9fee769f771ddc8c7c87fa50d",
       "theme": "light",
       "width": 1280
     }

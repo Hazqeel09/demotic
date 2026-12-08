@@ -931,10 +931,14 @@ class TestMS31MinimalInterventionProperties:
         assert d["certifies_accuracy"] is False and d["feasible"] is True
         assert "/" in cert.lower_bound_exact_fraction or cert.lower_bound_exact_fraction.isdigit()
 
-        # Verify rep_pose re-certified against itself has L=0, U=0, rho=1.0, exactly_minimal=True
+        # Zero-violation input must refuse vacuous optimality & coverage claims (§8.3 / §8.6.3)
         c_self = dm.certify_minimal_intervention(rep_pose, rep_pose)
         assert c_self.feasible is True and c_self.displacement_sq_achieved_A2 == pytest.approx(0.0)
-        assert c_self.optimality_ratio == pytest.approx(1.0) and c_self.exactly_minimal is True
+        assert c_self.optimality_ratio is None
+        assert c_self.exactly_minimal is None
+        assert c_self.bound_coverage_fraction is None
+        assert c_self.stop_reason == "already_feasible"
+        assert "no optimality claim is made" in c_self.summary
 
         # Moving an already-feasible pose yields optimality_ratio = inf (never falsely optimal!)
         p_mv = rep_pose.with_coords(
@@ -1433,3 +1437,152 @@ class TestMS35IrreparabilityPipelineMCPAndCLI:
         ):
             er = tb.call(tname, {})
             assert er.ok is False and er.recovery_hint
+
+
+# ---------------------------------------------------------------------------
+# Part XV External-Audit Hardening & Property Invariants (§8.3–§8.6)
+# ---------------------------------------------------------------------------
+
+
+class TestPartXVAuditHardeningAndInvariants:
+    def test_ms31_zero_violation_vacuity_refusal_across_all_8_fixtures(self) -> None:
+        all_fixtures = [
+            FIXTURES / "1UBQ.cif",
+            FIXTURES / "1UBQ.pdb",
+            FIXTURES / "1STP.cif",
+            FIXTURES / "1HSG.cif",
+            FIXTURES / "1VFB.pdb",
+            FIXTURES / "1MEL.pdb",
+            FIXTURES / "2PTC.pdb",
+            FIXTURES / "1BRS.pdb",
+        ]
+        n_zero_viol = 0
+        for fpath in all_fixtures:
+            p = dm.Pose.from_file(fpath, device="cpu")
+            fl = dm.compute_lean_displacement_floor(p)
+            c = dm.certify_minimal_intervention(p, p)
+            if fl.n_distance_violations + fl.n_chiral_violations == 0:
+                n_zero_viol += 1
+                assert fl.bound_coverage_fraction is None
+                assert c.feasible is True
+                assert c.optimality_ratio is None
+                assert c.exactly_minimal is None
+                assert c.bound_coverage_fraction is None
+                assert c.stop_reason == "already_feasible"
+                # Pointless displacement on already-feasible pose -> rho=inf, exactly_minimal=False
+                p_mv = p.with_coords(
+                    p.coords_numpy().astype(np.float64) + np.array([0.04, 0.0, 0.0])
+                )
+                c_mv = dm.certify_minimal_intervention(p, p_mv)
+                assert c_mv.feasible is True
+                assert c_mv.optimality_ratio is not None and not np.isfinite(c_mv.optimality_ratio)
+                assert c_mv.exactly_minimal is False
+            else:
+                # Crystal structures with genuine tiny native bond deviations yield real non-vacuous L > 0
+                assert fl.lower_bound_A2 > 0.0
+                assert fl.bound_coverage_fraction is not None
+                _, c_rep = dm.project_minimal_intervention(p)
+                assert c_rep.feasible is True
+                assert c_rep.optimality_ratio is not None and c_rep.optimality_ratio >= 1.0
+        assert n_zero_viol >= 4
+
+    def test_ms31_diffuse_diagnostics_and_eckart_young_heavy_atom_chirality_repair(self) -> None:
+        # 1. Property test: Eckart-Young sigma_3^2 lower bound holds over 200 random D->L flips
+        rng = np.random.default_rng(123)
+        for _ in range(200):
+            x4 = rng.normal(0.0, 1.5, size=(4, 3))
+            if np.dot(np.cross(x4[0] - x4[1], x4[2] - x4[1]), x4[3] - x4[1]) >= 0.0:
+                x4[:, 0] = -x4[:, 0]
+            m4 = x4 - np.mean(x4, axis=0, keepdims=True)
+            _, svals, _ = np.linalg.svd(m4, full_matrices=False)
+            l_ey = float(svals[2] ** 2)
+            y4 = rng.normal(0.0, 1.5, size=(4, 3))
+            if np.dot(np.cross(y4[0] - y4[1], y4[2] - y4[1]), y4[3] - y4[1]) <= 0.0:
+                y4[:, 0] = -y4[:, 0]
+            assert float(np.sum((y4 - x4) ** 2)) >= l_ey - 1e-11
+
+        p = dm.Pose.from_file(CIF_1UBQ, device="cpu")
+        c0 = p.coords_numpy().astype(np.float64)
+
+        # 2. Diffuse rigid-residue noise (L-chirality preserved) -> ca_backbone feasible at low rho
+        arr = p.to_atom_array()
+        c_diff = c0.copy()
+        for rk in sorted({(str(arr.chain_id[i]), int(arr.res_id[i])) for i in range(len(arr))}):
+            rm = (arr.chain_id == rk[0]) & (arr.res_id == rk[1])
+            c_diff[rm] += rng.normal(0.0, 0.5, size=(1, 3))
+        _, c_rig = dm.project_minimal_intervention(p.with_coords(c_diff))
+        assert c_rig.feasible is True and c_rig.stop_reason == "feasible"
+        assert c_rig.converged is True and c_rig.n_outer_iters_used >= 1
+        assert c_rig.residual_violation_counts == {}
+        assert c_rig.optimality_ratio is not None and 1.0 <= c_rig.optimality_ratio <= 1.5
+
+        # 3. Diffuse per-atom sigma=0.5 A noise (distance clashes + D-chiral flips):
+        #    ca_backbone diagnoses fixed-point D-chirality cleanly; heavy_atoms repairs ALL to 100%!
+        p_noisy = p.with_coords(c0 + rng.normal(0.0, 0.5, size=c0.shape))
+        _, c_ca = dm.project_minimal_intervention(
+            p_noisy, constraints=dm.MinimalConstraintSpec(scope="ca_backbone")
+        )
+        assert c_ca.feasible is False
+        assert c_ca.stop_reason == "fixed_point_infeasible"
+        assert c_ca.converged is True
+        assert c_ca.residual_violation_classes == ("chirality_d_isomer",)
+        assert c_ca.residual_violation_counts["chirality_d_isomer"] > 0
+        assert "heavy_atoms" in c_ca.summary
+
+        _, c_ha = dm.project_minimal_intervention(
+            p_noisy,
+            constraints=dm.MinimalConstraintSpec(scope="heavy_atoms"),
+            max_outer_iters=12,
+        )
+        assert c_ha.feasible is True and c_ha.stop_reason == "feasible"
+        assert c_ha.chiral_lower_bound_A2 > 0.0
+        assert c_ha.bound_coverage_fraction == pytest.approx(1.0)
+        assert c_ha.displacement_sq_achieved_A2 >= c_ha.displacement_sq_lower_bound_A2 - 1e-6
+        assert c_ha.residual_violation_counts == {}
+        assert any("coplanar_projection_lower_bound" in b.licensed_by for b in c_ha.per_atom_blame)
+
+        # 4. Full mirror-reflected 1UBQ (all 70 non-GLY residues D-chiral) -> heavy_atoms rho ~ 1.05x!
+        c_mir = c0.copy()
+        c_mir[:, 0] = -c_mir[:, 0]
+        _, c_m = dm.project_minimal_intervention(
+            p.with_coords(c_mir),
+            constraints=dm.MinimalConstraintSpec(scope="heavy_atoms"),
+            max_outer_iters=12,
+        )
+        assert c_m.feasible is True and c_m.bound_coverage_fraction == pytest.approx(1.0)
+        assert c_m.chiral_lower_bound_A2 > 10.0
+        assert c_m.optimality_ratio is not None and 1.0 <= c_m.optimality_ratio <= 1.2
+
+    def test_ms33_graded_reach_1brs_hotspots_noise_ambiguous_and_api_polish(self) -> None:
+        # §8.6.1 symmetric device= parameter on CPU noise-floor functions
+        assert dm.cpu_cross_thread_noise_floor_reu(4000, device="cpu") > 0.0
+        assert dm.cpu_cross_thread_noise_floor_reu(4000, device="cuda") == 0.0
+        assert dm.cpu_batch_noise_floor_reu(4000, n_poses=2, n_threads=4, device="cpu") > 0.0
+        assert dm.cpu_batch_noise_floor_reu(4000, n_poses=2, n_threads=4, device="cuda") == 0.0
+
+        # §8.5 graded structural reach on canonical barnase-barstar (1BRS A_D)
+        brs = dm.Pose.from_file(PDB_1BRS, device="cpu")
+        rr = dm.analyze_structural_reach(brs, interface="A_D")
+        counts = rr.counts_by_class()
+        assert sum(counts.values()) == rr.n_residues_total
+        assert rr.n_load_bearing >= 5, f"Expected >=5 1BRS hot spots, got {rr.n_load_bearing}"
+        assert rr.n_noise_ambiguous >= 1, (
+            "noise_ambiguous must be reachable on CPU via cross-thread floor"
+        )
+        assert rr.noise_floor_reu > 0.0
+        assert {"A:102", "D:39", "D:29", "D:35"}.issubset(set(rr.do_not_mutate_residues))
+        ablated = [e for e in rr.entries if e.ablated_to is not None]
+        assert all(
+            e.floor_multiples is not None and e.margin_fraction_consumed is not None
+            for e in ablated
+        )
+
+        # §8.6.2 rr.residues did-you-mean suggests 'entries'
+        with pytest.raises(AttributeError, match="'entries'"):
+            _ = rr.residues
+
+        # Validation error paths for graded parameters
+        with pytest.raises(ValueError, match="load_bearing_ddg_reu"):
+            dm.analyze_structural_reach(brs, interface="A_D", load_bearing_ddg_reu=0.0)
+        with pytest.raises(ValueError, match="margin_fraction_threshold"):
+            dm.analyze_structural_reach(brs, interface="A_D", margin_fraction_threshold=1.5)
