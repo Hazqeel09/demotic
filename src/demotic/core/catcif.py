@@ -100,7 +100,7 @@ def _rfc6962_merkle_root(leaves: list[bytes]) -> str:
 
 
 def _normalize_entry_id(entry_id: str) -> str:
-    clean = str(entry_id).strip()
+    clean = entry_id.strip()
     if not clean or not _VALID_ENTRY_ID_RE.match(clean):
         raise ValueError(
             f"CatCIF entry_id must match [A-Za-z0-9_.-]+ (no whitespace or slashes), got {entry_id!r}."
@@ -125,8 +125,14 @@ def _coerce_to_cif_bytes(entry_id: str, source: str | bytes | Path) -> bytes:
     elif isinstance(source, bytes):
         raw_bytes = source
     elif isinstance(source, str):
+        # Support CatCIF-to-CatCIF subset extraction (`archive.catcif:entry_id`) cleanly with hash check!
+        if "\n" not in source and is_catcif_path(source):
+            src_arch_path, src_eid = split_catcif_path(source)
+            src_arch = CatCIFArchive.open(src_arch_path)
+            raw_bytes = src_arch.read_entry_bytes(src_eid, verify_hash=True)
+            source_suffix = ".cif"
         # Treat existing filesystem paths as structure files; otherwise raw mmCIF/PDB text.
-        if "\n" not in source and len(source) < 1024 and Path(source).is_file():
+        elif "\n" not in source and len(source) < 1024 and Path(source).is_file():
             from demotic.core.io import is_gzip_file, read_gzip_bytes_bounded
 
             p = Path(source)
@@ -552,8 +558,9 @@ class CatCIFArchive:
         if raw_mode == "attested_ed25519":
             dsse = doc.get("dsse_envelope")
             pub_key: str | bytes | None = ed25519_public_key
-            if pub_key is None and isinstance(doc.get("ed25519_public_key_hex"), str):
-                pub_key = str(doc["ed25519_public_key_hex"])
+            raw_pub = doc.get("ed25519_public_key_hex")
+            if pub_key is None and isinstance(raw_pub, str):
+                pub_key = raw_pub
             if not isinstance(dsse, dict) or pub_key is None:
                 issues.append("Missing Ed25519 DSSE envelope or public key.")
             else:
