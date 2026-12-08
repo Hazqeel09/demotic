@@ -281,6 +281,10 @@ class DisplacementFloorResult:
                 [int(i), int(j), round(float(d), 5)] for i, j, d in self.matching_pairs
             ],
             "shadow_prices": [sp.to_dict() for sp in self.shadow_prices[:32]],
+            "dual_loads_by_atom": {
+                str(k): round(float(v), 5) for k, v in sorted(self.dual_loads_by_atom.items())[:64]
+            },
+            "violations": [v.to_dict() for v in self.violations[:64]],
         }
 
 

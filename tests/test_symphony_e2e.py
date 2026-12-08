@@ -521,6 +521,7 @@ def test_capture_provenance_never_guesses_the_device() -> None:
         {
             "analysis/electrostatics.py",
             "analysis/epitope.py",
+            "analysis/minimal_intervention.py",
             "analysis/solvation.py",
             "analysis/specificity.py",
             "core/evidence.py",
